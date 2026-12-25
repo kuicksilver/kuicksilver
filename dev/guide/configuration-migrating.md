@@ -18,7 +18,7 @@ above under the new name only. Behaviour that changed with the defaults is in th
 |---|---|---|
 | `trust = …`, `identity = …` | `tls { trust = …; identity = … }` | |
 | `tls { … }` (a `TlsConfig.Builder` lambda) | `tls { … }` (`ClientTlsConfig`: `versions`, `cipherSuites`, `keyExchangeGroups`, `revocation`, `certificateCompression`, `keylog`, `ech { }`) | ALPN, the server name and the handshake deadline are derived |
-| `tls { handshakeTimeout }` | `connectTimeout` | the TLS handshake's deadline is derived from it |
+| `tls { handshakeTimeout }` | `connectTimeout` | it bounds the TLS handshake with the rest of the connection's setup |
 | `tls { sessionTickets }`, `tls { genericAlerts }` | no replacement | ticket keys are a server's; the client sends the specific alert (`tlsConfig(role) { expert { genericAlerts } }` stays for the low-level API) |
 | `tls { echConfigList }` | `tls { ech { configLists = mapOf(host to list) } }` | per host; else the HTTPS record's |
 | `quic = quicConfig { … }` | `http3 { quic { … } }` | `handshakeTimeout` (= `connectTimeout`), `expert { resetStreamAt; cancelErrorCode }` are derived |

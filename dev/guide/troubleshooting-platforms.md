@@ -6,9 +6,9 @@ Part of [Troubleshooting](troubleshooting.md).
 
 ### The accelerated socket is not used
 
-The accelerated `ksl` socket brings batching, ECN, DF (so PMTUD) and, on Linux, GSO/GRO. When it cannot open, the
-endpoint uses the portable socket (NIO on the JVM, `ktor-network` on Kotlin/Native): MTU 1200, no ECN marks read, one
-datagram per call.
+The accelerated `ksl` socket brings batching, ECN, DF (so PMTUD) and, on Linux, GSO/GRO. When it cannot open, an endpoint
+on the JVM or Android uses the portable NIO socket: MTU 1200, no ECN marks read, one datagram per call. Kotlin/Native has
+no such second socket: QUIC is not used there ([below](#quic-is-not-used-dontfragmentunavailable)).
 
 - When a bind of the accelerated socket is refused, the logger says once per process at `Warn`: "accelerated UDP socket
   refused on <address> (<reason>); using the portable socket". The reason is the failing system call and its error
@@ -59,15 +59,19 @@ above 0, with the `Warn` line "QUIC-LB: the nonces of configuration … are spen
 roll out a configuration with a new key. `loadBalancerReservationFailures` above 0, with the `Warn` line "QUIC-LB: the nonce
 reservation could not be stored", means `QuicLbNonceReservation.store` threw (a full disk, say): fix the store; it is
 retried after a back-off. `IllegalArgumentException` "every configuration with this key … must bring the same
-nonceReservation" means two configurations of one key (or, in clear, one nonce length) disagree about the reservation. "a plaintext configuration needs a nonceReservation" and "an encrypted configuration needs a nonceReservation too" mean a `QuicLbConfig` without a reservation:
+nonceReservation" means two configurations of one key (or, in clear, one nonce length) disagree about the reservation. "this nonceReservation already keeps the nonce counter of another key or nonce length" means
+the opposite, one reservation for two of them: give each key and nonce length its own instance and store. "QuicLbNonceReservation.load() gave …"
+means the store answered a mark below 0, which was never stored: it is damaged, so repair it, or roll out a new key with a new store. "a plaintext configuration needs a nonceReservation" and "an encrypted configuration needs a nonceReservation too" mean a `QuicLbConfig` without a reservation:
 no nonce may repeat across restarts (draft section 9.6), so give it a `QuicLbNonceReservation`. See [QUIC: Behind a load balancer](quic-servers.md#behind-a-load-balancer).
 
 ### `UnsupportedOperationException` for `loops > 1`
 
 Since 0.3.0 `loops > 1` runs on every platform: where the kernel does not balance `SO_REUSEPORT` sockets (macOS, iOS,
 Windows) or with a custom `io`, the loops share one socket ([QUIC: Several loops on one port](quic-servers.md#several-loops-on-one-port)).
-`bind` still throws "loops > 1 needs the accelerated transport" where the accelerated socket cannot open (a sandbox
-that refuses `bind`, a platform without `ksl_udp`) and no `io` is given: use `loops = 1` there (Ktor server:
+`bind` still throws "loops > 1 needs the accelerated transport, which cannot serve ..." where the accelerated socket cannot
+be used and no `io` is given; the message ends with the reason: the socket is unavailable in this process (a sandbox that
+refuses `bind`, a platform without `ksl_udp`), the system grants it no Don't Fragment, or an older `libksl`
+(`kuicksilver.native.path`) cannot open a Ktor connector's `0.0.0.0` for IPv4 alone (load the matching one). Otherwise use `loops = 1` there (Ktor server:
 `http3 { endpoint { loops = 1 } }`), or several processes behind a QUIC-aware load balancer (a QUIC-LB one: [QUIC: Behind a load balancer](quic-servers.md#behind-a-load-balancer))
 ([Deploying the HTTP/3 server: Connection IDs and several instances](deployment.md#connection-ids-and-several-instances)).
 
@@ -82,7 +86,8 @@ loops are not held up. Use fewer loops than cores and keep blocking work off the
 - The accelerated socket is Winsock with `SO_EXCLUSIVEADDRUSE`: a port another socket holds is refused, and one socket serves the
   port: `loops` above 1 share it ([Several loops on one port](quic-servers.md#several-loops-on-one-port)). ECN needs a Windows that accepts `IP_ECN` (probed when the socket opens, verified on Windows 11); USO/URO are used where Windows grants them
   (`DatagramIo.capabilities` tells).
-- A wildcard bind (`0.0.0.0` or `::`) is dual-stack; on a host without IPv6, `0.0.0.0` falls back to an IPv4 socket.
+- A wildcard bind of a QUIC endpoint (`0.0.0.0` or `::`) is dual-stack; on a host without IPv6, `0.0.0.0` falls back to an
+  IPv4 socket. A Ktor server connector on `0.0.0.0` takes IPv4 clients alone.
 - `TrustConfig.Platform` verifies with CryptoAPI and the Windows root store, fetching missing intermediates through
   AIA; a revoked leaf is `Revoked`, an unknown revocation status is ignored.
 - A server must be allowed through the Windows firewall for inbound UDP and TCP on its port
@@ -117,7 +122,7 @@ them. The `kuicksilver-native` AAR carries these rules as `proguard.txt`, and R8
 copies the `proguard.txt` of every `io.kuicksilver` AAR into its own rules, verbatim. As of 0.3.0 they are the two
 blocks below (`kuicksilver-native`: the JNI names), the `ServiceLoader` rule further down (`kuicksilver-ktor-client`),
 and four blocks that keep helpers out of R8's inlining, so that no loop Android 7 (API 24 and 25) can deoptimize into
-a GC abort comes back ([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/art7-deopt-loops.md); they matter only there, not on the JVM):
+a GC abort comes back ([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/art7-deopt-loops.md); they matter only there, not on the JVM):
 
 ```proguard
 -keep,includedescriptorclasses class io.kuicksilver.native.KslNative {
@@ -200,6 +205,7 @@ exception from the first connection. `NativeUnavailableReason`:
 |---|---|---|
 | `NoLibraryForPlatform` | "resource META-INF/native/<name> not on the classpath" | the JVM jar has no library for this OS and CPU (see [stability: Platforms](platforms.md)); musl (Alpine) is not supported |
 | `LoadFailed` | the `UnsatisfiedLinkError` text "…; if the work directory is mounted noexec set -Dkuicksilver.native.workdir" | the extraction directory (`<java.io.tmpdir>/kuicksilver-native-<user>`) is `noexec`: point `-Dkuicksilver.native.workdir` at an executable directory you own |
+| `LoadFailed` | "Native Library <file> already loaded in another classloader" | two class loaders of one JVM (two web applications, two plugins) load the same file through `-Dkuicksilver.native.path` or `-Dkuicksilver.native.system=true`, which the JVM allows one of them only: leave the property out, then each takes a copy of its own from the jar, or put `kuicksilver-native` in a class loader they share |
 | `IntegrityMismatch` | "work directory <dir> is a symbolic link / is not a directory / is owned by <owner>, not by this user / keeps group/other permissions … / cannot be read: …; set -Dkuicksilver.native.workdir to a directory only you own" (a `-Dkuicksilver.native.workdir`; the default directory is replaced by a new private one instead, with a warning), or "sha256 mismatch for <file>: resource was tampered with or corrupted", "duplicate native resources with different content on the classpath" | use a private directory; remove the second, different copy of `kuicksilver-native` from the classpath (two Kuicksilver versions) |
 | `AbiMismatch` | `KslException.AbiMismatch` "ksl ABI <n> in the native library, <m> expected" | the native library belongs to another Kuicksilver release, usually through `-Dkuicksilver.native.path` or `-Dkuicksilver.native.system=true`; use the library of the same version ([stability](stability.md#the-native-library-abi-ksl)) |
 

@@ -57,8 +57,8 @@ Where a request's proxy comes from:
 |---|---|---|
 | JVM | `java.net.ProxySelector.getDefault()`: `https.proxyHost`/`http.proxyHost`, `socksProxyHost`, `http.nonProxyHosts`, and with `-Djava.net.useSystemProxies=true` the OS settings; its HTTP proxies (`https.proxyHost`/`https.proxyPort` included: the `https` names the URLs it serves) are always plain HTTP proxies, as on Android, since a `java.net.Proxy` has no scheme; TLS to a proxy needs `proxies { resolver = ProxyResolver { ResolvedProxy.https(..) } }` | as the JDK does |
 | Android | the same: the active network's proxy, PAC through the system | yes (by the system) |
-| macOS, iOS | the system proxy settings via `CFNetworkCopyProxiesForURL` (HTTP, HTTPS, SOCKS; the exceptions list; the settings' "HTTPS" proxy is the plain proxy for `https` URLs) | run by the engine on JavaScriptCore: the PAC URL or script of the settings, or WPAD when they say "auto discover" (DHCP option 252 on macOS, `http`/`https` only; `wpad.<domain>` for each DNS search domain exactly, never a parent domain, though a search domain is used as given; then `http://wpad/wpad.dat` for the resolver to complete, the only candidate on iOS); scripts fetched directly (`http`, `https`, `file`, at most 1 MiB read, kept 30 min), each run limited to 2 s; a script that fails within 5 s: the next setting, else direct, and one warning; an answer entry `HTTPS host:port` (Chrome's extension) is an `https://` proxy, port 443 by default; an answer with only proxies the engine cannot use (`SOCKS4`): the next setting, else the request fails; no WPAD script found: logged once at Info |
-| Windows | the user's Internet settings via `WinHttpGetIEProxyConfigForCurrentUser` (`host:port` or `http=…;https=…;socks=…`, the bypass list with `<local>`; an entry whose value starts with `https://` is an `https://` proxy, as Chrome reads it, while `https=host:port` is the plain proxy for `https` URLs) | run by WinHTTP (`WinHttpGetProxyForUrl`, WPAD by DHCP and DNS, then the PAC URL), waited for at most 5 s; a script that fails or takes longer: the fixed proxy next to it, else direct, and one warning; no WPAD script found: the same, logged once at Info, and detection again after 5 minutes |
+| macOS, iOS | the system proxy settings via `CFNetworkCopyProxiesForURL` (HTTP, HTTPS, SOCKS; the exceptions list; the settings' "HTTPS" proxy is the plain proxy for `https` URLs) | run by the engine on JavaScriptCore: the PAC URL or script of the settings, or WPAD when they say "auto discover" (DHCP option 252 on macOS, `http`/`https` only; `wpad.<domain>` for each DNS search domain exactly, never a parent domain, though a search domain is used as given; then `http://wpad/wpad.dat` for the resolver to complete, the only candidate on iOS); scripts fetched directly (`http`, `https`, `file`, at most 1 MiB read, kept 30 min, one WPAD found 5 min, until the engine sees a network change; an answer that is no script, such as a captive portal's page, is a failed download, asked for again after 1 min, and WPAD goes on with its next candidate), each lookup's script limited to 2 s; a script that fails within 5 s: the next setting, else direct, and one warning; an answer entry `HTTPS host:port` (Chrome's extension) is an `https://` proxy, port 443 by default; an answer with only proxies the engine cannot use (`SOCKS4`): the next setting, else the request fails; no WPAD script found: logged once at Info |
+| Windows | the user's Internet settings via `WinHttpGetIEProxyConfigForCurrentUser` (`host:port` or `http=…;https=…;socks=…`, the bypass list with `<local>`; an entry whose value starts with `https://` is an `https://` proxy, as Chrome reads it, while `https=host:port` is the plain proxy for `https` URLs) | run by WinHTTP (`WinHttpGetProxyForUrl`, WPAD by DHCP and DNS, then the PAC URL), waited for at most 5 s (4 lookups run at once, more wait within that time); a script that fails or takes longer: the fixed proxy next to it, else direct, and one warning; no WPAD script found: the same, logged once at Info, and detection again after 5 minutes |
 | Linux | `ProxyResolvers.Environment` (there is no system API; desktop settings are not read) | — |
 
 What a PAC script sees. A PAC script is code from the network: whoever answers WPAD on the local network, or serves a
@@ -86,10 +86,11 @@ exactly; a URL written differently (case, a trailing slash) gets the origin only
 (`file://srv/share/p.pac`, `file:////srv/share/p.pac`) is fetched over SMB from that host and counts as remote: origin
 only. Turn it on only when that script is
 yours.
-On Apple platforms the engine's own runner also bounds the script: 2 s per run (creating the script's context, evaluating
+On Apple platforms the engine's own runner also bounds the script: 2 s per lookup (creating the script's context, evaluating
 the PAC utility functions and the script, and its `FindProxyForURL` call; preparing a new script's text comes before),
-20 distinct lookups per run in total (as
-Chrome; a name looked up by both `dnsResolve` and `dnsResolveEx` counts twice; a name with a NUL resolves to nothing),
+1.5 s more for the names it resolves (it runs again from its start once they are there, as in Chrome, so other
+lookups' scripts run meanwhile), 20 distinct names per lookup in total (as Chrome;
+a name looked up by both `dnsResolve` and `dnsResolveEx` counts twice; a name with a NUL resolves to nothing),
 an answer of at most 64 KiB of ASCII without a NUL, a script of at most 1 MiB; an answer entry it cannot read is skipped,
 and an answer with none left counts as a failed script. JavaScriptCore's public API has no memory limit: a script that
 allocates without end is stopped only by the time limit (its thread is given up, threat model 3.20.3).
@@ -143,7 +144,7 @@ rather than speak plain HTTP to what may be an `https://` proxy: use `ResolvedPr
 `ResolvedProxy.http(host, 443)` from a resolver for a plain proxy on that port)
 makes the engine speak TLS to the proxy itself, as curl's HTTPS proxy and Chrome do, before anything else: the CONNECT
 or the absolute-form request, its `Proxy-Authorization` and the CONNECT's target travel inside that TLS session
-([ADR-0023](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/adr/0023-https-proxy.md)).
+([ADR-0023](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0023-https-proxy.md)).
 
 - The proxy's certificate is verified against the proxy's host as configured (a DNS name, or an IP address as an IP-ID;
   RFC 9525), which is also its SNI unless it is an IP address (RFC 6066 section 3); the name goes through the engine's
@@ -154,6 +155,7 @@ or the absolute-form request, its `Proxy-Authorization` and the CONNECT's target
   default it takes the engine's `tls { trust }` without what names the origin (an `ExpectedName` gives way to its base, a `Pinned` to its base:
   the proxy has another name and another key, as curl's `--pinnedpubkey` is not applied to its proxy) and without the
   client certificate; a `proxies { tls { } }` block starts from that same trust and no identity and may set anything.
+  Several blocks add up in their order, so a shared base configuration's pins or versions hold under a block of your own.
   Whatever it sets, the server name is the proxy's host and ALPN `http/1.1` alone.
 - Inside the tunnel the origin's TLS runs as without a proxy (TLS in TLS): its own SNI, certificate check, pins, ALPN
   (`h2` included). Plain `http` goes in the absolute form inside TLS to the proxy, and that connection is pooled per proxy

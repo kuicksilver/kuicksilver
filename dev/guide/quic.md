@@ -165,7 +165,9 @@ client.close()
   `TransportClosed(code = 0x0178)` ([troubleshooting](troubleshooting-connections.md#the-handshake-fails-with-an-alpn-mismatch)).
 - **Names.** `connect` resolves a host name in the `InetSocketAddress` once, through the system resolver, and uses the
   first address; `serverName` in the TLS configuration is what goes into SNI and what the certificate is checked against,
-  so connecting to an IP literal with `serverName` set works.
+  so connecting to an IP literal with `serverName` set works. The lookup runs off the calling thread, and cancelling `connect`
+  or closing the endpoint ends the wait; `handshakeTimeout` counts from its answer. On the JVM and Android the lookup comes
+  earlier: the `InetSocketAddress` constructor resolves the name on the thread that builds the address.
 - **Reading lines.** `readLine(LineEnding.Lenient)` (ktor-io) reads one line and accepts both `\n` and `\r\n`; it returns
   null at the end of the stream. The other samples on this page and the README read the same way.
 - **Datagrams.** `sendDatagram` takes a `ByteArray`; `datagrams` is a `Flow<Datagram>` whose `data` is the payload. Both
@@ -237,7 +239,9 @@ doubles, up to `maxStreamWindow` (6 MiB) / `maxConnectionWindow` (15 MiB), only 
 window in less than four smoothed RTTs, that is faster than the window lets the peer send (quic-go's auto-tuning
 rule); the connection window stays at least 1.5 x the largest stream window. A busy reader's window settles at 4–8 x
 the bandwidth-delay product, a slow reader keeps the initial window, and the ceilings bound the unread data one
-connection can hold. Out of the windows HTTP/3 takes at most 144 KiB of a body the application does not read, and at most
+connection can hold. A client's connection window also moves past data the application has not read yet, until
+`maxConnectionWindow` is unread in all, so streams that wait for their reader do not stop the connection's others; a
+server's follows the reading alone. Out of the windows HTTP/3 takes at most 144 KiB of a body the application does not read, and at most
 224 KiB ahead of one it reads (more only when one read waits for more bytes at once). The defaults are quic-go's.
 A sender blocked by a window repeats `DATA_BLOCKED` / `STREAM_DATA_BLOCKED` while it stays blocked, and the receiver
 answers a stale report with its current limit, so a lost window update costs a few PTOs, not a stall. The repeats come

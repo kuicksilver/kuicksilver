@@ -19,7 +19,7 @@ Every exception type of Kuicksilver, and where this page or the guides cover it.
 | `QuicException.EndpointClosing` | `connect` or `accept` after the endpoint's `close()` | [QUIC](quic.md) |
 | `QuicException.DontFragmentUnavailable`, `QuicStalledException` | QUIC unusable on this socket; a stalled connection | [Don't Fragment](troubleshooting-platforms.md#quic-is-not-used-dontfragmentunavailable), [stalled](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
 | `MigrationRefusedException`, `PathValidationException` | a new path refused before anything was sent; a path that did not validate | [`migrate` throws](troubleshooting-connections.md#migrate-throws-pathvalidationexception) |
-| `Http3Exception.RequestNotProcessed` | the server did not process the request (GOAWAY, H3_REQUEST_REJECTED), or, with `neverSent`, nothing of it was sent (an Extended CONNECT or WebTransport session on a connection that ended before the server's SETTINGS or the CONNECT); safe to send again on a new connection | [HTTP/3](http3.md) |
+| `Http3Exception.RequestNotProcessed` | the server did not process the request (GOAWAY, H3_REQUEST_REJECTED), or, with `neverSent`, nothing of it was sent (the connection was idle past its timeout or dropped by the server before the request opened a stream, an Extended CONNECT or WebTransport session on a connection that ended before the server's SETTINGS or the CONNECT); safe to send again on a new connection | [HTTP/3](http3.md) |
 | `Http3Exception.MessageError` | a malformed message: the stream was reset with H3_MESSAGE_ERROR, the connection lives on | [HTTP/3](http3.md) |
 | `Http3Exception.Qpack`, `Settings`, `ConnectRejected` | a QPACK error (the connection closes); a setting the operation needs is missing; an Extended CONNECT answered with a non-2xx `status` | [HTTP/3](http3.md) |
 | `Http2Exception`, `Http11RequiredException` | HTTP/2 failures | [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |
@@ -58,7 +58,12 @@ keys is in the [configuration reference](configuration-ktor.md#hocon-keys). Anyt
   `kuicksilver.http3.enabled` now (or `kuicksilver.http3 { enabled = true }`). If one file has both, HOCON keeps the
   later definition, so search the file for the old line.
 - "<key> is not a Kuicksilver key[; did you mean <key>?]": a misspelt or invented key; the hint is the closest known
-  key (a renamed key or a known one within three edits, or the known key with the same last name).
+  key (a renamed key or a known one within three edits, or the known key with the same last name). An `application.conf`
+  among the application's resources is loaded with the JVM's system properties laid over it, so a `-Dkuicksilver.…` that
+  is neither a key nor one of the library's
+  [system properties](configuration-low-level.md#system-properties-and-environment-variables) is refused there as well.
+- "<key> is a system property of the JVM, not a key of the configuration: start the JVM with -D<key>=...": one of the
+  library's system properties (`kuicksilver.native.workdir`, say) stands in the file or in `-P:`, where nothing reads it.
 - "<key>: use off instead of 0": "none" or "no limit" is `off` for the keys that have one (`tls.reloadInterval`,
   `http2.repeatOffenderPenalty`, `http3.endpoint.maxConnectionsPerIp`, `http3.quic.maxIdleTimeout`,
   `http3.quic.keepAlive`, `tcp.maxConnectionsPerIp`); `0` there was "off" for some keys in 0.2.x and is refused.
@@ -177,8 +182,8 @@ of it: `call.request.httpVersion` is `HTTP/2`, access logs and metrics show `h2`
 
 The server logs "QUIC per-IP limit (<n>) reached for <address>; behind NAT or kube-proxy set …" (at `Warn`, the first
 time and then at most once every 5 minutes per endpoint) when a client address already holds the most QUIC connections
-one address may hold (256 by default) and a new client from it is dropped: that client gets no answer and, if it can,
-falls back to TCP after its handshake timeout. Behind a NAT, a carrier-grade NAT or Kubernetes `kube-proxy` with
+one address may hold (256 by default) and a new client from it is refused: that client gets CONNECTION_REFUSED (0x02) and, if
+it can, falls back to TCP at once. Behind a NAT, a carrier-grade NAT or Kubernetes `kube-proxy` with
 `externalTrafficPolicy: Cluster` many clients share one address: raise the limit or turn it off with
 `http3 { endpoint { maxConnectionsPerIp = null } }` (`kuicksilver.http3.endpoint.maxConnectionsPerIp = off`); where the
 server sees real client addresses, keep it, since it stops one address from taking every connection slot
@@ -243,7 +248,7 @@ listener tells the same story as it happens; check `KuicksilverEventListener.pro
 | `WebSocket` | a WebSocket goes over TCP until the origin has an HTTP/3 connection that allows Extended CONNECT (RFC 9220): over an HTTP/2 connection of the origin that is open already and whose server allows Extended CONNECT (RFC 8441; `response.version` is `HTTP_2_0`), else over HTTP/1.1 |
 | `Fallback` | HTTP/3 failed for this request and it is repeated over TCP; `fallback` says why ([the `FallbackReason` table](#the-ktor-client-never-uses-http3-or-stops-using-it)) |
 | `HttpsRecord` | an endpoint of the origin's HTTPS record (`network { httpsRecords }`) that offers one transport only: TCP (its ALPN set has no `h3`), or HTTP/3 without TCP (`no-default-alpn`), so nothing raced |
-| `AltSvcStoreFailed` | your `AltSvcStore` threw while the engine recorded the network (the log has one Warn, "the Alt-Svc store threw while it was recorded"): `Auto` calls go on without Alt-Svc until the store works (over TCP; with `network { httpsRecords }` to the endpoints of the origin's HTTPS records first; `FallbackReason` is `Configuration`); `H3Only`, `Preferred` and hinted calls and WebTransport sessions, which read no Alt-Svc, go on as usual. Fix the store |
+| `AltSvcStoreFailed` | your `AltSvcStore` threw as the call read the origin's alternatives (the log has one Warn, "the Alt-Svc store threw while a request read or changed its alternatives"), or while the engine recorded the network (the log has one Warn, "the Alt-Svc store threw while it was recorded"): `Auto` calls go on without Alt-Svc until the store works (over TCP; with `network { httpsRecords }` to the endpoints of the origin's HTTPS records first; `FallbackReason` is `Configuration`); `H3Only`, `Preferred` and hinted calls and WebTransport sessions, which read no Alt-Svc, go on as usual. Fix the store |
 
 `response.kuicksilverDiagnostics?.fallback` (`FallbackReason`, also `fallback=` in the engine's log line) names the cause
 when a call that could have used HTTP/3 went over TCP; `null` when it went over HTTP/3. Every value:
@@ -252,7 +257,7 @@ when a call that could have used HTTP/3 went over TCP; `null` when it went over 
 |---|---|
 | `NotSecure` | an `http://` or `ws://` URL; HTTP/3 needs TLS |
 | `Proxy` | a proxy applies; exempt the host for HTTP/3 |
-| `Configuration` | `http3 { enabled = false }`; or your `AltSvcStore` threw while the network was recorded (`ProtocolReason.AltSvcStoreFailed`, see the reasons above): fix the store |
+| `Configuration` | `http3 { enabled = false }`; or your `AltSvcStore` threw as it was read or while the network was recorded (`ProtocolReason.AltSvcStoreFailed`, see the reasons above): fix the store |
 | `Http3Disabled` | `http3 { allowed }` returned false |
 | `NoAlternative` | `Auto` mode without `Alt-Svc` for the origin yet: the first call to an origin always goes over TCP; or the server sends none, a proxy strips it, or it names an unprivileged port for a privileged origin. See `http3 { hints }`, `Preferred`, `FileAltSvcStore` |
 | `MisdirectedRequest` | the HTTP/3 alternative answered 421; it was dropped from the origin's alternatives (RFC 7838 section 6) and the call went over TCP. The server's virtual host does not cover this authority on that port |
@@ -269,7 +274,7 @@ when a call that could have used HTTP/3 went over TCP; `null` when it went over 
 | `GoAway` | the server did not process the request (GOAWAY, `H3_REQUEST_REJECTED`) on any attempt |
 | `StreamFailed` | one request stream failed (reset, malformed response) and the idempotent request was repeated over TCP |
 | `Other` | any other HTTP/3 failure; `h3Failure` has the exception |
-| `QuicStalled` | the HTTP/3 connection stopped carrying packets under the request (a network that cuts UDP flows): the connection was closed, the alternative marked broken, and the request went over TCP: [stalled HTTP/3 connections](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
+| `QuicStalled` | the HTTP/3 connection stopped carrying packets under the request (a network that cuts UDP flows): the connection was closed, the request went over TCP, and the alternative was marked broken if TCP worked meanwhile: [stalled HTTP/3 connections](#calls-fail-with-quicstalledexception-or-fall-back-with-quicstalled) |
 | `H2Refused` | the server answered HTTP/2 with `HTTP_1_1_REQUIRED`: [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |
 | `ServerConnectionIdChanged` | the server switched its Source Connection ID during the QUIC handshake (an msquic server given a ClientHello of 3 or more datagrams): this call went over TCP at once; after a resumed handshake the next ones use HTTP/3 without resumption (no 0-RTT) for a while, after a full one the alternative is marked broken: [msquic servers](troubleshooting-connections.md#msquic-servers-and-a-large-clienthello) |
 
@@ -291,7 +296,8 @@ The HTTP/3 connection under the call stopped carrying packets in both directions
 nothing came back from the server for `http3 { stall { minSilence } }` (2 s), or a 0-RTT request got no answer at all ([Stalled
 HTTP/3 connections](client-http3.md#stalled-http3-connections)). Networks that cut UDP flows do this: a firewall or NAT that
 drops a UDP flow after its first packets or after a few seconds, a VPN, a captive portal. The engine drained the
-connection and marked the alternative broken (5 minutes, doubling at each new stall on this network). An idempotent
+connection and, when TCP reached the origin while it stayed silent, marked the alternative broken (5 minutes, doubling at
+each new stall on this network; a network that was gone altogether marks nothing). An idempotent
 request without a response yet went over TCP at once (`fallback = QuicStalled`); a POST, a streamed body, or a response
 body under way waited `stall { abandonAfter }` (10 s) for the path to come back and then failed with `QuicStalledException`,
 which the application may retry (the next call goes over TCP).

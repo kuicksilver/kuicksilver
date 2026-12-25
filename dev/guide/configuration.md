@@ -28,7 +28,7 @@ published in 0.3.0-rc1; an option that moved to a block in 0.3.0 is `0.3.0`). *S
 experimental block makes everything in it experimental, `expert { }` is always experimental, and an experimental option
 inside a stable block is one whose type is experimental or a feature with an ADR of its own (each such exception is listed in
 `tools/check/config-table.spec`). 🔒 marks an option whose wrong value weakens security, opens a denial of service or leaks
-data (`@SecuritySensitive`, [threat model](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/threat-model.md)): read its description before you change it.
+data (`@SecuritySensitive`, [threat model](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/threat-model.md)): read its description before you change it.
 
 All configuration objects are immutable and validated when built: a builder's `build()` (or the DSL function around it),
 the creation of the client engine or the start of the server throws `IllegalArgumentException` naming the first value out
@@ -86,7 +86,8 @@ UDP on the same port.
 Without configuring anything but the certificate, the server speaks HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on UDP of the
 same port, announces HTTP/3 with `Alt-Svc`, allows TLS 1.3 only (TLS 1.2 for old clients: `tls { versions }`), logs through
 Ktor's application log, and keeps 0-RTT and WebTransport off. A `tlsConnector` without a `host` listens on every
-interface, IPv6 and IPv4; Ktor's own `embeddedServer(..., port = ...)` connector listens on IPv4 `0.0.0.0` only.
+interface, IPv6 and IPv4; Ktor's own `embeddedServer(..., port = ...)` connector listens on IPv4 `0.0.0.0` only,
+so `[::1]` does not reach it.
 
 | Option | Type | Default | Status | What it is for |
 |---|---|---|---|---|
@@ -119,7 +120,7 @@ Some goals have several settings that look alike. Each does one thing:
 | Connections per client address | `http3 { endpoint { maxConnectionsPerIp } }` (256) | QUIC connections; `null` behind a NAT or kube-proxy, where clients share one address |
 | | `tcp { maxConnectionsPerIp }` (`null`) | TCP connections; 256 for a server that faces its clients directly ([Connection limits](server.md#connection-limits)) |
 | Connect timeout | `HttpTimeout`'s `connectTimeoutMillis` | wins when set |
-| | `engine { connectTimeout }` (10 s) | used when `HttpTimeout` sets none; also the QUIC and TLS handshake deadline |
+| | `engine { connectTimeout }` (10 s) | used when `HttpTimeout` sets none; bounds the QUIC and TLS handshakes too |
 | Time without progress on a call | `HttpTimeout`'s `socketTimeoutMillis` | wins when set (`INFINITE_TIMEOUT_MS`: none for that request) |
 | | `engine { socketTimeout }` (10 s) | used when `HttpTimeout` sets none; not on WebSocket sessions, SSE and WebTransport ([Timeouts](client.md#timeouts)) |
 | | `http3 { quic { maxIdleTimeout } }`, `http2 { pingInterval }` | watch the connection, not a call: a dead connection fails every call on it with its own error |

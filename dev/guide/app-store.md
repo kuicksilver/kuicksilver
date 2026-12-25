@@ -83,7 +83,7 @@ short: QUIC needs a TLS 1.3 stack with an interface that Apple's TLS APIs do not
 
 ## 3. Privacy manifest
 
-Ship [`kuicksilver-native/apple/PrivacyInfo.xcprivacy`](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/kuicksilver-native/apple/PrivacyInfo.xcprivacy) or
+Ship [`kuicksilver-native/apple/PrivacyInfo.xcprivacy`](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/kuicksilver-native/apple/PrivacyInfo.xcprivacy) or
 merge its entries into your app's manifest (the Maven artifacts do not carry the file; [template 6](#6-privacy-manifest)
 below is the same manifest, ready to paste) ([ios.md, Privacy manifest](ios.md#privacy-manifest) explains the audit):
 no tracking, no collected data, and one required-reason category, file timestamp APIs with reason `C617.1` (OpenSSL's

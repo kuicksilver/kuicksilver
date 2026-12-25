@@ -48,7 +48,7 @@ up to date from its first read on, which catches up with what was released befor
 Both sides advertise `max_datagram_frame_size` (65 535 by default; `datagrams { maxFrameSize = null }` turns the extension off and
 rejects DATAGRAM frames). On the sans-IO core, `maxDatagramPayload` says how many bytes fit one frame for the current
 peer and MTU, less 32 bytes kept for a short ACK next to a full-size datagram (0 when the peer does not support datagrams); a `DatagramSender` set on the core is asked for frames while
-each 1-RTT packet is built with an open congestion window, and learns through `onAcked` / `onLost` what became of each
+each 0-RTT or 1-RTT packet is built with an open congestion window, and learns through `onAcked` / `onLost` what became of each
 id — datagrams are never retransmitted. Received payloads wait in a queue of 128 (`datagrams { receiveQueue }`); when it is
 full the oldest is dropped and counted in `stats.datagramsDropped` (which also counts received UDP datagrams the connection
 discarded unprocessed: from an unknown server address, a late Initial, a full undecryptable-packet buffer). The core raises `DatagramsReadable` and hands them out

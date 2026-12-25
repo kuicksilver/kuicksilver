@@ -14,14 +14,15 @@ two ways, chosen by the platform (there is no switch):
 
 - **Kernel balancing** (Linux, Android): each loop has its own accelerated socket bound with `SO_REUSEPORT`, and the
   kernel hashes every client flow onto one of them. Receiving, decrypting and sending all run in parallel. A datagram
-  that lands on another loop after a NAT rebind is copied to the owner.
+  that lands on another loop after a NAT rebind is copied to the owner. A Stateless Reset from a peer, which names no
+  connection ID of ours, is copied to the loop whose connection holds the peer's reset token.
 - **In-process routing** (macOS, iOS, Windows, and any endpoint with a caller-supplied `io`): the loops share one socket.
   Darwin hands a port's unicast datagrams to one `SO_REUSEPORT` socket only, and Windows binds with `SO_EXCLUSIVEADDRUSE`,
   so neither can balance. One receiver thread reads the socket and hands each datagram to the loop its connection ID names
   (a new client's Initial goes to a loop chosen by a keyed hash of its connection ID, the same loop for its
   retransmissions); every loop sends through its own clone of the socket (`ksl_udp_sender`), or through the caller's
-  socket under a lock. A migrated or rebound client reaches its loop directly. A Stateless Reset from a peer, which names
-  no connection ID of ours, goes to the loop whose connection holds the peer's reset token, and an ICMP Packet Too Big
+  socket under a lock. A migrated or rebound client reaches its loop directly. A Stateless Reset goes to its loop by the
+  token here too, and an ICMP Packet Too Big
   (Linux and Android) to every loop, each checking it against its own connections. A loop that falls behind has 512
   datagrams waiting at most: the receiver drops the rest for that loop, counted in `EndpointStats.datagramsDispatchDropped`,
   and never waits for it, so the other loops go on. Each loop's ring holds 512 slots of 1500 bytes on the heap,
@@ -32,7 +33,7 @@ What each mode buys: handshakes (most of a server's CPU) and the work of many co
 In-process routing keeps receiving sequential: one receive system call per datagram on Darwin, so a bulk transfer over
 many connections gains less than handshakes do, and the gain stops where that one receiver is saturated. One connection
 never runs faster with more loops: it lives on one loop, by design. More loops than cores gain nothing. Measured on an
-Apple Silicon Mac with in-process routing ([Benchmarks: Several loops on one socket](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/benchmarks.md#several-loops-on-one-socket-s34-2026-11-07)):
+Apple Silicon Mac with in-process routing ([Benchmarks: Several loops on one socket](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/benchmarks.md#several-loops-on-one-socket-s34-2026-11-07)):
 4 loops complete 3.3–3.5 times the handshakes of one; 8 bulk connections move 1.2–1.3 times the bytes, where the
 receiver's one `recvmsg` per datagram is saturated.
 
@@ -86,9 +87,11 @@ so they show no pattern and none repeats: every endpoint of the process that use
 clear, the same nonce length), with any server ID, draws from one counter. These counters live as long as the process.
 The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so every
 configuration brings a `nonceReservation` (`reservation` above: your implementation of `QuicLbNonceReservation`), with a
-key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key),
+key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key and nonce length),
 one block of 65,536 nonces ahead of need, and the next process starts past it; in clear it also keeps a 16-byte random
-`secret()` that keys the permutation. A crash skips the rest of a block and never reuses one. A failed `store` is
+`secret()` that keys the permutation. It holds one mark, so each key and nonce length (in clear, each nonce length) needs
+its own instance and its own file: an instance that another one uses is refused with `IllegalArgumentException`. When the file
+cannot be read, `load()` must throw, never answer 0 (a mark below 0 is refused). A crash skips the rest of a block and never reuses one. A failed `store` is
 retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one store a round, nothing drawn
 meanwhile) and counted in `EndpointStats.loadBalancerReservationFailures`; once the reserved nonces are used up, the
 requests in between get an unroutable ID.
@@ -138,7 +141,7 @@ update builds the new configuration on `Dispatchers.IO` (a reservation's first `
 endpoint's loops, and switches to it on them, one update at a time; a caller cancelled after the switch leaves it in force. The call cannot be
 cancelled while it waits for the reservation's `store` or for a loop: a store that hangs, or a wedged loop, holds it (a
 group switches on loop 0 and the other loops move their connections in the background, after the call returned; one
-that does not within 5 s is logged and moves them at its next receive batch).
+that does not within 5 s is logged and moves them once it runs again).
 Later stores run on the loop that draws past half a block; after a failed store the retries are paced by the receive
 batches of every loop (never by the requests themselves, so a flood of them cannot drive it), with the back-off scaled
 by the number of loops, so
@@ -155,7 +158,8 @@ A server decides per new client Initial whether to create a connection. `handleD
 unknown Initial (1200 bytes, a supported version, a DCID of at least 8 bytes, no reflective source port such as 53 or
 123) and copies it into a bounded queue of `expert { initialAdmissionQueue }` (1024) entries; the loop then calls `processPending` once
 per receive batch. That step checks the Retry token, the accept queue, the hard limits (`maxConnections`,
-`maxConnectionsPerIp`, 256 per IP by default; both count the whole endpoint, every loop, as `acceptQueue` does) and asks `ConnectionAdmission.admit(attempt)`, which answers `Allow`,
+`maxConnectionsPerIp`, 256 per IP by default; both count the whole endpoint, every loop, as `acceptQueue` does; a client
+beyond one is refused as for a full accept queue, below) and asks `ConnectionAdmission.admit(attempt)`, which answers `Allow`,
 `Retry`, `Drop` or `Close(code)`. `acceptQueue` (128 by default, shared by all loops) counts only the connections
 waiting for `accept()`, not the handshakes in flight (unvalidated Initials from spoofed sources must not lock real
 clients out). While it is full, a new client Initial is answered statelessly with an Initial CONNECTION_CLOSE carrying
@@ -163,7 +167,9 @@ CONNECTION_REFUSED (0x02), under the same rate limits as Retry and Version Negot
 at once with `ConnectionLost.TransportClosed(code = 0x02)` and no TLS handshake is spent on it. The queue never holds
 more: a handshake admitted earlier that completes while `acceptQueue` connections wait is closed with
 CONNECTION_REFUSED as well. An application whose `accept()` loop lags behind bursts raises `acceptQueue`. Handshakes in
-flight are bounded by `maxConnections`, `maxConnectionsPerIp` and the admission policy (Retry).
+flight are bounded by `maxConnections`, `maxConnectionsPerIp` and the admission policy (Retry). They never fill the two
+limits by themselves: the last quarter of the places of each (at least one, at most 256) goes only to clients whose
+address a Retry or NEW_TOKEN token proved, and an unvalidated client that the policy allows gets a Retry for one of them.
 
 ```kotlin
 val config = quicEndpointConfig {

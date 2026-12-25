@@ -9,7 +9,7 @@ name their own switches ([Without Ktor](#without-ktor)).
 - Words such as origin, alternative, route or race: the [glossary](glossary.md).
 - 0-RTT is experimental (`@ExperimentalKuicksilverApi`): the code on this page needs
   `@file:OptIn(ExperimentalKuicksilverApi::class)` ([stability](stability.md#stability-levels)). The design is in
-  [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/adr/0015-0rtt-implementation.md).
+  [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0015-0rtt-implementation.md).
 - It exists only over HTTP/3 (QUIC). HTTP/2 and HTTP/1.1 over TCP never send or accept early data.
 
 ## What it buys and what it costs
@@ -48,8 +48,10 @@ val client = HttpClient(Kuicksilver) {
   are repeated once on the same connection after its handshake. Neither counts in the diagnostics' `attempts`.
 - The fallback stays intact. A 0-RTT connection wins the race against TCP at once only on a network where QUIC was
   already seen working; elsewhere it must complete its handshake first, so a network that drops UDP loses nothing. The
-  connect timeout bounds its handshake: a request sent early on a path that went dark fails then and goes over TCP. A
-  request that waited for the handshake was never sent when the handshake fails, and goes over TCP like any other.
+  same holds for each address of the server's name: early data goes only to one that completed a handshake before on this
+  network ([Happy Eyeballs](client.md#happy-eyeballs)). The connect timeout bounds its handshake: a request sent early on
+  a path that went dark fails then and goes over TCP. A request that waited for the handshake was never sent when the
+  handshake fails, and goes over TCP like any other.
 - Each ticket is checked against the current `tls { trust }` before use, and all of them are dropped when the client
   closes. Nothing is written to disk.
 
@@ -153,10 +155,15 @@ A replay can only repeat requests the policy runs early, and the server also lim
 **Several processes.** The register is per process. Session ticket keys are generated per process by default, so a
 ticket issued by one instance resumes nothing on another (the client just runs a full handshake there), and a replay
 sent to another instance gets no 0-RTT. With ticket keys shared between processes (`SessionTicketConfig(keys = …)`, as
-`tls { sessionTickets }` of the Ktor server engine or in a `TlsConfig` of the QUIC API), or a server restarted
-within the 10-second window with the same keys, a replayed flight can be accepted once per process: a replayable
-request may then run once more on each. Keep that in mind before calling a request replayable on a multi-instance
-deployment ([threat model 3.8](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/threat-model.md#38-0-rtt-and-replay)).
+`tls { sessionTickets }` of the Ktor server engine or in a `TlsConfig` of the QUIC API), a replayed flight can be
+accepted once per process that runs at the time: a replayable request may then run once more on each. Keep that in mind
+before calling a request replayable on a multi-instance deployment
+([threat model 3.8](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/threat-model.md#38-0-rtt-and-replay)).
+
+**After a start.** A server with explicit ticket keys refuses 0-RTT for the first 20 seconds after its first QUIC endpoint
+with 0-RTT started (RFC 9846 section 8.2), since a flight that the process before it accepted is not in its register.
+Clients that offer 0-RTT meanwhile see it rejected and go on in 1-RTT. If the wall clock is set back to before that
+point, the wait lasts until it is 20 seconds past the start again. With the generated keys there is no such wait.
 
 ## Check that it works
 

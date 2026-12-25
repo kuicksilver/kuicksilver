@@ -26,11 +26,13 @@ bound to `::` sends to and receives from IPv4 and IPv6 peers, and IPv4 peers app
 keeps its own family. On Windows (Kotlin/Native and the JVM) the `ksl` socket is Winsock: `WSASendMsg`/`WSARecvMsg`,
 USO/URO and ECN where the Windows version grants them (`io.capabilities` tells), DF, an exclusive bind and no
 `SO_REUSEPORT` (several loops share one socket); a wildcard address gives a dual-stack socket there too (on a host without IPv6,
-`0.0.0.0` falls back to an IPv4 socket).
-With `IoPreference.Portable`, or where `ksl` cannot open its socket, the portable socket is used (NIO on the JVM,
-`ktor-network` on Native); `io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per
-path. A QUIC server on Kotlin/Native needs the accelerated socket (Linux, Apple, Windows): without it `bind` with a `server` throws
-`UnsupportedOperationException`, since the portable Native socket is client-only (ADR-0006). Socket buffer sizes, GSO
+`0.0.0.0` falls back to an IPv4 socket). That goes for a server's endpoint too: `QuicEndpoint.bind` and `Http3Endpoint.bind`
+on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
+([Ktor server engine](server.md)).
+With `IoPreference.Portable`, or where `ksl` cannot open its socket, the JVM and Android use the portable NIO socket;
+`io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per path. Kotlin/Native needs the
+accelerated socket (Linux, Apple, Windows): without it `bind` throws `QuicException.DontFragmentUnavailable`, and with a
+`server` `UnsupportedOperationException`, since `ktor-network`'s socket there cannot set Don't Fragment (ADR-0006). Socket buffer sizes, GSO
 and GRO on a server host: [Deploying the HTTP/3 server: The host](deployment.md#the-host).
 
 ```kotlin
@@ -86,7 +88,7 @@ admission policy act before any TLS session exists, so they are the same with or
 ## 0-RTT (opt-in, experimental)
 
 0-RTT lets a returning client send data with its first flight instead of one round trip later (RFC 9001 section 4.6;
-design in [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/adr/0015-0rtt-implementation.md)). It is off on both sides by default.
+design in [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0015-0rtt-implementation.md)). It is off on both sides by default.
 
 > **Replay warning.** An attacker who sees the client's first flight can send it to the server again. Write early only
 > what is safe to execute twice, and act on anything else only after `awaitHandshake()`. When 0-RTT helps, what must
@@ -118,8 +120,13 @@ after the first `connect` usually finds none and does a full handshake (`earlyDa
   `earlyDataAccepted` is false. The connection goes on with the server's new limits; send again on new streams what you
   still want. `Http3Connection.request` does that itself for its early requests. If the server chose another ALPN, or
   `EarlyDataState.Required` was asked for, the connection closes with `QuicException.ConnectionLost.ZeroRttRejected`.
+- **Datagrams.** `sendDatagram` works before the handshake completed too: the ticket remembers whether the server takes
+  datagrams and how large, and they leave in 0-RTT with the same replay risk as early streams. When the server refuses
+  0-RTT, the datagrams sent are lost, as any lost datagram is; those still queued go after the handshake, or are dropped
+  when the server's new limit no longer lets them through (`stats.datagramsDroppedSend`).
 - **Server side.** With `acceptEarlyData = true`, `accept()` returns a connection as soon as its 0-RTT is accepted, so the
-  application can answer in 0.5-RTT. `QuicStream.receivedEarly` marks streams whose data came in 0-RTT.
+  application can answer in 0.5-RTT. `QuicStream.receivedEarly` marks streams whose data came in 0-RTT;
+  read it once you have read the data, as a stream can be accepted before any of it arrived.
   `earlyDataContext` binds application settings into tickets, and `Http3Endpoint` puts its SETTINGS there.
 - **Client certificates.** A server that asks for client certificates cannot accept 0-RTT: building a
   `QuicServerConfig` with `acceptEarlyData = true` and a `clientAuth` other than `None` throws `IllegalArgumentException`

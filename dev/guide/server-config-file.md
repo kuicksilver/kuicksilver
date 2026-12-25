@@ -7,7 +7,7 @@
 
 - Words such as origin, alternative, route or race: the [glossary](glossary.md).
 - A complete example: [Ktor engines: Minimal example](ktor.md#minimal-example) and the
-  [http3-server sample](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/samples/http3-server/README.md). Every option with its key: [configuration: HOCON
+  [http3-server sample](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/samples/http3-server/README.md). Every option with its key: [configuration: HOCON
   keys](configuration-ktor.md#hocon-keys).
 
 ## EngineMain and configuration keys
@@ -35,6 +35,7 @@ connector, which has no DSL block) and Ktor's own `ktor.deployment.connectionIdl
 | Key | Meaning |
 |---|---|
 | `kuicksilver.requestHeaderTimeout` | `requestHeaderTimeout`: the time for a complete request head on every protocol (`30s`); see [Server](server.md) |
+| `kuicksilver.allowNonAsciiFieldValues` | `allowNonAsciiFieldValues`: `false` refuses a response header value with characters outside ASCII (`true`); see [Server](server.md) |
 | `kuicksilver.tls.certificateChain`, `kuicksilver.tls.privateKey` | PEM files (`tls { pemFiles(…) }`); the deployment port then serves TLS, HTTP/2 and HTTP/3 |
 | `kuicksilver.tls.reloadInterval` | `tls { reloadInterval }`: how often those PEM files, and the `kuicksilver.tls.clientCa` and `kuicksilver.tls.ocspStapling` files, are checked for a renewed certificate, CA bundle or response (`30m`, `1h`; `off` or unset: never; at least `1s`); see [Certificate rotation](engine-tls.md#certificate-rotation) |
 | `kuicksilver.tls.clientAuth` | `tls { clientAuth }`: ask for a client certificate on the deployment port: `none` (unset), `optional` or `required`; anything but `none` needs `kuicksilver.tls.clientCa`; needs the identity files (with `-sslPort`, set `ktor.security.ssl.trustStore` instead) |
@@ -93,7 +94,7 @@ kuicksilver {
 }
 ```
 
-[samples/http3-server](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/samples/http3-server/README.md) is such a server, with `kuicksilver.http2.enabled`,
+[samples/http3-server](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/samples/http3-server/README.md) is such a server, with `kuicksilver.http2.enabled`,
 `kuicksilver.http3.altSvc` and `kuicksilver.connector.proxyProtocol.trustedSources` taken from environment variables (`${?NAME}`), and a
 test that starts it with its `application.conf`.
 

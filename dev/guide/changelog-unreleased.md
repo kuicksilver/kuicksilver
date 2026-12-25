@@ -4,6 +4,10 @@ Part of [Changelog](changelog.md).
 
 ### Added
 
+- Ktor engines: `allowNonAsciiFieldValues` on the client and on the server (`kuicksilver.allowNonAsciiFieldValues` for
+  `EngineMain`), `true` by default. With `false`, a header value with characters outside ASCII is refused before anything is
+  written, over HTTP/1.1, HTTP/2 and HTTP/3 and in WebSocket and WebTransport handshakes, with an exception that names the
+  header and not its value; receiving does not change.
 - Changelog: a release starts with its highlights, each linked to its guide page, here and on the documentation site.
 - Documentation site: the landing pages lead to a quickstart that runs, the search puts the page about a term first and
   finds pages by what they are about, and a release's date is the day of its tag.
@@ -83,8 +87,13 @@ Part of [Changelog](changelog.md).
 
 ### Changed
 
+- QUIC (breaking): `ConnectionCore.resumeVerify` and `ConnectionCore.resumeSni` take the time of the call, `now`, as every
+  other entry point of the core does. Only code that drives a `ConnectionCore` itself calls them.
 - Documentation site: the landing page says what the library is, that it is experimental, the dependency to install and where to go for Android, iOS, the Ktor client and the Ktor server; the full feature table stays in the README. The header links the quickstart.
 - Quickstart: one path from the dependency block to the client's output, each program in one block with its imports; the parts about certbot, the engines' defaults, the server's log and key formats are in the deployment, configuration, server and troubleshooting guides.
+- Ktor client engine, HTTP/1.1: a response head, an interim one and a proxy's answer to CONNECT may have at most 2,048
+  header lines, as many as the 64 KiB header section of HTTP/2 and HTTP/3 can hold; with more the call fails with
+  `ParserException` and the connection closes.
 - Internal: the engines' rate-limited warnings (the client's failing network check and `http3 { allowed }`
   switch, the server's accept failures and refusals at accept) share one rate limit, `RateLimitedLog` in
   `kuicksilver-ktor-network`; the HTTP/3 hand-off queue takes the library's `SpinLock` instead of a lock of its own; and
@@ -172,6 +181,352 @@ Part of [Changelog](changelog.md).
 
 ### Fixed
 
+- Ktor client: `close()` does not wait for the handshake of a 0-RTT connection whose server went silent. The engine noted in the
+  background whether QUIC works, and its cleanup (sockets, sessions) waited for that up to the connect timeout.
+- HTTP/3: every close with `H3_NO_ERROR` carries a GOAWAY, in the packet of the CONNECTION_CLOSE (RFC 9114 sections 3.3 and
+  5.3): `Http3Connection.close()`, `Http3Endpoint.close()` and the close a client makes once a stopping server left it idle.
+  The other side learns which requests were taken, and a Kuicksilver client fails a request the server never saw with
+  `RequestNotProcessed`, so it can be sent again on a new connection. The close still waits for nothing.
+- QUIC: `QuicEndpoint.closeAndJoin()` and `shutdown()` called while another call closes the endpoint return once the endpoint
+  is closed and its port is free, as the first call does; they could return just before the work began. With several loops,
+  the second call no longer closes some connections with code 0 in place of the first call's code.
+- Ktor server: a response whose source is cancelled while the call goes on (a `ByteReadChannel` of a cancelled upstream call,
+  a writer that cancels its own channel) fails the call with an `IOException` that carries the cancellation, over HTTP/1.1,
+  HTTP/2 and HTTP/3 alike. Over HTTP/2 it looked like a cancelled call; a writer that cancelled its channel over HTTP/1.1 was
+  reported nowhere. The response is cut, as before.
+- Ktor server, HTTP/1.1: a call whose response failed by itself (a source that broke or was cancelled) could end with "the
+  client is gone" as the `cause` of `requestEnded`: the engine cuts the connection for such a response, and could take its own
+  cut for the client's leaving before the failure had reached the call. The call now ends with what failed its response.
+- Ktor server: a WebTransport session cut before its close (the CONNECT stream reset or stopped, the connection lost) always
+  fails its call. A handler that returned before the call's cancellation came, or whose client reset or stopped the CONNECT
+  stream while its connection went on, left `requestEnded` without a cause.
+- Ktor server: a response to an HTTP/1.0 request says `Connection: keep-alive` whenever the connection goes on after it: also
+  the 500 that replaces a final 1xx, a response with a `Connection` field of the application's, and one to a request that
+  lists `keep-alive` among other options (RFC 9112 section 9.3).
+- Ktor client: `FamilyDns.lookup(host)` returns the addresses of one family when the other family's lookup ends with a
+  `CancellationException` of its own (a timeout inside it), and fails with an `IOException` when both do. It failed with that
+  cancellation.
+- Ktor client: a new HTTP/3 connection no longer waits `happyEyeballsDelay` (250 ms) for an address the host has no route to,
+  as an IPv6 address on a host without IPv6 whose answer came first; the next address is tried at once.
+- Ktor client with `http3 { migration }`: an HTTP/3 connection whose socket goes just as the first network becomes known is
+  moved to a new socket with the calls it carries. The pool could end it while the migrator was replacing the socket.
+- Ktor client: `Http3ConnectionMigration.networks` that ends with a `CancellationException` of its own (a `callbackFlow` that
+  calls `cancel(...)`) counts as a source that failed: it is logged, and the client keeps no HTTPS records any more. A hook
+  whose `start` throws one is logged too.
+- Ktor client with `network { httpsRecords }`: a request that an open connection of its origin can take waits for the HTTPS
+  records `httpsRecordWait` (50 ms) at most, and not at all when the records or `Alt-Svc` led to an open HTTP/3 connection. With ECH from the records (the default) or a protected source, every request waited for the lookup, up to
+  the connect timeout, and a protected lookup that failed also failed requests beside a healthy connection. A new connection
+  still waits for the records.
+- Ktor client with `network { httpsRecords }`: a resolver that answers for one address family and drops the other family's
+  queries and the HTTPS ones no longer holds an `http` request, or an `https` one without ECH from the records, until the
+  connect timeout; it goes on `httpsRecordWait` after the first family's addresses.
+- Ktor client: A and AAAA records that come with an HTTPS record (`HttpsRecordSource.Exchange`) are used at once. While the
+  system's lookup of the same name was still out, or had failed, the request waited for it or failed with it.
+- Name lookups through the system's resolver (`HttpClient(Kuicksilver)` and the engine's proxies): one that still waits for
+  a thread when its last request gave up never runs, so names nobody waits for hold up no other. On the JVM a kept answer
+  also ages while the host sleeps.
+- Ktor client: after a network change the engine sees (`network { networkId }`, or the networks `http3 { migration }`
+  follows) new requests go on new TCP connections. Idle HTTP/1.1 and HTTP/2 connections are closed, those in use finish
+  their calls and are not reused, and no request waits for a connect that began on the old network. Before, requests went
+  on the old network's connections and waited for the socket timeout, one connection after another. A pooled HTTP/1.1
+  connection that stays silent for a whole socket timeout now takes the route's other idle connections with it.
+- Ktor client: a request that an HTTPS record sends to one endpoint of an origin no longer waits for, or fails with, another
+  request's connect to a different endpoint of it.
+- Ktor client: when `pool { maxConnections }` is reached, the connection idle for longest is closed to make room whether it
+  carries HTTP/1.1 or HTTP/2. Idle HTTP/2 connections kept their slots for `idleTimeout`, and requests to a new origin
+  failed with `ConnectTimeoutException` meanwhile. With thousands of routes waiting, a freed connection no longer costs a
+  search of all of them.
+- Ktor client: a connection idle for longer than `pool { idleTimeout }` is not handed out, also when the engine's cleanup
+  runs late, as after an app was suspended; and the one repeat of an idempotent request whose pooled connection turned out
+  closed goes on a new connection, not on another that has been idle as long.
+- Ktor client: the time a device sleeps counts toward `pool { idleTimeout }` and `maxConnectionLifetime` on the JVM too, and
+  toward the 10 s of quiet after which an HTTP/2 connection is checked with a PING before it takes a request, on every
+  platform. A laptop that woke up used connections its servers had closed hours before.
+- Ktor client: with `http3 { earlyData { enabled } }` a resumed HTTP/3 connection no longer goes to an address that never
+  answered. The first address of the name (IPv6 as a rule) could send 0-RTT and won the address race before the server had
+  said anything, so on a host whose IPv6 leads nowhere every request after a reconnect waited for the connect timeout and
+  failed (`H3Only`) or fell back to TCP. Now only an address that completed a handshake before on this network is used
+  without a race, addresses used before go before new ones that rank the same, and one that stayed silent goes last
+  (RFC 8305 section 4, RFC 6724 section 6 Rule 1). What was learned from one source address is not used from another. The
+  server's single-use ticket is kept for the address that answered, also while the lookup that brings it is still out.
+- Ktor client, HTTP/3: an upload that waits for its turn behind another one of its connection (RFC 9218 section 10) no
+  longer fails with `SocketTimeoutException` while the server reads that one, as over HTTP/2: the timeout runs while the
+  server holds the upload back, giving it no flow-control credit, or acknowledges nothing. An upload whose bytes the
+  connection had taken whole counted as idle from then on.
+- Ktor client, HTTP/3 with ECH and `earlyData`: a server that rejects the ECH configuration of a resumed connection gets
+  the retry with its retry configurations (RFC 9849 section 6.1.6) also where the engine waits for the handshake before it
+  chooses HTTP/3: at an HTTPS record's endpoint without TCP, with `H3Only`, and on a network where QUIC has not been seen
+  working. The endpoint counted as failed there, and a call with no other endpoint failed.
+- Ktor client, WebSockets with `network { httpsRecords }`: a call that is cancelled or runs out of its connect timeout
+  while it waits for the host's addresses gives the connection opened for it back to the pool. It kept the connection's
+  slot (`pool { maxConnections, maxConnectionsPerRoute }`) and socket until the client was closed.
+- Ktor client, WebSockets over HTTP/1.1, HTTP/2 and HTTP/3: a connection whose input is cancelled while the close waits for
+  the server's end counts as ended, so the close goes on in order (over TLS with close_notify). The cancellation was taken
+  for the close's own, and the connection was reset.
+- Ktor client: a stalled HTTP/3 connection (`http3 { stall { } }`) marks its alternative broken only when TCP reaches the
+  origin while the connection stays silent. A network that was gone altogether for a few seconds (no coverage, a device
+  whose traffic the system holds back) no longer turns HTTP/3 off for 5 minutes, doubling at each such outage. The engine
+  opens one TCP connection to the origin after a stall, closed at once, to find that out; until then the calls go over TCP.
+- Ktor client: after a network change (`network { networkId }`, or the networks `http3 { migration }` follows) an HTTP/3
+  setup or connection of the network before marks no alternative broken any more: the mark stood against the new network,
+  where HTTP/3 had not been tried, for 5 minutes or more. A connection that served a call since the change counts for the
+  new network.
+- Ktor client: a 421 from an HTTP/3 alternative to a WebSocket's Extended CONNECT removes the alternative (RFC 7838 section
+  6), as one to a request does, and `http3Fallback` says `MisdirectedRequest`. The alternative stayed, and each later
+  WebSocket asked it again.
+- Ktor client, HTTPS records: an endpoint whose HTTP/3 and TCP connections both failed is marked broken only once another
+  endpoint or the origin served the call, as an endpoint with HTTP/3 alone, and not when its name did not resolve. A call
+  made while the device had no network marked it, and HTTP/3 stayed off for 5 minutes and more after the network was back.
+- Ktor client, HTTPS records: while a cached HTTP/3 alternative is marked broken, a call goes to the records' endpoints in
+  their order (RFC 9460 section 3) and over HTTP/3 where they offer it. It went over TCP to the first endpoint with TCP, or
+  to the origin, past endpoints whose HTTP/3 worked.
+- Ktor client, HTTPS records: when a cached HTTP/3 alternative answers 421, the call goes on to the records' endpoints in
+  their order (RFC 9460 section 3), the one that would have been the alternative's TCP side included. It was left out, and
+  with ECH in every record the call could fail for want of an endpoint.
+- Ktor client: an application's `AltSvcStore` that throws while a call reads, learns or removes alternatives no longer fails
+  the call, whose response had already come: the call goes on as without a stored alternative, with a warning in the log at
+  most once per 5 minutes. When the store could not be read the call's `ProtocolReason` is `AltSvcStoreFailed`.
+- Ktor client: a 421 from an HTTP/3 alternative removes every entry of the origin that names it (RFC 7838 section 6). A
+  header that listed it twice, with another `persist` or with the origin's own host written out, kept the second one.
+- Ktor client, `FileAltSvcStore`: `clear()`, `remove()` and `clearAlternativeServices` remove from the file all it holds
+  (RFC 7838 section 9.4), also records the store did not take when it read the file (expired ones, for example) and what a
+  failed write had left. They wrote nothing when the store had nothing in memory. `clearAlternativeServices` now returns
+  false, with a warning in the log, when the file could not be written, and an alternative whose write failed is written
+  again when the origin repeats it.
+- Ktor client: the backoff of a broken alternative doubles once per failed trial, however many calls shared the failed
+  connection: 5 minutes the first time, also when many requests were waiting for it, and `altSvcMarkedBroken` is emitted
+  once. Each of those calls raised it one level, so a page's requests together could keep an origin off HTTP/3 for days.
+- TLS, JVM with ECH: the offline check of a server whose name ECH hid finds a valid chain whatever the order of the
+  certificates the server sent and whichever of them are extra (an old and a new certificate of one intermediate,
+  cross-certificates; RFC 9846 section 4.5.1), within a fixed bound on its work. It followed the first issuer that fitted
+  and refused the server when that one led nowhere.
+- TLS and QUIC, `TrustConfig.Tofu`: connections that make their first contact with a name at the same time end with one
+  key for it. The first to complete its handshake stores its key; another must have the same key, or it fails with
+  `VerifyReason.PinMismatch`, and the stored key stays. `TofuStore.get` is therefore called a second time right before
+  `put`. A store that several processes or instances write to must refuse a `put` for a name that has another pin.
+- TLS: the handshake's deadline and a cancellation no longer wait for a platform verifier that is waiting for the network
+  (Windows' chain building, a JDK trust manager that checks revocation, a manager given to
+  `TrustConfig.fromTrustManager`). The attempt fails when its time is up, and the verifier's call ends by itself, on
+  threads that platform verifications have apart from all other work. The guide also said that the 10 s budget on Windows
+  covers every fetch: it covers those of revocation, not of a missing intermediate.
+- TLS, JVM: `TlsIdentity.fromKeyStore` and `fromPkcs12` leave the password array as it was. They zeroed it, so a second
+  alias, or a renewed bundle loaded with the same array, failed with a wrong password. Code that relied on the wipe must
+  now zero the array itself.
+- TLS, Android and JVM: why the platform's trust manager refused a chain is read from the exceptions it throws, not from
+  the words of the message. On Android an expired or not yet valid certificate now fails with `VerifyReason.Expired` or
+  `NotYetValid` and the alert `certificate_expired` (RFC 9846 section 6.2), a revoked one with `Revoked`; they were
+  `UnknownIssuer`. A certificate's own text, its subject for example, has no say in the reason on either platform.
+- TLS: `Certificate.matchesHost` no longer drops a trailing dot from a certificate's dNSName entry. It now gives the answer
+  a new handshake with that host would give for every certificate, which a connection used for a further host must meet
+  (RFC 9113 section 9.1.1): no host matched only there any more.
+- TLS: `Certificate.matchesHost` ignores the case of ASCII letters only (RFC 9525 section 6.3). A dNSName entry with a
+  character outside ASCII matches no host, as in OpenSSL's matcher, which decides during the handshake.
+- Ktor server engine, HTTP/1.1: a handler has answered in full from the moment the last bytes of its response are handed
+  to the connection, so it runs to its end whatever its client does from then on, as over HTTP/2 and HTTP/3. A response
+  with a Content-Length ends with the last byte of that length, one without content with its head: the next response on
+  the connection no longer waits for a content writer that works on after its last byte. Bytes written past the length
+  after that fail the writer and leave the response as it went out. The flush of the last bytes waits until the
+  client reads on or resets, or the send stall (5 minutes, or the idle timeout if that is longer) runs out; an input
+  that fails alone does not end it.
+- JVM and Android: the descriptor of a TCP socket, of a listener and of the portable UDP socket is closed only while no
+  thread is inside a system call on it: a close that meets one takes effect as that call returns, and no further call
+  starts. A cancelled receive on the portable UDP socket leaves the socket open.
+- HTTP/2, both engines: where the peer's connection-level flow-control window limits the sending, the window it gives
+  back goes to the streams in the order of RFC 9218 section 10, as over HTTP/3: the most urgent first, incremental ones
+  in turn, a tunnel with its share. A stream that waits behind others there is not taken for one the peer holds up.
+- HTTP/2, both engines: an incremental response (or request body, or tunnel) that starts takes its turn behind those of
+  its urgency already being sent, not ahead of them all (RFC 9218 section 10, "sharing bandwidth among them"). A long
+  response no longer waits while short ones keep coming.
+- Ktor server, HTTP/2: a request that keeps to SETTINGS_MAX_CONCURRENT_STREAMS is no longer refused with REFUSED_STREAM
+  because handlers of requests that are over (cancelled by the client, or answered while the handler still works) take
+  up the limit: only open and half-closed streams count (RFC 9113 section 5.1.2). It waits, with its content, until one
+  of them returns; handlers never pass the limit, as before. With the Ktor client, calls cancelled on a full connection
+  made the next ones fail over to another connection, or fail when their streamed body was used up.
+- Ktor client, HTTP/2: a request keeps its place in the server's SETTINGS_MAX_CONCURRENT_STREAMS until its last frame is
+  written, as the server counts it (RFC 9113 section 5.1.2, "Endpoints MUST NOT exceed the limit set by their peer"). A
+  response that came whole before the request's end went out freed the place too early, and the next request could reach
+  the server above its limit and be refused.
+- HTTP/2, both engines: a connection that ends because the peer sent GOAWAY and its last stream is done now answers with
+  a GOAWAY of its own, naming the last stream it took, before it closes (RFC 9113 section 6.8, SHOULD); it closed
+  without one.
+- QUIC: an endpoint on an application's own `DatagramIo` honours that socket's `noDontFragmentFamily`: nothing is sent to
+  the family without Don't Fragment (RFC 9000 section 14), a connection to it fails with
+  `QuicException.DontFragmentUnavailable`, its client Initials are dropped, and `QuicEndpoint.noDontFragmentFamily` names
+  it. Only the library's own sockets were asked before.
+- QUIC: a write that finds no flow-control credit on a quiet connection sends its `STREAM_DATA_BLOCKED` or `DATA_BLOCKED`
+  at once (RFC 9000 sections 19.12 and 19.13); the frame waited for the next packet, and its repeats with it.
+- QUIC: a sender blocked by the peer's flow control repeats its `DATA_BLOCKED` / `STREAM_DATA_BLOCKED` as long as it is
+  blocked (RFC 9000 section 4.1), also when the writer the limit was first reported for gave up and another one waits at
+  the same limit, and when the block began before the handshake was confirmed. The repeats stopped for good then, so a
+  connection with a waiting writer could close as idle.
+- QUIC: a read of `QuicStream.input` that waits for more than 64 KiB at once (`awaitContent(min)`, ktor's `peek(count)`,
+  the JVM's `read(min)`) gets the bytes that arrived before it was called. It took 64 KiB and waited for another packet,
+  so with everything received it never returned, and after a lost connection it failed although all its bytes were there.
+- QUIC: a cancelled application call (a write under `withTimeout`, a cancelled request) on a socket whose send waits for
+  room (the portable JVM and Android socket, an application's own `DatagramIo`) no longer cuts short the send round it
+  runs for every connection of its endpoint loop: another connection could be left without its timers, so neither a loss
+  probe nor the idle timeout ran for it until its next packet or call. The bytes such a call had already handed over
+  are sent too.
+- QUIC: what a connection's send queue keeps for datagram groups is bounded by the datagrams that wait in it.
+- QUIC: handshakes in flight from addresses nobody proved never fill `maxConnections` or `maxConnectionsPerIp`. The last
+  quarter of the places of each (at least one, at most 256) goes only to clients whose address a Retry or NEW_TOKEN token
+  validated; another client gets a Retry there, one more round trip, whatever the `ConnectionAdmission` policy allows
+  (RFC 9000 section 8.1). With a limit of 1 every client without a token is asked for a Retry.
+- QUIC: a new client beyond `maxConnections` or `maxConnectionsPerIp` is refused at once with CONNECTION_REFUSED, as for a
+  full accept queue and under the same stateless rate limits (RFC 9000 section 5.2.2: "it SHOULD send an Initial packet
+  containing a CONNECTION_CLOSE frame with error code CONNECTION_REFUSED"), so an HTTP/3 client falls back to TCP without
+  waiting for its handshake timeout. `EndpointStats.connectionsRefusedLimits` counts these refusals; `initialsDropped`
+  no longer does.
+- QUIC: the token of a Retry makes one connection. Its connection ID is the ID the Retry carried, which no later
+  connection may use (RFC 9000 section 10.3.2), so an Initial with a token that made its connection already is refused with
+  INVALID_TOKEN. An attempt that made no connection leaves its token usable.
+- QUIC and HTTP/3, 0-RTT: `QuicStream.receivedEarly` is true for every stream with data from 0-RTT packets once that data
+  can be read, so every HTTP/3 request in early data that is not safe to repeat waits for the handshake, or gets 425, as
+  `Http3EarlyDataPolicy` says (RFC 8470 section 3, RFC 9846 section 8).
+- QUIC: `QuicConnection.negotiatedAlpn` may be read from any thread at any time, as its other properties: it is null until
+  the handshake settled it, and then stays, also after the connection closed.
+- QUIC: a client's connection that cannot be set up on a server (its TLS session cannot be made, for example because the
+  `TlsIdentity` was closed; its keys or an allocation fail) costs only that attempt. The client is refused with
+  CONNECTION_REFUSED (RFC 9000 section 5.2.2), `EndpointStats.initialsDropped` counts it, the logger gets a warning with
+  the cause at most once per 5 minutes, and the endpoint, its connections and the clients behind it go on, as
+  `TlsIdentity.close` says ("running connections are not affected").
+- QUIC and Ktor client: the time a device sleeps counts as idle (RFC 9000 section 10.1). The endpoint's timers ran on a clock
+  that stands still in deep sleep on Android and while a Linux or macOS host is suspended, so a connection the server had
+  dropped long ago looked alive after the wake-up: the next request went into it, waited, and could mark HTTP/3 broken for
+  5 minutes. The idle and keep-alive timers now count the time a second clock says the device slept (Android
+  `elapsedRealtimeNanos`, Linux `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows the performance counter; on the JVM
+  the host's, through `libksl`); round trips and retransmission timeouts are still measured on the time awake, on
+  Kotlin/Native for Apple too now. `openBidi` and `openUni` on a connection past its idle timeout wait for the endpoint's
+  decision instead of handing out a stream that is never sent. An HTTP/3 request that finds its connection ended so fails
+  with `RequestNotProcessed` with `neverSent`, and the Ktor engine sends it on a new connection, whatever its method and
+  body. The client's HTTP/3 and HTTP/1.1 pools count sleep in both the idle time and the lifetime of a connection, the
+  HTTP/2 pool in the lifetime only; on the JVM all of them stay on `System.nanoTime`.
+- QUIC on Kotlin/Native: `QuicEndpoint.connect`, `connectEarly` and `bind` with a host name no longer hold the calling thread
+  while the system resolver looks the name up (on iOS, the main thread for the resolver's whole timeout), and a cancelled
+  call, a `withTimeout` or the endpoint's close ends the wait at once.
+- QUIC server with `loops > 1` on Linux and Android: a Stateless Reset from the peer of a connection reaches that
+  connection whichever loop's socket the kernel hands it to (RFC 9000 section 10.3.1). It ended a connection only when it
+  arrived on the socket of the connection's own loop; else the connection waited for its idle timeout.
+- QUIC: several collectors of `QuicConnection.datagrams` all keep receiving. When one took a datagram and ended (`first()`), was
+  cancelled, or worked on it for long, the others were not woken for the datagrams after it.
+- QUIC-LB (experimental): one `QuicLbNonceReservation` serves one key and nonce length (in clear, one nonce length), as its
+  store holds one mark. An instance that another key or nonce length uses in the process is refused with
+  `IllegalArgumentException`; the documentation suggested one file per key, with which a key used with two nonce lengths
+  could repeat nonces after a restart (draft-ietf-quic-load-balancers-21 section 9.6). Give each its own store. A stored
+  mark below 0 is refused as well, naming `load()`; it restarted the counter at 0.
+- QUIC-LB (experimental): a connection that was short of connection IDs because the nonce reservation could not be stored gets
+  the missing ones once the store works again (RFC 9000 section 5.1.1). It kept what it had, so a client left with no
+  spare ID could not migrate.
+- QUIC: a NEW_CONNECTION_ID with a known connection ID and a larger Retire Prior To retires the IDs below that value, as RFC
+  9000 section 5.1.2 asks ("MUST stop using the corresponding connection IDs and retire them"). A peer that repeats a lost
+  frame with its current value (quinn, picoquic) had it taken for a mere repeat.
+- QUIC server: a client that probes a new path before it moves there gets a NEW_TOKEN token for its new IP (RFC 9000 section
+  9.3), as one that moves first does.
+- QUIC: the closing period of a connection that ends with a certificate verdict, a refused server name, a refused
+  datagram, a full accept queue or the loss of a preferred-address socket runs from that moment, at least three PTOs (RFC
+  9000 section 10.2), so the CONNECTION_CLOSE is repeated for a peer that missed it.
+- QUIC: the ACK Delay of a packet that waited for its decryption keys counts from its arrival, 0-RTT held until the
+  client's Initial came included (RFC 9000 section 13.2.5), and its acknowledgement is due `max_ack_delay` after that.
+- QUIC: a preferred-address socket that refuses a datagram of 1200 bytes, or has lost Don't Fragment, ends the connection that
+  moved there with NO_VIABLE_PATH at once, as the endpoint's own socket does (RFC 9000 section 14); a path still being
+  validated there is given up and the connection goes on where it was. A failed ECN validation there turns the marking off on
+  that socket only.
+- QUIC: `openBidi()` and `openUni()` at the peer's stream limit send STREAMS_BLOCKED at once (RFC 9000 section 4.6). On a quiet
+  connection it waited for the next packet, and so did the opener when the peer held credit back.
+- QUIC: the congestion controller a path starts anew with (after a NAT rebinding that did not validate, after a Version
+  Negotiation) counts in the datagram size the path has, not in 1200 bytes (RFC 9002 section 7.2).
+- QUIC: a connection that moves off a dead path probes the new one after one PTO. The backoff of the old path's unanswered
+  probes went along, and the first probe on the new path could come after the idle timeout.
+- QUIC: a connection that fails inside (`ConnectionLost.Internal`), or whose trust-on-first-use key was not stored (the
+  `TofuStore` failed or did not answer within the handshake timeout), tells its peer with a CONNECTION_CLOSE of
+  `INTERNAL_ERROR` (RFC 9000 sections 10.3 and 11.1). The peer kept the connection until its idle timeout. The exception's
+  text is not sent.
+- QUIC: a `CancellationException` out of the application's `DatagramPolicy.LatestWins` key ends the connection with
+  `ConnectionLost.Internal`, as any other exception does. The connection stayed open and sent no datagram any more.
+- QUIC client: the check of the remembered certificate chain before a resumption (a custom verifier, a revocation check,
+  the platform's trust) ends with `QuicConfig.handshakeTimeout`, as in a full handshake and over TCP, and its time comes
+  out of the handshake's. `connect` and `connectEarly` end with `ConnectionLost.Timeout`; they waited as long as the
+  verifier did.
+- `AsyncQlogSink`: a `delegate` that throws a `CancellationException` ends the trace of its connection only, as with any
+  other exception, and a `dispatcher` the application closed ends the sink: open traces are closed, `open` returns null,
+  nothing queues any more and `flush` returns. The writer stopped for good, while records queued and `flush` waited.
+- QUIC-LB: `updateLoadBalancer` sends the new connection IDs at once also on connections without traffic of their own, on
+  every loop of a group, and when its caller is cancelled after the change (draft-ietf-quic-load-balancers-21 section
+  3.1). They waited for the connection's next packet or timer; a loop that was busy for longer than 5 s, for its next
+  datagram.
+- QUIC client: a Version Negotiation packet that lists no version, or a truncated one, is ignored (RFC 8999 section 6).
+- Ktor server: a stop closes the WebSockets still open, over HTTP/1.1, HTTP/2 and HTTP/3, with a Close frame that says 1001
+  (Going Away, RFC 6455 section 7.4.1) and an end in order, a quarter of the grace period before its end (a second at
+  most). It cut them at the end of the period, so clients saw a reset (1006).
+- Ktor server: a response the application streams (`respondBytesWriter`, `respondOutputStream` and the like) over HTTP/2 and
+  HTTP/3 returns to the handler once its content has gone out, and throws when it did not go out whole, as over HTTP/1.1:
+  the client cut it or stopped taking it, or the content did not match its `Content-Length` (also logged as a warning). The
+  writer's last bytes were sent after the handler had gone on, and such a failure was reported nowhere:
+  `KuicksilverServerEventListener.requestEnded` had no cause. A handler's own timeout around the response cuts it, as it
+  does for `respondBytes`.
+- HTTP/3: `Http3ResponseWriter.finish()` after `output` was closed no longer fails for a response that had gone out whole
+  when the client closed the connection before the call.
+- Ktor server: a response says its length once and right, by one rule over HTTP/1.1, HTTP/2 and HTTP/3. The application's
+  `Content-Length` next to the equal one Ktor adds goes out as one line over HTTP/2 and HTTP/3 too (RFC 9110 section
+  5.3); two that disagree fail the response before its head. With Ktor's Compression, a `Content-Length` the application
+  set no longer cuts the compressed response over HTTP/2, HTTP/3 and HTTP/1.0: it is left out, as over HTTP/1.1. Next to
+  uncompressed content without a length of its own (`respondBytesWriter` without `contentLength`) it still goes out over
+  HTTP/2, HTTP/3 and HTTP/1.0, where an HTTP/1.0 connection can now go on after it; pass `contentLength` to declare the
+  length over HTTP/1.1 too.
+- Ktor server, HTTP/1.1: content with a transfer coding the application applied itself (`Transfer-Encoding` appended with
+  `safeOnly = false`) is framed: streamed content is chunked over that coding, other content ends with the connection, which
+  the head announces (RFC 9112 section 6.1). It went out raw and the connection went on. `chunked` is named once, also when
+  the application names it itself.
+- Ktor server: with AutoHeadResponse, the response to HEAD for a streamed or compressed resource has no `Content-Length`
+  (RFC 9110 section 8.6); it said `Content-Length: 0`, over every protocol.
+- Ktor server: a 205 (Reset Content) goes out with `Content-Length: 0` and without content over HTTP/1.1, HTTP/2 and HTTP/3,
+  whatever the application answers it with (RFC 9110 section 15.3.6).
+- Ktor server, HTTP/2: a response without content whose `Content-Length` is above 0 is no longer sent as complete: its stream
+  is reset with INTERNAL_ERROR before the head (RFC 9113 section 8.1.1), as over HTTP/1.1 and HTTP/3.
+- HTTP/3: a 205 (Reset Content) goes out without content (RFC 9110 section 15.3.6: "a server MUST NOT generate content in a
+  205 response"): what the application writes to its `Http3ResponseWriter` is dropped, as for a 204 or a 304, and a 205
+  with a `content-length` other than 0 is refused.
+- Ktor server, HTTP/3: a response, a WebSocket or a CONNECT-UDP tunnel waits for a client that takes nothing of it no
+  longer than the send-stall time HTTP/1.1 and HTTP/2 have (the longer of `http3 { idleTimeout }` and 5 minutes without
+  progress): the stream is then reset with `H3_REQUEST_CANCELLED` (RFC 9114 section 4.1.1) and the call ends. The time
+  also bounds the answers the HTTP/3 layer makes itself; any progress starts it again. The time a response waits for its
+  turn behind others the client takes (RFC 9218 section 10), or for the send buffer or the connection credit they use, is
+  not counted, as over HTTP/2; credit the client raises once it is spent is progress.
+- Ktor server, WebSockets over HTTP/3: a client whose side of the stream ended while the server's close waited for it is
+  not sent a STOP_SENDING any more, however it ended. When the stream's input was cancelled meanwhile, one went out.
+- Ktor server: response content that somebody else cancels just as the response reads it is content that failed, over
+  every protocol. Once all of the declared length was sent the response is complete, as with any other failure; it ended
+  as if the call had been cancelled.
+- Ktor server, HTTP/3: `respondBytesWriter`, `respondOutputStream` and other written content do not run for a response
+  without content (to HEAD, a 204, a 304), as over HTTP/1.1 and HTTP/2: the response ends after its head.
+- Ktor server, HTTP/3 and HTTP/1.1: the memory a `respondBytes` holds besides the application's array is bounded: the
+  array goes out in pieces of 16 KiB, with about 2 MiB queued at most, as over HTTP/2.
+- HTTP/3: a response or a tunnel whose application gives it up (its output cancelled with a cause, a handler cancelled in
+  `respondBytes`) resets its stream with `H3_REQUEST_CANCELLED` at once (RFC 9114 section 4.1.1), also while the client
+  takes nothing of it.
+- Ktor server and `Http3Endpoint`: an HTTP/3 connection that reaches `maxConnectionLifetime` gets GOAWAY (RFC 9114 section
+  5.2), so its requests in flight finish and clients send new ones on another connection. It was cut at that age with its
+  requests on it. What still runs as long again after it, 5 minutes at most, is cut as before.
+- Ktor server: the HTTP/3 answers written below a call carry `Date` too (RFC 9110 section 6.6.1): the 431 for a field section
+  over the limits, the 425 for early data, the 400 for a malformed CONNECT, and the 200 or refusal of a CONNECT-UDP tunnel.
+- Ktor server: handlers that block their threads (JDBC, `runBlocking`, a blocking stream over the request body) hold up
+  only other calls. Calls run on `Dispatchers.IO` (64 threads) as before, on Kotlin/Native on 64 threads beside it; the
+  protocols, the deadlines, the frame loops of WebSocket sessions and the stop have threads that are not counted among
+  those. With every call thread blocked, request bodies and their deadlines still reach the handlers, connections are
+  accepted and kept alive, and `EmbeddedServer.stop` keeps to its timeout, on Kotlin/Native the one a signal starts
+  included. Ktor's `EmbeddedServer.stopSuspend`, and on Kotlin/Native its `stop` too, still wait while application code
+  blocks every thread of `Dispatchers.IO` itself, and on Kotlin/Native `stop` also for a coroutine in the `Application`'s
+  scope that blocks its thread; the guide (Graceful stop) says what to call then.
+- Ktor engines, TCP: the sockets' read and write loops and their selectors run on threads that are not counted among
+  `Dispatchers.IO`'s 64, so an application that blocks all of those delays no connection's bytes.
+- QUIC: an application that blocks every thread of `Dispatchers.IO` no longer delays the receive of its endpoints: a
+  socket an endpoint reads has a receive thread of its own, so its packets are acknowledged and restart the idle timer
+  (RFC 9000 sections 13.2.1 and 10.1). A socket from `DatagramIo.open` shares 64 threads with the others of its kind.
+- TLS and QUIC clients: a cached session ticket ends 7 days after it came (RFC 9846 section 4.7.1), whatever the wall clock
+  does meanwhile: its age is counted on the boot clock too, and a clock set back by more than a minute ends the ticket.
+  `QuicTlsSession.resume` refuses an older ticket its holder kept.
+- TLS and QUIC clients that share a session cache: a session made under `RevocationPolicy.Off`, for which no staple was
+  asked, resumes only under `Off`. A client with another policy makes a full handshake and checks the server's staple.
 - QUIC: the memory a path's validation packets hold is bounded. PATH_CHALLENGE and PATH_RESPONSE still leave with the
   congestion window full, up to 32 unacknowledged packets per congestion controller; past that they wait for the window,
   an acknowledgement or a PTO probe, as RFC 9000 section 8.2.2 allows ("unless constrained by congestion control"), and
@@ -180,13 +535,43 @@ Part of [Changelog](changelog.md).
 - QUIC: a frame that finds no room in the packet (a DATAGRAM larger than the anti-amplification budget of an address not
   validated yet) no longer lets several packets with nothing but an ACK leave in its place: one at most for each
   ack-eliciting packet received (RFC 9000 section 13.2.1), and the budget stays for what fits.
+- QUIC: `QuicPath.probe()` and `switchTo()` on a connection that ended throw its `ConnectionLost`, as every other call
+  does, and a probe or a `migrate` waiting when the connection ends fails with that reason at once.
+- QUIC: a cancelled `migrate`, `rebind` or `addPath` (a `withTimeout` shorter than the path validation) leaves neither
+  the new path nor its socket behind. Three such calls used up the connection's four paths, and every later migration
+  failed with "at most 4 paths". Once the connection switched, a cancelled `migrate` returns the change and `rebind`
+  closes the path it left.
+- QUIC: a `NetworkMigrator` ends quietly with its connection in every state, the wait for a spare connection ID included:
+  its job completes and the scope it was started in goes on. An `openIo` that throws a `CancellationException` of its own
+  (a timeout inside it) is reported as `MigrationEvent.Failed`; it ended the migration without an event.
+- QUIC: `NetworkMigrator` replaces a lost socket whatever the order of the loss and the network's changes. A loss during a
+  move to another network leaves that move going (it was cancelled and not started again), a loss after a failed move
+  tries that network once more, and a socket lost while there was no network, or before the first one was known, is
+  replaced on the next network, also when the same one returns. The connection stayed on the dead socket until its idle
+  timeout.
 - TLS over TCP: a peer whose certificate is refused once the handshake completed (a pin over a CA OpenSSL verifies, a
   client CA reloaded meanwhile) gets the certificate's alert, `bad_certificate` (42) for a pin, as over QUIC and during the
   handshake (RFC 9846 section 6.2), or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose
   handshake had succeeded read an empty, complete stream. OpenSSL can send no alert there for a TLS 1.3 client and a TLS
   1.2 server: `transportOut` is cancelled with a `TlsException` instead of closed, and its owner resets the transport. The
-  same holds when the alert is cut short, or the call is cancelled or fails once the handshake completed (RFC 9846
-  section 6.1).
+  same holds when the alert is cut short.
+- TLS over TCP: a handshake given up says so (RFC 9846 section 6.1): when its deadline passes or its caller or its `context`
+  is cancelled, the peer gets `user_canceled` and `close_notify` while the handshake is in plaintext (also from a server
+  that still waits for the ClientHello), `internal_error` while the certificate is under verification or, once the
+  handshake completed, from a TLS 1.3 server and a TLS 1.2 client; a `TofuStore` that fails is reported the same way. In the
+  other states `transportOut` is cancelled with a `TlsException`, so that its owner can reset the transport: between the
+  ServerHello and the end of a TLS 1.3 handshake, and between this side's ChangeCipherSpec and the end of a TLS 1.2 one,
+  OpenSSL can send nothing, nor can a side whose flight of more than about 17 KiB stopped inside a record; from a TLS 1.3
+  client and a TLS 1.2 server whose handshake completed it can send `close_notify` but no alert, and that alone would tell
+  the peer of a complete, empty stream. The transport ended in order with neither an alert nor `close_notify` in all of
+  these cases. The engines' own sockets are reset; ktor-network's (`aSocket(...).tcp()` under `Socket.tls`) may still end
+  with a FIN. The end waits for room on the transport for 1 s at most, and `Socket.tls` reads what the peer still sends
+  before it closes unless the deadline passed waiting for a silent peer or the call or its `context` was cancelled.
+- TLS over TCP: cancelling the `context` of `TlsConnection.client` or `server` ends a handshake at once, whatever it waits
+  for: the peer, a verifier, a `TofuStore`, an `sniSelector`, room on the transport. Code of the application that must
+  finish there needs `NonCancellable`, as under a cancelled call.
+- TLS over TCP: a peer's `close_notify` after a `user_canceled` (RFC 9846 section 6.1) ends `TlsConnection.input` cleanly
+  under TLS 1.3, and a handshake it cancels fails with a message that says so; both were reported as a truncation.
 - TLS over TCP: what the peer sent before this side's writes failed stays readable: `TlsConnection.input` delivers it, then
   the failure. A server that answers early and closes under a request body still being written (413, 401) had its answer
   dropped with the first failed write. An output the application cancels with a cause ends `input` with that cause; where
@@ -361,6 +746,84 @@ Part of [Changelog](changelog.md).
   connection gave up. A WebTransport stream's cancelled output is reset the same way. A throwing
   `Http3Request.onInformational` now abandons the request both ways too (RFC 9114 section 4.1.1), where its stream stayed
   open and unread.
+- Documentation of `PerMessageDeflate`: `maxInflatedMessageSize` bounds one message, not what a session holds. Messages the
+  application has not read wait in Ktor's `incoming` queue, unlimited by default; the guide and the KDoc now say so, count
+  them in the memory of a connection, and bound the queue in their samples with `channels { incoming = bounded(n) }`.
+- Ktor engines: a compressed WebSocket message keeps the RSV2 and RSV3 bits of another negotiated extension when the engine
+  decompresses it (RFC 7692 section 6.2: only RSV1 is cleared). Without them that extension took the message for one it
+  had not transformed.
+- Ktor client engine: a WebSocket's Close goes out also when the session's outgoing channel is full (a bounded one, Ktor's
+  `channels { outgoing = bounded(n) }`): it is queued as soon as there is room, within the close wait. A call cancelled
+  under backpressure ended the connection without a Close, and after a `trySend` or a cancelled `send` of a Close that
+  found no room a later one was dropped.
+- Ktor engines: a `Sec-WebSocket-Extensions` value outside the grammar of RFC 6455 section 9.1 (an empty parameter as in
+  `permessage-deflate;`, an empty field, a quoted value that is not a token or does not end) fails the WebSocket handshake: with
+  `WebSocketException` in the client, with 400 from the server. It was read as if it were valid. An extension that names
+  such a parameter of its own no longer negotiates.
+- Ktor server engine: `Sec-WebSocket-Extensions` and `Sec-WebSocket-Protocol` split over several request fields are read
+  as one list (RFC 6455 sections 11.3.2 and 11.3.4). Ktor reads the first field only, so an extension or a subprotocol
+  offered in a later one was not seen.
+- Ktor server engine: the engine removes the masking of every WebSocket frame a client sends, data and control, whatever
+  the masking key, and hands the frame to the session unmasked (RFC 6455 section 6.2).
+- Ktor engines: a WebSocket's output is ended by one coroutine at a time. The end of a session whose job was cancelled
+  is carried out like any other, whatever the engine's own Pongs are doing, and the engines end the transport only once
+  the coroutine that writes Pongs is over.
+- Ktor engines, WebSocket compression with an extension other than `PerMessageDeflate` (Ktor's
+  `WebSocketDeflateExtension` on the JVM and Android, or an application's own): sessions that send both binary and text
+  messages work with context takeover. The engine inflates what such an extension compressed on the side, to check that
+  text is UTF-8, and left compressed binary messages out: a text that referred back into one (RFC 7692 section 7.2.2) was
+  refused with `ProtocolViolationException`, or the next text failed and the connection was reset. A compressed message
+  that does not inflate at all still passes, and no compressed text is checked after it.
+- Ktor client engine, HTTP/1.1: the body of a request with `Expect: 100-continue` waits for the server's `100 Continue` for
+  1 s at most, whatever else the server sends in that time (RFC 9110 section 10.1.1).
+- Ktor client engine, HTTP/1.1: a request body of bytes or text above 64 KiB is sent while the response is read, as a
+  streamed one is (RFC 9112 section 9.5). A server that answers early (413, 401) and stops reading now gives the call its
+  answer; the call ended with a timeout or a write failure. Such a body also restarts the socket timeout as it moves, so
+  a large upload over a slow network no longer runs into it, and it is written in pieces instead of being copied whole
+  into the connection's buffer.
+- Ktor client engine, HTTP/1.1: a call that is cancelled, times out or fails right after its connection went back to the
+  pool leaves that connection alone. Such a call closed it, and the idle connection was lost or the next request, which
+  already used it, failed. A failure of a call's own `ResponseAdapter` on a reused connection no longer repeats the
+  request, and `connectionReleased` is reported once for every `connectionAcquired` (a call that failed while its
+  connection waited for the end of an upload reported it twice).
+- Ktor client engine, HTTP/1.1: a response header line may be as long as the limit of the whole head allows (64 KiB), as the
+  guide says and as over HTTP/2 and HTTP/3. The engine now reads the head with a parser of its own; Ktor's failed a line
+  above 8 KiB (a long `Content-Security-Policy` or `Link`) with "Line exceeds limit of 8192 bytes", also in a proxy's
+  answer to CONNECT. Header lines of one name spelled in different cases keep all their values, in order.
+- Ktor client engine: a request's `Content-Length` is the length of what it sends (RFC 9110 section 8.6), also when its
+  fields name another one (copied from another request). Bytes, a text or any content that says its length go out with
+  that length; over HTTP/1.1 the application's field was sent instead and such a call failed. Bytes that do not say their
+  length are asked for once in a call and measured: they were chunked over HTTP/1.1 and went without the field over HTTP/2
+  and HTTP/3. A request without content goes out with `Content-Length: 0` where its method defines content (POST, PUT,
+  PATCH), and without the field in a GET, HEAD, DELETE, OPTIONS, TRACE or CONNECT, over every protocol; HTTP/2 and HTTP/3
+  sent 0 with each of them, a WebSocket's CONNECT included, and HTTP/1.1 with a DELETE. Its connection stays usable for the
+  next request. A field states the length only of a content that does not say it; the content is held to it, the same
+  length given twice goes out once, and a value that is no number, several that differ, or one of 10^18 or more fail the
+  call with `IllegalArgumentException` before any connection. A `Content-Length` in the content's own headers now counts
+  over HTTP/1.1 as over HTTP/2 and HTTP/3, instead of a chunked body.
+- Ktor client engine: the path and query of a request go out in the characters RFC 3986 gives them, the same over HTTP/1.1,
+  HTTP/2 and HTTP/3. Ktor keeps a URL's query as it was typed; a space, `|`, `"`, `{`, `[` or a letter outside ASCII in it
+  is now percent-encoded (UTF-8), and an escape that is there already stays as written. Before, such a query went out as
+  typed (a strict server answers 400 or a redirect), or HTTP/2 and HTTP/3 refused it. A control character in the path or
+  query, or a method that is no token, fails the call with `IllegalArgumentException` before any connection. A
+  WebSocket's URL reaches a PAC script or the JVM's `ProxySelector` the same way: the selector lost the path of a URL
+  with such a query. With Ktor's Digest authentication encode such a query yourself (see the client guide).
+- Ktor client engine: the cookies of a request always go out joined with "; ", over HTTP/1.1, HTTP/2 and HTTP/3. Several
+  values given under a name spelled another way than `Cookie` (`cookie`, as copied from an HTTP/2 or HTTP/3 request), or
+  one in the request and one in its content's headers, were joined with a comma, which RFC 9113 section 8.2.3 says a
+  Cookie field does not use as a separator.
+- HTTP/3: `CapsuleStream.close()` returns once the FIN was sent, with every capsule before it, so the `withTimeout` and
+  `reset` its documentation asks for bound the whole end of the stream.
+- CONNECT-UDP proxy, Linux and Android: an ICMP port unreachable from the target closes the tunnel (RFC 9298 section 3.1)
+  also at a high payload rate. Its quote is compared with the payloads of the last two seconds (the latest 8192 at most)
+  and it is looked for after every receive.
+- CONNECT-UDP proxy: a request whose `UdpProxyConfig.resolver` throws a CancellationException of its own is answered, 504
+  with `dns_timeout` for the resolver's own `withTimeout`, else 502 with `dns_error`, and counted as refused (RFC 9298
+  section 3.1). A tunnel whose `socketFactory` socket throws one from `receive` or `send` ends as with any other socket
+  failure.
+- HTTP/3: the never-indexed marks of the headers given to `connectUdp`, `webTransport` and `acceptWebTransport`
+  (`Http3Headers.withNeverIndexed`, or received with the bit) are kept, so those field lines go as literals with QPACK's
+  'N' bit (RFC 9204 section 7.1.3), beside the fields these calls add.
 - Kotlin/Native: a crash (SIGSEGV) under concurrent use. Tables that several threads read and replace (the client engine's
   stalled HTTP/3 connections, resumption backoff, ECH routes and pending ALTSVC frames, the server's HTTP/2 ALTSVC record,
   `MemoryNetwork`'s sockets) were immutable maps copied on write; Kotlin/Native's `HashMap` makes its `entries`, `keys` and
@@ -698,7 +1161,7 @@ Part of [Changelog](changelog.md).
   avoided after it failed while HTTP/1.1 worked), the resumption backoff after `ServerConnectionIdChanged`, the
   HTTP_1_1_REQUIRED routes, and the TTLs of the HTTPS records, the NAT64 prefix, the proxy answers and a WPAD detection
   that found nothing run on a boot clock, never stepped and counting sleep (Android `elapsedRealtimeNanos`, Linux
-  `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows `GetTickCount64`); on the JVM on `System.nanoTime`, never
+  `CLOCK_BOOTTIME`, Apple `mach_continuous_time`, Windows the performance counter); on the JVM on `System.nanoTime`, never
   stepped, so on a desktop that slept a backoff can only last longer, and a TTL also reads the wall clock and ends once
   either clock has seen it pass (RFC 1035 section 3.2.1). Before, a period ended on whichever of a monotonic clock and
   the wall clock passed it first, so a wall clock stepped forward (NTP, a user) ended it early: the alternative was
@@ -824,6 +1287,21 @@ Part of [Changelog](changelog.md).
   0, which the JDK and the Apple and Windows kernels refuse for a UDP connect, so on the desktop JVM, macOS, iOS and
   Windows every source read as undefined and Rules 1, 2, 3, 5, 7 and 9 never decided (an IPv4-only host tried the
   IPv6 answers first). The probe now uses the discard port when the destination carries none (RFC 8305 section 4).
+- Happy Eyeballs on the JVM and Android: the same sort asks for the source address of a link-local IPv6 destination with
+  its zone (`fe80::1%eth0`), as Kotlin/Native did. Without it the address could count as unreachable and was tried last
+  (RFC 6724 section 6, Rule 1), for a name that also has another address (mDNS on a local network).
+- Ktor client: a TLS handshake over TCP, with the origin or an `https://` proxy, is bounded by the connect timeout alone
+  (`connectTimeout`, or `HttpTimeout`'s), as documented. It ended after 10 s (`TlsConfig.handshakeTimeout`'s default)
+  under any longer connect timeout, and as a `TlsException` or `ProxyTlsException` instead of `ConnectTimeoutException`.
+- Ktor client on Android 7 to 9 (API 24 to 28): `HttpsRecordSource.ProtectedSystem` and `followingPrivateDns` no longer
+  abandon requests there. The system resolver cannot be asked for HTTPS records below API 29, and this counted as a failed
+  lookup over protected DNS: with strict Private DNS on Android 9 every request failed. Requests now go on without
+  records, as documented and as with `HttpsRecordSource.System`.
+- Ktor client: several `proxies { tls { } }` blocks add up, as every other block of the engine's configuration does. The
+  last one replaced the ones before it, so trust, pins or versions a shared base configuration set for the proxy's
+  connection were lost.
+- Ktor client on Kotlin/Native: the per-host pins (`tls { pins { } }`) are made safe to read from several threads when the
+  engine is created, as the other shared tables are; the first connections of an engine read them at once.
 - TLS: the code that decides trust and is not the library's (the platform's verifier, a `CertificateVerifier`, a
   `TofuStore`, a server's `sniSelector`) sits behind one boundary. An exception from it is a refusal: the handshake
   ends with its alert (RFC 9846 section 4.5.2.4; `internal_error` for a selector) and fails with a `TlsException`, over
@@ -871,6 +1349,24 @@ Part of [Changelog](changelog.md).
 - QUIC: a RESET_STREAM or RESET_STREAM_AT is not sent again once a copy of it was acknowledged (RFC 9000 section 3.1:
   no such frame from "Reset Recvd"). A copy that a PTO probe had repeated and whose first packet was declared lost
   after the acknowledgment went out a third time.
+- QUIC: the end of a stream (FIN) is not sent again once it was acknowledged (RFC 9000 section 3.3: no STREAM frame
+  from "Data Recvd"). A FIN queued again by a PTO or a loss still went out after the acknowledgment of another copy.
+- QUIC: a lost end of a stream (FIN) is sent again ahead of new data of the same urgency, and in a PTO probe ahead of
+  datagrams, as lost bytes are (RFC 9000 section 13.3 SHOULD). It was queued as new data, so a peer that had every byte
+  could wait for the end of the stream as long as a stream with a lower ID had data.
+- QUIC: the memory the streams' send buffers keep allocated is bounded over the whole connection, by five times
+  `flowControl { maxSendBuffer }` plus 4 KiB for each stream, and by `maxSendBuffer` alone once everything was
+  acknowledged. `ConnectionStats.memoryCeiling` counts it, with the bidirectional streams the peer may open.
+- QUIC: a datagram of the largest size (`maxDatagramSize`) leaves also while the connection reports many ACK ranges (after
+  losses in the other direction). It waited until the ranges were fewer; the ranges that only repeat what was
+  acknowledged now leave it its room (RFC 9000 section 13.2.3).
+- QUIC: a connection that sends only datagrams keeps its path MTU when single packets are lost. Three lost packets above
+  1200 bytes, however far apart, put the MTU back to 1200 for 60 seconds unless a packet of exactly the path MTU was
+  acknowledged in between, and a packet with a datagram never fills it. An acknowledged packet at least as large as the
+  lost one now counts (RFC 8899 section 4.3).
+- QUIC client: datagrams can be sent in 0-RTT. Until the server's transport parameters arrived, a connection from
+  `connectEarly` answered `Unsupported(PeerDoesNotSupport)` with `maxDatagramSize` 0, although its ticket remembers the
+  server's `max_datagram_frame_size`; that value now counts from the start (RFC 9000 section 7.4.1, RFC 9221 section 3).
 - QUIC: data beyond the final size of a stream, or a reset with another final size, is FINAL_SIZE_ERROR also after
   the stream was closed (RFC 9000 section 4.5 SHOULD), for the 64 streams retired most recently; such frames were
   ignored. Late retransmissions within the final size are still ignored.
@@ -985,7 +1481,7 @@ Part of [Changelog](changelog.md).
   HTTP_1_1_REQUIRED) that the engine repeats, or a final response that came before the body. The attempt's writer
   stayed suspended in the call's context, so the call's Job never completed: the call did not return, and the stream
   of the attempt that answered was not released. An HTTP/2 attempt now ends its own body channel whenever it stops
-  reading it, as HTTP/3 does; a streamed body's channel is the application's and is left alone.
+  reading it, as HTTP/3 does.
 - Ktor client: a call that was already running when the client was closed could wait for ever instead of finishing,
   when it still had to connect and both HTTP/3 and TCP were candidates: with `RaceHeadStart.NoRace`, or when the TCP
   connection failed too. `close()` lets such calls finish, but the engine started their HTTP/3 connection setup in a
@@ -1006,6 +1502,30 @@ Part of [Changelog](changelog.md).
   returned to the caller is left to it, as before.
 - HTTP/3 server: a response whose FIN could not be sent because the client had stopped or reset the stream no longer
   counts as sent in full, so that abandonment is counted (RFC 9114 section 10.5) and told to the handler.
+- WebTransport: a session that ended is let go with its streams, also when it opened or wrote streams, while its
+  connection lives on.
+- WebTransport: the flow-control capsules that wait for a session's CONNECT stream are one of each type, the latest, so
+  what a session holds for them is bounded.
+- WebTransport: a stream whose opening waits for the peer's QUIC credit now ends with its session
+  (draft-ietf-webtrans-http3 section 6).
+- WebTransport, `reset(code, reliableOffset)` on a session without WebTransport flow control: an offset inside a chunk
+  whose write waited for the peer's QUIC credit now goes at once when its bytes were already sent, the reset waits for
+  no credit beyond its offset, and a reset or session end that takes over keeps the bytes sent.
+- WebTransport, `reset(code, reliableOffset)` while the stream waits for the peer's QUIC credit: the credit that comes is
+  used up to the offset and no further, with and without WebTransport flow control. Only a write the transport had
+  already begun when the reset came can go beyond the offset, and the Reliable Size is exact then too.
+- WebTransport: a second `reset(code, reliableOffset)` with a higher offset than one still waiting delivers every flushed
+  byte up to its own offset, in place. Up to 16 KiB between the two offsets could be left out, with later bytes in their
+  place, and a second call that came just as the first one's offset was reached could end the stream there with its own
+  code. A first reset whose offset was reached now goes as asked, and the second then changes nothing.
+- WebTransport: a `reset(code)` or session end that takes over from a waiting `reset(code, reliableOffset)` on another
+  thread always ends the stream with its reset; a FIN could go before it.
+- WebTransport, `reset(code, reliableOffset)` from another coroutine than the stream's writer no longer moves the
+  writer's buffer under it, which could fail the writer with an unrelated exception or damage the bytes to keep. The
+  offset covers the bytes written and flushed before the call: flush first what the peer must get.
+- WebTransport client: an answer with several `WT-Protocol` lines selects no protocol (RFC 8941 section 4.2 combines
+  them into one value, which is no Item). The client used to take the first line, or to close the session with
+  `WT_ALPN_ERROR` when that one was not offered.
 - WebTransport, `reset(code, reliableOffset)` with an offset at or below the bytes already sent: on a session without
   WebTransport flow control, with output still buffered, the stream was reset with code 0 in place of the
   application's code and the output failed with an `IllegalArgumentException`; with flow control, the reset was not
@@ -1127,8 +1647,8 @@ Part of [Changelog](changelog.md).
   application's exchange.
 - Kotlin/Native TCP (Apple, Linux): the last close of a socket whose connect never completed, which 0.3.0-rc1 moved
   off the selector's thread, no longer runs on `Dispatchers.IO`. On macOS and iOS with a network content filter each
-  such close waits 1 s in the kernel, and the read and write loops of every socket run on the 64 threads of
-  `Dispatchers.IO`: 64 connects given up at once (the parallel requests of a client whose connect timeout fires) held
+  such close waits 1 s in the kernel, and the read and write loops of every socket ran on the 64 threads of
+  `Dispatchers.IO` then: 64 connects given up at once (the parallel requests of a client whose connect timeout fires) held
   all of them, and no socket of the process read or wrote for that second. These closes now wait on up to 64 threads
   of their own. The descriptor they close is on the leak sentinel's record (`tcp.last-close`) until the system's close
   returned; it was on none between the socket's end and that close.
@@ -1195,12 +1715,186 @@ Part of [Changelog](changelog.md).
 - Ktor server: a start that fails, and a stop, return once the TCP ports of the connectors are free, as they did for the
   HTTP/3 ports. The listening socket is closed on its selector's thread, so a server started again on the same port at
   once could fail with "Address already in use", mostly on Kotlin/Native. The wait is at most 5 s, then it is logged.
+- TLS over TCP: closing a connection right after `TlsConnection.keyUpdate()`, or after the write that reached the
+  automatic key update, sends the `KeyUpdate` and then `close_notify` (RFC 9846 section 6.1). OpenSSL refuses to close
+  while such a message is queued, so the session failed, the peer got no `close_notify` and the transport was reset after
+  a complete exchange. While a handshake message of the peer has arrived only in part, a close waits for its rest within
+  the bound of `shutdown()` and then sends `close_notify` too.
+- UDP on Linux and Apple: opening `::` on an explicit port that an IPv4 socket holds fails with the bind error
+  (`KSL_E_BIND`), as on Windows and as documented. It opened an IPv6-only socket instead, with nothing to tell: a Ktor
+  server on its default host started normally and answered no HTTP/3 over IPv4.
+- TLS: an `ECHConfigList` of 1500 bytes or more is offered, from an HTTPS record, from `ech { configList }` or as the
+  retry after a rejection (RFC 9849 section 6.1.6). OpenSSL reads no longer list, so every connection with one failed with
+  `TlsException.Config` before it sent a ClientHello; it now gets as many whole configurations, in the list's order, as it
+  reads.
+- Kotlin/Native: a client that got a Retry with a zero-length Source Connection ID derives its new Initial keys (RFC 9001
+  section 5.2) and goes on; the handshake ended there before.
+- Kotlin/Native: `exportKeyingMaterial` with an empty context in TLS 1.2 gives the value RFC 5705 section 4 defines for an
+  empty context, as on the JVM and as the peer computes it; it gave the value for no context.
+- Linux: a DNS lookup whose resolver state cannot be set up (no file descriptor left) no longer closes descriptor 0 of the
+  process, which can be a socket or a file of the application.
+- JVM on Linux: the library loads on a glibc system that has its distribution's `musl` package installed. The loader took
+  the presence of musl's dynamic loader for a musl system; it now looks at the C library the process runs on.
+- JVM: Kuicksilver works in several class loaders of one JVM (two web applications, two IDE plugins, a redeployment whose
+  old class loader still lives). The JVM binds a library file to one class loader, so every one after the first failed with
+  "already loaded in another classloader"; each now loads a copy of its own, verified like the first.
+- JVM: the native library stays mapped when the class loader that loaded it is collected (an undeployed application, an
+  unloaded plugin), as documented. The JVM closed it, although OpenSSL's thread destructors in it were still registered
+  with every thread that had used it and outlives the loader.
+- Ktor client, system proxy settings, macOS and iOS: a PAC script that waits for DNS no longer holds up the lookups of
+  other hosts, which could run out of their 5 seconds and connect directly: it runs again once the name is there, as in
+  Chrome, and other scripts run meanwhile.
+- Ktor client, macOS and iOS: a network change the engine sees (`network { networkId }`, `http3 { migration }`) forgets
+  the PAC scripts of the last network and the downloads that failed there; a script WPAD found is kept for 5 minutes
+  instead of 30 in any case. Each download of a script uses a connection of its own, and its request says so
+  (`Connection: close`), so a connection left open to the last network's server is never used again. The name lookups
+  of the last network are forgotten before its scripts, so a new download of a script asks for its host's address anew.
+- Ktor client, macOS and iOS: a PAC or WPAD download that hangs for the lookup's whole 5 seconds is remembered as failed
+  for a minute, as documented, so the following requests do not wait for it again; and an answer that is no script (a
+  captive portal's page) counts as a failed download instead of being kept for 30 minutes, WPAD going on with its next
+  candidate.
+- Ktor client, macOS and iOS: `timeRange` in a PAC script reads its ranges as Firefox and Chrome do: `timeRange(8, 17)`
+  includes the hour from 17:00, and a range with minutes that ends before it starts (`timeRange(22, 0, 6, 0)`) goes past
+  midnight.
+- Ktor client, Windows (Kotlin/Native): when more than four hosts are looked up in a PAC or WPAD script at once, the
+  others wait for their turn, within the same 5 seconds, instead of using the fixed proxy or a direct connection for 30
+  seconds with a warning that the script failed.
+- Ktor client: a `ProxyResolver` that throws a `CancellationException` of its own (a `withTimeout` inside it) fails the
+  request with `ProxyException`, as a `Dns` that does so fails it; the caller's coroutine ended as if it had been
+  cancelled. `HttpsRecordSource.ProtectedSystem` takes such an exception from its check as "not protected", as any other.
+- Ktor client, JVM: a request to a host such as `my_service` (an underscore, a label that ends with `-`) works with the
+  default `ProxyResolvers.System`; it failed with `URISyntaxException`.
+- Ktor client: on an IPv6-only network with NAT64, IPv4 addresses are synthesized also when the host gave itself a
+  link-local IPv4 address with a default route (RFC 8305 section 7).
+- Kotlin/Native on Linux and Apple: a stopped server can listen on its port again at once. The listening socket sets
+  `SO_REUSEADDR`, as on the JVM; before, the start failed with "Address already in use" for as long as
+  the system remembered connections the server had closed first (30 s on macOS, 60 s on Linux). The address and port
+  another socket listens on are still refused. On Apple systems that is the same address only: a listener on a wildcard
+  address (`0.0.0.0`, `::`) and one on a specific address may hold one port side by side, where Linux refuses the second.
+- Ktor server on Kotlin/Native and the JVM: accepting fails only for the listener's own failures. A connection that cannot
+  be set up is closed at once, its descriptor with it, and the next one is accepted without a pause.
+- Ktor engines on the JVM: an application packed into one jar with a version of its own in the manifest starts. The check
+  of the Ktor version reads `Implementation-Version` only where `Implementation-Title` names the Ktor artifact; before, it
+  took the application's version for Ktor's and refused to start unless `kuicksilver.ktor.versionCheck` was off.
+- TCP sockets of the Ktor engines: a connection ends in order (a FIN) only when the application ended its output and all of
+  it was sent; output that stopped any other way (a cancelled handler, a server stop whose grace period ended, a close
+  whose bound dropped the rest) ends with a reset, on Kotlin/Native and the JVM alike. A body delimited by the
+  connection's close counts as complete unless the connection reports an error (RFC 9112 section 8).
+- Ktor engines on Kotlin/Native: a server or client may hold as many TCP connections as the system gives it descriptors.
+  The engines wait on their sockets with a selector of their own over `poll` (`WSAPoll` on Windows), which takes a
+  descriptor of any number. On macOS one connector or client engine waits on 10,239 sockets at most, and one past that
+  fails alone. A selector that fails is logged on Kotlin/Native too, and a listener on it closes, as on the JVM.
+- `TlsSocket`: when a write meets the connection's failure while the application is still behind with its reading, all the
+  plaintext the session holds reaches the application before the failure, and the peer's `close_notify` among it still
+  ends the stream cleanly. Only what the read channel itself had room for did. A write that fails with the connection
+  reports that failure, never this side's end (`ConnectionEndedException.LocalClose`), whichever is seen first.
+- Client, HTTP/2 and HTTP/3: the `content-length` of a 2xx to a CONNECT is ignored whatever it says, as RFC 9110 section
+  9.3.6 requires; one that is no length, or several that differ, failed the tunnel (a WebSocket's handshake). The headers
+  of a WebSocket session opened over HTTP/2 or HTTP/3 have none.
+- Client, HTTP/2 and HTTP/3: a response whose status is three digits outside 100..599 is processed as a 500 described by
+  those digits (`500 600`), as RFC 9110 section 15 says and as over HTTP/1.1; it failed the call as malformed. The answer to
+  an Extended CONNECT over HTTP/3 is a `ConnectRejected` with status 500 whose message names them.
+- HTTP/2 and HTTP/3: `:authority` and `host` follow RFC 3986 as the HTTP/1.1 `Host` does: a port may have any number of
+  leading zeros (`example.com:000443`), an IPv6 literal that is no address (`[::::]`) makes the request malformed, and so
+  does an IPv6 zone (RFC 9844 obsoletes RFC 6874).
+- HTTP/2 and HTTP/3, client and server: a header or trailer value with characters outside ASCII is sent as UTF-8 and read as
+  UTF-8, or as ISO-8859-1 when its octets are not that, as HTTP/1.1 already did (RFC 9110 section 5.5). Before, a
+  character above U+00FF failed the request or the response, one from U+0080 to U+00FF went out as one ISO-8859-1 octet,
+  and a peer's UTF-8 arrived as one character per octet.
+- Ktor engines, client and server: a header field that does not match the grammar of RFC 9110 (a name that is no token, a
+  value with DEL or another control character, a `Content-Length` that is not only digits), and a request method that is
+  no token, is refused with `IllegalArgumentException` before anything goes out, over every version of HTTP (section 2.2,
+  MUST NOT): the client's request fails, the server answers 500. Before, HTTP/1.1 sent it and the peer refused it.
+- **HTTP over TLS 1.2 moves to a new connection before its keys run out** (RFC 9325 section 4.4, RFC 9113 section 6.8, RFC 9112
+  section 9.6): TLS 1.2 cannot replace the keys of a connection, which may protect 2^24.5 records with AES-GCM. With an eighth
+  of them left the HTTP/2 server and client send GOAWAY, the HTTP/1.1 server answers with `Connection: close` and the
+  HTTP/1.1 client takes the connection out of its pool; the requests in flight finish. The client does the same when its
+  TLS 1.2 session with an `https://` proxy comes to that point, whatever the connection carries. TLS 1.3 connections
+  replace their keys (KeyUpdate) and go on.
+- Ktor server, `EngineMain`: the library's system properties (`-Dkuicksilver.native.workdir`, `kuicksilver.native.path`,
+  `kuicksilver.native.system`, `kuicksilver.ktor.versionCheck`) go with an `application.conf` among the application's
+  resources, as they do with a file given by `-config` or an `application.yaml`. Ktor lays the JVM's system properties
+  over a bundled file, and the start failed with "is not a Kuicksilver key". Written in the configuration itself, where
+  nothing reads them, they are refused with a message that says where they belong.
+- Ktor server: `tlsConnector { tls { reloadInterval } }` watches the files that connector inherits from an engine
+  `tls { }` without an interval: `pemFiles`, `clientCaFile` and `ocspStaplingFile`. The option was accepted and nothing
+  watched them, so the port kept the first certificate, client CA and OCSP response until a restart. The engine's other
+  ports keep what the engine read. Whether an OCSP response the engine's block names is stapled is also logged when only
+  a connector has the certificate for it, and an interval next to a cleared `identity`, which leaves nothing to watch, is
+  refused.
+- Ktor server: a connector on `host = "0.0.0.0"` serves IPv4 clients alone, over TCP and UDP and on every platform, as the
+  guide says; so does Ktor's own `connector { }`, whose default host it is, and the fallback of a connector without a `host`
+  where the host has no IPv6. Its HTTP/3 socket was dual-stack everywhere and its TCP socket on the JVM and Android, so IPv6
+  clients reached a server bound to IPv4 (on Android their TCP connections are now closed as they are accepted). For both
+  families leave `host` out of a `tlsConnector { }` or `plainConnector { }`, or set `"::"`. `QuicEndpoint.bind`,
+  `Http3Endpoint.bind` and `DatagramIo.open` on `0.0.0.0` stay dual-stack.
+- `loops` above 1 without a usable accelerated socket: the `UnsupportedOperationException` of `bind` (and the Ktor server's
+  "HTTP/3 is not served" line) ends with the reason, and no line about a fallback to the portable socket is logged, which
+  several loops do not have. An address that does not resolve is an `IOException`, as a port in use is.
+- Ktor client: a server that answers HTTP_1_1_REQUIRED keeps its route on HTTP/1.1 for the documented time, 5 minutes
+  after the first refusal, however many requests met that refusal. Each of them counted as a new one, so a refusal of a
+  whole connection could keep the route on HTTP/1.1 for up to 2 days.
+- Ktor client, HTTP/1.1, HTTP/2 and HTTP/3: an expectation other than `100-continue` in a request's `Expect` field is the
+  application's own condition (RFC 9110 section 10.1.1). It goes out as given, with or without content, the content does
+  not wait for it, and a 417 to it is the call's answer. The engine took every `Expect` value for `100-continue`: it held
+  the content back and sent the request again without the condition. A request whose body is known to be empty when its
+  head goes out no longer expects a 100.
+- Ktor client, HTTP/2: once the response head arrived, an upload the server does not take on no longer ends the call after
+  the socket timeout while the response goes on; the reads of the response decide, as over HTTP/1.1 and HTTP/3. In
+  `kuicksilver-http2` the bound of `H2ClientStream.sendBody` ends with the final response head (a tunnel's stays).
+- Ktor client, HTTP/2: a streamed request body (`setBody(ByteReadChannel)`, `File.readChannel()`) whose upload ends before
+  the body does, on an early answer, a reset, a lost connection, a timeout or the call's end, has its channel cancelled, as
+  over HTTP/1.1 and HTTP/3. A producer that waited for room in the channel stayed suspended, with its file open, and a
+  `coroutineScope` around it and the call never completed.
+- Ktor client, HTTP/1.1 and HTTP/2: a request body that ends with a `CancellationException` of its own (a `withTimeout` in
+  its writer, a channel its producer cancelled) fails the call with an `IOException` that names the body and has the
+  exception as its cause, as over HTTP/3. Over HTTP/2 the call ended with that `CancellationException`, as if the caller
+  had been cancelled; over HTTP/1.1 it said only that the connection was closed. A call's own cancellation is unchanged, and
+  so is a body of unknown length that is read before its request is sent, for a server not known to handle HTTP/1.1: it
+  fails the call with an `IllegalStateException` that has the same cause.
+- Ktor client, HTTPS records: a request the first HTTP/2 connection to an endpoint did not process goes on to the next
+  endpoint also when the connection of its repeat cannot be set up (refused, lost, timed out, no HTTP/2 preface), whatever
+  its method, as docs/spec/endpoint-selection.md says. The call failed, although nothing of the request had been sent.
+  The same holds for a request whose HEADERS had not left when the wait for the server's HTTP/2 preface ended, and in
+  `kuicksilver-http2` `H2ClientStream.cancel` before the HEADERS left fails the stream with `notProcessed` true.
+- HTTP/2 client: responses the application has not read yet leave the connection's other responses their credit, until they
+  hold `maxConnectionWindow` (15 MiB) together. Each response still stops at its own stream window, and a server's
+  connection window follows its application's reading as before.
+- QUIC and HTTP/3 client: streams the application has not read yet leave the connection's other streams their credit, until
+  they hold `quic { flowControl { maxConnectionWindow } }` (15 MiB) together. With the default windows two unread
+  responses of 512 KiB or more held up every other request on the connection. Each stream still stops at its own window,
+  and a server's connection window follows its application's reading as before.
 
 ### Security
 
+- HTTP/2, both engines: the memory behind content the application has not read yet follows its size, at most about twice
+  the bytes, whatever the size of the DATA frames it came in: small frames are gathered in arrays of up to 4 KiB.
+- HTTP/2, both engines: one SETTINGS frame holds at most 32 parameters, nghttp2's limit, checked on the frame's header
+  before anything of it is buffered; more end the connection with ENHANCE_YOUR_CALM (RFC 9113 section 10.5), so the
+  work of a SETTINGS frame is bounded whatever `maxFrameSize` allows.
+- QUIC and HTTP/3 servers with explicit session ticket keys (`SessionTicketConfig(keys = ...)`) accept no 0-RTT in the
+  first 20 seconds after the process's first endpoint with 0-RTT started, as RFC 9846 section 8.2 asks of a freshly
+  started server; the handshakes go on in 1-RTT. Servers with the default, generated keys accept it from the start.
 - TLS over TCP: a write that has to wait for the rest of a handshake message the peer sent in several records (RFC 9846
   section 5.1) waits for it without doing any work meanwhile, goes out once it came, and fails with the connection when
   the peer's side ends before it.
+- Ktor client: a URL host with a character no host name has (RFC 3986 section 3.2.2: a control character, a space, a URI
+  delimiter such as `/` or `@`), which only a `Url` built from parts can hold, fails the request with an `IOException`
+  before any connection, so a proxy is given exactly the host the proxy rules judged (RFC 9112 section 3.2).
+- CONNECT-UDP proxy: open tunnels hold no thread each. Their sockets wait for datagrams together, one thread for 512 of
+  them, outside the 64 threads of `Dispatchers.IO` (which the Ktor engine runs its calls on). The accelerated socket's `receive` gives its thread back between waits to a caller on
+  `Dispatchers.IO` too.
+- CONNECT-UDP proxy, Linux and Android: the source address a tunnel compares with its target (RFC 9298 section 3.1) is
+  read by the receiving thread alone, from a table of addresses that ICMP reports taken on another thread do not touch.
+- CONNECT-UDP, proxy and client tunnel: a tunnel's request stream ends within the close timeout (`closeTimeout` of
+  `connectUdp`, five seconds at the proxy): when its queued capsules and the FIN were not all sent in that time, they are
+  dropped and the stream is reset and stopped with `H3_CONNECT_ERROR`, as `UdpTunnel.close` documents (RFC 9298 section
+  3.1). A proxy's tunnel counts toward `maxTunnels` until then.
+- WebTransport: closing a session resets its CONNECT stream with `WT_SESSION_GONE` when the close capsule and the FIN were
+  not both sent within the close timeout (five seconds).
+- CONNECT-UDP proxy: `UdpTargetFilter.excluding` refuses an excluded IPv4 address also in the IPv6 forms that are
+  delivered to it (NAT64 `64:ff9b::/96` and 6to4 `2002::/16`), as `PublicOnly` and `refuseOwnAddresses` judge them; an
+  IPv4-mapped prefix (`::ffff:192.0.2.0/120`) given to `excluding` or `addresses` is its IPv4 prefix.
 - Release privacy scan (`tools/check/build-paths.py`): it now also reads UTF-16 LE and BE strings, the members of gzip,
   bzip2, xz, tar and static archives and what those containers hold outside their members (a zip's comment and extra
   fields, gzip and pax headers), and the base64 payload of the provenance bundle, and fails on an e-mail address off an
@@ -1360,6 +2054,10 @@ Part of [Changelog](changelog.md).
   it no longer makes the request SVCB-optional (an origin whose only usable endpoints have `ech` is no longer reached
   without ECH, RFC 9848 section 5.1) nor fails a request that has no usable record (it goes to the origin, section 3),
   and it no longer turns an `http://` request into a redirect to `https://` (section 9.5).
+- Kotlin/Native: a host name with a NUL character is not looked up, as on the JVM; cipher and group lists, a name to verify
+  and an HKDF label with one are refused.
+- Linux: an HTTPS-record lookup keeps its time limit over TCP as well (a truncated answer asked again, or `options use-vc`
+  in resolv.conf), so it always gives its place among the lookups running at once back.
 
 ---
 

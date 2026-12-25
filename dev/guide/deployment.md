@@ -64,8 +64,10 @@ Every `tlsConnector` serves HTTP/2 and HTTP/1.1 on TCP and HTTP/3 on UDP **with 
 identity (with `EngineMain`, the `kuicksilver.tls.*` keys). A Kuicksilver connector without a `host` (the default since
 0.3.0; 0.2 bound `0.0.0.0`) binds every interface of both families: one dual-stack socket per protocol on `::`, IPv4
 clients arriving as IPv4-mapped addresses, or `0.0.0.0` on a host without IPv6, which the start logs at Info ("no IPv6 on
-this host, so every interface is every IPv4 one (0.0.0.0)"); `host = "0.0.0.0"` keeps IPv4 alone. The deployment port of
-`EngineMain` without `ktor.deployment.host` does the same; Ktor's own `connector { }` keeps Ktor's default, `0.0.0.0`. The engine binds both as a pair: a fixed port whose UDP side is taken fails the start
+this host, so every interface is every IPv4 one (0.0.0.0)"); `host = "0.0.0.0"` keeps IPv4 alone, for TCP and UDP
+alike and on every platform (on Android an IPv6 client's TCP connection is accepted and closed at once). The deployment port of
+`EngineMain` without `ktor.deployment.host` does the same as no `host`; Ktor's own `connector { }` keeps Ktor's default,
+`0.0.0.0`, so IPv6 clients do not reach it: use a Kuicksilver connector, or `host = "::"`. The engine binds both as a pair: a fixed port whose UDP side is taken fails the start
 ([HTTP/3 on the server](server.md#http3-on-the-server)). Open, forward and publish **both** `<port>/tcp` and
 `<port>/udp` everywhere on the way.
 
@@ -423,12 +425,14 @@ server with many idle clients pays for). The Ktor client closes HTTP/3 connectio
 `ktor.deployment.connectionIdleTimeoutSeconds` with `EngineMain`, closes idle HTTP/1.1 connections first).
 
 A process that was frozen (an Android app frozen in the background or in Doze, a laptop that slept, a debugger stopped
-at a breakpoint) wakes with its idle timers overdue. Before an idle timer closes a connection, the endpoint reads what
+at a breakpoint) wakes with its idle timers overdue: they count the time the device slept too (on the JVM through
+`libksl`, since the JDK's clock may stand still meanwhile). Before an idle timer closes a connection, the endpoint reads what
 its sockets hold, without waiting, and processes it: a packet the peer sent meanwhile keeps the connection, and only a
 connection none of whose packets arrived closes (RFC 9000 section 10.1). Such a close can come up to about 100 ms after
 the deadline on the accelerated socket, which ends its receive in flight with its current wait. A `DatagramIo` of your own
 is not read this way. After a long freeze the peer has usually closed its side by its own idle timer, so keep-alive
-still decides whether a quiet connection survives.
+still decides whether a quiet connection survives. A request of the Ktor client that finds its connection ended so goes
+on a new one.
 
 ### Reply addresses
 
@@ -581,7 +585,7 @@ open connections out of use with `client.closeHttp3Connections()`
 ## Security limits
 
 The HTTP/3 listener runs the QUIC endpoint's protections ([QUIC: Admission and endpoint limits](quic-servers.md#admission-and-endpoint-limits),
-[threat model 3.1](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/threat-model.md#31-amplification) and [3.2](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/threat-model.md#32-resource-exhaustion)):
+[threat model 3.1](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/threat-model.md#31-amplification) and [3.2](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/threat-model.md#32-resource-exhaustion)):
 
 - **Amplification.** Before a client's address is validated, the server sends at most three times what it received
   (RFC 9000 section 8.1).
@@ -591,8 +595,8 @@ The HTTP/3 listener runs the QUIC endpoint's protections ([QUIC: Admission and e
 - **Hard limits.** `http3 { endpoint { maxConnections } }` 10 000, `maxConnectionsPerIp` 256 and `acceptQueue` 128 per
   listener ([QUIC connection limits](#quic-connection-limits)), and stateless answers (Retry, refusals, Version Negotiation, Stateless Reset) rate-limited to 8 per second per
   address and 1000 in total (`http3 { endpoint { expert { statelessPerAddressPerSecond, statelessTotalPerSecond } } }`,
-  experimental). What goes beyond is dropped and such clients see
-  a handshake timeout; a full accept queue instead refuses at once with CONNECTION_REFUSED. This is why a source NAT in front
+  experimental). A client beyond a hard limit is refused at once with CONNECTION_REFUSED; past the rate limits it gets no
+  answer and sees a handshake timeout. This is why a source NAT in front
   of the server matters ([Kubernetes](#kubernetes)): every client behind it shares both per-address limits.
 - **TCP connection limits.** `tcp { maxConnections }` (10 000 per connector: at the limit the connector stops accepting and
   the OS backlog holds new clients; keep it below `ulimit -n`) and `tcp { maxConnectionsPerIp }` (off by default: behind a
@@ -612,9 +616,13 @@ Each bounds the listener as a whole, over all its `loops`, whatever loop a conne
 
 | Option | Default | Over the limit |
 |---|---|---|
-| `maxConnections` | 10 000 | a new client's Initial is dropped silently; counted in `connectionsRefusedLimits` |
+| `maxConnections` | 10 000 | a new client is refused with CONNECTION_REFUSED; counted in `connectionsRefusedLimits` |
 | `maxConnectionsPerIp` | 256 (`null` is off) | the same, per client IP address (ports ignored) |
 | `acceptQueue` | 128 | handshaken connections the accept loop has not taken yet; a new client is refused with CONNECTION_REFUSED (`connectionsRefusedAcceptQueue`) |
+
+The last quarter of the places of `maxConnections` and of `maxConnectionsPerIp` (at least one, at most 256) goes only to clients
+whose address is proven: a client without a token gets a Retry first (one more round trip), whatever the admission policy
+says. An Initial's source address proves nothing, so handshakes in flight alone never fill either limit.
 
 The per-address limit counts the address the server sees. Raise it (up to `maxConnections`) or set it to `null` (`kuicksilver.http3.endpoint.maxConnectionsPerIp = off`)
 when many clients reach the server from one address:
@@ -626,8 +634,9 @@ when many clients reach the server from one address:
   [What can sit in front of the server](#what-can-sit-in-front-of-the-server)). The engine reads no PROXY protocol header on UDP, so such a proxy cannot
   pass the client's address on.
 
-A client over the per-address limit gets no answer and fails at its handshake timeout; a Kuicksilver client then falls
-back to TCP and marks the alternative broken. The first such refusal, and then at most one every 5 minutes per endpoint,
+A client over either limit is refused at once with CONNECTION_REFUSED (RFC 9000 section 5.2.2), as for a full accept
+queue; a Kuicksilver client then falls back to TCP and tries HTTP/3 again later. The refusals count toward the stateless
+answer limit: past it a client gets no answer and fails at its handshake timeout. The first refusal by the per-address limit, and then at most one every 5 minutes per endpoint,
 logs a warning: "QUIC per-IP limit (256) reached for <address>; behind NAT or kube-proxy set http3 { endpoint {
 maxConnectionsPerIp = null } }". Keep `maxConnections` as the overall bound, and keep the limit where
 the server sees real client addresses: it is what stops one address from taking every connection slot. It is on by default, unlike
@@ -649,7 +658,7 @@ val server = embeddedServer(Kuicksilver, configure = {
     routing { get("/") { call.respondText("ok") } }
 }
 server.start(wait = false)
-// for a metrics gauge: clients dropped by maxConnections or maxConnectionsPerIp since the start
+// for a metrics gauge: clients refused by maxConnections or maxConnectionsPerIp since the start
 val refusedByLimits = server.engine.http3Stats.sumOf { it.connectionsRefusedLimits }
 ```
 
@@ -722,7 +731,7 @@ with `fallback=HandshakeTimeout` or `marked broken` is a server that announces H
 | `Alt-Svc: clear` | `engine.http3Advertising` is `Clear` or `Drain` |
 | `Alt-Svc` names the wrong port | a port mapping or load balancer with another number: map the same number or send your own header ([Ports and Alt-Svc](#ports-and-alt-svc)) |
 | `curl --http3-only` times out, `tcpdump` shows nothing | UDP is blocked before the server: firewall, security group, `-p .../udp` missing, the Service has no UDP port, the load balancer has no UDP listener |
-| `tcpdump` shows Initials, no answer | the host firewall drops them; the per-IP or stateless rate limit or the admission policy drops them (all clients behind one NAT address: `engine.http3Stats` shows `connectionsRefusedLimits` growing, [QUIC connection limits](#quic-connection-limits)); answers leave from another source address ([reply addresses](#reply-addresses)) |
+| `tcpdump` shows Initials, no answer | the host firewall drops them; the stateless rate limit or the admission policy drops them (all clients behind one NAT address: `engine.http3Stats` shows `connectionsRefusedLimits` and `statelessRateLimited` growing, [QUIC connection limits](#quic-connection-limits)); answers leave from another source address ([reply addresses](#reply-addresses)) |
 | `curl --http3-only` fails with a TLS error | the certificate does not cover the name; with an `sniSelector`, a name it answers `null` for (`unrecognized_name`, CRYPTO_ERROR 0x170) |
 | Client `fallback = HandshakeTimeout`, then `BrokenAlternative` | UDP blocked on the client's network or in front of the server |
 | Client `fallback = Refused` | the server is in `Drain`, stopping, or its accept queue is full (`h3Failure` code 0x2, CONNECTION_REFUSED: transient, the next call tries HTTP/3 again); another code: the server's QUIC listener |

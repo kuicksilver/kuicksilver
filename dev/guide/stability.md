@@ -4,11 +4,11 @@
 change between any two 0.x releases, within the limits below.
 
 What Kuicksilver 0.3.x promises: which API you can build on, what may still change, how the promise is checked, and
-which platforms, Ktor versions and OpenSSL releases are covered. Kuicksilver is pre-1.0 ([README](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/README.md),
+which platforms, Ktor versions and OpenSSL releases are covered. Kuicksilver is pre-1.0 ([README](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/README.md),
 [CHANGELOG](changelog.md): Semantic Versioning, "before 1.0, any 0.x release may contain breaking changes"); this
 page says how far below that ceiling each part of the API stays. From 1.0, Semantic Versioning holds in full: no
 breaking change of the public API within 1.x. Which release carries what is the
-[version policy](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/roadmap.md#version-policy).
+[version policy](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/roadmap.md#version-policy).
 
 0.2.0 and 0.2.1 were removed from Maven Central, because their Kotlin/Native artifacts contained a local build path. Use
 0.3.0-rc1 or newer; what this page says of 0.2.x describes those releases as they were published.
@@ -29,7 +29,7 @@ above it).
 
 - **Stable** is the default for public API. `explicitApi()` is on in every module, so nothing becomes public by
   accident, and every public declaration carries KDoc that states its contract.
-- **Experimental** is where new API starts ([CONTRIBUTING](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/CONTRIBUTING.md): "it becomes stable after it has been
+- **Experimental** is where new API starts ([CONTRIBUTING](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/CONTRIBUTING.md): "it becomes stable after it has been
   used, in a later minor release"). Opt in per use site with `@OptIn(ExperimentalKuicksilverApi::class)` or for a
   module with `languageSettings.optIn("io.kuicksilver.annotations.ExperimentalKuicksilverApi")`. Some interfaces are
   stable to *use* but experimental to *implement* (`@SubclassOptInRequired`): `DatagramIo`, `CongestionController`
@@ -60,7 +60,7 @@ above it).
   branch rather than relying on exhaustiveness. Classes whose instances only the library creates (events, attempts,
   peer settings) have internal constructors, so new fields can be added.
 
-**Deprecation cycle** (from [CONTRIBUTING](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/CONTRIBUTING.md)): a stable declaration that goes away is first
+**Deprecation cycle** (from [CONTRIBUTING](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/CONTRIBUTING.md)): a stable declaration that goes away is first
 `@Deprecated` at level `WARNING` with a `ReplaceWith`, then `ERROR`, then removed, with at least one minor release
 between the steps. A change that cannot be expressed that way (a type that changes, a sealed hierarchy that gains a
 member) is made in a minor release and listed under **Changed** in the CHANGELOG with "breaking". 0.2.0 has such
@@ -71,7 +71,7 @@ Nothing is deprecated in 0.2.0. The two type aliases deprecated before 0.1.0, wh
 `io.kuicksilver.quic.PathChanged` (use `PathEvent.Changed`) and `io.kuicksilver.quic.wire.VersionProfile` (use
 `io.kuicksilver.quic.VersionProfile`), are removed; 0.2.0 is the first release whose API this page binds.
 
-**Security fixes** go to the latest 0.x release only ([SECURITY](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/SECURITY.md), "Supported versions").
+**Security fixes** go to the latest 0.x release only ([SECURITY](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/SECURITY.md), "Supported versions").
 
 ## How the promise is checked
 
@@ -88,11 +88,11 @@ Nothing is deprecated in 0.2.0. The two type aliases deprecated before 0.1.0, wh
   `tools/ci/matrix.sh`; the hosted CI's `apple` job runs it too) runs it over every
   module, which needs the Apple, Android and Kotlin/Native toolchains together. An intended API change regenerates the dumps with
   `updateKotlinAbi` in the same commit, and reviewers read the `api/` diff. Before a release, `./gradlew
-  checkKotlinAbi` must be green: the dumps are the contract of the version ([release.md](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/release.md)).
+  checkKotlinAbi` must be green: the dumps are the contract of the version ([release.md](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/release.md)).
 - **What the dumps do not catch**: behaviour, defaults and KDoc contracts. Those are covered by the module tests, the
   guides' code samples (`GuideSamplesTest`, kept in step by `tools/check/guide-sync.sh`) and the CHANGELOG entry every
   user-visible change needs.
-- **What the last gate measured**: [reliability.md](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/reliability.md) is generated from the gate's artifacts (interop
+- **What the last gate measured**: [reliability.md](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/reliability.md) is generated from the gate's artifacts (interop
   cells, fuzzing hours, soak trends, `negative_*` test counts). It reports observations, not promises.
 
 ## The native library ABI (`ksl`)
@@ -102,7 +102,7 @@ identity keys in OpenSSL, ABI 6 added the early-data controls for 0-RTT and the 
 hints for PMTUD: `ksl_udp_take_ptb`, `ksl_udp_emsgsize`, and a receive that no longer fails on a queued ICMP error; under 7 too,
 additive, `ksl_icmp_ptb_build`, `ksl_icmp_open`, `ksl_icmp_send` and `ksl_icmp_close` for a CONNECT-UDP proxy's ICMP Packet Too
 Big (RFC 9298 section 6.1, through a raw socket where the process may open one), `ksl_udp_take_unreachable` for a proxy's notice of an ICMP unreachable (section 3.1), `ksl_udp_send_src` and `ksl_udp_recv_dst` for the local address of a wildcard socket, `ksl_udp_sender` for
-several sender threads on one socket, `ksl_dns_query` for one record type from the system resolver, `ksl_resolve`,
+several sender threads on one socket, `ksl_udp_waiter_new`, `ksl_udp_wait`, `ksl_udp_waiter_wake` and `ksl_udp_waiter_free` for one thread that waits for many sockets, `ksl_dns_query` for one record type from the system resolver, `ksl_resolve`,
 `ksl_addr_info` and `ksl_nat64_synthesize` for Happy Eyeballs (one address family per lookup, the state of a local
 address, the platform's NAT64 synthesis), `ksl_chain_level` with
 `KSL_OPT_LEVEL_AFTER_PAUSE` for the security level on the path a platform verifier built, `ksl_ctx_verify_chain_path`
@@ -139,16 +139,17 @@ their public API (`io.ktor.network.sockets.InetSocketAddress`, the `ByteReadChan
 the address type by design, ADR-0004) and depend on `ktor-network` and `ktor-io` 3.6 as `api`. Only the engines check the version at
 runtime (below); a QUIC-only application that moves to another Ktor minor gets no check, and an incompatible change
 surfaces as a link error (`NoSuchMethodError`). The engines use some Ktor internals and
-vendor parts of Ktor CIO ([ktor-internal-api.md](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/ktor-internal-api.md)), so another major.minor is unsupported even
+vendor parts of Ktor CIO ([ktor-internal-api.md](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/ktor-internal-api.md)), so another major.minor is unsupported even
 when it links. The check (in `kuicksilver-ktor-network`):
 
 - **When.** Creating a client engine (`HttpClient(Kuicksilver)`, also when found through `ServiceLoader`) checks
   `ktor-client-core`, `ktor-http-cio`, `ktor-network`, `ktor-io` and `ktor-websockets`; starting a server engine
   (`start()`, not its construction) checks `ktor-server-core`, `ktor-http-cio`, `ktor-network` and `ktor-io`.
 - **How, on the JVM and Android.** For a class of each artifact it reads `Implementation-Version` from the manifest
-  of the jar that holds the class (falling back to the package's implementation version) and compares the first two
-  components with `3.6`; patch and qualifier are ignored. A version that cannot be read (Android after dexing, shaded
-  or repackaged jars, classes from a directory) passes silently.
+  of the jar that holds the class (falling back to the package's implementation version), when the title next to it
+  (`Implementation-Title`) is that artifact's, and compares the first two components with `3.6`; patch and qualifier
+  are ignored. A version that cannot be read (Android after dexing, shaded or repackaged jars, classes from a directory)
+  passes silently.
 - **On a mismatch** the engine fails with an `IllegalStateException`: "Kuicksilver's Ktor engines support Ktor 3.6.x,
   but <artifact> <version> is on the classpath. Align every io.ktor artifact to 3.6.x (for example with
   `platform("io.ktor:ktor-bom:3.6.<patch>")`), or, at your own risk, start the JVM with
@@ -166,14 +167,14 @@ Every artifact links OpenSSL statically; applications get OpenSSL fixes from Kui
 operating system.
 
 - **Branch.** OpenSSL 4.1.x from 0.3.0, and the 4.2 LTS branch once it is released (planned by OpenSSL for April 2027;
-  [ADR-0019](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/adr/0019-openssl-4-and-ech.md)): Encrypted Client Hello needs OpenSSL 4, and 3.5 LTS has none. The pin,
+  [ADR-0019](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0019-openssl-4-and-ech.md)): Encrypted Client Hello needs OpenSSL 4, and 3.5 LTS has none. The pin,
   **4.1.1** today, is in `gradle/openssl.toml` together with the tarball's SHA-256 and the fingerprint of the OpenSSL
   release signing key; the build verifies both before compiling (`tools/openssl/fetch.sh`). Its libcrypto contains zlib and brotli for TLS
   certificate compression, pinned in `gradle/compression-libs.toml` and verified the same way (brotli, which signs no
-  release, by its SHA-256, the tag and tree checked against the repository when the pin changes; [ADR-0025](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/adr/0025-zlib-and-brotli-in-libcrypto.md)).
+  release, by its SHA-256, the tag and tree checked against the repository when the pin changes; [ADR-0025](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0025-zlib-and-brotli-in-libcrypto.md)).
   4.1 is supported by OpenSSL
   until 2027-11-23; the move to 4.2 LTS is made in a minor release
-  ([version policy](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/roadmap.md#version-policy)). The CI job `openssl-next` (weekly, or
+  ([version policy](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/roadmap.md#version-policy)). The CI job `openssl-next` (weekly, or
   `only=openssl-next` by hand; never required, never a source of release artifacts) builds the release named in
   `gradle/openssl-next.toml` on linux-x64 and macos-arm64 and runs the C tests and a JVM smoke test against it (the build
   scripts take that pin from `KSL_OPENSSL_PIN`, Gradle from `-Pkuicksilver.openssl.pin=gradle/openssl-next.toml`); it
@@ -188,12 +189,12 @@ operating system.
   selects the `libssl4` runtime package and soname `libssl.so.4`). Published artifacts never use a system OpenSSL. A
   system OpenSSL carries none of the patches of the bundled one (ADR-0019), so what they bring is absent: ECH, and RFC 9325
   section 7.2.1's sequence-number nonce for TLS 1.2 AES-GCM, which is met only with the bundled OpenSSL (the distribution's
-  libssl starts the nonce at random, unique per key as RFC 5288 asks; [RFC 9325 §7.2.1](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/rfc/9325.md#s7-2-1-gcm-nonce)).
-- **Updates** follow the commitments in [SECURITY.md, OpenSSL](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/SECURITY.md#openssl): a Kuicksilver release with the
+  libssl starts the nonce at random, unique per key as RFC 5288 asks; [RFC 9325 §7.2.1](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/rfc/9325.md#s7-2-1-gcm-nonce)).
+- **Updates** follow the commitments in [SECURITY.md, OpenSSL](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/SECURITY.md#openssl): a Kuicksilver release with the
   fixed OpenSSL within 72 hours of an OpenSSL advisory for a Critical or High issue reachable through Kuicksilver,
   within 7 days for a reachable Moderate or Low one, and in the next minor release for issues that are not reachable
   and for a non-security 4.1.x patch release, with a GitHub Security Advisory for each reachable issue. The releases for reachable issues are patch releases (0.X.Y) of the latest line
-  ([version policy](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/roadmap.md#version-policy)).
+  ([version policy](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/roadmap.md#version-policy)).
 - **Visibility.** The version stays visible in the native libraries; the JVM jar's manifest names it as
   `OpenSSL-Version` and `OpenSSL-SHA256`.
 - **Symbols.** On Kotlin/Native and in the JNI libraries the OpenSSL inside cannot clash with another OpenSSL or

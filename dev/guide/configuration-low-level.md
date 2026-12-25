@@ -35,8 +35,8 @@ are the endpoint's ([`quicEndpointConfig { }`](#quicendpointconfig--)). Guide: [
 | `initialStreamWindow` | `Long` (bytes) | 524 288 (512 KiB) | 0.3.0 | stable | | receive window of each stream at its start (`initial_max_stream_data_*`), 1..`maxStreamWindow`; doubles while the application reads a whole window in under four RTTs. HTTP/3 (`Http3Endpoint`, both Ktor engines) refuses less than 1024 (RFC 9114 section 6.2) |
 | `initialConnectionWindow` | `Long` (bytes) | 786 432 (768 KiB) | 0.3.0 | stable | | receive window of the connection at its start (`initial_max_data`), 1..`maxConnectionWindow`; kept at least 1.5 x the largest stream window |
 | `maxStreamWindow` | `Long` (bytes) | 6 291 456 (6 MiB) | 0.3.0 | stable | | ceiling of a stream's receive window, at least `initialStreamWindow`, at most 2^30 (1 GiB: a stream's unread data is held in one buffer): the most unread data one stream holds |
-| `maxConnectionWindow` | `Long` (bytes) | 15 728 640 (15 MiB) | 0.3.0 | stable | | ceiling of the connection's receive window, at least `initialConnectionWindow`, at most 2^60 (`QuicConfig.MAX_WINDOW`); the Ktor engines raise the default to fit their WebTransport sessions, and refuse sessions whose need exceeds 2^60 |
-| `maxSendBuffer` | `Long` (bytes) | 4 194 304 (4 MiB) | 0.3.0 | stable | | unacknowledged send data the connection buffers over all streams, 1..2^30 (1 GiB); writers wait beyond it; a write takes no byte beyond the peer's credit for the stream or the connection, so a stalled stream never fills it |
+| `maxConnectionWindow` | `Long` (bytes) | 15 728 640 (15 MiB) | 0.3.0 | stable | | ceiling of the connection's receive window, at least `initialConnectionWindow`, at most 2^60 (`QuicConfig.MAX_WINDOW`); on a client also the most data the streams of one connection hold unread before its other streams wait for credit; the Ktor engines raise the default to fit their WebTransport sessions, and refuse sessions whose need exceeds 2^60 |
+| `maxSendBuffer` | `Long` (bytes) | 4 194 304 (4 MiB) | 0.3.0 | stable | | unacknowledged send data the connection buffers over all streams, 1..2^30 (1 GiB); writers wait beyond it; the memory allocated for it stays within five times this size plus 4 KiB per stream; a write takes no byte beyond the peer's credit for the stream or the connection, so a stalled stream never fills it |
 
 ### `quicConfig { pathMtu { } }`
 
@@ -120,10 +120,10 @@ client-only endpoint), `toBuilder()`. The one place for the connection ID length
 | `server` | `QuicServerConfig?` | `null` | 0.2.0 | stable | | the server side; `null` is a client-only endpoint, which admits no connection |
 | `connectionIdLength` | `Int` (bytes) | 8 | 0.2.0 | stable | | length (4..20) of every connection ID the endpoint issues, applied to every connection's `QuicConfig`; with a `loadBalancer` it must be the load balancer's |
 | `loops` | `Int` | 1 | 0.2.0 | stable | | endpoint loops sharing the port, 1..255; more than 1 needs a `server` and no `runtime { dispatcher }` ([Several loops on one port](quic-servers.md#several-loops-on-one-port)) |
-| `maxConnections` | `Int` | 10 000 | 0.2.0 | stable | 🔒 | beyond this many connections new Initials are dropped silently, counted over the whole endpoint, all loops; at least 1 |
-| `maxConnectionsPerIp` | `Int?` | 256 | 0.2.0 | stable | 🔒 | connections one client IP may hold, ports ignored, over the whole endpoint; `null` for no limit; the excess is dropped silently, and the first refusal logs one warning (then at most one every 5 minutes) |
+| `maxConnections` | `Int` | 10 000 | 0.2.0 | stable | 🔒 | beyond this many connections a new client is refused with CONNECTION_REFUSED, counted over the whole endpoint, all loops; at least 1. The last quarter of the places (at most 256) asks an unvalidated client for a Retry first |
+| `maxConnectionsPerIp` | `Int?` | 256 | 0.2.0 | stable | 🔒 | connections one client IP may hold, ports ignored, over the whole endpoint; `null` for no limit; the excess is refused, and the last places are kept for validated clients, the same way; the first refusal logs one warning (then at most one every 5 minutes) |
 | `acceptQueue` | `Int` | 128 | 0.2.0 | stable | | handshaken connections waiting for `accept()`, over all loops, at least 1; while full, a new client is refused statelessly with CONNECTION_REFUSED |
-| `maxConnectionLifetime` | `Duration?` | `null` (none) | 0.2.0 | stable | | server connections older than this close with NO_ERROR |
+| `maxConnectionLifetime` | `Duration?` | `null` (none) | 0.2.0 | stable | | server connections older than this close with NO_ERROR; over HTTP/3 (`Http3Endpoint`) they get GOAWAY at this age and close as long again after it, 5 minutes at most |
 | `admission` | `ConnectionAdmission` | `ConnectionAdmission.default()` | 0.2.0 | stable | 🔒 | decides per new client Initial: `Allow`, `Retry`, `Drop` or `Close(code)`; `default(maxInflightHandshakes = 256, maxHandshakeBufferBytes = 8 MiB)` asks an unvalidated client for a Retry above either |
 | `loadBalancer` | `QuicLbConfig?` | `null` | 0.3.0 | experimental | | QUIC-LB server connection IDs (draft-ietf-quic-load-balancers-21); needs a `server`, `connectionIdLength` = 1 + server ID + nonce and at least 8; change with `QuicEndpoint.updateLoadBalancer` ([Behind a load balancer](quic-servers.md#behind-a-load-balancer)) |
 
@@ -195,7 +195,7 @@ drives QUIC, TLS over TCP and `Socket.tls()`; its properties stay readable (a `T
 | `sniSelector` | `(suspend (ClientHelloInfo) -> ServerTlsOverride?)?` | `null` | 0.2.0 | stable | | servers, TCP and QUIC: picks a `ServerTlsOverride(identity, alpn, clientAuth, trust)` per ClientHello; `null` with SNI: `unrecognized_name`, without SNI: the default `identity` (none: `missing_extension`) ([TLS guide](tls.md#certificate-per-name-sni)) |
 | `sessionTickets` | `SessionTicketConfig` | `SessionTicketConfig.Default` | 0.2.0 | stable | 🔒 | the keys and lifetime of a TLS-over-TCP server's tickets and of a QUIC server with `acceptEarlyData` (the only QUIC servers that issue tickets) |
 | `keylog` | `KeylogSink?` | `null` | 0.2.0 | delicate | 🔒 | TLS secrets as RFC 9850 key log lines ([Key logging](tls.md#key-logging)) |
-| `handshakeTimeout` | `Duration` | 10 s | 0.2.0 | stable | | TLS over TCP only (QUIC uses `QuicConfig.handshakeTimeout`); positive (`Duration.INFINITE`: no deadline); the Ktor client derives it from `connectTimeout` |
+| `handshakeTimeout` | `Duration` | 10 s | 0.2.0 | stable | | TLS over TCP only (QUIC uses `QuicConfig.handshakeTimeout`); positive (`Duration.INFINITE`: no deadline); the Ktor client sets no deadline of its own here: its connect timeout bounds the handshake |
 | `revocation` | `RevocationPolicy` | `RevocationPolicy.StapledIfPresent` | 0.3.0 | experimental | 🔒 | clients: how the OCSP response the server staples is checked: `Off`, `StapledIfPresent` (soft-fail without one), `RequireStapled` (only with a trust `ksl` verifies: `AnchoredCa`, `Platform` on Linux Native); a must-staple certificate needs one under every policy but `Off` (RFC 7633); a failed staple check is alert 113, a configured CRL gives 44, 45, 42, 51, 48 or 46 ([Certificate revocation](tls.md#certificate-revocation)) |
 | `ocspStapling` | `OcspStapling?` | `null` | 0.3.0 | experimental | | servers: the OCSP response stapled when the client asks and it is for the leaf sent and fresh; `update` replaces it at run time |
 | `keyExchangeGroups` | `KeyExchangeGroups` | `KeyExchangeGroups.Default` (X25519MLKEM768, X25519, P-256, X448, P-384, P-521; client shares for the first two) | 0.3.0 | experimental | 🔒 | 1 to 8 groups, most preferred first, no duplicates, 1 to 4 key shares from the list (clients only); with `Tls12And13` at least one elliptic curve; a server picks by its own order, a group the client sent a share for first, else a HelloRetryRequest ([Key exchange groups](tls.md#key-exchange-groups)) |
@@ -226,7 +226,7 @@ drives QUIC, TLS over TCP and `Socket.tls()`; its properties stay readable (a `T
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `keys` (constructor) | `List<ByteArray>?` | `null` (generated in the process) | 0.2.0 | stable | 🔒 | explicit ticket keys, 1 to 64 entries of 80 bytes, shared by the servers of one fleet |
+| `keys` (constructor) | `List<ByteArray>?` | `null` (generated in the process) | 0.2.0 | stable | 🔒 | explicit ticket keys, 1 to 64 entries of 80 bytes, shared by the servers of one fleet; a QUIC server with them accepts no 0-RTT in its first 20 seconds ([0-RTT](zero-rtt.md)) |
 | `rotateEvery` | `Duration` | 1 day | 0.2.0 | stable | | how often the active ticket key is replaced, positive, at most 7 days |
 | `ticketLifetime` | `Duration` | 12 hours | 0.2.0 | stable | | how long a ticket stays valid, at least 1 s, at most `rotateEvery / 2` |
 
@@ -258,7 +258,7 @@ DER.
 |---|---|---|
 | `TlsIdentity.fromPem(chainPem, keyPem, password)` | `password = null` (encrypted keys are refused) | chain plus one PKCS#8 key; `keyPem` is zeroed and the key lives in OpenSSL only |
 | `TlsIdentity.fromDer(chain, keyDer)` | | the same from DER; `keyDer` is zeroed |
-| `TlsIdentity.fromKeyStore(keyStore, alias, password)`, `fromPkcs12(bytes, password)` | | JVM only |
+| `TlsIdentity.fromKeyStore(keyStore, alias, password)`, `fromPkcs12(bytes, password)` | | JVM only; `password` is only read and stays yours to wipe |
 | `keylogFile(path)` (*delicate*) | | a 0600 key log file, refused for links, foreign owners and file systems without POSIX permissions |
 | `keylogFile(context, name)` (Android, *delicate*) | `name = "kuicksilver-keylog.txt"` | in the app's files; `null` in a non-debuggable build |
 | `keylogFromEnvironment()` (*delicate*) | | `SSLKEYLOGFILE`, read only when called |
@@ -377,11 +377,11 @@ a value its SETTINGS field cannot hold. Guide: [HTTP/2 on the client](client.md#
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
 | `headerTableSize` | `Long` (bytes) | 4096 | 0.3.0 | experimental | | `SETTINGS_HEADER_TABLE_SIZE`, 0..65 536: the HPACK dynamic table the peer may use towards us |
-| `maxConcurrentStreams` | `Long` | 100 | 0.3.0 | experimental | 🔒 | `SETTINGS_MAX_CONCURRENT_STREAMS`, 0..2^31 - 1: streams the peer may have open towards us; a stream the peer reset still counts until its handler has finished |
+| `maxConcurrentStreams` | `Long` | 100 | 0.3.0 | experimental | 🔒 | `SETTINGS_MAX_CONCURRENT_STREAMS`, 0..2^31 - 1: streams the peer may have open towards us, and the most requests of one connection whose handlers run at once: a handler still counts after its stream ended or was reset, and a further request waits for one to finish |
 | `initialStreamWindow` | `Long` (bytes) | 524 288 (512 KiB) | 0.3.0 | experimental | | `SETTINGS_INITIAL_WINDOW_SIZE`, 0..2^31 - 1: the receive window each stream starts with |
 | `maxStreamWindow` | `Long` (bytes) | 6 291 456 (6 MiB) | 0.3.0 | experimental | | the largest a stream's receive window grows to while the application reads faster than the window |
 | `initialConnectionWindow` | `Long` (bytes) | 786 432 (768 KiB) | 0.3.0 | experimental | | the connection's receive window, at least 65 535 |
-| `maxConnectionWindow` | `Long` (bytes) | 15 728 640 (15 MiB) | 0.3.0 | experimental | | the largest the connection's receive window grows to, at most 2^31 - 1 |
+| `maxConnectionWindow` | `Long` (bytes) | 15 728 640 (15 MiB) | 0.3.0 | experimental | | the largest the connection's receive window grows to, at most 2^31 - 1; on a client also the most content the responses of one connection hold unread before its other requests wait for credit |
 | `maxFrameSize` | `Long` (bytes) | 16 384 | 0.3.0 | experimental | | `SETTINGS_MAX_FRAME_SIZE`, 16 384..16 777 215: the largest frame payload we accept |
 | `maxFieldSectionSize` | `Long` (bytes) | 65 536 (64 KiB) | 0.3.0 | experimental | 🔒 | `SETTINGS_MAX_HEADER_LIST_SIZE`, 1..2^30 - 1: the largest field section we decode (name + value + 32 per field, as HTTP/3 counts its `maxFieldSectionSize`); a larger one fails only its stream, its compressed form is buffered up to twice this, beyond that the connection ends |
 | `settingsAckTimeout` | `Duration` | 10 s | 0.3.0 | experimental | | how long our SETTINGS may go unacknowledged before the connection ends with `SETTINGS_TIMEOUT` |

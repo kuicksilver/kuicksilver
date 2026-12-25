@@ -14,7 +14,7 @@ Both engines report what they do without a logging dependency, in their `observa
 are stable, the listeners (`eventListener`, `connectionListener`) experimental. The QUIC side
 is the one described in [QUIC: Observability](quic-operations.md#observability): counters, a `KuicksilverLogger`, a
 `ConnectionListener` and qlog.
-[`samples/kq-cli`](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/samples/kq-cli/README.md) puts the client side together in a command line, `kq get -v <url>`:
+[`samples/kq-cli`](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/samples/kq-cli/README.md) puts the client side together in a command line, `kq get -v <url>`:
 the protocol of each response and why, the QUIC connection (handshake time, RTT, ALPN, 0-RTT), the `Alt-Svc` learned
 and a qlog trace per connection, built for macOS, Linux and Windows.
 
@@ -53,7 +53,9 @@ TCP client closed at accept, before TLS, with the reason: `per-IP limit` or `HTT
 limits](server.md#connection-limits); or a QUIC client the HTTP/3 endpoint turned away before it became a connection,
 with `HTTP/3.0` and a reason such as `per-IP limit`, `admission policy` or `QUIC invalid token`, at most 64 a second
 per endpoint loop; see [Observability](quic-operations.md#observability)), and `requestStarted` / `requestEnded`
-around the application's pipeline with the `ApplicationCall` (its response status) and the pipeline's failure, if any.
+around the application's pipeline with the `ApplicationCall` (its response status) and the pipeline's failure, if any:
+also that of a response whose head went out and whose content did not (the client cut it or stopped taking it, or it did
+not match its `Content-Length`, which is logged as a warning over HTTP/2 and HTTP/3).
 On the running engine, `engine.http3Stats` (0.3.0) gives the QUIC endpoint counters (`EndpointStats`) of every HTTP/3
 listener, one per connector serving HTTP/3: datagrams, drops, refusals by the admission policy, the connection limits
 and the accept queue, handshakes ([Deploying: Observability](deployment.md#observability)).
@@ -61,7 +63,7 @@ and the accept queue, handshakes ([Deploying: Observability](deployment.md#obser
 **Client.** `engine { observability { eventListener = ... } }` takes a `KuicksilverEventListener`, an abstract class with an empty method
 per event in the manner of OkHttp's `EventListener`: `callStart`, `callEnd` (protocol and status) or `callFailed`;
 `protocolSelected` with a `ProtocolReason` (`Configuration`, `NotSecure`, `ExistingConnection`, `Race`, `NoAlternative`,
-`BrokenAlternative`, `WebSocket`, `Fallback`, `Proxy`, `Http3Disabled`, `HttpsRecord`, `AltSvcStoreFailed` (an `AltSvcStore` of yours threw while the network was recorded: no Alt-Svc until it works, over TCP or to the endpoints of HTTPS records; `H3Only`, `Preferred` and hinted calls and WebTransport sessions go on as usual); on the TCP path it comes once the
+`BrokenAlternative`, `WebSocket`, `Fallback`, `Proxy`, `Http3Disabled`, `HttpsRecord`, `AltSvcStoreFailed` (an `AltSvcStore` of yours threw as the call read it, or while the network was recorded: no Alt-Svc until it works, over TCP or to the endpoints of HTTPS records; `H3Only`, `Preferred` and hinted calls and WebTransport sessions go on as usual); on the TCP path it comes once the
 connection is in hand, with `HTTP_2_0` when the server picked `h2`, since 0.3.0); `raceEnded` (winner, head start, why HTTP/3 lost); `altSvcUsed`,
 `httpsRecordUsed` (an endpoint of the origin's HTTPS record) and `altSvcMarkedBroken`; `fallback` from HTTP/3 to TCP,
 with the HTTP/3 failure itself (not the `FallbackReason`, which is on the response, below); `retry` (a request the server

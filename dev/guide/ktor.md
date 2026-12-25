@@ -300,7 +300,8 @@ major.minor is not supported even when it happens to link.
   `ktor-client-core`, `ktor-http-cio`, `ktor-network`, `ktor-io` and `ktor-websockets`; starting a server engine checks
   `ktor-server-core`, `ktor-http-cio`, `ktor-network` and `ktor-io` (every artifact whose internals the engines use or
   whose code they adapt). On the JVM and Android the version is the `Implementation-Version` in the manifest of the jar
-  that holds each class; when the major.minor is not 3.6, the engine fails with an `IllegalStateException` naming the
+  that holds each class, when its `Implementation-Title` is that artifact's (an application packed into one jar has its
+  own title and version there); when the major.minor is not 3.6, the engine fails with an `IllegalStateException` naming the
   artifact, its version and the fix. Where no version can be read (shaded or repackaged jars, classes from a directory)
   the check passes silently, and so it does on every Android app: dexing drops the jars' manifests, so the check
   never fires there.
@@ -377,7 +378,7 @@ request now contains its own failure.
 
 **Other HTTP implementations.** The engine interop bench runs both engines against Ktor's Netty and CIO engines,
 OkHttp, the JDK's HttpClient and Netty's HTTP/2 and HTTP/3 codecs on the JVM; its pairs, scenarios and the peers'
-deviations are in [interop.md](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/interop.md#engine-interop-the-ktor-engines-against-other-http-stacks-jvm-2026-11-13).
+deviations are in [interop.md](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/interop.md#engine-interop-the-ktor-engines-against-other-http-stacks-jvm-2026-11-13).
 
 **Other WebSocket peers.** The engines check every frame against the handshake (RFC 6455 sections 5.1 and 5.2, RFC
 7692 section 6.1), stricter than Ktor's own engines:
@@ -409,24 +410,24 @@ Both engines therefore open their HTTP/1.1 TCP sockets through `kuicksilver-ktor
 the JVM and Android that is `ktor-network` as before; on Kotlin/Native it is a TCP socket of Kuicksilver on Ktor's selector
 that binds and connects the address `getaddrinfo` returned. So on every platform:
 
-- a server connector with a specific `host` (`::1`, `127.0.0.1`, a global address) listens on that address only; `::` and
-  `0.0.0.0` stay the wildcards, and a connector without a `host` binds `::` with `IPV6_V6ONLY` off, one dual-stack socket
-  that IPv4 clients reach as IPv4-mapped addresses;
+- a server connector with a specific `host` (`::1`, `127.0.0.1`, a global address) listens on that address only; `0.0.0.0` is
+  every IPv4 address and no IPv6 one (`ktor-network` on the JVM binds it dual-stack), and `::`, or no `host`, binds `::` with
+  `IPV6_V6ONLY` off, one dual-stack socket that IPv4 clients reach as IPv4-mapped addresses;
 - the client's HTTP/1.1 connection (and its connection to an HTTP proxy) goes to the address in the URL; an
   IPv4-mapped literal (`[::ffff:127.0.0.1]`) is connected over IPv4, as the JVM does. A host name is resolved to all its
   addresses and connected with Happy Eyeballs ([Happy Eyeballs](client.md#happy-eyeballs)); HTTP/3 races the same addresses over
   QUIC.
 - Name lookups block a thread (`getaddrinfo`): at most 8 of each address family run at once, on their own share of
   `Dispatchers.IO`, and a name has one lookup per address family in flight however many requests wait for it, so a stalled resolver cannot take the
-  threads the sockets run on (threat model 3.21). An address literal is never looked up.
+  threads the sockets run on (threat model 3.21). A lookup that still waits for a thread when the last request that wanted
+  it gave up never runs, so names nobody waits for any more do not hold up the next one. An address literal is never looked up.
 
 HTTP/3 uses the accelerated `ksl` UDP socket, which carries the full address on every platform (the Ktor client's endpoint
-is dual-stack, ADR-0006). The portable Kotlin/Native UDP socket (`IoPreference.Portable`, or a sandbox that refuses the
-accelerated one) still uses `ktor-network`: it refuses to bind a specific IPv6 address (`UnsupportedOperationException`)
-and to send to an IPv6 address (`IOException`), for the same reason. Tests:
+is dual-stack, ADR-0006). Kotlin/Native has no other UDP socket for QUIC: where a sandbox refuses this one, calls go over
+TCP. Tests:
 `ServerH1Test.negative_ipv6ConnectorListensOnItsAddressOnly`,
 `ClientH1Test.negative_h1ToIpv6LiteralReachesThatAddressOnly`, `ClientH1Test.plainHttpToIpv6Literal`,
-`ClientH3Test.h1ToIpv6Loopback`, `TcpSocketsTest`, `KtorDatagramIoTest`.
+`ClientH3Test.h1ToIpv6Loopback`, `TcpSocketsTest`.
 
 ---
 

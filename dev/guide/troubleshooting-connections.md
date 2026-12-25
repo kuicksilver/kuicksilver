@@ -9,7 +9,9 @@ Part of [Troubleshooting](troubleshooting.md).
 `QuicException.ConnectionLost.Timeout` with `kind = TimeoutKind.Handshake`: nothing the handshake needed came back
 within `QuicConfig.handshakeTimeout` (10 s).
 
-**Which timeout fired.** A raw QUIC `connect` has one timer, `QuicConfig.handshakeTimeout`. The Ktor client has two for an
+**Which timeout fired.** A raw QUIC `connect` has one timer, `QuicConfig.handshakeTimeout`, which on a resumption also
+covers the check of the remembered certificate chain before the first packet (the message says so when it did not finish
+in time). The Ktor client has two for an
 HTTP/3 setup, and the earlier one ends it: the connect timeout (`HttpTimeout`'s `connectTimeoutMillis`, else the engine's
 `connectTimeout`, 10 s) and the QUIC handshake timer, which the engine sets to its own `connectTimeout` (since 0.3.0;
 `http3 { quic { handshakeTimeout } }` is refused as derived). Either way the response's diagnostics say
@@ -38,7 +40,7 @@ its own `handshakeTimeout` ended (the Ktor server sets it with `http3 { quic { h
 | Cause | How to tell | Fix |
 |---|---|---|
 | UDP is blocked between client and server (corporate firewall, captive portal, a cloud security group open for TCP 443 only) | the server's `EndpointStats.datagramsReceived` does not move; TCP to the same port works; the Ktor client's `kuicksilverDiagnostics.fallback` is `HandshakeTimeout`, later `BrokenAlternative` | open UDP on the port ([Deploying the HTTP/3 server](deployment.md#firewalls-and-security-groups)); with the Ktor client use `Http3Discovery.Auto` or `Preferred`, which fall back to TCP ([The Ktor client never uses HTTP/3](troubleshooting-reference.md#the-ktor-client-never-uses-http3-or-stops-using-it)) |
-| The server refuses silently: `maxConnections` (10 000) or `maxConnectionsPerIp` (256) reached | server `EndpointStats.connectionsRefusedLimits`, `initialsDropped` (Ktor server: `engine.http3Stats`) | raise the limits in `quicEndpointConfig { }` (Ktor server: `http3 { endpoint { maxConnections, maxConnectionsPerIp } }`) or spread the load |
+| The server refuses without an answer: `maxConnections` (10 000) or `maxConnectionsPerIp` (256) reached, with more clients than the stateless rate limits answer (each of the others fails at once with CONNECTION_REFUSED) | server `EndpointStats.connectionsRefusedLimits`, `statelessRateLimited` (Ktor server: `engine.http3Stats`) | raise the limits in `quicEndpointConfig { }` (Ktor server: `http3 { endpoint { maxConnections, maxConnectionsPerIp } }`) or spread the load |
 | Wrong address or port, nothing listening | no server traffic at all; on Kotlin/Native a QUIC server needs the accelerated socket | check `QuicEndpoint.localAddress` on the server and the address the client resolved |
 | Heavy loss on the first flight (radio links, a peer using `X25519MLKEM768`, whose first flights span two datagrams) | the qlog shows Initial retransmissions at 1 s, 2 s, 4 s | lower `quicConfig { expert { initialRtt } }` (default 333 ms, at most 10 s), see [QUIC: Configuration](quic.md#configuration); a client endpoint that already finished a connection to the same server address starts from its last smoothed RTT on its own |
 | The client's platform verifier waits on slow OCSP or AIA fetches (`TrustConfig.Platform` on Apple and Windows) | the handshake stalls after the server's certificate arrives (qlog) | allow the verifier's network access, or verify against `AnchoredCa` |
@@ -86,7 +88,7 @@ with `http3 { earlyData { enabled = true } }`, so without it only a lost datagra
   2 days): not resuming would change nothing there.
 - `H3Only` fails the call with `ServerConnectionIdChanged` once the attempt ends; the raw QUIC API fails `connect` with it.
 
-Interop: [msquic's provisional SCID](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21).
+Interop: [msquic's provisional SCID](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21).
 
 ### `connect` fails at once with `TransportClosed(code = 0x02)`
 
@@ -203,10 +205,11 @@ client knows at once), or it drops the Initial silently (the client waits for it
 |---|---|---|---|
 | `connectionsRefusedAcceptQueue` | `TransportClosed(code = 0x02)` | `acceptQueue` (128) handshaken connections wait for `accept()` | accept faster, or raise `acceptQueue` (Ktor server: `http3 { endpoint { acceptQueue } }`) |
 | `connectionsRefusedShutdown` | `TransportClosed(code = 0x02)` | `QuicEndpoint.shutdown` (the Ktor server's `stop`) is running | connect to another instance; wait for the new one |
-| `connectionsRefusedLimits`, `initialsDropped` | nothing, then "Handshake timeout after 10s" | `maxConnections` (10 000) or `maxConnectionsPerIp` (256) reached (Ktor server: `http3 { endpoint { maxConnections, maxConnectionsPerIp } }`; the per-IP refusal logs a [warning](troubleshooting-reference.md#quic-per-ip-limit-reached)), `expert { initialAdmissionQueue }` overflow, or an Initial from a reflective source port (53, 123, 1900, 5353, 11211) | raise the limit in `quicEndpointConfig { }` (Ktor server: [QUIC connection limits](deployment.md#quic-connection-limits)), or find the client that holds the connections; a NAT puts many users behind one IP |
+| `connectionsRefusedLimits` | `CONNECTION_REFUSED` (0x02); past the stateless rate limits nothing, then "Handshake timeout after 10s" | `maxConnections` (10 000) or `maxConnectionsPerIp` (256) reached (Ktor server: `http3 { endpoint { maxConnections, maxConnectionsPerIp } }`; the per-IP refusal logs a [warning](troubleshooting-reference.md#quic-per-ip-limit-reached)) | raise the limit in `quicEndpointConfig { }` (Ktor server: [QUIC connection limits](deployment.md#quic-connection-limits)), or find the client that holds the connections; a NAT puts many users behind one IP |
+| `initialsDropped` | nothing, then "Handshake timeout after 10s" (`CONNECTION_REFUSED` for a connection that could not be set up) | `expert { initialAdmissionQueue }` overflow, an Initial from a reflective source port (53, 123, 1900, 5353, 11211), the admission policy's `Drop`, or a connection that could not be set up (a closed `TlsIdentity`): the log has its warning | raise the queue, or fix what the warning's cause names |
 | `connectionsRefusedAdmission` | nothing, or the `ConnectionAdmission` close code | your `ConnectionAdmission` said `Drop` or `Close(code)`, or the Ktor server is in `Drain` (it refuses new QUIC clients through its admission policy: `TransportClosed(code = 0x02)`); the default asks an unvalidated client for a Retry (it does not drop it) above 256 handshakes in flight or 8 MiB of handshake data | check the admission policy and its `maxInflightHandshakes` |
 | `statelessRateLimited` | nothing | Retry, Version Negotiation, Stateless Reset or refusals withheld by `expert { statelessPerAddressPerSecond }` (8) or `expert { statelessTotalPerSecond }` (1000) | a flood or a scan; when real clients are hit, raise the limits in `quicEndpointConfig { expert { } }` (Ktor server: `http3 { endpoint { expert { } } }`, experimental), or better make clients reach the server from their own addresses ([Deploying: Kubernetes](deployment.md#kubernetes)) |
-| `invalidTokens`, `retriesSent` | `INVALID_TOKEN` | a Retry token that expired or came from another address (the client moved, or a load balancer sent the second Initial to another server) | keep a client's packets on one server; see [Deploying](deployment.md) |
+| `invalidTokens`, `retriesSent` | `INVALID_TOKEN` | a Retry token that expired, came from another address or had made its one connection already (the client moved, or a load balancer sent the second Initial to another server) | keep a client's packets on one server; see [Deploying](deployment.md) |
 
 The Ktor engines have their own limits: the client waits for a free connection beyond `pool { maxConnections }` or
 `pool { maxConnectionsPerRoute }` and fails with `ConnectTimeoutException` when the connect timeout runs out first ([requests wait and then fail](troubleshooting-reference.md#requests-wait-and-then-fail-with-connecttimeoutexception)).
@@ -241,7 +244,8 @@ CONNECTION_CLOSE is sent.
   `ptoCount`) and the qlog; report the trace if the connection stopped sending with credit available.
 
 `maxConnectionLifetime` on the server endpoint ends connections deliberately: `TransportClosed(code = 0)` with the
-reason "connection lifetime reached". The Ktor client's `idleTimeout` (5 minutes) is a separate pool timer that closes
+reason "connection lifetime reached". Over HTTP/3 the connection gets GOAWAY at that age, and this close only ends what is
+still running as long again after it (5 minutes at most). The Ktor client's `idleTimeout` (5 minutes) is a separate pool timer that closes
 unused connections on the client side.
 
 ### `StatelessReset` or `ApplicationClosed`
@@ -272,8 +276,9 @@ unused connections on the client side.
 | 0x0f `AEAD_LIMIT_REACHED` | "AEAD integrity limit reached", "AEAD confidentiality limit reached without a possible key update" | too many forged packets, or a peer that never allowed a key update |
 | 0x0100 + alert | the TLS message | see [certificate errors](#the-handshake-fails-with-a-certificate-error) |
 
-`ConnectionLost.Internal` is a bug or a failing endpoint loop: the connection is dropped without CONNECTION_CLOSE (the
-peer sees an idle timeout). A loop that died is logged at `Error` ("endpoint <address> loop <n>: <what>; closing the
+`ConnectionLost.Internal` is a bug, a `TofuStore` that failed to store a key, or a failing endpoint loop. The peer gets a
+CONNECTION_CLOSE with `INTERNAL_ERROR` (0x01, reason "internal error"); the exception itself stays on your side. When the
+loop itself died nothing is sent, and the peer sees an idle timeout. A loop that died is logged at `Error` ("endpoint <address> loop <n>: <what>; closing the
 endpoint"), and exceptions that escaped a loop coroutine are counted in `EndpointStats.uncaughtFailures`. Please report
 it with the stack trace of its `cause`.
 
@@ -336,8 +341,9 @@ moves it, with `http3 { migration }`) and opens the next one from a new socket. 
 ### Transfers stall over a VPN or tunnel (MTU black hole)
 
 DPLPMTUD raises the packet size above 1200 bytes only on sockets that set DF. A path that silently drops large packets
-(a tunnel with a small MTU that does not send ICMP) is detected: three lost packets above 1200 bytes, or two PTOs in a
-row while a large packet is unanswered, bring the connection back to 1200 and pause the search for 60 s
+(a tunnel with a small MTU that does not send ICMP) is detected: three lost packets above 1200 bytes with none as large
+delivered since, or two PTOs in a row while a large packet is unanswered, bring the connection back to 1200 and pause the
+search for 60 s
 ([QUIC: Path MTU](quic-transport.md#path-mtu)). Each drop costs a few round trips.
 
 - Watch `ConnectionStats.pathMtu`, `ConnectionEvent.MtuUpdated` and the qlog.
@@ -352,8 +358,10 @@ row while a large packet is unanswered, bring the connection back to 1200 and pa
   (experimental; [QUIC: Choosing a congestion controller](quic-transport.md#choosing-a-congestion-controller)).
 - **Receive windows**: a slow reader keeps the initial windows (512 KiB per stream, 768 KiB per connection); they grow
   to `maxStreamWindow` (6 MiB) and `maxConnectionWindow` (15 MiB) only while the application reads a whole window in
-  under four RTTs. On a long fat path, raise `initialStreamWindow` / `initialConnectionWindow` and the maxima.
-- **Send buffer**: `maxSendBuffer` (4 MiB) bounds unacknowledged data per connection; writers wait beyond it. A write
+  under four RTTs. A client that leaves responses unread stops the connection's other requests only once 15 MiB
+  (`maxConnectionWindow`) are unread in all: read or cancel them. On a long fat path, raise `initialStreamWindow` / `initialConnectionWindow` and the maxima.
+- **Send buffer**: `maxSendBuffer` (4 MiB) bounds unacknowledged data per connection; writers wait beyond it. The memory
+  behind it follows: at most as much again is kept allocated once the data was acknowledged. A write
   takes no byte beyond the peer's flow-control credit (its MAX_STREAM_DATA for the stream, its MAX_DATA for the
   connection), so a peer that stops reading one stream (without STOP_SENDING) holds that stream's writer only, and a
   `flush()` of more than the peer's credit waits for the peer to read.

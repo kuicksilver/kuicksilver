@@ -183,7 +183,7 @@ val client = HttpClient(Kuicksilver) {
 - **The client's key.** `TlsIdentity.fromPem(chain, key)` works on every target: the chain in PEM, leaf first, and the
   private key as one unencrypted PKCS#8 block (`-----BEGIN PRIVATE KEY-----`) in a `CharArray`. On the JVM (not
   Android) `TlsIdentity.fromPkcs12(bytes, password)` and `TlsIdentity.fromKeyStore(keyStore, alias, password)` read a
-  `.p12` file or a `KeyStore` directly. Elsewhere convert a `.p12` once:
+  `.p12` file or a `KeyStore` directly; the password array is only read, wipe it when no later load needs it. Elsewhere convert a `.p12` once:
   `openssl pkcs12 -in client.p12 -nokeys -out client-chain.pem` and
   `openssl pkcs12 -in client.p12 -nocerts -nodes | openssl pkcs8 -topk8 -nocrypt -out client-key.pem`. The key has to
   be importable: a key that never leaves Android Keystore or the Apple Keychain cannot be used.
@@ -481,7 +481,8 @@ val client =
   to a connection without it: not to the origin's own address, not to the endpoint an AliasMode chain appends, not to an
   `Alt-Svc` alternative whose own records have none (RFC 9848 sections 5.1 and 6); when no endpoint can be reached the
   request fails. With ECH from the records the engine also sends no ClientHello before the records resolved (section 5.3),
-  within the connect timeout: `httpsRecordWait` does not apply then.
+  within the connect timeout: `httpsRecordWait` does not apply then. A request that an open connection takes needs no
+  ClientHello and does not wait for them.
 - **0-RTT.** With `http3 { earlyData { enabled } }` the early data goes under the inner ClientHello's session. A server that rejects ECH
   ignores it (RFC 9849 section 6.1; RFC 8446 section 4.2.10), and the engine sends the request again on the retry; it is
   processed once.

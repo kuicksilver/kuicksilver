@@ -83,9 +83,10 @@ until the session ends ([Closing the client](client.md#closing-the-client)).
 
 - **Collect or cancel sessions promptly.** A session holds its call until it has read its body to the end, or was
   cancelled: not merely until the whole body arrived. A session nobody collects keeps its call, its stream slot and,
-  over HTTP/2, the flow-control credit of what it has not read, up to the stream's window (`http2 { settings {
-  initialStreamWindow } }`, 512 KiB, growing up to `maxStreamWindow` while read) out of the connection's, which the
-  connection's other streams then do without.
+  over HTTP/2 and HTTP/3, the flow-control credit of what it has not read, up to the stream's window (`http2 { settings {
+  initialStreamWindow } }` and `http3 { quic { flowControl { initialStreamWindow } } }`, 512 KiB, growing up to
+  `maxStreamWindow` while read) out of the `maxConnectionWindow` (15 MiB) that the unread content of one connection may
+  take before its other streams wait.
 - **Cancellation before the session is handed out leaks, on every Ktor engine.** `serverSentEventsSession()` (and `sse
   {}`, which calls it) runs the request in a coroutine of the client's own scope: when the coroutine that called it is
   cancelled before the response head came, the request goes on, and the session made from the response is handed to
@@ -110,13 +111,17 @@ over HTTP/1.1, HTTP/2 (RFC 8441) and HTTP/3 (RFC 9220) alike.
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 val client =
     HttpClient(Kuicksilver) {
-        install(WebSockets) { extensions { install(PerMessageDeflate) } }
+        install(WebSockets) {
+            channels { incoming = bounded(8) } // messages the session has not read yet; Ktor's default is unlimited
+            extensions { install(PerMessageDeflate) }
+        }
     }
 ```
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 install(WebSockets) {
+    channels { incoming = bounded(8) } // messages the handler has not read yet; Ktor's default is unlimited
     extensions { install(PerMessageDeflate) { maxInflatedMessageSize = 1024 * 1024 } }
 }
 ```
@@ -157,6 +162,14 @@ extension's exception). DEFLATE cannot expand more than about 1032 times, so the
 its compressed size as well; there is no separate ratio limit, which would only refuse legitimate, very repetitive
 messages.
 
+The limit is one message's. Messages the application has not read yet wait, decompressed, in the session's `incoming`
+queue. That queue is Ktor's and unlimited by default, for uncompressed messages too: it grows for as long as messages
+arrive faster than the application reads them. Bound it with `channels { incoming = bounded(n) }`, as above. Once `n`
+messages wait, the engine stops reading the connection, and TCP or the stream's flow control holds the peer back; a
+session then holds at most about twice `n` messages (Ktor queues the frames it reads and the messages it hands out), each
+within the limit, and up to 1 MiB on its way there. What comes behind them waits too, the peer's Pings and its Close
+included, so a handler that only sends must still read `incoming` and drop what it gets.
+
 Compression and secrets. A message compressed in a window shared with data an attacker can choose leaks, through its
 size, how much of a secret the attacker guessed (CRIME, BREACH; RFC 7692 section 8). Do not put secrets (tokens,
 session ids) into messages that also carry attacker-influenced data, or keep such messages out of the shared window:
@@ -165,7 +178,9 @@ from sharing a window with the next (a secret and attacker data within one messa
 
 Memory per connection with permessage-deflate: the deflater's zlib state (about 256 KiB with a 32 KiB window, made on
 the first outgoing compressed message), the inflater's (about 40 KiB, on the first incoming one), 32 KiB of output
-history with context takeover on the JVM and Android and 80 KiB of buffers, plus the message being reassembled (at most the limit).
+history with context takeover on the JVM and Android and 80 KiB of buffers, plus the message being reassembled (at most
+the limit) and the messages waiting in the session's `incoming` queue (each at most the limit; their number is unlimited
+unless `channels { incoming = bounded(n) }` bounds it, see above).
 Kuicksilver's engines free the zlib state when the session ends. On another engine only a cleaner frees it, once the
 garbage collector finds the extension unreachable: zlib's memory is native and does not press the collector, so many
 short sessions can hold some 300 KiB each until it runs.
@@ -238,7 +253,7 @@ val server = embeddedServer(Kuicksilver, configure = {
 ```
 
 A whole application on this route and on the client's `webTransport` is
-[samples/webtransport-chat](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/samples/webtransport-chat/README.md): a chat room with a bidirectional stream per
+[samples/webtransport-chat](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/samples/webtransport-chat/README.md): a chat room with a bidirectional stream per
 member for the messages and datagrams for the typing indicators, its refusals as session close codes, and a test that
 runs the server and its clients in one JVM.
 
@@ -252,7 +267,7 @@ A page talks to such a route with the browser's `WebTransport` API. What a brows
 - **An origin the route admits.** Browsers always send `origin`: the default `sameHostOrigin` admits a page served by
   this server; a page served elsewhere needs a `checkOrigin` of your own.
 - **Stream codes up to 255.** Chrome and Firefox negotiate draft-02, whose stream error codes are 8 bits
-  (`session.maxStreamErrorCode`); Safari negotiates draft-14 ([interop](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/interop.md)).
+  (`session.maxStreamErrorCode`); Safari negotiates draft-14 ([interop](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/interop.md)).
 - **Datagrams through `createWritable()`** where the browser has it (Safari, the current W3C API), else through the
   older `datagrams.writable` (Chrome, Firefox).
 
@@ -340,7 +355,7 @@ Extended CONNECT and `reset_stream_at` turned on for a WebTransport-capable conn
 each (with `network { httpsRecords }` the records' resolution and the endpoints' connections share twice `connectTimeout`,
 each endpoint at most one, and the origin, tried after them, gets one of its own: at most 2 × `connectTimeout`, then
 one for the origin and 10 s each for its SETTINGS and the CONNECT's answer, per connection the session tries;
-[endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/endpoint-selection.md#budgets) has the worst case of each mode).
+[endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/endpoint-selection.md#budgets) has the worst case of each mode).
 There is no fallback: a server without WebTransport fails with `Http3Exception.Settings`. Refused with
 `UnsupportedOperationException`: `http3 { enabled = false }`, and a proxy that applies to the URL — WebTransport runs
 over UDP, which an HTTP proxy does not carry — unless the host is exempt from the proxy or

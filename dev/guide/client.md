@@ -82,9 +82,10 @@ The socket timeout is an inactivity timeout, as Ktor defines it ("maximum time o
 and as OkHttp's `readTimeout` and `writeTimeout` are: while the request body goes out and the response head is awaited,
 every piece of the body the connection takes and every byte of the response that arrives restarts it, so an upload or a
 download that keeps moving never times out however long it takes, and one that stalls (the server stops reading or
-answering, the application stops writing) fails that long after its last progress. Over HTTP/2 an upload that waits for its
+answering, the application stops writing) fails that long after its last progress. Over HTTP/2 and HTTP/3 an upload that waits for its
 turn behind another one on the same connection does not time out while the server reads that one. Every read of the
-response body then has it on its own. `HttpTimeout`'s value wins when set, for the client or for one request
+response body then has it on its own; what is left of the upload has none once the response head is there. `HttpTimeout`'s
+value wins when set, for the client or for one request
 (`timeout { socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }` turns it off for that request).
 
 - **Left alone by default:** WebSockets (the opening handshake is bounded by the connect timeout, the session by its
@@ -118,13 +119,14 @@ sets up several can take a multiple of it:
 - **With HTTPS records** ([experimental](client-http3.md#https-records-experimental)) their resolution and their endpoints
   share twice the timeout, each endpoint gets at most the timeout, and the origin after them gets it again for each
   setup. In all that is at most twice the timeout plus the origin's setups, by mode
-  ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/endpoint-selection.md#budgets)): up to 5 times for `Auto` and `H3Only`; 10 times for
+  ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/endpoint-selection.md#budgets)): up to 5 times for `Auto` and `H3Only`; 10 times for
   `Preferred` (HTTP/3, then TCP); none for an origin whose every endpoint has `ech`; for a WebTransport session once for
   all its connections, and 10 s each for SETTINGS and the CONNECT per try, up to five tries.
 - **To bound the whole call**, set `HttpTimeout`'s `requestTimeoutMillis`: it has no default.
 - **A WebSocket over HTTP/1.1** also waits at most this long for the answer to its opening handshake
   (`ConnectTimeoutException`).
-- **The QUIC and TLS handshake deadline** is the same value: the engine derives it.
+- **The QUIC and TLS handshakes** are bounded by it too. TLS over TCP, to the origin or to an `https://` proxy, has no
+  deadline besides it, so a handshake that takes too long is a `ConnectTimeoutException`.
 
 ## Android and iOS
 
@@ -136,7 +138,7 @@ sets up several can take a multiple of it:
   network with `http3 { migration = Http3ConnectionMigration.followDefaultNetwork(connectivity) }`
   ([Connection migration](client-http3.md#connection-migration)), and remember alternatives across app restarts with a
   `FileAltSvcStore`. A runnable Android and iOS app that uses the client engine is
-  [compose-demo](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/samples/compose-demo/README.md): a Compose Multiplatform app (its `androidApp` and iOS targets)
+  [compose-demo](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/samples/compose-demo/README.md): a Compose Multiplatform app (its `androidApp` and iOS targets)
   with a small server; its README says how to start the server and install the app on an emulator or a phone.
 - **iOS.** Through Kotlin Multiplatform (a static framework), with Swift calling a Kotlin facade of yours; first decide
   whether you need Kuicksilver there at all: [iOS](ios.md#do-you-need-kuicksilver-on-ios). App Transport Security does
@@ -203,7 +205,9 @@ switch does not turn HTTP/2 off. `http2 { enabled = false }` offers only `http/1
   `settings { maxFieldSectionSize }` (64 KiB) fails its call, not the connection.
 - **Flow control follows the application's reading**: the server gets window back as the body is read, so a body the
   application does not read stops the server at the stream window (512 KiB, growing to 6 MiB while the application
-  keeps up) instead of filling memory.
+  keeps up) instead of filling memory. The other requests on the connection go on meanwhile, until the unread bodies of
+  the connection together hold `settings { maxConnectionWindow }` (15 MiB): from then on every response on it waits for
+  one of them to be read or cancelled.
 - **No wait for the server's SETTINGS.** The request that opens a connection goes out right after our preface (RFC 9113
   §3.4), saving a round trip on every new connection. It is the only one before the server's SETTINGS: other requests for
   the route wait for them and then open streams within their SETTINGS_MAX_CONCURRENT_STREAMS, so a burst never meets a
@@ -217,8 +221,10 @@ switch does not turn HTTP/2 off. `http2 { enabled = false }` offers only `http/1
   does not answer takes no new request and the request goes to a new connection. Calls still running on it are not cut:
   the connection gets GOAWAY and closes once they are done (or closes at once when none run). With
   `pool { maxConnectionsPerRoute = 1 }` such a connection keeps the route's only slot until those calls end, and new requests
-  wait for it within their connect timeout. Within an exchange, a response or a send window that stays shut is bounded by the socket timeout
-  (`HttpTimeout`), and with `pingInterval` a connection whose PING is still unanswered at the next one is closed and its
+  wait for it within their connect timeout. Within an exchange, a response that does not come or stops, and a send window
+  that stays shut before the response head came, are bounded by the socket timeout (`HttpTimeout`); once the head is there
+  the reads of the response decide, so a server may answer first and take the rest of the upload later, as over HTTP/1.1
+  and HTTP/3. With `pingInterval` a connection whose PING is still unanswered at the next one is closed and its
   calls fail; with neither, a connection that dies mid-exchange holds the call until TCP gives up, as over HTTP/1.1.
 - **TLS 1.2.** The client allows TLS 1.2 by default ([TLS versions on the client](engine-tls.md#tls-versions-on-the-client))
   and offers `h2` there too, so a server without TLS 1.3 gets HTTP/2 over TLS 1.2 under RFC 9113 section 9.2: SNI from the URL's host, no TLS compression, and
@@ -264,7 +270,7 @@ val client = HttpClient(Kuicksilver) {
 ```
 
 An `http://` request whose origin (host and port as in the URL) is in `http2 { priorKnowledge }` goes over HTTP/2 on
-cleartext TCP (RFC 9113 section 3.3, experimental; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/adr/0018-h2c-and-coalescing-in-030.md)): the client
+cleartext TCP (RFC 9113 section 3.3, experimental; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0018-h2c-and-coalescing-in-030.md)): the client
 connection preface right after the TCP connect, no TLS, no ALPN, never `Upgrade: h2c` (deprecated by section 3.1). The
 list is per origin, where OkHttp's `Protocol.H2_PRIOR_KNOWLEDGE` turns a whole client to h2c: the application names the
 servers it knows, and every other `http://` request stays HTTP/1.1. Nothing is learned (section 3.3: a server that once
@@ -317,14 +323,15 @@ val client = HttpClient(Kuicksilver) {
 The limits are CIO's, so moving from CIO changes nothing; they guard against a runaway caller rather than shape traffic
 (OkHttp's lower numbers limit requests, and HTTP/2 multiplexes behind them). The idle timeout is OkHttp's: long enough
 to reuse a connection across bursts, short enough that a forgotten client does not hold sockets for long. A connection
-the server closed meanwhile is detected when it is taken from the pool and replaced.
+the server closed meanwhile is detected when it is taken from the pool and replaced. When the close is only seen after a
+request went out on it, an idempotent request goes once more, on a new connection: the route's other idle ones are closed.
 
 - **HTTP/1.1.** A request beyond `maxConnectionsPerRoute` or `maxConnections` waits, in arrival order, for a
   connection to come back or close; waiting and connecting share the connect timeout, so a request that waits too long
   fails with `ConnectTimeoutException`, as with CIO (`HttpTimeout`'s request timeout, if shorter, ends it first with
   `HttpRequestTimeoutException`). A full route does not hold up requests to other routes, and when only the total is
-  exhausted the oldest idle connection of another route is closed to make room. A cancelled or timed-out waiter leaves
-  the queue without taking or losing a slot. WebSocket connections hold their slot while open.
+  exhausted the oldest idle connection of another route, HTTP/1.1 or HTTP/2, is closed to make room. A cancelled or
+  timed-out waiter leaves the queue without taking or losing a slot. WebSocket connections hold their slot while open.
 - **HTTP/2.** One connection per route while it has a free stream under the server's SETTINGS_MAX_CONCURRENT_STREAMS;
   it counts once toward `maxConnectionsPerRoute` and `maxConnections` however many requests it carries. When it is
   full a second one opens, within those limits; at the limits a request waits for a free stream within the connect
@@ -360,7 +367,7 @@ val client = HttpClient(Kuicksilver) {
 }
 ```
 
-With `pool { coalescing = true }` (off by default; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/adr/0018-h2c-and-coalescing-in-030.md)) a request for
+With `pool { coalescing = true }` (off by default; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0018-h2c-and-coalescing-in-030.md)) a request for
 one `https` origin may go on an open HTTP/2 or HTTP/3 connection of another origin, as RFC 9113 section 9.1.1 and RFC 9114
 section 3.3 allow: two names behind one wildcard certificate or one CDN certificate then share a connection, a handshake
 and a congestion window. A request goes there only when both conditions of RFC 9110 section 4.3.3 hold:
@@ -419,7 +426,7 @@ coalesce by default; Go's `net/http` and curl do not.
 
 Every connection the engine makes to a host name, HTTP/1.1 and HTTP/2 over TCP, HTTP/3 over QUIC, to the origin, to an
 alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; details and the RFC text in
-[RFC 8305](https://github.com/kuicksilver/kuicksilver/blob/d12cd624947b494e5098fbbab9dae5378a954622/docs/spec/rfc/8305.md)):
+[RFC 8305](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/rfc/8305.md)):
 
 - **Resolution.** With the system's resolver (the default; `network { dns }` sets [your own](#name-resolution-experimental)), the
   name's IPv6 (AAAA) and IPv4 (A) addresses are asked for separately, IPv6 first: one `getaddrinfo`
@@ -446,13 +453,22 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   attempts silently costs 250 ms, not the request's connect timeout, which bounds all attempts together.
   `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another.
 - **HTTP/3.** QUIC handshakes race over the addresses in the same way, so a family that drops UDP costs one attempt
-  delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. With `http3 { earlyData { enabled } }` and a
-  session ticket for the server, the first address of the order can send 0-RTT at once and is used without a race:
-  its requests go out early, and if its handshake then fails they fail and fall back as any HTTP/3 failure does; the
-  other addresses are not tried for that setup. When every address fails, a server's CONNECTION_REFUSED counts as a
-  refusal (no broken mark) only when every address refused. The [h3/h1 race](client-http3.md#racing-and-fallback) runs on top: each
-  side races the addresses of the request's one resolution. An `Alt-Svc` alternative's host and an HTTPS record's
-  endpoint are raced the same way, and [connection migration](client-http3.md#connection-migration) follows the connection that won.
+  delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. An address the host has no route
+  to costs no delay: the next one does not wait for it. With `http3 { earlyData { enabled } }`
+  the engine remembers which addresses completed a QUIC handshake on this network. Such an address goes before new ones that
+  the rules above rank the same up to the longest prefix, so a new address of a higher rank (IPv6 beside IPv4) is still
+  tried first. When its turn comes and there is a session ticket for the server, it can send 0-RTT at once and wins the race
+  there: its requests go out early, and if its handshake then fails they fail and fall back as any HTTP/3 failure does, and
+  the next setup races the addresses again. Any other address has to complete its handshake to win, and does not use the
+  ticket while the race has one that completed a handshake, or while the lookup that may bring the address of the server's
+  last handshake has not answered (it starts all the same, with a full handshake). A name that answers with a new address
+  resumes there, but its first requests wait for the handshake. One that sent nothing back while another answered goes last for
+  5 minutes. Both are forgotten on a network change the engine sees (`network { networkId }` or `http3 { migration }`), and
+  hold only while the system sends to the address from the same source address, so not through another interface. When
+  every address fails, a server's CONNECTION_REFUSED counts as a refusal (no broken mark) only when every address refused.
+  The [h3/h1 race](client-http3.md#racing-and-fallback) runs on top: each side races the addresses of the request's one
+  resolution. An `Alt-Svc` alternative's host and an HTTPS record's endpoint are raced the same way, and
+  [connection migration](client-http3.md#connection-migration) follows the connection that won.
 - **IPv6-only networks (NAT64).** When the host has a global IPv6 address and no IPv4 route (464XLAT, as Android's
   clatd and iOS on cellular run it, gives one, and the engine then leaves IPv4 to the platform), an IPv4 address the
   host has no route to (an IPv4 literal, or a name with IPv4 addresses only) is reached through the network's NAT64:
@@ -467,8 +483,8 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   `Http3ConnectionMigration.followDefaultNetwork(connectivity)` or `HttpsRecordSource.followingPrivateDns(connectivity)`;
   otherwise, where it runs no 464XLAT, the `ipv4only.arpa` query goes through its resolver.
 - **Caching.** An answer is kept as long as the JDK's own cache would keep it (`networkaddress.cache.ttl`, 30 s, and
-  `networkaddress.cache.negative.ttl`, 10 s by default; 2 s on Android), at most 1000 names and families; on
-  Kotlin/Native the system resolver's cache does it.
+  `networkaddress.cache.negative.ttl`, 10 s by default; 2 s on Android), at most 1000 names and families, and no longer when the
+  host slept meanwhile; on Kotlin/Native the system resolver's cache does it.
 
 ## Name resolution (experimental)
 
@@ -553,20 +569,33 @@ How the engine behaves in detail, for when a guide above is not enough.
   quad (`192.0.2.1`), the address the connection goes to; and a name as it is. Write `<domain>` entries in these
   spellings. A host that can be in none of them fails before the policy is asked, with an `IOException` of its own: an
   IP literal that is no IPv6 address ("not an IP address"), an IPv4 form that platforms read differently (`010.0.0.1`),
-  a host beginning with a dot, and a name with non-ASCII characters: the engine does not map an internationalised name
+  a host beginning with a dot, a name with a character no host name has (a control character, a space, `/`, `@` and
+  the like; an underscore is taken), and a name with non-ASCII characters: the engine does not map an internationalised name
   to its A-label, so the URL must carry the A-label (`xn--...`), as the `<domain>` entry does.
-- HTTP/1.1 requests are written and responses parsed with Ktor's CIO code (vendored, see `docs/ktor-internal-api.md`):
+- The path and query of a request go out in the characters RFC 3986 gives them: Ktor keeps a query in a URL string as it
+  was typed, and the engine percent-encodes what has no place there (`?q=a|b` is sent as `?q=a%7Cb`). Ktor's Digest
+  authentication does not see this: it computes its `uri` and hash from the query as typed, and a server that compares
+  them with the request it received refuses it. With Digest, encode such a query yourself, or set it with
+  `parameter(name, value)`, which encodes it.
+- HTTP/1.1 requests are written and response bodies read with Ktor's CIO code (vendored, see `docs/ktor-internal-api.md`):
   chunked bodies, `Expect: 100-continue`, keep-alive with at most `pool { maxIdleConnectionsPerRoute }` idle connections per route
   (a pooled connection the server already closed is replaced once, transparently, for idempotent requests; a POST
   that failed on one is reported, never sent again). Requests on one connection are
   sequential; `pipelining` is not used. Limits and idle cleanup: see [Connection pool](#connection-pool). A response head (status
-  line and header fields) is limited to 64 KiB, the same as the HTTP/3 field section, and the interim (1xx) responses
-  skipped before the final one to 64 KiB in all, however many they are (RFC 9110 section 15.2); beyond either the
+  line and header fields) is limited to 64 KiB, the same as the HTTP/3 field section, with no other limit on a single line,
+  and to 2,048 header lines (as many as such a field section can hold), and the interim (1xx) responses
+  skipped before the final one to 64 KiB in all, however many they are (RFC 9110 section 15.2); beyond any of them the
   request fails with Ktor's `ParserException` and the connection is closed. A chunked response body must follow RFC
   9112 section 7.1 exactly, as on the server: a chunk-size line with whitespace right before its CRLF (`5 \r\n`, which
   Go's net/http and nginx tolerate) fails the response with "Whitespace before the end of a chunk size line" since
   0.3.0. A proxy's response to `CONNECT` has the same
   limits.
+- A request header no protocol can carry (a name that is no token, a value with a control character other than tab, a
+  `Content-Length` that is not only digits) fails the request with `IllegalArgumentException` before anything is sent, over
+  HTTP/1.1, HTTP/2 and HTTP/3 alike. A value may have characters outside ASCII: they are sent as UTF-8, and a received value
+  is read as UTF-8, or as ISO-8859-1 when it is not that (RFC 9110 section 5.5 allows the octets and names no encoding, so
+  a server may read them differently). `allowNonAsciiFieldValues = false` makes a request with such a value fail in the same
+  way; what is received does not change.
 - Requests go through a proxy when one applies (by default the platform's proxy settings): TCP only (HTTP/1.1, or HTTP/2
   inside the tunnel), see [Proxies](client-proxies.md#proxies).
 - Timeouts: see [Timeouts](#timeouts).
