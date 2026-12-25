@@ -319,9 +319,14 @@ class ProxyProtocolCodecTest {
         // a TLV header cut by the end
         refused(ProxyV2.header(body = ProxyV2.inet(byteArrayOf(0x02, 0))))
         refused(ProxyV2.header(body = ProxyV2.inet(byteArrayOf(0x02))))
-        // an SSL TLV whose sub-TLV overruns the SSL TLV (but not the header)
+        // an SSL TLV whose sub-TLV overruns the SSL TLV (but not the header): the 9 bytes behind it are three empty TLVs, so
+        // nothing else in the header is wrong
         val ssl = byteArrayOf(0x01, 0, 0, 0, 0) + byteArrayOf(0x21, 0, 9, 0x41)
-        refused(ProxyV2.header(body = ProxyV2.inet(ProxyV2.tlv(0x20, ssl) + ByteArray(8))))
+        val overrun = refused(ProxyV2.header(body = ProxyV2.inet(ProxyV2.tlv(0x20, ssl) + ByteArray(9))))
+        assertEquals("a PROXY protocol TLV of 9 bytes past the end of its block", overrun.message)
+        // the same header with a sub-TLV that fits is taken
+        val fits = byteArrayOf(0x01, 0, 0, 0, 0) + byteArrayOf(0x21, 0, 1, 0x41)
+        assertEquals("A", decode(ProxyV2.header(body = ProxyV2.inet(ProxyV2.tlv(0x20, fits) + ByteArray(9)))).ssl?.version)
         // an SSL TLV shorter than its fixed client and verify fields
         refused(ProxyV2.header(body = ProxyV2.inet(ProxyV2.tlv(0x20, ByteArray(4)))))
         // a unique ID over 128 bytes
@@ -354,9 +359,11 @@ class ProxyProtocolCodecTest {
     }
 
     @Test fun negative_v2CrcTlvOfAnotherLengthOrTwiceIsRefused() {
-        refused(ProxyV2.header(body = ProxyV2.inet(ProxyV2.tlv(0x03, ByteArray(3)))))
-        val twice = ProxyV2.header(body = ProxyV2.inet(ProxyV2.tlv(0x03, ByteArray(4)) + ProxyV2.tlv(0x03, ByteArray(4))))
-        refused(twice)
+        val short = refused(ProxyV2.header(body = ProxyV2.inet(ProxyV2.tlv(0x03, ByteArray(3)))))
+        assertEquals("a PROXY protocol CRC32c TLV of 3 bytes", short.message)
+        // the second checksum is right for the whole header, the first one's bytes included: only their number is wrong
+        val twice = refused(ProxyV2.withCrc(ProxyV2.inet(ProxyV2.tlv(0x03, ByteArray(4)))))
+        assertEquals("two PROXY protocol CRC32c TLVs", twice.message)
     }
 
     @Test fun readerTakesAHeaderSplitIntoSingleBytesAndLeavesWhatFollows() =
