@@ -1952,6 +1952,7 @@ kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacUtilsApp
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacUtilsAppleTest.isPlainHostName
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacUtilsAppleTest.localHostOrDomainIs
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacUtilsAppleTest.myIpAddress
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacUtilsAppleTest.negative_anIpv6LiteralIsNoHostName
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacUtilsAppleTest.shExpMatch
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacUtilsAppleTest.shExpMatchTakesOtherCharactersLiterally
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacUtilsAppleTest.timeRange

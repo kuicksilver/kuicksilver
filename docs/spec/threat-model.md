@@ -611,7 +611,8 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   `.negative_aDownloadNeverUsesTheConnectionOfAnEarlierOne`, `.negative_aNetworkChangeDuringADownloadLeavesItsConnectionBehind`,
   `.negative_aLookupsHangingDownloadIsRemembered`, `.negative_anAnswerThatIsNoScriptIsAFailedDownload`,
   `.negative_interruptedRunsShareTheLimitsOfOneLookup`, `.negative_aLookupCancelledDuringItsDnsWaitLeavesNothing`,
-  `.negative_aScriptThatCatchesTheDnsInterruptionGetsTheAnswer` (macOS);
+  `.negative_aScriptThatCatchesTheDnsInterruptionGetsTheAnswer`,
+  `pac.PacUtilsAppleTest.negative_anIpv6LiteralIsNoHostName` (macOS);
   `ClientDnsTest.negative_aNetworkChangeForgetsTheNameLookupsBeforeTheProxyScripts`,
   `ProxyResolverTest.negative_unsupportedOnlyPacAnswerFailsClosed`, `.negative_pacTargetOfASecureUrlIsItsOriginOnly`,
   `.negative_wpadScriptOnWindowsGetsTheOriginOnly`, `.negative_plainHttpPacUrlOnWindowsGetsTheOriginOnly`, `.negative_remoteFilePacUrlGetsTheOriginOnly`, `.pacHostIsLowerCase`.
