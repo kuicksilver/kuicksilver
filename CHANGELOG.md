@@ -1849,9 +1849,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   connection was used.
 - Ktor client, macOS and iOS: a lookup that waits behind a PAC script which runs over its time limit is answered on the
   next thread, as one made after it, instead of failing with it.
-- Ktor client, macOS and iOS: a PAC script that runs over its time limit is not run again on that network until that run has
-  ended, and scripts that never end on one network no longer keep the next network's from running (at most four threads
-  are held by such scripts in all).
+- Ktor client, macOS and iOS: a PAC script that runs over its time limit is not run again until that run has ended, and
+  scripts that never end on one network no longer keep the next network's from running (at most four threads are held by
+  such scripts in all). This needs no `networkId` or `migration`: the engine reads the host's own addresses.
 - Ktor client, Windows (Kotlin/Native): when more than four hosts are looked up in a PAC or WPAD script at once, the
   others wait for their turn, within the same 5 seconds, instead of using the fixed proxy or a direct connection for 30
   seconds with a warning that the script failed.

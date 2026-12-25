@@ -99,7 +99,8 @@ lookups' scripts run meanwhile), 20 distinct names per lookup in total (as Chrom
 a name looked up by both `dnsResolve` and `dnsResolveEx` counts twice; a name with a NUL resolves to nothing),
 an answer of at most 64 KiB of ASCII without a NUL, a script of at most 1 MiB; an answer entry it cannot read is skipped,
 and an answer with none left counts as a failed script. A script that runs longer than its limit is not run
-again on that network until that run has ended, and while two such runs of one network go on, or four in all, no script is run: a
+again until that run has ended, and while two such runs of one network go on (the engine reads which one it is from the
+host's own addresses, whatever `networkId` says), or four in all, no script is run: a
 failed script each time (the next setting, else direct). JavaScriptCore's public API can neither limit a script's memory nor
 stop it: at the time limit the lookup goes on without the script, but one that allocates without end goes on doing so on the
 thread given up to it, until it ends or the system stops the process (threat model 3.20.3).

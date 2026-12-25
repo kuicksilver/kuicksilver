@@ -33,7 +33,7 @@ import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Runs PAC scripts on one thread of their own, each in its [PacContext] (kept per script source until the network changes,
+ * Runs PAC scripts one after another on one thread, each in its [PacContext] (kept per script source until the network changes,
  * at most [MAX_CONTEXTS], the least recently used released). The thread never waits for DNS: a script that asks for a
  * name not looked up yet is interrupted, and runs again from its start once the answer is there ([PacDns]), so a slow
  * resolver delays the lookup that asked, not the ones behind it. The runs of one lookup share one limit, and its waits
@@ -45,13 +45,21 @@ import kotlin.time.Duration.Companion.milliseconds
  * is abandoned to it: the next run, and those queued behind it, get a new thread and new contexts. When the abandoned run
  * ends, its answer goes to nobody, its thread and contexts are released, and it counts no more.
  *
- * While it goes on, a lookup of the same script on the same network gets no answer, at once and without a run (each would
- * cost one more thread), so the next setting or a direct connection; so does a lookup of any script while
- * [MAX_ABANDONED_PER_NETWORK] runs started on this network, or [MAX_ABANDONED] in all, go on. Once its run has ended the
- * script is run again: it was slow, on a busy device say, not endless. A network change starts anew, as the next
- * network's scripts are others, but for the total. Scripts that never end so hold at most [MAX_ABANDONED] threads.
+ * While it goes on, a lookup of the same script (the same text, whatever the network) gets no answer, at once and without
+ * a run (each would cost one more thread), so the next setting or a direct connection; so does a lookup of any script
+ * while [MAX_ABANDONED_PER_NETWORK] runs started on this network, or [MAX_ABANDONED] in all, go on. Once its run has ended
+ * the script is run again: it was slow, on a busy device say, not endless. Scripts that never end so hold at most
+ * [MAX_ABANDONED] threads.
+ *
+ * The network is read by the runner itself as each run starts ([SystemPacHost.network]), so it needs no engine that
+ * follows the networks, and is one and the same however many engines there are. Networks it cannot tell apart share their
+ * two threads, and one network that it takes for several is bounded by the total only.
  */
 internal object PacRunner {
+    /**
+     * The most contexts kept on the PAC thread. A thread given up keeps its own until its run ends, so at most
+     * [MAX_CONTEXTS] × (1 + [MAX_ABANDONED]) = 40 contexts live at a time, each a virtual machine of its own.
+     */
     const val MAX_CONTEXTS: Int = 8
 
     /** The most threads given up to scripts of one network before no script runs on it. */
@@ -60,15 +68,15 @@ internal object PacRunner {
     /** The most threads given up in all, whatever the number of network changes. */
     const val MAX_ABANDONED: Int = 4
 
-    /** A run under way of [script], started on [network] ([PacRunner.network]), over its limit after [until]. */
+    /** A run under way of [script], started on [network] ([PacRunner.currentNetwork]), over its limit after [until]. */
     private class Running(
         val script: String,
-        val network: Long,
+        val network: String,
         val until: Long,
     )
 
     /** In [Worker.running]: the thread is abandoned, and no further run starts on it. */
-    private val GIVEN_UP = Running("", -1, Long.MAX_VALUE)
+    private val GIVEN_UP = Running("", "", Long.MAX_VALUE)
 
     private class Worker(
         val dispatcher: CloseableCoroutineDispatcher,
@@ -82,20 +90,21 @@ internal object PacRunner {
         /** Completes when the thread is given up to the run on it: a lookup still queued behind it takes the next one. */
         val givenUp = CompletableDeferred<Unit>()
 
-        /** The network ([PacRunner.network]) the contexts were made on; touched only on [dispatcher]'s thread. */
-        private var contextsOf = network.load()
+        /** The network the contexts were made on, and the [changes] reported by then; touched only on [dispatcher]'s thread. */
+        private var contextsOf: Pair<String, Long>? = null
 
         /**
          * [script]'s source made ready for a new context, or null when a context of [script] is held under [key]. The
          * engine's own work before a run's limit starts: no script code runs in it, and the script's size cap bounds it.
-         * Contexts of an earlier network go first: a script's top-level code may have kept what that one was like
+         * Contexts of another network than [on] go first: a script's top-level code may have kept what that one was like
          * (`var ip = myIpAddress()`).
          */
         fun prepare(
+            on: String,
             key: String,
             script: String,
         ): PacSource? {
-            val current = network.load()
+            val current = on to changes.load()
             if (contextsOf != current) releaseContexts()
             contextsOf = current
             return if (contexts[key]?.first == script) null else PacSource(script)
@@ -120,10 +129,11 @@ internal object PacRunner {
                     held.second
                 } else {
                     held?.second?.close()
+                    // before the new one is made: never more than [MAX_CONTEXTS]
+                    while (contexts.size >= MAX_CONTEXTS) contexts.remove(contexts.keys.first())?.second?.close()
                     PacContext(checkNotNull(source) { "no source prepared" })
                 }
             contexts[key] = script to ctx
-            while (contexts.size > MAX_CONTEXTS) contexts.remove(contexts.keys.first())?.second?.close()
             return ctx.findProxy(url, host)
         }
 
@@ -147,12 +157,16 @@ internal object PacRunner {
         ) : Run
     }
 
-    /** Counts the network changes. */
-    private val network = AtomicLong(0)
+    /** Counts the network changes engines reported. */
+    private val changes = AtomicLong(0)
 
-    /** A network change: every script's next run starts from a new context. */
+    /**
+     * An engine saw a network change: every script's next run starts from a new context, also when the two networks read
+     * alike here ([currentNetwork]). The bounds on abandoned threads do not depend on it: each engine reports a change for
+     * itself, and one that starts reports its first network as one.
+     */
     fun onNetworkChanged() {
-        network.incrementAndFetch()
+        changes.incrementAndFetch()
     }
 
     private val lock = Mutex()
@@ -166,6 +180,12 @@ internal object PacRunner {
     var nowForTest: (() -> Long)? = null
 
     internal fun now(): Long = nowForTest?.invoke() ?: clock()
+
+    /** Tests: replaces the reading of the current network ([currentNetwork]); null for the real one. */
+    var networkForTest: (() -> String)? = null
+
+    /** The network of now: equal values are one network. */
+    private fun currentNetwork(): String = networkForTest?.invoke() ?: SystemPacHost.network()
 
     /** Tests: called on the PAC thread once a new script's text is ready for JavaScriptCore, before any of it runs. */
     var preparedForTest: (() -> Unit)? = null
@@ -224,18 +244,19 @@ internal object PacRunner {
         while (true) {
             // completed as the run starts, cancelled when its lookup leaves the queue first: the one or the other
             val started = CompletableDeferred<Running>()
+            val on = currentNetwork()
             // queued under the lock: a worker given up takes no more runs, so none comes after the release of its contexts
             val (w, call) =
                 lock.withLock {
                     // a run that overran while its caller was cancelled is found here, if not by then ([watch])
                     worker?.let { cur -> cur.running.load()?.let { if (now() > it.until) abandon(cur, it) } }
-                    if (!mayRun(script)) return null
+                    if (!mayRun(script, on)) return null
                     val w = worker ?: Worker(newSingleThreadContext("kuicksilver-pac")).also { worker = it }
+                    queued.update { it + 1 } // before the run can start
                     w to start(w, started, key, script, url, host, answers, limitMillis)
                 }
             var ended: Run? = null
             try {
-                queued.update { it + 1 }
                 val mine =
                     try {
                         select {
@@ -277,11 +298,12 @@ internal object PacRunner {
     ): Deferred<Run?> =
         GlobalScope.async(w.dispatcher) {
             if (started.isCancelled || w.givenUp.isCompleted) return@async null
+            val on = currentNetwork()
             // before the limit starts: the engine's own work on the script's text (no script code runs in it)
-            val source = runCatching { w.prepare(key, script) }
+            val source = runCatching { w.prepare(on, key, script) }
             try {
                 val at = now()
-                val running = Running(script, network.load(), at + limitMillis)
+                val running = Running(script, on, at + limitMillis)
                 // the thread was given up to the run before this one, just as that ended: the lookup takes the next thread
                 if (!w.running.compareAndSet(null, running)) return@async null
                 try {
@@ -325,11 +347,15 @@ internal object PacRunner {
         }
     }
 
-    /** Whether [script] may run on the network of now; under [lock]. */
-    private fun mayRun(script: String): Boolean {
+    /** Whether [script] may run on the network [on]; under [lock]. */
+    private fun mayRun(
+        script: String,
+        on: String,
+    ): Boolean {
         val going = abandoned.value
-        val here = network.load().let { now -> going.filter { it.network == now } }
-        return going.size < MAX_ABANDONED && here.size < MAX_ABANDONED_PER_NETWORK && here.none { it.script == script }
+        return going.size < MAX_ABANDONED &&
+            going.count { it.network == on } < MAX_ABANDONED_PER_NETWORK &&
+            going.none { it.script == script }
     }
 
     /**

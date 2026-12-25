@@ -551,10 +551,13 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   lookup; the runs share the 2 s; at most 64 threads hold `getaddrinfo` calls given up), a lookup with its download to
   5 s. JavaScriptCore's public API cannot interrupt a script, so a run that overruns gives no answer and its thread is
   abandoned, also when its caller gave up first; the next run, and those queued behind it, get a
-  new thread. While that run goes on its script is not run again on that network, and while two such runs of the
+  new thread. While that run goes on its script is not run again, on any network, and while two such runs of the
   current network go on, or four in all, no script runs (lookups fall back at once to the next setting or a direct
   connection, with one warning); when an abandoned run ends its answer goes to nobody, its thread and contexts are
-  released, and its script runs again. A script is
+  released, and its script runs again. The network is what the engine reads itself as a run starts (the host's IPv4
+  address and IPv6 /64 prefix towards a public destination, from the routing table, no packet sent), so this needs no
+  `networkId` or `migration` and is the same for every engine of the process; networks that read alike (the same private
+  address, no global IPv6) share their two, and one whose address changes is bounded by the four. A script is
   at most 1 MiB: a larger Content-Length is refused before the body, a body without one is read only up to the cap, a
   file only up to it. Scripts are fetched directly (never through a proxy) with the engine's TLS and the platform trust,
   one download per URL at a time; scripts are cached 30 min, those WPAD found 5 min, failures and timed-out downloads
@@ -624,6 +627,11 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   `.negative_aScriptSlowOnceAnswersAgainWhenItsRunEnded`,
   `.negative_aScriptSlowEachTimeHoldsOneThreadAtATime`,
   `.negative_aRunThatEndsAfterANetworkChangeCountsNoMore`,
+  `.negative_aNetworkThatComesBackIsTheSameOne`,
+  `.negative_severalEnginesOnOneNetworkCountItOnce`,
+  `.negative_aScriptHoldsOneThreadAcrossNetworks`,
+  `.negative_aTemporaryAddressIsNoOtherNetwork`,
+  `.negative_aContextIsNotKeptAcrossNetworks`,
   `.negative_theNextNetworksScriptsRunAndTheTotalIsBounded`,
   `.negative_anOverrunCountsForTheNetworkItStartedOn`,
   `.negative_mixedLookupsLeaveNothingBehind`,
