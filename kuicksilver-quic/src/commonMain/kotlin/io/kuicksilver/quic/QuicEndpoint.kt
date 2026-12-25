@@ -400,6 +400,26 @@ public fun QuicStream.sinceSendMoved(mark: TimeMark): kotlin.time.Duration =
     (this as? io.kuicksilver.quic.runtime.StreamRuntime)?.let { it.loop.now() - mark } ?: kotlin.time.Duration.INFINITE
 
 /**
+ * [e] left a coroutine of the protocol on [this] connection, or an application's completion handler, where no caller takes
+ * it: counted in [EndpointStats.uncaughtFailures] and logged by the endpoint, as a failure of its own coroutines. Any thread;
+ * never throws. Nothing for connections of other implementations.
+ */
+@InternalKuicksilverApi
+public fun QuicConnection.reportUncaught(e: Throwable) {
+    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.reportUncaught(e)
+}
+
+/**
+ * [reportUncaught] as the last resort of a protocol's own coroutines on [this] connection: one object for every connection of
+ * an endpoint's loop. For connections of other implementations it drops the failure.
+ */
+@InternalKuicksilverApi
+public val QuicConnection.lastResort: kotlinx.coroutines.CoroutineExceptionHandler
+    get() = (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.lastResort ?: DropUncaught
+
+private val DropUncaught = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }
+
+/**
  * Waits until a write to [this] stream takes at least one byte without waiting ([sendCredit] above 0) and returns that
  * room: the peer's credit for the stream and the connection (RFC 9000 section 4.1) and the send buffer's room. 0 once the
  * stream takes no more writes (reset, stopped, or its connection ended): the next write fails with the reason. While it

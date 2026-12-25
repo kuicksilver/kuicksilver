@@ -198,7 +198,7 @@ private fun abruptEnd(session: WebTransportSession): Throwable? =
 /**
  * Calls [report] once when [session] says a draft-14 peer left it without flow-control credit
  * (`WebTransportDiagnostics.creditStall`); null for a session that cannot say. Dispose the handle when the session's
- * handler is done.
+ * handler is done. [report] runs inside the session's own coroutine: what it throws (a failing logger) is dropped.
  */
 @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 internal fun watchCreditStall(
@@ -206,5 +206,5 @@ internal fun watchCreditStall(
     report: (String) -> Unit,
 ): kotlinx.coroutines.DisposableHandle? {
     val stall = (session as? io.kuicksilver.http3.WebTransportDiagnostics)?.creditStall ?: return null
-    return stall.invokeOnCompletion { e -> if (e == null) report(stall.getCompleted()) }
+    return stall.invokeOnCompletion { e -> if (e == null) logGuarded { report(stall.getCompleted()) } }
 }

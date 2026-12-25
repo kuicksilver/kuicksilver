@@ -222,6 +222,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   timer any more, so connects and connections on it waited without end, and a handler that threw kept the connection's streams
   and waiting calls from learning of its end. An endpoint loop that dies now always closes the endpoint and tells every
   connection and every connect under way.
+- HTTP/3: a completion handler the application attached to `Http3Connection.closed`, to a message's `trailers` or
+  `bodyReceived` or to `WebTransportSession.closed` may throw without effect on the connection; the endpoint logs and counts
+  it (`EndpointStats.uncaughtFailures`). The close that tells the peer of a connection error, and the end of a WebTransport
+  session's streams, could be skipped. The Ktor server's warning of a peer without WebTransport credit is covered too.
 - TLS on Apple platforms: a failure while the answer of the platform's trust evaluation is read rejects the certificate chain.
   It ended the process.
 - `kuicksilver-ktor-client`: an error while expired idle connections are closed is logged and the next pass goes on. It ended

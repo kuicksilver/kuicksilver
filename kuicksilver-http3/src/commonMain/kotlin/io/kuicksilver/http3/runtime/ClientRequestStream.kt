@@ -777,19 +777,19 @@ internal class ResponseImpl(
         val dataRecvd =
             session.scope.launch {
                 st.awaitReceivedAll()
-                receivedDeferred.complete(Unit)
+                session.settle(receivedDeferred, Unit)
             }
         // the pump's end settles it too: at the FIN, or with the body's failure (a pump that failed the body, a reset or a
         // lost connection, returns normally: the body tells)
         pump.invokeOnCompletion { cause ->
             val failure = cause ?: bodyChannel.closedCause
-            if (failure == null) receivedDeferred.complete(Unit) else receivedDeferred.completeExceptionally(failure)
+            if (failure == null) session.settle(receivedDeferred, Unit) else session.settleFailed(receivedDeferred, failure)
             dataRecvd.cancel()
         }
         // a pump cancelled before it ran (launched after the connection ended) still ends the body: its reader never hangs
         session.onCancelled(pump) { e ->
             bodyChannel.cancel(keptCause(e))
-            trailersDeferred.completeExceptionally(e)
+            session.settleFailed(trailersDeferred, e)
         }
         // the request was abandoned after the response began: the body and trailers end with the sender's failure
         sendFailure?.invokeOnCompletion { cause ->
@@ -797,7 +797,7 @@ internal class ResponseImpl(
                 pump.cancel()
                 cancelSectionsAfterPump()
                 bodyChannel.cancel(keptCause(cause))
-                trailersDeferred.completeExceptionally(cause)
+                session.settleFailed(trailersDeferred, cause)
             }
         }
     }
@@ -843,7 +843,7 @@ internal class ResponseImpl(
         cancelSectionsAfterPump()
         val e = CancellationException("response cancelled with ${Http3ErrorCode.name(sent)}")
         bodyChannel.cancel(e)
-        trailersDeferred.cancel(e)
+        session.settleCancelled(trailersDeferred, e)
     }
 
     /** [cancel], then waits for the request body's sender to end: nothing reads the request body from here on. */

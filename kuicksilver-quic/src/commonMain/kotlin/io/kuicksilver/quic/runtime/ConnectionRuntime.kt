@@ -208,6 +208,12 @@ internal class ConnectionRuntime(
     /** The loop's dispatcher, where the core is touched. */
     internal val loopDispatcher: CoroutineDispatcher get() = loop.dispatcher
 
+    /** See the extension of this name in QuicEndpoint.kt. */
+    internal fun reportUncaught(e: Throwable) = loop.uncaught(e)
+
+    /** See the extension of this name in QuicEndpoint.kt. */
+    internal val lastResort: kotlinx.coroutines.CoroutineExceptionHandler get() = loop.lastResort
+
     /** See [io.kuicksilver.quic.holdPeerStreamCredit]. */
     internal fun holdPeerBidiCredit() {
         loop.scope.launch { core.holdPeerBidiStreamCredit() }

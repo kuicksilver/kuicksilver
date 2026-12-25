@@ -701,7 +701,8 @@ class ServerH1Test {
         serverTest {
             val calls = kotlin.concurrent.atomics.AtomicInt(0)
             val failing =
-                object : io.ktor.util.logging.Logger by io.ktor.util.logging.KtorSimpleLogger("io.kuicksilver.test") {
+                object : io.ktor.util.logging.Logger by io.ktor.util.logging
+                    .KtorSimpleLogger("io.kuicksilver.test") {
                     override fun warn(message: String) = fail()
 
                     // Ktor's own lines of a start are not the engine's

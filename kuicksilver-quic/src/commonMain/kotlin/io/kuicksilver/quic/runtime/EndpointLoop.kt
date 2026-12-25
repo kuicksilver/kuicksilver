@@ -107,10 +107,10 @@ internal class EndpointLoop private constructor(
 ) : QuicEndpoint {
     /** Last-resort failures of coroutines the loop launched (none is expected to throw): counted and logged ([uncaught]), never handed to the thread's uncaught handler, which on Android kills the process. */
     internal val uncaughtFailures = AtomicLong(0)
-    internal val scope =
-        CoroutineScope(
-            SupervisorJob() + dispatcher + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> uncaught(e) },
-        )
+
+    /** Gives them to [uncaught]; one for the loop and the protocols on its connections ([io.kuicksilver.quic.lastResort]). */
+    internal val lastResort = kotlinx.coroutines.CoroutineExceptionHandler { _, e -> uncaught(e) }
+    internal val scope = CoroutineScope(SupervisorJob() + dispatcher + lastResort)
 
     /** The preferred-address sockets; emptied when the preferred address goes down ([dropPreferred]). Loop dispatcher only. */
     internal var preferredIos: List<DatagramIo> = preferredIos
@@ -120,8 +120,8 @@ internal class EndpointLoop private constructor(
 
     private val uncaughtLines = LineLimiter(UNCAUGHT_LINE_EVERY) { now().nanos }
 
-    /** [e] left a coroutine of the loop: counted, and named in the log, one line per [UNCAUGHT_LINE_EVERY] at most. Any thread; never throws. */
-    private fun uncaught(e: Throwable) {
+    /** [e] left a coroutine of the loop, or of a protocol on one of its connections: counted, and named in the log, one line per [UNCAUGHT_LINE_EVERY] at most. Any thread; never throws. */
+    internal fun uncaught(e: Throwable) {
         uncaughtFailures.incrementAndFetch()
         val kept = uncaughtLines.take()
         if (kept < 0) return
