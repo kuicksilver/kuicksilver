@@ -108,6 +108,12 @@ internal class WtCodesProbe(
     /** The CONNECT stream ids of the probe's sessions (for the FIN lines). */
     private val connectStreams = ConcurrentHashMap.newKeySet<Long>()
 
+    /** The highest Retire Prior To of a NEW_CONNECTION_ID the server sent, per connection. */
+    private val retirePriorTo = ConcurrentHashMap<String, Long>()
+
+    /** The sequence numbers of the server's connection IDs the browser retired (RETIRE_CONNECTION_ID), per connection. */
+    private val retired = ConcurrentHashMap<String, Set<Long>>()
+
     /** What looked wrong, for the table's ANOMALY lines (the script keeps its directory on any). */
     private val anomalies = ConcurrentLinkedQueue<String>()
 
@@ -139,6 +145,7 @@ internal class WtCodesProbe(
         record: String,
     ) {
         scanSessionEnd(connection, record)
+        scanConnectionIds(connection, record)
         if ("reset_stream" !in record && "stop_sending" !in record) return
         val received =
             when {
@@ -155,6 +162,32 @@ internal class WtCodesProbe(
             log("codes: quic $connection stream ${f.streamId} $f; case ${case?.label ?: "?"}")
         }
     }
+
+    private fun scanConnectionIds(
+        connection: String,
+        record: String,
+    ) {
+        if ("packet_sent" in record) {
+            val asked = NEW_CONNECTION_ID.findAll(record).maxOfOrNull { it.groupValues[1].toLong() } ?: 0
+            if (asked > (retirePriorTo[connection] ?: 0)) {
+                retirePriorTo[connection] = asked
+                log("connection IDs: quic $connection tx NEW_CONNECTION_ID with Retire Prior To $asked")
+            }
+        } else if ("packet_received" in record) {
+            for (m in RETIRE_CONNECTION_ID.findAll(record)) {
+                val seq = m.groupValues[1].toLong()
+                retired.merge(connection, setOf(seq)) { a, b -> a + b }
+                log("connection IDs: quic $connection rx RETIRE_CONNECTION_ID $seq")
+            }
+        }
+    }
+
+    /**
+     * Per connection the server asked to retire connection IDs: the Retire Prior To it sent, and which of the IDs below it
+     * the browser has not retired (RFC 9000 section 19.15: it MUST).
+     */
+    fun connectionIdChanges(): Map<String, Pair<Long, List<Long>>> =
+        retirePriorTo.mapValues { (connection, asked) -> asked to (0 until asked).filter { it !in retired[connection].orEmpty() } }
 
     /**
      * The events that end a session, per connection: WebTransport capsules (WT_CLOSE_SESSION 0x2843, WT_DRAIN_SESSION
@@ -602,6 +635,8 @@ internal class WtCodesProbe(
         /** How long a case waits for the peer's reset, STOP_SENDING or FIN. */
         private val CASE_WAIT = 3.seconds
 
+        private val NEW_CONNECTION_ID = Regex("\"frame_type\":\"new_connection_id\",\"sequence_number\":\\d+,\"retire_prior_to\":(\\d+)")
+        private val RETIRE_CONNECTION_ID = Regex("\"frame_type\":\"retire_connection_id\",\"sequence_number\":(\\d+)")
         private val STREAM_ID = Regex("\"stream_id\":(\\d+)")
         private val CAPSULE =
             Regex(
