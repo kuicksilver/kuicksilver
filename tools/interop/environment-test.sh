@@ -631,50 +631,62 @@ term 3 after > "$tmp/term4.log"
 check "teardown: (4 TERMs) no TERM came before the wrapper's trap"  1 "" -- grep -q "exit 143" "$tmp/term4.log"
 check "teardown: more TERMs neither skip the grace nor resend it"   0 "" -- grep -qxF "run.sh up|sleep 0.5|run.sh TERM| exit 0" "$tmp/term4.log"
 
+# the cells of real runs (top of this file): each block runs when its variable names a cell, and says so when it does not
+nocell=0
+no_cell() { echo "SKIPPED real cell: $1 is not set (top of this file: which cell it takes)"; nocell=$((nocell + 1)); }
 if [ -n "${KSL_INTEROP_CELL:-}" ]; then   # the real gate cell: pcaps and key log through tshark
   cell=${KSL_INTEROP_CELL%/}; res=$(dirname "$(dirname "$cell")")
   check "real cell: classified ENVIRONMENT" 0 "$(basename "$(dirname "$cell")") $(basename "$cell") the rebind landed inside the handshake" -- environment_cells "$res"
   check "real cell: the decoded summary matches its fixture" 0 "" -- bash -c "python3 '$hc' --dump '$cell' | jq -e --slurpfile f '$fx' '. == \$f[0]' > /dev/null"
+else no_cell KSL_INTEROP_CELL
 fi
 if [ -n "${KSL_INTEROP_TIMEOUT_CELL:-}" ]; then   # a real cell the runner timed out: its result directory lists it nowhere
   cell=${KSL_INTEROP_TIMEOUT_CELL%/}; res=$(dirname "$(dirname "$cell")")
   check "real timeout cell: the runner timed it out" 0 "" -- grep -q "Test failed: took longer than" "$cell/output.txt"
   check "real timeout cell: not ENVIRONMENT" 1 "" -- bash -c "source '$here/environment.sh'; environment_cells '$res' | grep -q '^$(basename "$(dirname "$cell")") $(basename "$cell") '"
+else no_cell KSL_INTEROP_TIMEOUT_CELL
 fi
 if [ -n "${KSL_INTEROP_STALE_CELL:-}" ]; then   # a real cell that ran on the sim of a timed-out cell
   cell=${KSL_INTEROP_STALE_CELL%/}; res=$(dirname "$(dirname "$cell")")
   check "real stale-sim cell: classified ENVIRONMENT" 0 "$(basename "$(dirname "$cell")") $(basename "$cell") the cell before it timed out" -- environment_cells "$res"
+else no_cell KSL_INTEROP_STALE_CELL
 fi
 if [ -n "${KSL_INTEROP_CLOSE_CELL:-}" ]; then   # the real gate 6 cell: pcaps and key log through tshark
   cell=${KSL_INTEROP_CLOSE_CELL%/}; res=$(dirname "$(dirname "$cell")")
   check "real close cell: classified ENVIRONMENT" 0 "$(basename "$(dirname "$cell")") $(basename "$cell") the rebind landed just before the client's CONNECTION_CLOSE" -- environment_cells "$res"
   check "real close cell: the decoded summary matches its fixture" 0 "" -- bash -c "python3 '$cr' --dump '$cell' | jq -e --slurpfile f '$fc' '. == \$f[0]' > /dev/null"
+else no_cell KSL_INTEROP_CLOSE_CELL
 fi
 if [ -n "${KSL_INTEROP_CHALLENGE_CELL:-}" ]; then   # the real CI cell: pcaps and key log through tshark
   cell=${KSL_INTEROP_CHALLENGE_CELL%/}; res=$(dirname "$(dirname "$cell")")
   check "real challenge cell: classified ENVIRONMENT" 0 "$(basename "$(dirname "$cell")") $(basename "$cell") the rebind landed just after the client closed" -- environment_cells "$res"
   check "real challenge cell: the decoded summary matches its fixture" 0 "" -- bash -c "python3 '$ch' --dump '$cell' | jq -e --slurpfile f '$fh' '. == \$f[0]' > /dev/null"
+else no_cell KSL_INTEROP_CHALLENGE_CELL
 fi
 if [ -n "${KSL_INTEROP_QLOG_CHALLENGE_CELL:-}" ]; then   # the real quinn cell: pcaps, key log and our client's qlog
   cell=${KSL_INTEROP_QLOG_CHALLENGE_CELL%/}; res=$(dirname "$(dirname "$cell")")
   check "real qlog challenge cell: classified ENVIRONMENT" 0 "$(basename "$(dirname "$cell")") $(basename "$cell") the rebind landed just after the client closed" -- environment_cells "$res"
   check "real qlog challenge cell: the decoded summary matches its fixture" 0 "" -- bash -c "python3 '$ch' --dump '$cell' | jq -e --slurpfile f '$fq' '. == \$f[0]' > /dev/null"
+else no_cell KSL_INTEROP_QLOG_CHALLENGE_CELL
 fi
 if [ -n "${KSL_INTEROP_LOST_CELL:-}" ]; then   # the real 0.2.1 gate 2 cell: qlogs and pcaps through tshark
   cell=${KSL_INTEROP_LOST_CELL%/}; res=$(dirname "$(dirname "$cell")")
   check "real lost cell: classified ENVIRONMENT" 0 "$(basename "$(dirname "$cell")") $(basename "$cell") the peer client's ClientHello never reached our server" -- environment_cells "$res"
   check "real lost cell: the decoded summary matches its fixture" 0 "" -- bash -c "python3 '$cl' --dump '$cell' | jq -e --slurpfile f '$fl' '. == \$f[0]' > /dev/null"
+else no_cell KSL_INTEROP_LOST_CELL
 fi
 if [ -n "${KSL_INTEROP_PROBE_CELL:-}" ]; then   # the real rerun-6 cell: client-side pcap and key log through tshark
   cell=${KSL_INTEROP_PROBE_CELL%/}; res=$(dirname "$(dirname "$cell")")
   check "real probe cell: classified ENVIRONMENT" 0 "$(basename "$(dirname "$cell")") $(basename "$cell") msquic's first connection raised its PMTU probe after our ACK" -- environment_cells "$res"
   check "real probe cell: the decoded summary matches its fixture" 0 "" -- bash -c "python3 '$mp' --dump '$cell' | jq -e --slurpfile f '$fm' '. == \$f[0]' > /dev/null"
+else no_cell KSL_INTEROP_PROBE_CELL
 fi
 if [ -n "${KSL_INTEROP_PORT_CELL:-}" ]; then   # the real release/0.2.x cell: pcap through tshark, the ngtcp2 server's log
   cell=${KSL_INTEROP_PORT_CELL%/}; res=$(dirname "$(dirname "$cell")")
   check "real port cell: classified ENVIRONMENT" 0 "$(basename "$(dirname "$cell")") $(basename "$cell") the sim rebound the client to a source port the ngtcp2 server drops" -- environment_cells "$res"
   check "real port cell: environment-yellow" 0 "ngtcp2->kuicksilver:rebind-addr	" -- environment_yellow_keys "$(dirname "$res")"
   check "real port cell: the decoded summary matches its fixture" 0 "" -- bash -c "python3 '$pp' --dump '$cell' | jq -e --slurpfile f '$fp' '. == \$f[0]' > /dev/null"
+else no_cell KSL_INTEROP_PORT_CELL
 fi
-[ $fails -eq 0 ] && echo "all cases passed"
+[ $fails -eq 0 ] && echo "all cases passed$([ $nocell -eq 0 ] || echo ", $nocell real cells not checked (SKIPPED above)")"
 [ $fails -eq 0 ]
