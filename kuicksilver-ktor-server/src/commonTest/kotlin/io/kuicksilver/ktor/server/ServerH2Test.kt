@@ -16,6 +16,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.OutgoingContent
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.engine.connector
 import io.ktor.server.request.httpVersion
 import io.ktor.server.request.receiveChannel
@@ -497,7 +498,11 @@ class ServerH2Test {
                 h2Server(configure = {
                     http2 { settings { maxFieldSectionSize = 1024 } }
                 }) {
-                    routing { get("/{...}") { handled.trySend(call.request.local.uri) } }
+                    // every call of any method, before a route is looked for
+                    intercept(ApplicationCallPipeline.Setup) {
+                        handled.trySend("${context.request.local.method.value} ${context.request.local.uri}")
+                    }
+                    routing { get("/{...}") { call.respondText("ok") } }
                 }
             try {
                 RawH2Client.connect(port).use { raw ->
@@ -506,12 +511,18 @@ class ServerH2Test {
                     raw.headers(1, RawH2Client.get() + ("x-big" to "a".repeat(1500)))
                     val big = assertNotNull(raw.await { it.stream == 1 })
                     assertEquals(RawFrame.HEADERS, big.type)
+                    assertEquals(431, big.status)
                     assertTrue(big.endStream)
                     raw.headers(3, listOf(":method" to "CONNECT", ":authority" to "example.test:443"), endStream = false)
                     val connect = assertNotNull(raw.await { it.stream == 3 && it.type != RawFrame.WINDOW_UPDATE })
                     assertEquals(RawFrame.HEADERS, connect.type)
+                    assertEquals(501, connect.status)
                     assertTrue(connect.endStream)
-                    assertTrue(handled.tryReceive().isFailure, "neither reached the application")
+                    // a request that does reach the application is seen, and is the first one
+                    raw.headers(5, RawH2Client.get("/after"))
+                    val after = assertNotNull(raw.await { it.stream == 5 && it.type == RawFrame.HEADERS })
+                    assertEquals(200, after.status)
+                    assertEquals("GET /after", handled.tryReceive().getOrNull(), "neither reached the application")
                 }
             } finally {
                 server.stop(100, 500)
