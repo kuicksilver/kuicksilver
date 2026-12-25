@@ -172,6 +172,11 @@ internal sealed interface HttpsResolution {
         val endpoints: List<HttpsEndpoint>,
         /** A/AAAA addresses of endpoint names that came with the answers (RFC 9460 section 5), 4 or 16 bytes each. */
         val addresses: Map<String, List<ByteArray>> = emptyMap(),
+        /**
+         * Whether a ServiceMode record of the RRset has an `ech` this client can use ([hasUsableEch]), also one that is no
+         * endpoint of this call (its protocols are not the call's, or the RRset is longer than [MAX_ENDPOINTS]).
+         */
+        val echUsable: Boolean = false,
     ) : HttpsResolution {
         /**
          * RFC 9848 section 5.1: "ECH-capable, SVCB-optional clients MUST switch to SVCB-reliant connection establishment if
@@ -393,7 +398,7 @@ internal class HttpsRecords(
                         .mapNotNull { h ->
                             (addresses[h] ?: cachedAddresses(h))?.let { h to it }
                         }.toMap()
-                return HttpsResolution.Endpoints(usable, known)
+                return HttpsResolution.Endpoints(usable, known, ech && alias == null && hasUsableEch(rs))
             }
             if (++aliases > MAX_ALIASES || !seen.add(alias)) {
                 progress.endpoint = null // section 3.1: the chain limit falls back to the authority, as if there were no record

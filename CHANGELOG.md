@@ -1956,9 +1956,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: a `tls { ech { configLists } }` key that no request's host can equal (a port, a URL, a wildcard, a space, an
   empty key, a Unicode name instead of its A-label) fails the engine's creation with an `IllegalArgumentException` that
   names the key and the reason. The keys and lists of `proxies { tls { ech { configLists } } }` are checked the same way.
-- Ktor client: when one endpoint of an origin's HTTPS records has an `ech` parameter this client can use, an endpoint whose
-  `ech` it cannot use is not connected to, unless `tls { ech { configLists } }` has an entry for the host; nor is such an
-  `Alt-Svc` alternative of an origin whose every endpoint has `ech`. Records without any usable `ech` are used as before.
+- Ktor client: when one of an origin's HTTPS records has an `ech` parameter this client can use, an endpoint whose `ech` it
+  cannot use is not connected to, unless `tls { ech { configLists } }` has an entry for the host; nor is such an `Alt-Svc`
+  alternative of an origin whose every endpoint has `ech`. The usable one counts also when its record is for a protocol the
+  request does not use, `h2` for `H3Only` or a WebTransport session. Records without any usable `ech` are used as before,
+  and records of which none fits the request's protocols are as none, whatever `ech` they have (RFC 9460 section 8).
 - Ktor client: the HTTPS records of an origin and those of its cached `Alt-Svc` alternative are used each as they are
   answered: when the connect timeout ends the wait for one of them, the other's stay in use, with their `ech` parameters,
   and a request over a secure source (`Exchange(secure = true)`) goes on when the origin's records resolved.

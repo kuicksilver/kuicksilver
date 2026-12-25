@@ -3273,6 +3273,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negati
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_ipAddressRefusesWhatIsNoLiteral
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_unusableDestinationsAreDropped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.systemDnsAnswersLiteralsWithoutALookup
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.aSetWithoutACompatibleEndpointIsNotSvcbReliant
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.aSetWithoutAnyUsableEchIsUsed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.anEndpointWithoutEchIsStillUsedBesideAnUnusableOne
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.anUnusableEchBesideAUsableOneIsUsedWithTheConfiguredList
@@ -3292,6 +3293,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.n
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_anAlternativeWithAnUnusableEchIsNotUsedForAReliantOrigin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_anEndpointThatDisabledEchDoesNotDisableItForTheNext
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_anUnusableEchBesideAUsableOneIsNotUsedInTheClear
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_anUnusableEchBesideAUsableOneOfAnotherProtocolIsNotUsedInTheClear
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_theAlternativesRecordsAreKeptWhenTheOriginsAreNotAnswered
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_theOriginsRecordsAreKeptWhenTheAlternativesAreNotAnswered
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineSessionCacheTest.engineCloseDropsItsSessions

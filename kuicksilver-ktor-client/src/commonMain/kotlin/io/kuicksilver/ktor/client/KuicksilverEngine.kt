@@ -2190,7 +2190,7 @@ internal class KuicksilverEngine(
         val echRoutes = echRoutesFor(url.host)
         val originEndpoints =
             when (origin) {
-                is HttpsResolution.Endpoints -> echRoutes.permitted(origin.candidates)
+                is HttpsResolution.Endpoints -> echRoutes.permitted(origin)
 
                 // section 3: the AliasMode endpoint is appended "whether successful or not"
                 is HttpsResolution.Failed -> listOfNotNull(origin.aliasEndpoint)
@@ -2203,10 +2203,10 @@ internal class KuicksilverEngine(
             // records: their TargetName and port are used, and only where their ALPN set has h3 (Alt-Svc offers h3 only)
             val asIs = listOf(HttpsEndpoint(altAuthority.first, altAuthority.second, quic = true, tcp = false))
             // an SVCB-reliant origin's `ech` binds the alternative too (below), so its records stand beside the origin's
-            val beside = if (echReliant) originEndpoints else emptyList()
+            val beside = (origin as? HttpsResolution.Endpoints)?.takeIf { it.echReliant }
             val altQuic =
                 when (altResolution) {
-                    is HttpsResolution.Endpoints -> echRoutes.permitted(altResolution.endpoints, beside).filter { it.quic }
+                    is HttpsResolution.Endpoints -> echRoutes.permitted(altResolution, beside).filter { it.quic }
 
                     HttpsResolution.None -> asIs
 
@@ -2488,7 +2488,7 @@ internal class KuicksilverEngine(
         val routes = echRoutesFor(url.host)
         val endpoints =
             when (origin) {
-                is HttpsResolution.Endpoints -> routes.permitted(origin.candidates)
+                is HttpsResolution.Endpoints -> routes.permitted(origin)
                 is HttpsResolution.Failed -> listOfNotNull(origin.aliasEndpoint)
                 HttpsResolution.None -> emptyList()
             }.filter { it.quic }

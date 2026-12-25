@@ -499,7 +499,9 @@ val client =
 - **SVCB-reliant.** When every endpoint of the origin's HTTPS records has an `ech` parameter, the request never falls back
   to a connection without it: not to the origin's own address, not to the endpoint an AliasMode chain appends, not to an
   `Alt-Svc` alternative whose own records have none (RFC 9848 sections 5.1 and 6); when no endpoint can be reached the
-  request fails. That holds whether or not this client can use the `ech` values; in a build without ECH (a system OpenSSL),
+  request fails. That holds whether or not this client can use the `ech` values. Every endpoint means every one the
+  request's protocols fit: records of which none does (only `h3` with HTTP/3 off) are as none, whatever `ech` they have
+  (RFC 9460 section 8), and the request goes to the origin; in a build without ECH (a system OpenSSL),
   which is not ECH-capable, the records' `ech` is ignored and the request falls back as without it. With ECH from the records the engine also sends no ClientHello before the records resolved (section 5.3),
   within the connect timeout: `httpsRecordWait` does not apply then. A request that an open connection takes needs no
   ClientHello and does not wait for them.
@@ -530,7 +532,8 @@ val client =
   configuration when it is created, for that check: a `TlsException.Config` from that build becomes the entry's
   `IllegalArgumentException`, whose message names the host. An HTTPS record's `ech` with nothing usable
   is different: the connection to its endpoint offers the host's `configLists` entry. Without an entry the endpoint is left
-  out when another endpoint of the records has an `ech` this client can use, and when none has, the connection sends
+  out when another of the records has an `ech` this client can use, also one for a protocol the request does not use (`h2`
+  for `H3Only` or a WebTransport session), and when none has, the connection sends
   GREASE, as RFC 9849 section 6.1 allows ("If no compatible configuration is found, then the client SHOULD proceed as
   described in Section 6.2"); a record whose `mandatory` names `ech` is skipped then, with an entry or without, since it
   must not be reached without ECH (RFC 9848 section 5).

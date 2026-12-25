@@ -372,6 +372,33 @@ class EchOfferTest {
             assertEquals(listOf<String?>("server.test"), seen, "the SVCB-optional origin over TCP")
         }
 
+    /**
+     * The set's usable `ech` counts also when its endpoint is for a protocol the call does not use: HTTP/3 alone here, TCP
+     * alone in the last case. The endpoint left for the call has an unusable one and is not used.
+     */
+    @Test fun negative_anUnusableEchBesideAUsableOneOfAnotherProtocolIsNotUsedInTheClear() =
+        h3Test {
+            val records =
+                listOf(rec("server.test", "http/1.1", ech = listB.bytes), rec("server.test", "h3", ech = otherVersion, priority = 2))
+            assertEquals(emptyList(), reliantFailure(records, Http3Discovery.H3Only), "H3Only")
+            val session = reliantFailure(records) { c, port -> c.webTransport("https://server.test:$port/wt") }
+            assertEquals(emptyList(), session, "WebTransport")
+            // the alternative's own set: HTTP/3 only, whatever the call may use
+            val alternative = listOf(rec("alt.test", "h2", ech = listB.bytes), rec("alt.test", "h3", ech = otherVersion, priority = 2))
+            val seen = names(emptyList(), altRecords = alternative) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
+            assertEquals(listOf<String?>("server.test"), seen, "the SVCB-optional origin over TCP")
+            val tcp = listOf(rec("server.test", "h3", ech = listB.bytes), rec("server.test", "http/1.1", ech = otherVersion, priority = 2))
+            assertEquals(emptyList(), reliantFailure(tcp, engine = { http3 { enabled = false } }), "HTTP/3 off")
+        }
+
+    /** RFC 9460 section 8: records of which none is compatible with the call are as none, whatever `ech` they have. */
+    @Test fun aSetWithoutACompatibleEndpointIsNotSvcbReliant() =
+        clientTest {
+            val records = listOf(rec("server.test", "h3", ech = listB.bytes))
+            val seen = names(records, engine = { http3 { enabled = false } }) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
+            assertEquals(listOf<String?>("server.test"), seen)
+        }
+
     /** The endpoint left out changes nothing for one without `ech`, which keeps the set SVCB-optional (RFC 9848 section 8). */
     @Test fun anEndpointWithoutEchIsStillUsedBesideAnUnusableOne() =
         clientTest {
