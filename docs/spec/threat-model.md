@@ -536,7 +536,8 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 - **Mitigations:** since 0.3.0 the engine runs PAC scripts itself on JavaScriptCore (`io.kuicksilver.ktor.client.pac`).
   Each script gets a bare context in a virtual machine of its own (`JSGlobalContextCreateInGroup` without a group, whatever
   links JavaScriptCore, so a script that runs long holds no lock another waits for):
-  ECMAScript's built-ins, the PAC utility functions written in
+  JavaScriptCore's built-ins (ECMAScript's, `Intl`, `WebAssembly`, a
+  `console`), the PAC utility functions written in
   JavaScript, and four native functions (`dnsResolve`, `dnsResolveEx`, `myIpAddress`, `myIpAddressEx`; a
   script may put its own in their place, in its context only; an
   argument longer than 1024 characters or holding a NUL gives nothing), so no network, file, timer, module or process API; scripts share
@@ -566,7 +567,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   `corp.example.co.uk` never leads to `wpad.co.uk`; but a search domain from DHCP or the settings is used as given, so
   one that is itself a public suffix gives `wpad.<that suffix>`, and a rogue DHCP server could hand out option 252
   anyway), then `http://wpad/wpad.dat` for the system resolver to complete; each candidate gets a share of the 5 s. An answer
-  can pick only `DIRECT`, HTTP and SOCKS5; one naming only proxies the engine cannot use (`HTTPS`, `SOCKS4`) fails
+  can pick only `DIRECT`, HTTP, `HTTPS` (TLS to the proxy) and SOCKS5; one naming only proxies the engine cannot use (`SOCKS4`) fails
   closed (the next setting, else the request fails), never a silent direct connection. An answer is at most 64 KiB of
   ASCII (measured before it is copied out of the context); an entry that breaks the grammar (`DIRECT` with more after
   it, a host that is no DNS name or IP address, a bad port) is skipped, and an answer with none left counts as a failed
@@ -1613,7 +1614,7 @@ The other classes of the CWE Top 25:
 | CWE-287 improper authentication, CWE-306 missing authentication for a critical function | yes: the peer is authenticated by its certificate | 3.6, 3.6a (server and client certificates, CWE-295 above), 3.3 and 3.4 (Retry and reset tokens authenticated by keys only `ksl` holds) |
 | CWE-862 missing authorization, CWE-863 incorrect authorization | in part: which requests a peer may make is the application's decision | the library's own decisions of that kind: early data only for requests that are safe methods and allowed by the application, and the server's policy for the others, such as `425 Too Early` (3.8), 421 for a host the connection's certificate does not name (RFC 9110 §7.4), proxy credentials only to the proxy that asked (3.20) |
 | CWE-798 hard-coded credentials | no | no key, password or token is built in: ticket, token and reset keys are generated at run time (section 1); the certificates and keys under test sources are test fixtures, out of scope ([SECURITY.md](../../SECURITY.md#scope)) |
-| CWE-94 code injection | yes, on Apple platforms: a proxy auto-configuration script is code from the network | since 0.3.0 the engine runs PAC scripts itself on JavaScriptCore, each in a bare context with only ECMAScript's built-ins, the PAC utility functions and four read-only lookups (no network, file, timer, module or process API), a 2 s run limit, a 1 MiB size cap and no context shared between scripts (3.20.3, CWE-829 above); nothing else is evaluated |
+| CWE-94 code injection | yes, on Apple platforms: a proxy auto-configuration script is code from the network | since 0.3.0 the engine runs PAC scripts itself on JavaScriptCore, each in a bare context with only JavaScriptCore's built-ins, the PAC utility functions and four read-only lookups (no network, file, timer, module or process API), a 2 s run limit, a 1 MiB size cap and no context shared between scripts (3.20.3, CWE-829 above); nothing else is evaluated |
 | CWE-77 command injection | no | the library starts no processes and builds no command lines |
 | CWE-269 improper privilege management | no | the library neither gains nor drops privileges; what it writes is created private to the user (the native library's directory, the key log; 3.7, 3.11) |
 

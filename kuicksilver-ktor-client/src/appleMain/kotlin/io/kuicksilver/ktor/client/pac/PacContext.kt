@@ -98,7 +98,8 @@ internal class PacSource(
 /**
  * One PAC script in a JavaScriptCore context and virtual machine of its own (`JSGlobalContextCreateInGroup` without a
  * group; `JSGlobalContextCreate` gives every context the process's one machine, with one lock, when the application's
- * executable does not link JavaScriptCore itself): ECMAScript's built-ins, the PAC
+ * executable does not link JavaScriptCore itself): JavaScriptCore's built-ins (ECMAScript's, `Intl`, `WebAssembly`, a
+ * `console`), the PAC
  * utility functions ([PAC_UTILS_JS]) and four native ones ([PacHost]: `dnsResolve`, `dnsResolveEx`, `myIpAddress`,
  * `myIpAddressEx`), nothing else: no network, file, timer or module API, and nothing of the process reaches the script.
  * The script's top-level code runs here, so [PacRunner] creates it within a run's time limit, from a [source] prepared

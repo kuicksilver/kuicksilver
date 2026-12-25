@@ -100,8 +100,9 @@ a name looked up by both `dnsResolve` and `dnsResolveEx` counts twice; a name wi
 an answer of at most 64 KiB of ASCII without a NUL, a script of at most 1 MiB; an answer entry it cannot read is skipped,
 and an answer with none left counts as a failed script. A script that ran longer than its limit is not run
 again until the engine sees a network change, and after two such scripts on one network, or four in all that still run, none is: a
-failed script each time (the next setting, else direct). JavaScriptCore's public API has no memory limit: a script that
-allocates without end is stopped only by the time limit (its thread is given up, threat model 3.20.3).
+failed script each time (the next setting, else direct). JavaScriptCore's public API can neither limit a script's memory nor
+stop it: at the time limit the lookup goes on without the script, but one that allocates without end goes on doing so on the
+thread given up to it, until it ends or the system stops the process (threat model 3.20.3).
 
 `ProxyResolvers.Environment` reads the variables as curl does: `https_proxy`/`HTTPS_PROXY` for `https` and `wss`,
 `http_proxy` (lower case only) for `http` and `ws`, then `all_proxy`/`ALL_PROXY`; `no_proxy`/`NO_PROXY` exempts `*`,
