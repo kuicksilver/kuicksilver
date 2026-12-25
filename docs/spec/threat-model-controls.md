@@ -373,11 +373,11 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-15"></a>3.15 Header protection removal and AEAD limits (RFC 9001 §9.5, §6.6)
 
-<details><summary>5 controls in 5 test classes</summary>
+<details><summary>6 controls in 5 test classes</summary>
 
 - `AeadLimitsTest`: `negative_confidentialityLimitWithoutPossibleUpdateCloses`
-- `RecordLimitAlertJvmTest`: `negative_aSessionAtItsRecordLimitEndsWithInternalError`, `negative_aTls12ServerAtItsRecordLimitEndsWithCloseNotify`
-- `RecordLimitAlertMacosTest`: `negative_aSessionAtItsRecordLimitEndsWithInternalError`, `negative_aTls12ServerAtItsRecordLimitEndsWithCloseNotify`
+- `RecordLimitAlertJvmTest`: `negative_aServerAtItsRecordLimitOverAFullTransportFailsItsWriter`, `negative_aSessionAtItsRecordLimitEndsWithInternalError`, `negative_aTls12ServerAtItsRecordLimitEndsWithCloseNotify`
+- `RecordLimitAlertMacosTest`: `negative_aServerAtItsRecordLimitOverAFullTransportFailsItsWriter`, `negative_aSessionAtItsRecordLimitEndsWithInternalError`, `negative_aTls12ServerAtItsRecordLimitEndsWithCloseNotify`
 - `TlsConfigTest`: `negative_ccmRejectedInQuic`
 - `ZeroRttTest`: `negative_zeroRttStopsAtTheAeadLimit`
 

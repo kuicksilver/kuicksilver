@@ -1,18 +1,23 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
 
 package io.kuicksilver.tls
 
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.io.IOException
+import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -84,6 +89,67 @@ internal fun recordLimitEndsWithCloseNotify(lowerRecordLimit: (ssl: Long, record
     }
 
 /**
+ * The same limit over a transport that takes nothing more: the session's last word cannot leave, and the application's writer
+ * still gets the failure, once the bound of that word passed; the transport may not end in order then. For the alert (a TLS
+ * 1.3 server) and for close_notify (a TLS 1.2 server).
+ */
+internal fun recordLimitOverAFullTransportFailsTheWriter(lowerRecordLimit: (ssl: Long, records: Long) -> Unit) {
+    suspend fun check(
+        s: TlsConnection,
+        pair: HeldServerPair,
+    ) {
+        s.withSslForTest { lowerRecordLimit(it, 1) }
+        pair.held.store(true)
+        val failure =
+            runCatching {
+                withTimeout(20.seconds) {
+                    while (true) s.output.writeFully(ByteArray(1 shl 20)) // waits for room until the session fails its output
+                }
+            }.exceptionOrNull()
+        assertTrue(failure !is TimeoutCancellationException, "the writer still waits")
+        assertTrue(pair.waited.load(), "the session said nothing at its limit")
+        assertFalse(s.mayEndTransport, "a FIN would follow neither an alert nor close_notify")
+    }
+    runBlocking {
+        KslLoader.ensureLoaded()
+        val pair = HeldServerPair()
+        val (cd, sd) = connect(TcpFixtures.client(), TcpFixtures.server(), pair)
+        val c = withTimeout(10.seconds) { cd.await() }
+        val s = withTimeout(10.seconds) { sd.await() }
+        try {
+            // the server's tickets left, and no pump writes to the transport before it is held
+            s.output.writeFully(byteArrayOf(1), 0, 1)
+            s.output.flush()
+            withTimeout(10.seconds) { c.input.readExactly(1) }
+            withTimeout(10.seconds) { while (!s.drainerIdleForTest || s.plaintextSent < 1) yield() }
+            check(s, pair)
+        } finally {
+            c.close()
+            s.close()
+        }
+    }
+    val pair = HeldServerPair()
+    withTls12Client(pair) { s, _, _ -> check(s, pair) }
+}
+
+/** A [ChannelPair] whose server's transport takes nothing more once [held]: a flush [waited] and never returns. */
+private class HeldServerPair : ChannelPair() {
+    val held = AtomicBoolean(false)
+    val waited = AtomicBoolean(false)
+    private val inner get() = super.serverOut
+    override val serverOut: ByteWriteChannel =
+        object : ByteWriteChannel by inner {
+            override suspend fun flush() {
+                if (held.load()) {
+                    waited.store(true)
+                    awaitCancellation()
+                }
+                inner.flush()
+            }
+        }
+}
+
+/**
  * RFC 9325 section 4.4: "When a sender is approaching CL, the implementation SHOULD initiate a new handshake". A TLS 1.2
  * session cannot replace its keys, so [TlsConnection.recordLimitNear] completes while an eighth of the records is left, for
  * the protocol above to move to a new connection, and what is written after it still goes out.
@@ -106,10 +172,12 @@ internal fun recordLimitNearIsToldBeforeTheLimit(lowerRecordLimit: (ssl: Long, r
     }
 
 /** A server and a raw client held to TLS 1.2, connected. */
-private fun withTls12Client(block: suspend (TlsConnection, Long, ChannelPair) -> Unit): Unit =
+private fun withTls12Client(
+    pair: ChannelPair = ChannelPair(),
+    block: suspend (TlsConnection, Long, ChannelPair) -> Unit,
+): Unit =
     runBlocking {
         KslLoader.ensureLoaded()
-        val pair = ChannelPair()
         val accepted =
             async { TlsConnection.server(pair.serverIn, pair.serverOut, TcpFixtures.server { versions = TlsVersions.Tls12And13 }) }
         val ctx = Ksl.ctxNew(KslConst.CLIENT)

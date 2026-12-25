@@ -1345,16 +1345,19 @@ public class TlsConnection private constructor(
      * section 5.5) internal_error where one can be sent, or an alert OpenSSL raised. It leaves on the transport now, after
      * everything sent before, as [sendFailureAlert]'s does. Where the session ended there without an alert, close_notify leaves
      * instead: ksl queues it for a session it ended itself, and for no other failed one. The transport may end in order after
-     * either ([abortOutput] true); a failure with neither leaves it reset.
+     * either ([abortOutput] true); a failure with neither leaves it reset. Bounded by [SHUTDOWN_TIMEOUT], as
+     * [sendFailureAlert]: the application's writer gets the failure after it, also over a transport that takes nothing.
      */
     private suspend fun alertAfterFailedWrite(e: KslException.Internal) {
         val sent = e.alert and 0x100 == 0 && e.alert and 0xff != 0
         try {
-            if (sent) {
-                drainToTransport()
-                alertSent = true
-            } else {
-                shutdownSend(awaitPeer = false)
+            withTimeoutOrNull(SHUTDOWN_TIMEOUT) {
+                if (sent) {
+                    drainToTransport()
+                    alertSent = true
+                } else {
+                    shutdownSend(awaitPeer = false)
+                }
             }
         } catch (c: Throwable) {
             if (cancelledItself(c)) throw c // the writer's cancellation stays its cause

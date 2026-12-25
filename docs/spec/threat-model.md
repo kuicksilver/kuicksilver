@@ -408,7 +408,7 @@ Status (core review): skipped packet numbers, all CIDs (the client's ODCID/SCID,
 - **Mitigations:** `PacketProtector`/`ksl` perform HP, packet number recovery and AEAD without secret-dependent timing; a duplicate packet number is **not** dropped before AEAD; the next-phase keys are derived in advance; exceeding the integrity limit → `AEAD_LIMIT_REACHED`, the confidentiality limit → key update, or `AEAD_LIMIT_REACHED` before the limit when no update is possible, with nothing sealed under the key past its limit (0.3.0: not even the CONNECTION_CLOSE); QUIC accepts only the AES-GCM and ChaCha20-Poly1305 suites (RFC 9001 §5.3); a DATAGRAM frame in Initial/Handshake → `PROTOCOL_VIOLATION`.
 - **Verification:** review of the order of operations; `negative_integrityLimit`, `negative_datagramInHandshakeLevel` (`core.DatagramCoreTest`), `negative_duplicatePacketNumberAfterAead`.
 
-- **Negative controls by name:** 5 further controls: see [controls §3.15](threat-model-controls.md#s3-15).
+- **Negative controls by name:** 6 further controls: see [controls §3.15](threat-model-controls.md#s3-15).
 
 ### 3.16 PMTUD and ICMP (RFC 8899 §8)
 
