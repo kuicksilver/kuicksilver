@@ -579,6 +579,7 @@
 3.2 negative_anAnswerOfThisLayerEndsAtTheBound
 3.20.1 negative_anAnswerOutsideTheGrammarFails
 3.20 negative_anApplicationsHostFieldIsNotSent
+3.16 negative_anEarlierProbeUndoesAVerdictOnlyWhenSentAfterItsLosses
 3.23 negative_anEarlyAnswerEndsAStreamedBody
 3.1 negative_anEarlyFlightStaysWithinTheCongestionWindow
 3.31 negative_anEarlyRequestOnARejectedRetryIsNotSentAThirdTime

@@ -554,7 +554,8 @@ towards min(`pathMtu { maxReceive }`, `pathMtu { maxSend }`, the peer's `max_udp
 its 1500-byte datagram slots at `bind`/`connect`, the sans-IO core takes up to 65527), twenty bytes at a time, at most three tries per
 size; probes count in the congestion window but their loss is not a congestion signal. Three consecutive lost large
 datagrams, or two PTOs in a row while a datagram above 1200 is unanswered (one PTO while the path has acknowledged nothing yet; during the handshake too), mean the path shrank: the connection drops back to 1200, tells
-the congestion controller, waits a minute, and searches again; a successful search repeats every ten minutes. The core
+the congestion controller, waits a minute, and searches again. A peer that only stalled looks the same, so once it answers again
+one probe of the old size goes, and restores it at once when it gets through (not twice within a minute); a successful search repeats every ten minutes. The core
 raises `MtuUpdated(path, mtu)`, `stats.pathMtu` and `maxDatagramSize` follow, and queued datagrams that no longer fit are
 dropped (`stats.datagramsDroppedSend`). `pathMtu { discovery = false }` keeps `pathMtu { initial }` (1200 by default) as the ceiling. The
 portable socket sets DF on all its traffic
@@ -608,7 +609,7 @@ vanish on a 1300-byte path falls back to 1200 at its first PTO (while nothing ha
 so even two misconfigured ends finish in about 2–3 s. Should the 1400-byte datagram be acknowledged after all (a slow first
 answer), the size comes back. On a path whose RTT is above about 1 s (satellite, a congested mobile link) the first answer
 may come after that PTO: the fallback is then spurious, and when the acknowledgment of the large datagram is lost too, the
-size stays at 1200 until the minute's pause ends and the search (or, with `discovery = false`, the probe of the start) restores it.
+size stays at 1200 until the first application data after the handshake, when one probe of the old size restores it.
 A path that stops carrying the size later falls back after two PTOs or three lost large datagrams. A 0-RTT flight stays within the
 `max_udp_payload_size` the ticket remembers (RFC 9000 section 7.4.1). The kernel's EMSGSIZE for a regular datagram above its
 interface MTU (a start above a tunnel's MTU on the sending host) does not shortcut this: such a datagram counts as lost and the

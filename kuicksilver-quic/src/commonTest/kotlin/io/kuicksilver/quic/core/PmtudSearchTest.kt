@@ -350,7 +350,14 @@ class PmtudSearchTest {
         assertTrue(m.pausedForTest)
         assertEquals(1200, m.current)
         assertEquals(t0 + 60.seconds, m.timeout())
-        assertEquals(1340, m.nextProbeSize(at(60.seconds)), "after the pause the search starts from the base")
+        repeat(3) {
+            val t = at((60 + 2 * it).seconds)
+            assertEquals(1340, m.nextProbeSize(t), "after the pause the search starts from the base, with all three tries")
+            m.onProbeSent(31L + it, 1340)
+            m.onProbeDeclaredLost(31L + it, t)
+            m.onTimeout(t + 1.seconds)
+        }
+        assertTrue(m.nextProbeSize(at(66.seconds)) in 1201..1339)
 
         val late = raised()
         late.verdict(t0)
@@ -384,6 +391,74 @@ class PmtudSearchTest {
         }
         assertEquals(0, again(59.seconds))
         assertEquals(1340, again(60.seconds))
+
+        // the probe goes late in the pause and is acknowledged after its end
+        val end = raised()
+        end.verdict(t0)
+        end.onPacketAcked(1200, 21)
+        assertEquals(1340, end.nextProbeSize(at(59.seconds)))
+        end.onProbeSent(30, 1340)
+        end.onTimeout(at(60.seconds))
+        end.onProbeAcked(1340, 30, at(61.seconds), 22)
+        end.lostAgain(at(62.seconds))
+        assertEquals(0, end.nextProbeSize(at(62.seconds)))
+
+        // a smaller packet from before the verdict undoes it in part while the probe is in flight
+        val part = raised()
+        part.verdict(t0)
+        part.onPacketAcked(1200, 21)
+        assertEquals(1340, part.nextProbeSize(t0))
+        part.onProbeSent(30, 1340)
+        assertTrue(part.onPacketAcked(1260, 13))
+        part.onProbeAcked(1340, 30, t0, 22)
+        part.lostAgain(at(1.seconds))
+        assertEquals(0, part.nextProbeSize(at(1.seconds)))
+    }
+
+    /** Datagrams 23..25 at 1340 bytes were lost and a later small packet acknowledged: a second verdict at [now]. */
+    private fun Pmtud.lostAgain(now: TimeMark) {
+        assertEquals(1340, current)
+        for (seq in 23L..25L) onPacketLost(1340, seq)
+        onDatagramSent(26)
+        assertTrue(takeBlackHole(now))
+        onPacketAcked(1200, 27)
+    }
+
+    /** What the probe brings back is the search as it stood: one that had ended below the top of the range stays ended, its re-search due when it was. */
+    @Test fun theProbeOfTheOldSizeRestoresAFinishedSearch() {
+        val m = raised()
+        m.onPtb(1340, t0)
+        assertTrue(m.searchDone)
+        m.verdict(at(1.seconds))
+        assertFalse(m.searchDone)
+        m.onPacketAcked(1200, 21)
+        assertEquals(1340, m.nextProbeSize(at(1.seconds)))
+        m.onProbeSent(30, 1340)
+        m.onProbeAcked(1340, 30, at(2.seconds), 22)
+        assertEquals(1340, m.current)
+        assertTrue(m.searchDone)
+        assertEquals(t0 + 600.seconds, m.timeout())
+    }
+
+    /**
+     * A search probe sent before the verdict and acknowledged after it: sent after the first of the lost packets it proves the verdict
+     * wrong, as a data packet does; sent before them it is about the path before, and the pause stands.
+     */
+    @Test fun negative_anEarlierProbeUndoesAVerdictOnlyWhenSentAfterItsLosses() {
+        fun ackOf(seq: Long): Pmtud {
+            val m = raised()
+            assertEquals(1420, m.nextProbeSize(t0))
+            m.onProbeSent(2, 1420)
+            m.verdict(t0)
+            m.onProbeAcked(1420, 2, t0, seq)
+            return m
+        }
+        val after = ackOf(11)
+        assertEquals(1420, after.current)
+        assertFalse(after.pausedForTest)
+        val before = ackOf(9)
+        assertTrue(before.pausedForTest)
+        assertEquals(1200, before.current)
     }
 
     /** What lowers the range meanwhile lowers that probe: never a size above the peer's limit, none when nothing is left above the base. */

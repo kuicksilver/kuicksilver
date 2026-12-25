@@ -7395,6 +7395,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negativ
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aProbeSentBeforeTheDropChangesNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aVerdictSoonAfterItsProbeUndidOneIsNotProbedAgain
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_anAcknowledgedProbeSettlesEarlierLosses
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_anEarlierProbeUndoesAVerdictOnlyWhenSentAfterItsLosses
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_anEmptyRangeEndsTheSearch
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_blackHoleCounting
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_blackHoleVerdictAndItsUndo
@@ -7414,6 +7415,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negativ
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_theProbeOfTheOldSizeKeepsToThePeersLimit
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.oneProbeOfTheOldSizeUndoesAWrongBlackHoleVerdict
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.theBlackHoleCountFollowsItsDefinition
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.theProbeOfTheOldSizeRestoresAFinishedSearch
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudStartResumptionTest.aPacketTooBigAboutACoalescedDatagramIsAccepted
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudStartResumptionTest.negative_aClientZeroRttStartAboveTheLinkFallsBackAlthoughEveryPacketIsSmall
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudStartResumptionTest.negative_aServerStartAboveTheLinkFallsBackOnAResumedHandshake

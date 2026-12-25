@@ -22,8 +22,8 @@ import kotlin.time.Duration.Companion.seconds
  * those it rested on is acknowledged later on, one of them included (the path carried it: a loss declared spuriously, a peer
  * that stalled for a few PTOs, delayed ACKs),
  * see [onPacketAcked]. When those were lost too (a stalled peer whose socket overflowed), one probe of the size before the verdict
- * goes during the pause, as soon as a packet sent after the verdict is acknowledged (RFC 8899 section 5.2: the BASE state is left
- * once the base size is confirmed): acknowledged, it undoes the verdict; lost, the pause stands. A verdict within [blackHolePause]
+ * goes during the pause, as soon as a packet sent after the verdict is acknowledged (the peer answers again; the handshake
+ * confirmed the base size, on which RFC 8899 section 5.2 leaves the BASE state): acknowledged, it undoes the verdict; lost, the pause stands. A verdict within [blackHolePause]
  * of such an undoing is not probed: a path that carries the probe and then drops the data is inconsistent (section 5.3.3: "clamps
  * the offered MPS to a smaller value for a period of time"). Probes are ack-eliciting and count in flight inside the congestion window ("PMTU probes consume
  * congestion window"), but their loss is not a congestion signal (section 14.4).
@@ -108,17 +108,18 @@ internal class Pmtud(
     private var undoAfterSeq = -1L
 
     /**
-     * One probe of [undoCurrent] is still to go in this pause ([nextProbeSize]), once [baseConfirmed]: a packet of a datagram after
-     * [verdictSeq], so sent after the verdict, was acknowledged. [rechecking]: the probe in flight is that probe; [verdictPn] tells
-     * its acknowledgment, however late, from those of probes sent before the verdict.
+     * One probe of [undoCurrent] is still to go in this pause ([nextProbeSize]), once [answered]: a packet of a datagram after
+     * [verdictSeq], so sent after the verdict, was acknowledged. [rechecking]: the probe in flight is that probe, sent as packet
+     * [recheckPn]; [verdictPn] tells probes sent after the verdict from those sent before it.
      */
     private var recheckDue = false
-    private var baseConfirmed = false
+    private var answered = false
     private var rechecking = false
     private var verdictSeq = -1L
     private var verdictPn = sentAfterPn
+    private var recheckPn = -1L
 
-    /** When such a probe last undid a verdict ([TimeMark.NEVER]: none did). */
+    /** When such a probe was last acknowledged ([TimeMark.NEVER]: none was). */
     private var recheckedAt: TimeMark = TimeMark.NEVER
 
     /** The highest sequence number of the datagrams sent on this path ([onDatagramSent]). */
@@ -313,7 +314,7 @@ internal class Pmtud(
         if (searchDone) return 0
         if (pausedUntil != TimeMark.NEVER) {
             if (now < pausedUntil) {
-                if (!recheckDue || !baseConfirmed || undoCurrent <= current) return 0
+                if (!recheckDue || !answered || undoCurrent <= current) return 0
                 recheckDue = false
                 probeSize = undoCurrent
                 startProbe(now, pto)
@@ -374,6 +375,8 @@ internal class Pmtud(
     ) {
         if (pn <= ptbAfterPn) return
         if (ackedSize > base) large.onAcked(ackedSize, seq)
+        // also when the pause ended meanwhile, or a smaller packet undid the verdict in part
+        if (pn == recheckPn) recheckedAt = now
         // a datagram the path carried, but never a size above the range: the peer's limit may have come down since
         val size = minOf(ackedSize, upperBound)
         val disputed = if (ptbFrom > 0) ptbFrom else ptbDisproveSize
@@ -399,17 +402,17 @@ internal class Pmtud(
                 return
             }
         }
-        val recheck = pn > verdictPn
-        if (pausedUntil != TimeMark.NEVER && undoCurrent > current && size >= undoCurrent && (recheck || seq > undoAfterSeq)) {
+        if (pausedUntil != TimeMark.NEVER && undoCurrent > current && size >= undoCurrent && (pn > verdictPn || seq > undoAfterSeq)) {
             // the size a black-hole verdict gave up gets through, in a probe sent after the verdict or after the packets it rested on
             undoVerdict()
-            if (recheck) recheckedAt = now
             if (size > current) current = size
             low = maxOf(low, size)
             high = maxOf(high, size)
             if (high - low < step && high <= current && !searchDone) finish(now)
             return
         }
+        // a probe sent before the packets the verdict rests on is about the path before it, as a full-size packet is ([onPacketAcked])
+        if (pausedUntil != TimeMark.NEVER && undoCurrent > 0 && pn <= verdictPn && seq <= undoAfterSeq) return
         if (size > high) high = size // an ACK outweighs any hint that said this size could not pass
         if (probeInFlight && size != probeSize) {
             // the ACK of a probe a hint already settled: it proves its size, the probe in flight stays in flight unless it is no larger
@@ -437,6 +440,7 @@ internal class Pmtud(
         size: Int,
     ) {
         if (probeInFlight && size == probeSize) probePn = pn
+        if (rechecking) recheckPn = pn
         if (pn > lastProbePn) lastProbePn = pn
         if (sentLost[sentNext]) lostProbes--
         sentPn[sentNext] = pn
@@ -550,7 +554,7 @@ internal class Pmtud(
         seq: Long,
     ): Boolean {
         if (size > base) large.onAcked(size, seq)
-        if (seq > verdictSeq) baseConfirmed = true
+        if (seq > verdictSeq) answered = true
         if (size < current) return false
         val undone = size > current && undoCurrent > 0 && seq > undoAfterSeq
         if (undone) {
@@ -627,10 +631,11 @@ internal class Pmtud(
             undoAfterSeq = disprovedAfterSeq
         }
         recheckDue = current > base && (recheckedAt == TimeMark.NEVER || now >= recheckedAt + blackHolePause)
-        baseConfirmed = false
+        answered = false
         rechecking = false
         verdictSeq = lastSentSeq
         verdictPn = lastProbePn
+        recheckPn = -1L
         large.clearLosses()
         confirming = false
         current = base
