@@ -477,4 +477,19 @@ class EchOfferTest {
             if ('%' !in key) taken { proxies { tls { ech { configLists = mapOf(key to listA) } } } }.getOrThrow()
         }
     }
+
+    // ---- a build without ECH
+
+    /**
+     * RFC 9848 section 5.1 binds "ECH-capable" clients: in a build without ECH the records' `ech` is as good as absent, so a
+     * request whose endpoints all have one still falls back to the origin.
+     */
+    @Test fun negative_aBuildWithoutEchIsNotSvcbReliant() =
+        clientTest {
+            val records = listOf(rec("gone.test", "http/1.1", ech = listB.bytes))
+            val seen =
+                names(records, engine = { echInBuildForTest = false }) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
+            assertEquals(listOf<String?>("server.test"), seen)
+            assertEquals(emptyList(), reliantFailure(records), "the control: this build has ECH")
+        }
 }

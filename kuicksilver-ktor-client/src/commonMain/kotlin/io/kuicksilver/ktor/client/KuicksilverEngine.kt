@@ -176,10 +176,11 @@ internal class KuicksilverEngine(
 
     /**
      * Whether connections offer the `ech` of the HTTPS records (RFC 9848; `ech.fromHttpsRecords`); such a connection is TLS
-     * 1.3 only ([ClientTlsConfig.applyTo]).
+     * 1.3 only ([ClientTlsConfig.applyTo]). Never in a build without ECH: RFC 9848's rules are for ECH-capable clients, so
+     * the records' `ech` is dropped there, one with `mandatory=ech` is incompatible, and nothing waits or relies on it.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-    private val echFromRecords: Boolean = config.tls.ech.fromHttpsRecords
+    private val echFromRecords: Boolean = config.tls.ech.fromHttpsRecords && (config.echInBuildForTest ?: echInBuild)
 
     /** The ECH routes of one request to [host] through its HTTPS records' endpoints. */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)

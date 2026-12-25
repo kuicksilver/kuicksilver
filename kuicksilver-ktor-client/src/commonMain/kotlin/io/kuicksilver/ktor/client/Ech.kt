@@ -68,7 +68,8 @@ public class EchClientConfig {
      * a resolution that fails counting as no records), and when every endpoint of the records has an `ech` parameter the
      * request never falls back to a connection without them (section 5.1, SVCB-reliant), so a failure is reported instead.
      * An endpoint whose `ech` this client cannot use is not connected to beside one whose `ech` it can use, unless
-     * [configLists] has an entry for the host.
+     * [configLists] has an entry for the host. In a build without ECH (a system OpenSSL) this option does nothing: the
+     * records' `ech` is ignored, as by any client that is not ECH-capable.
      * A connection that offers a record's configuration is TLS 1.3 only, whatever `tls { versions }` says.
      */
     public var fromHttpsRecords: Boolean = true
@@ -305,3 +306,17 @@ internal fun echHostKey(host: String): String =
         .removeSuffix(".")
         .removePrefix("[")
         .removeSuffix("]")
+
+/**
+ * Whether the TLS library of this build has ECH (a system OpenSSL has none), asked with a list every build with ECH can use:
+ * the example of RFC 9848 section 3, figure 1. RFC 9848 section 5.1 binds "ECH-capable" clients only.
+ */
+internal val echInBuild: Boolean by lazy {
+    parsedEch(
+        kotlin.io.encoding.Base64
+            .decode(RFC9848_FIGURE_1),
+    ) != null
+}
+
+private const val RFC9848_FIGURE_1 =
+    "AEj+DQBEAQAgACAdd+scUi0IYFsXnUIU7ko2Nd9+F8M26pAGZVpz/KrWPgAEAAEAAWQVZWNoLXNpdGVzLmV4YW1wbGUubmV0AAA="

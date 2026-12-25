@@ -499,7 +499,8 @@ val client =
 - **SVCB-reliant.** When every endpoint of the origin's HTTPS records has an `ech` parameter, the request never falls back
   to a connection without it: not to the origin's own address, not to the endpoint an AliasMode chain appends, not to an
   `Alt-Svc` alternative whose own records have none (RFC 9848 sections 5.1 and 6); when no endpoint can be reached the
-  request fails. That holds whether or not this client can use the `ech` values. With ECH from the records the engine also sends no ClientHello before the records resolved (section 5.3),
+  request fails. That holds whether or not this client can use the `ech` values; in a build without ECH (a system OpenSSL),
+  which is not ECH-capable, the records' `ech` is ignored and the request falls back as without it. With ECH from the records the engine also sends no ClientHello before the records resolved (section 5.3),
   within the connect timeout: `httpsRecordWait` does not apply then. A request that an open connection takes needs no
   ClientHello and does not wait for them.
 - **0-RTT.** With `http3 { earlyData { enabled } }` the early data goes under the inner ClientHello's session. A server that rejects ECH
