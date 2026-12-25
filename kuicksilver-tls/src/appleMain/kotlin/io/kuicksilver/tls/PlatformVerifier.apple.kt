@@ -137,7 +137,7 @@ internal actual object PlatformVerifier {
                 started = true
                 dispatch_async(q) {
                     // SecTrustEvaluateAsyncWithError still uses the trust after it handed the answer to another thread of the
-                    // queue, and takes no hold of its own: without this one the answer frees it under the call
+                    // queue, and its own hold ends with that answer: without this one the answer frees it under the call
                     CFRetain(trust)
                     try {
                         evaluator(trust, q, host.value) { ok, error ->

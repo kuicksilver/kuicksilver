@@ -144,19 +144,26 @@ class AppleTrustAsyncTest {
      */
     @Test fun negative_anAnswerInsideTheEvaluatorDoesNotFreeTheTrust() =
         runBlocking<Unit> {
-            val holds = AtomicReference<Pair<Long, Long>?>(null)
+            class Holds(
+                val trust: platform.Security.SecTrustRef,
+                val before: Long,
+                val after: Long,
+            )
+            val seen = AtomicReference<Holds?>(null)
             PlatformVerifier.evaluator = { trust, _, _, done ->
                 CFRetain(trust) // the test's own hold, so that it can read the count in any case
                 val before = CFGetRetainCount(trust)
                 done(false, null)
-                holds.store(before to CFGetRetainCount(trust))
-                CFRelease(trust)
+                seen.store(Holds(trust, before, CFGetRetainCount(trust)))
             }
             assertIs<VerifyResult.Rejected>(PlatformVerifier.verify(chain, HostName.normalize("server.test"), TlsRole.Client))
-            withTimeout(20.seconds) { while (holds.load() == null) yield() }
-            val (before, after) = holds.load()!!
-            assertEquals(before - 1, after, "the answer releases the evaluation's hold once")
-            assertTrue(after >= 2, "beside the test's hold one is left for the running evaluator, count $after")
+            withTimeout(20.seconds) { while (seen.load() == null) yield() }
+            val holds = seen.load()!!
+            assertEquals(holds.before - 1, holds.after, "the answer releases the evaluation's hold once")
+            assertTrue(holds.after >= 2, "beside the test's hold one is left for the running evaluator, count ${holds.after}")
+            // and that one goes when the evaluator has returned
+            withTimeout(20.seconds) { while (CFGetRetainCount(holds.trust) > 1) yield() }
+            CFRelease(holds.trust)
         }
 
     /**
