@@ -554,7 +554,9 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   new thread. While that run goes on its script is not run again, on any network, and while two such runs of the
   current network go on, or four in all, no script runs (lookups fall back at once to the next setting or a direct
   connection, with one warning); when an abandoned run ends its answer goes to nobody, its thread and contexts are
-  released, and its script runs again. The network is what the engine reads itself as a run starts (the host's IPv4
+  released, and its script runs again. The fallback of a lookup refused so, without a wait, is not kept, so the next
+  request asks again; that of a lookup that waited for a script in vain is kept 30 s for its scheme, host and port, as
+  every answer, so that a script that is always slow is not waited for by each request. The network is what the engine reads itself as a run starts (the host's IPv4
   address and IPv6 /64 prefix towards a public destination, from the routing table, no packet sent), so this needs no
   `networkId` or `migration` and is the same for every engine of the process; networks that read alike (the same private
   address, no global IPv6) share their two, and one whose address changes is bounded by the four. A script is
@@ -596,8 +598,13 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   needs no access to the device) can keep a thread busy at full CPU for as long as it runs, which for a script that never
   ends is until the process exits; the scripts of one network can hold two, and PAC is then off on it, those of several
   networks four, and PAC is then off on every network until one ends or the process does: lookups use the next setting or
-  a direct connection. A script that was slow once, on a busy device say, is off only until that run ends; one that is
-  slow every time holds one thread at a time. The memory a script allocates is bounded only by JavaScriptCore itself, not by the engine (its
+  a direct connection. A script that was slow once, on a busy device say, is off only until that run ends, and
+  for the origins whose own lookups waited for it up to 30 s from then; one that is
+  slow every time holds one thread at a time.
+  Scripts run one after another on one thread: one just under its 2 s limit delays the lookups of other hosts behind it, and
+  those that so wait longer than their 5 s fail to get an answer (with a script of 1.9 s and six hosts at once, two are
+  answered). At most 40 contexts live at a time: eight on the thread in use and eight on each of the four given up, each a
+  virtual machine of its own (about 0.7 MB before the script allocates). The memory a script allocates is bounded only by JavaScriptCore itself, not by the engine (its
   public API has no heap limit): a string that doubles stops at JavaScriptCore's string length limit (a test pins it),
   and deep recursion at its stack check, but a script that allocates without end (an array that grows) can grow the
   process for up to the run's 2 s and on, on its abandoned thread, until it ends or the system stops the process; only
@@ -628,6 +635,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   `.negative_aScriptSlowEachTimeHoldsOneThreadAtATime`,
   `.negative_aRunThatEndsAfterANetworkChangeCountsNoMore`,
   `.negative_aNetworkThatComesBackIsTheSameOne`,
+  `.negative_onlyALookupThatDidNotWaitIsNotNow`,
   `.negative_severalEnginesOnOneNetworkCountItOnce`,
   `.negative_aScriptHoldsOneThreadAcrossNetworks`,
   `.negative_aTemporaryAddressIsNoOtherNetwork`,

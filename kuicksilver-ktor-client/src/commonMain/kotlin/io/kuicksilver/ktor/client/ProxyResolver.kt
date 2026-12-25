@@ -562,6 +562,9 @@ internal sealed interface PacOutcome {
     /** The script could not be fetched or run, or gave no answer in time. */
     data object Failed : PacOutcome
 
+    /** The script was not run, and nothing was waited for: a run of it that overran, or too many others, still go on. */
+    data object NotNow : PacOutcome
+
     /** WPAD's discovery found no script. */
     data object NoWpad : PacOutcome
 }
@@ -597,6 +600,10 @@ internal inline fun pickCfProxyWithPac(
 
             PacOutcome.Failed -> {
                 warn(PAC_FAILED)
+            }
+
+            PacOutcome.NotNow -> {
+                warn(PAC_NOT_NOW)
             }
 
             PacOutcome.NoWpad -> {
@@ -689,6 +696,11 @@ private val resolverDispatcher = Dispatchers.IO.limitedParallelism(ProxyRouting.
 internal const val PAC_FAILED: String =
     "the system proxy settings use a proxy auto-configuration (PAC or WPAD) script that could not be fetched or run in " +
         "time: requests use the next setting, else connect directly; set engine { proxy = ... } or proxies { resolver } to choose"
+
+/** The warning of [PacOutcome.NotNow]: an answer given with it is not kept ([ProxyRouting]), as the script may run soon. */
+internal const val PAC_NOT_NOW: String =
+    "the system proxy settings use a proxy auto-configuration (PAC or WPAD) script that is not run while an earlier run over " +
+        "its time limit goes on: requests use the next setting, else connect directly"
 
 /**
  * How long a lookup waits for a PAC script (WPAD's discovery, the script's download and its run): half the default
@@ -827,7 +839,12 @@ internal const val PAC_WARNING: String =
         "run: requests it does not cover with a fixed proxy connect directly; set engine { proxy = ... } or " +
         "proxies { resolver } to choose"
 
-/** The engine's [ProxyResolver] answers, kept [TTL_MILLIS] per scheme, host and port (at most [MAX_ROUTES]). */
+/**
+ * The engine's [ProxyResolver] answers, kept [TTL_MILLIS] per scheme, host and port (at most [MAX_ROUTES]). An answer
+ * that stands in for a PAC script not run at that moment ([PAC_NOT_NOW]) is not kept: it was had without waiting, and the
+ * next request may get the script's. One that stands in for a script that overran is: were it not, each request would
+ * wait for a script that is always slow.
+ */
 internal class ProxyRouting(
     private val config: KuicksilverEngineConfig,
     private val logger: KuicksilverLogger,
@@ -839,7 +856,13 @@ internal class ProxyRouting(
 ) {
     private val lock = Mutex()
     private val cache = LinkedHashMap<String, Pair<ResolvedProxy?, ExpiryClock.Mark>>()
-    private val inFlight = HashMap<String, kotlinx.coroutines.Deferred<ResolvedProxy?>>()
+    private val inFlight = HashMap<String, kotlinx.coroutines.Deferred<Answer>>()
+
+    /** A resolver's answer (null: direct), and whether it may be [kept][keep]. */
+    private class Answer(
+        val proxy: ResolvedProxy?,
+        val keep: Boolean,
+    )
 
     /** Counts the network changes (under [lock]): an answer asked for on an earlier network is not kept. */
     private var generation = 0L
@@ -892,9 +915,11 @@ internal class ProxyRouting(
                 cache[key]?.takeIf { clock.elapsedMillis(it.second) < TTL_MILLIS }?.let { return it.first }
                 generation
             }
-        val proxy = resolve(resolver, key, url)
+        val answer = resolve(resolver, key, url)
+        val proxy = answer.proxy
         lock.withLock {
             if (generation != asked) return proxy // the network changed meanwhile: this answer is the old one's
+            if (!answer.keep) return proxy
             cache.remove(key)
             if (cache.size >= MAX_ROUTES) cache.remove(cache.keys.first()) // the oldest answer goes
             cache[key] = proxy to now
@@ -913,16 +938,13 @@ internal class ProxyRouting(
         resolver: ProxyResolver,
         key: String,
         url: Url,
-    ): ResolvedProxy? {
+    ): Answer {
         val timeout = config.connectTimeout
-        // boxed: null is an answer (direct), a missing box the timeout; waiting for a free slot counts against it too.
-        // completedWithin: an answer that came as the timeout fires is the answer, not a ProxyException
-        val answer =
-            io.kuicksilver.tls.completedWithin(timeout) {
-                listOf(answerOf(callFor(resolver, key, url), url)).also { answeredForTest?.invoke() }
-            }
-                ?: throw ProxyException("the proxy lookup for ${url.host} took longer than the connect timeout ($timeout)", null)
-        return answer.single()
+        // null is the timeout; waiting for a free slot counts against it too. completedWithin: an answer that came as the timeout fires is the answer, not a ProxyException
+        return io.kuicksilver.tls.completedWithin(timeout) {
+            answerOf(callFor(resolver, key, url), url).also { answeredForTest?.invoke() }
+        }
+            ?: throw ProxyException("the proxy lookup for ${url.host} took longer than the connect timeout ($timeout)", null)
     }
 
     /**
@@ -931,9 +953,9 @@ internal class ProxyRouting(
      * cancellation (as `Dns`, whose lookups are treated so too).
      */
     private suspend fun answerOf(
-        call: kotlinx.coroutines.Deferred<ResolvedProxy?>,
+        call: kotlinx.coroutines.Deferred<Answer>,
         url: Url,
-    ): ResolvedProxy? =
+    ): Answer =
         try {
             call.await()
         } catch (e: CancellationException) {
@@ -955,7 +977,7 @@ internal class ProxyRouting(
         resolver: ProxyResolver,
         key: String,
         url: Url,
-    ): kotlinx.coroutines.Deferred<ResolvedProxy?> {
+    ): kotlinx.coroutines.Deferred<Answer> {
         fun joinable() = inFlight[key]?.takeUnless { it.isCompleted } // a network change removed the older calls
         lock.withLock { joinable() }?.let { return it }
         slots.acquire()
@@ -965,9 +987,14 @@ internal class ProxyRouting(
                 joinable() ?: kotlinx.coroutines.GlobalScope
                     .async(resolverDispatcher) {
                         if (resolver is WarningProxyResolver) {
-                            resolver.proxyFor(url, ::warnOnce, config.proxies.pacFullWebSocketUrl)
+                            var keep = true
+                            val warn = { message: String ->
+                                if (message == PAC_NOT_NOW) keep = false
+                                warnOnce(message)
+                            }
+                            Answer(resolver.proxyFor(url, warn, config.proxies.pacFullWebSocketUrl), keep)
                         } else {
-                            resolver.proxyFor(url)
+                            Answer(resolver.proxyFor(url), true)
                         }
                     }.also { d ->
                         started = true

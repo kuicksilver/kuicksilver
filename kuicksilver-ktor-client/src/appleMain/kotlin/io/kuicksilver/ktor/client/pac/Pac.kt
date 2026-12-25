@@ -13,7 +13,8 @@ internal const val PAC_EVAL_TIMEOUT_MILLIS: Long = 2_000
 /**
  * The engine's own PAC engine on Apple platforms: the script of a system setting's PAC entry ([CfProxy.pacUrl], a script
  * given inline, or WPAD's discovery when [CfProxy.wpad]) run on JavaScriptCore by [PacRunner] with the URI [target] and
- * [host], within [timeoutMillis] in all. [PacOutcome.NoWpad] when WPAD found no script; [PacOutcome.Failed] when the
+ * [host], within [timeoutMillis] in all. [PacOutcome.NoWpad] when WPAD found no script; [PacOutcome.NotNow] when
+ * the script may not run at this moment ([PacRunner]); [PacOutcome.Failed] when the
  * script could not be had or run, or its answer could not be read.
  *
  * The download and the run each end by themselves within what is left of [timeoutMillis]; no timeout around both cuts a
@@ -35,11 +36,12 @@ internal suspend fun evaluatePac(
         key: String,
         script: String,
     ): PacOutcome {
+        var refused = false
         // keptWithin: an answer had as the bound fires is the answer, not Failed
         val answer =
             io.kuicksilver.ktor.client.keptWithin(left().milliseconds) {
-                PacRunner.findProxy(key, script, target, host, PAC_EVAL_TIMEOUT_MILLIS)
-            } ?: return PacOutcome.Failed
+                PacRunner.findProxy(key, script, target, host, PAC_EVAL_TIMEOUT_MILLIS) { refused = true }
+            } ?: return if (refused) PacOutcome.NotNow else PacOutcome.Failed
         val proxies = parsePacResult(answer)
         return if (proxies.isEmpty()) PacOutcome.Failed else PacOutcome.Answer(proxies)
     }

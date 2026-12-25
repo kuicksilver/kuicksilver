@@ -101,7 +101,10 @@ an answer of at most 64 KiB of ASCII without a NUL, a script of at most 1 MiB; a
 and an answer with none left counts as a failed script. A script that runs longer than its limit is not run
 again until that run has ended, and while two such runs of one network go on (the engine reads which one it is from the
 host's own addresses, whatever `networkId` says), or four in all, no script is run: a
-failed script each time (the next setting, else direct). JavaScriptCore's public API can neither limit a script's memory nor
+failed script each time (the next setting, else direct), which is not remembered, so the next request asks again; the
+origin whose own lookup waited for the slow script keeps that fallback for the usual 30 seconds. Scripts run one after
+another: one that takes nearly 2 s delays the lookups of other hosts behind it, and a lookup that has waited 5 s in all
+goes on without its script. JavaScriptCore's public API can neither limit a script's memory nor
 stop it: at the time limit the lookup goes on without the script, but one that allocates without end goes on doing so on the
 thread given up to it, until it ends or the system stops the process (threat model 3.20.3).
 

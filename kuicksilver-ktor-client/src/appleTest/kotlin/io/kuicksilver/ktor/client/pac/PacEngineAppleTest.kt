@@ -1107,6 +1107,31 @@ class PacEngineAppleTest {
             }
         }
 
+    /**
+     * A lookup refused at once says so ([PacOutcome.NotNow], which the engine does not keep); one that waited, for a run
+     * that overran or behind one, does not, so a script that is always slow is not waited for by every request.
+     */
+    @Test fun negative_onlyALookupThatDidNotWaitIsNotNow() =
+        runBlocking {
+            val gate = gateMyAddressEx()
+            val entry = CfProxy(CfProxy.Type.AutoConfiguration, null, null, pacScript = slow)
+            try {
+                val a = async(Dispatchers.Default) { evaluated(entry, host = "a.test") }
+                host.entered.await()
+                PacRunner.queuedForTest.first { it == 0 } // A runs
+                val b = async(Dispatchers.Default) { evaluated(entry, host = "b.test") }
+                assertEquals(listOf("Failed", "Failed"), listOf(a, b).awaitAll())
+                assertEquals("NotNow", evaluated(entry, host = "c.test"))
+                val other = CfProxy(CfProxy.Type.AutoConfiguration, null, null, pacScript = ok)
+                assertEquals("ok.test", evaluated(other))
+                gate.complete(Unit)
+                withTimeout(10.seconds) { PacRunner.awaitNoneAbandoned() }
+                assertEquals("c.test", evaluated(entry, host = "c.test"))
+            } finally {
+                gate.complete(Unit)
+            }
+        }
+
     /** A script may be slow again and again: each time one thread, freed when the run ends, and then it is run once more. */
     @Test fun negative_aScriptSlowEachTimeHoldsOneThreadAtATime() =
         runBlocking {

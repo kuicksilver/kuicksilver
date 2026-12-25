@@ -201,7 +201,8 @@ internal object PacRunner {
     /**
      * `FindProxyForURL([url], [host])` of [script] (cached under [key]), or null when the script throws, answers no string,
      * or runs longer than [limitMillis] once it started; [PacNotAScriptException] when it does not load as a script. The
-     * wait for its turn is bounded by the caller (a cancellation then gives up the queued run).
+     * wait for its turn is bounded by the caller (a cancellation then gives up the queued run). [onRefused] is called
+     * when the null comes at once, as the script may not run now, not after a wait for a run or for DNS.
      */
     suspend fun findProxy(
         key: String,
@@ -209,13 +210,17 @@ internal object PacRunner {
         url: String,
         host: String,
         limitMillis: Long,
+        onRefused: () -> Unit = {},
     ): String? {
         val answers = HashMap<Pair<String, Boolean>, List<String>>()
         var left = limitMillis
         var dnsLeft = limitMillis * 3 / 4
+        var refused: (() -> Unit)? = onRefused
         // each interruption adds an answer, and PacDns interrupts for at most PAC_MAX_DNS_LOOKUPS names: the runs end
         while (left > 0) {
-            when (val run = run(key, script, url, host, answers, left) ?: return null) {
+            val run = run(key, script, url, host, answers, left, refused) ?: return null
+            refused = null
+            when (run) {
                 is Run.Ended -> {
                     (run.answer.exceptionOrNull() as? PacNotAScriptException)?.let { throw it }
                     return run.answer.getOrNull()
@@ -232,7 +237,10 @@ internal object PacRunner {
         return null
     }
 
-    /** One run of [script] with the DNS [answers] had so far; null when it ran longer than [limitMillis] or none may start. */
+    /**
+     * One run of [script] with the DNS [answers] had so far; null when it ran longer than [limitMillis] or none may start
+     * ([onRefused] when that is known without a wait).
+     */
     private suspend fun run(
         key: String,
         script: String,
@@ -240,7 +248,9 @@ internal object PacRunner {
         host: String,
         answers: Map<Pair<String, Boolean>, List<String>>,
         limitMillis: Long,
+        onRefused: (() -> Unit)?,
     ): Run? {
+        var waited = false
         while (true) {
             // completed as the run starts, cancelled when its lookup leaves the queue first: the one or the other
             val started = CompletableDeferred<Running>()
@@ -250,7 +260,11 @@ internal object PacRunner {
                 lock.withLock {
                     // a run that overran while its caller was cancelled is found here, if not by then ([watch])
                     worker?.let { cur -> cur.running.load()?.let { if (now() > it.until) abandon(cur, it) } }
-                    if (!mayRun(script, on)) return null
+                    if (!mayRun(script, on)) {
+                        if (!waited) onRefused?.invoke()
+                        return null
+                    }
+                    waited = true
                     val w = worker ?: Worker(newSingleThreadContext("kuicksilver-pac")).also { worker = it }
                     queued.update { it + 1 } // before the run can start
                     w to start(w, started, key, script, url, host, answers, limitMillis)
