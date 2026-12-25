@@ -26,6 +26,7 @@ import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.tls.EchConfigList
 import io.kuicksilver.tls.EchKey
 import io.kuicksilver.tls.EchServerKeys
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
@@ -99,13 +100,16 @@ class EchOfferTest {
 
     /**
      * The names a server with key B sees while [use] runs on a client whose origin `server.test` has [records]
-     * ([altRecords]: the records of `alt.test`, the authority of a cached `Alt-Svc` entry when they are given).
+     * ([altRecords]: the records of `alt.test`, the authority of a cached `Alt-Svc` entry when they are given). The records'
+     * query of a host in [stalled] is never answered.
      */
     private suspend fun names(
         records: List<(String) -> SvcbRecord>,
         discovery: Http3Discovery = Http3Discovery.Auto,
         altRecords: List<(String) -> SvcbRecord>? = null,
         private: Boolean = false,
+        secure: Boolean = false,
+        stalled: Set<String> = emptySet(),
         engine: KuicksilverEngineConfig.() -> Unit = {},
         use: suspend (HttpClient, Int) -> Unit,
     ): List<String?> {
@@ -117,7 +121,8 @@ class EchOfferTest {
                 connectTimeout = 20.seconds
                 network {
                     httpsRecords =
-                        HttpsRecordsForTest(private = private) { n ->
+                        HttpsRecordsForTest(secure = secure, private = private) { n ->
+                            if (stalled.any { n.endsWith("._https.$it") }) awaitCancellation()
                             when (n) {
                                 "_$port._https.server.test" -> records.map { it(n) }
                                 "_$port._https.alt.test" -> altRecords.orEmpty().map { it(n) }
@@ -327,9 +332,10 @@ class EchOfferTest {
         records: List<(String) -> SvcbRecord>,
         discovery: Http3Discovery = Http3Discovery.Auto,
         altRecords: List<(String) -> SvcbRecord>? = null,
+        engine: KuicksilverEngineConfig.() -> Unit = {},
         use: suspend (HttpClient, Int) -> Unit = { c, port -> c.get("https://server.test:$port/") },
     ): List<String?> =
-        names(records, discovery, altRecords) { c, port ->
+        names(records, discovery, altRecords, engine = engine) { c, port ->
             val e = assertFailsWith<Throwable> { use(c, port) }
             assertTrue("all of them have an ech parameter" in e.message.orEmpty(), "$e")
         }
@@ -401,6 +407,41 @@ class EchOfferTest {
             val records =
                 listOf(rec("gone.test", "http/1.1", ech = listB.bytes), rec("server.test", "http/1.1", ech = otherVersion, priority = 2))
             assertEquals(offered, names(records, engine = { offers(listA) }) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) })
+        }
+
+    // ---- two resolutions, of which one is not answered
+
+    /**
+     * The origin's records are in when the connect timeout ends the wait for the alternative's: they are used, with their
+     * `ech` (RFC 9848 section 5.1), also over a secure source, where only the alternative counts as failed (RFC 9460
+     * section 3.1).
+     */
+    @Test fun negative_theOriginsRecordsAreKeptWhenTheAlternativesAreNotAnswered() =
+        h3Test {
+            for (secure in listOf(false, true)) {
+                val seen =
+                    names(
+                        listOf(rec("server.test", "http/1.1", ech = listA.bytes)),
+                        altRecords = emptyList(),
+                        secure = secure,
+                        stalled = setOf("alt.test"),
+                        engine = { connectTimeout = 5.seconds },
+                    ) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
+                assertEquals(offered, seen, "secure=$secure")
+            }
+        }
+
+    /** The other way round: the alternative's records are kept when the origin's are not answered. */
+    @Test fun negative_theAlternativesRecordsAreKeptWhenTheOriginsAreNotAnswered() =
+        h3Test {
+            val seen =
+                names(
+                    emptyList(),
+                    altRecords = listOf(rec("alt.test", "h3", ech = listA.bytes)),
+                    stalled = setOf("server.test"),
+                    engine = { connectTimeout = 5.seconds },
+                ) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_3_0) }
+            assertEquals(offered, seen)
         }
 
     // ---- the keys of configLists

@@ -1959,6 +1959,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: when one endpoint of an origin's HTTPS records has an `ech` parameter this client can use, an endpoint whose
   `ech` it cannot use is not connected to, unless `tls { ech { configLists } }` has an entry for the host; nor is such an
   `Alt-Svc` alternative of an origin whose every endpoint has `ech`. Records without any usable `ech` are used as before.
+- Ktor client: the HTTPS records of an origin and those of its cached `Alt-Svc` alternative are used each as they are
+  answered: when the connect timeout ends the wait for one of them, the other's stay in use, with their `ech` parameters,
+  and a request over a secure source (`Exchange(secure = true)`) goes on when the origin's records resolved.
 - Ktor client: a connection whose ECH was rejected with retry configurations is retried with them also when the other side
   of the race was told that ECH is off (RFC 9849 section 6.1.6).
 - Ktor client: a server that turns ECH off does so for its own endpoint only. The request's connections to another one (the

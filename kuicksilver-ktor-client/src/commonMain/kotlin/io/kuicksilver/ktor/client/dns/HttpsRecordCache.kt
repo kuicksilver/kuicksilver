@@ -153,8 +153,14 @@ internal class HttpsRecordCache(
     }
 }
 
-/** How far a running resolution got: the endpoint RFC 9460 section 3 appends after an AliasMode record, if any. */
+/**
+ * How far a running resolution got: the endpoint RFC 9460 section 3 appends after an AliasMode record, if any, and
+ * [outcome] once it completed, which stays when the wait it was part of is cut short for another resolution.
+ */
 internal class AliasProgress {
+    @kotlin.concurrent.Volatile
+    var outcome: HttpsResolution? = null
+
     @kotlin.concurrent.Volatile
     var endpoint: HttpsEndpoint? = null
 }

@@ -2869,7 +2869,8 @@ internal class KuicksilverEngine(
      * "SVCB-optional clients SHOULD issue in parallel any other DNS queries that might be needed") and at most
      * `network { httpsRecordWait }` longer (section 5.1: an address answer first lets the client connect as if the HTTPS query
      * returned NODATA), all within the connect timeout. A resolution still running goes on, and its records are cached
-     * for the next request; this one counts it as [HttpsResolution.None].
+     * for the next request; this one counts it as [HttpsResolution.None], or as failed when [secure]. The two do not
+     * depend on each other: one that completed is used, whatever ended the wait for the other.
      *
      * With [besideOpen], a connection that needs neither is open: the records are waited for `network { httpsRecordWait }`
      * at most, whatever the addresses do, and null says that they are not in and a new connection has to wait for them.
@@ -2906,6 +2907,9 @@ internal class KuicksilverEngine(
             if (ownLookups) resolving(records, dns, url.host, phase.forWait()) else kotlinx.coroutines.Job()
         val originProgress = AliasProgress()
         val altProgress = AliasProgress()
+        // an alternative on the origin's own name and port is the same service: one resolution
+        val oneService =
+            altAuthority != null && httpsQueryName(altAuthority.first, altAuthority.second) == httpsQueryName(url.host, url.port)
 
         // a resolution this request stops waiting for: what it got so far (section 3: the AliasMode endpoint)
         fun cut(progress: AliasProgress): HttpsResolution =
@@ -2915,20 +2919,26 @@ internal class KuicksilverEngine(
                 progress.endpoint?.let { HttpsResolution.Endpoints(listOf(it)) }
                     ?: HttpsResolution.None
             }
-        // set inside the scope, as they are read: resolutions read as the connect timeout fires are the resolutions, not a
-        // cut (the timeout dropped them, also when it landed while the scope completed)
+
+        fun outcomes(): Pair<HttpsResolution, HttpsResolution> {
+            val origin = originProgress.outcome
+            val alternative = if (oneService) origin else altProgress.outcome
+            return (origin ?: cut(originProgress)) to
+                (alternative ?: if (altAuthority == null) HttpsResolution.None else cut(altProgress))
+        }
+        // set inside the scope, for the caller with an open connection: whether the records came in time. The outcomes are
+        // kept by the resolutions themselves, so the connect timeout drops none that completed
         var resolved: Pair<HttpsResolution, HttpsResolution>? = null
         withTimeoutOrNull(phase.forWait()) {
             coroutineScope {
-                val originJob = async { records.resolve(url.host, url.port, supported, originProgress, ech, prefetch) }
+                val originJob =
+                    async {
+                        originProgress.outcome =
+                            records.resolve(url.host, url.port, supported, originProgress, ech, prefetch)
+                    }
                 val altJob =
-                    altAuthority?.let { (h, p) ->
-                        // an alternative on the origin's own name and port is the same service: one resolution
-                        if (httpsQueryName(h, p) == httpsQueryName(url.host, url.port)) {
-                            originJob
-                        } else {
-                            async { records.resolve(h, p, supported, altProgress, ech, prefetch) }
-                        }
+                    altAuthority?.takeUnless { oneService }?.let { (h, p) ->
+                        async { altProgress.outcome = records.resolve(h, p, supported, altProgress, ech, prefetch) }
                     }
                 val https =
                     launch {
@@ -2946,14 +2956,9 @@ internal class KuicksilverEngine(
                 } else if (!https.isCompleted) {
                     withTimeoutOrNull(config.network.httpsRecordWait) { https.join() }
                 }
-
-                fun outcome(
-                    j: kotlinx.coroutines.Deferred<HttpsResolution>,
-                    progress: AliasProgress,
-                ): HttpsResolution = if (j.isCompleted && !j.isCancelled) j.getCompleted() else cut(progress)
                 // (read before the outcomes: a resolution that ends right after it is in them)
                 val pending = besideOpen && (secure || ech) && !https.isCompleted
-                val result = outcome(originJob, originProgress) to (altJob?.let { outcome(it, altProgress) } ?: HttpsResolution.None)
+                val result = outcomes()
                 originJob.cancel()
                 altJob?.cancel()
                 if (!pending) resolved = result
@@ -2961,7 +2966,7 @@ internal class KuicksilverEngine(
             }
         }
         if (besideOpen && (secure || ech)) return resolved
-        return resolved ?: (cut(originProgress) to (if (altAuthority == null) HttpsResolution.None else cut(altProgress)))
+        return resolved ?: outcomes()
     }
 
     /**
