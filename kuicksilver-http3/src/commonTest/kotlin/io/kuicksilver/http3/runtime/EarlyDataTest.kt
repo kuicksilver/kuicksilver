@@ -32,6 +32,7 @@ import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -1351,12 +1352,19 @@ class EarlyDataTest {
                 withTimeout(20.seconds) {
                     f.start()
                     f.warmUp()
+                    // the warm-up's connection and requests are none of what follows
+                    val warmed = f.accepted.size
+                    f.last = null
                     f.net.drop = { _, to, _ -> to.port == 1111 } // nothing of the server reaches the client
                     val c = f.client.connectEarly(f.server.localAddress, H3Fixtures.client())
                     val call = async { runCatching { c.request(f.get(early = true)) } }
-                    while (f.accepted.isEmpty()) kotlinx.coroutines.yield()
+                    awaitCondition("the server answering the early request", 15.seconds) { f.last?.early == true }
+                    assertEquals(warmed + 1, f.accepted.size, "the early request came on a connection of its own")
                     val server = f.accepted.last()
-                    while (f.last == null) kotlinx.coroutines.yield() // the server read the early request and answered
+                    assertTrue(call.isActive, "the request still waits for its response head")
+                    // before the loss too: the end of a session cancels its deadlines whoever forgot one
+                    HeaderLimitsTest.assertNoHeaderState(server.session)
+                    HeaderLimitsTest.assertNoHeaderState(c.session)
                     c.quic.close()
                     assertTrue(call.await().isFailure)
                     assertTrue(!c.quic.isHandshakeComplete)
@@ -1389,25 +1397,54 @@ class EarlyDataTest {
             }
         }
 
+    /**
+     * RFC 8470 section 3: clients "MUST NOT send unsafe methods (or methods whose safety is not known) in early data". The
+     * server's flight is held until the server answered a safe request the client made after the POST: the POST had its
+     * chance to go out in 0-RTT and waits. The server's own gate would hide a POST that did ([Fixture.heldEarly] counts it).
+     */
     @Test fun unsafeRequestWaitsForHandshakeOnTheClient(): Unit =
         runBlocking {
             Fixture(Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
                 withTimeout(20.seconds) {
                     f.start()
                     f.warmUp()
-                    f.net.delay = 50.milliseconds
+                    f.last = null // the warm-up's requests
+                    val released = AtomicInt(0)
+                    f.holdServerFlightUntil { released.load() == 1 }
                     val c = f.client.connectEarly(f.server.localAddress, H3Fixtures.client())
                     assertTrue(!c.quic.isHandshakeComplete, "connectEarly returned before the handshake")
+                    // the session takes both in this order: each starts on the session's dispatcher
+                    val post = async(start = CoroutineStart.UNDISPATCHED) { c.request(f.post()) }
+                    val get = async(start = CoroutineStart.UNDISPATCHED) { c.request(f.get(early = true)) }
+                    awaitCondition("the server answering the GET in 0-RTT", 15.seconds) {
+                        f.last?.let { it.method == "GET" && it.early } ==
+                            true
+                    }
+                    assertTrue(!c.quic.isHandshakeComplete && f.heldDatagrams.load() > 0, "the server's flight was held")
+                    assertTrue(post.isActive, "the POST waits for the handshake")
+                    released.store(1)
+                    assertEquals(
+                        "GET ok",
+                        get
+                            .await()
+                            .also {
+                                assertEquals(0L, it.streamId, "no stream was opened for the POST before")
+                            }.body
+                            .readAllBytes()
+                            .decodeToString(),
+                    )
                     assertEquals(
                         "POST ok",
-                        c
-                            .request(f.post())
+                        post
+                            .await()
                             .body
                             .readAllBytes()
                             .decodeToString(),
                     )
+                    assertEquals(0, f.heldEarly, "a POST never leaves the client in 0-RTT")
                     val last = f.last!!
-                    assertTrue(!last.early && last.handshakeDone, "a POST never leaves the client in 0-RTT")
+                    assertTrue(last.method == "POST" && !last.early && last.handshakeDone, "the POST ran after the handshake")
+                    assertEquals(1, f.executions.load())
                 }
             }
         }
