@@ -245,11 +245,14 @@ class KslLoaderTest {
         val now = System.currentTimeMillis()
         old.setLastModified(now - 3_600_000)
         other.setLastModified(now - 3_600_000)
+        // as old as the directory that goes: only the link in front of it keeps it
+        assertTrue(target.setLastModified(now - 3_600_000), "the age of the link's target")
         JvmLoader.sweepStaleFreshDirs(primary, tmp.toPath(), now)
         assertTrue(!old.exists(), "a stale per-process directory is removed")
         assertTrue(recent.isDirectory, "a recent one stays: its process may be about to load from it")
         assertTrue(other.isDirectory, "another name's directory stays")
         assertTrue(File(target, "keep").isFile, "nothing is deleted through a link")
+        assertTrue(Files.isSymbolicLink(link.toPath()), "and the link itself stays")
     }
 
     /**
