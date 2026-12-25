@@ -27,6 +27,7 @@ import io.ktor.server.util.*
 import io.ktor.utils.io.*
 import io.ktor.utils.io.core.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.io.readByteArray
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -649,13 +650,13 @@ abstract class HttpServerCommonTestSuite<TEngine : ApplicationEngine, TConfigura
                 }
             }
 
-            val client = HttpClient()
-            val requestBody = ByteChannel(true)
+            withClient { url, _ ->
+                val requestBody = ByteChannel(true)
 
-            client
-                .preparePost("http://127.0.0.1:$port/timed") {
+                preparePost("$url/timed") {
                     setBody(requestBody)
                 }.execute { httpResponse ->
+                    httpResponse.assertProtocol()
                     assertEquals(httpResponse.status, HttpStatusCode.OK)
                     assertEquals(httpResponse.contentType(), ContentType.Text.Plain)
 
@@ -668,7 +669,7 @@ abstract class HttpServerCommonTestSuite<TEngine : ApplicationEngine, TConfigura
 
                     assertContentEquals(channel.readBuffer().readByteArray(), content)
                 }
-            client.close()
+            }
         }
 
     @OptIn(InternalAPI::class)
@@ -694,19 +695,14 @@ abstract class HttpServerCommonTestSuite<TEngine : ApplicationEngine, TConfigura
                 }
             }
 
-            HttpClient().use { client ->
-                val requestBody = ByteChannel(true)
-                requestBody.writeStringUtf8("test")
-
-                val response =
-                    client.post("http://127.0.0.1:$port/") {
-                        headers.append("original", "old")
-                        headers.append("deleted", "old")
-                        headers.append("changed", "old")
-                        setBody("test")
-                    }
-
-                assertEquals("test", response.bodyAsText())
+            withUrl("/", {
+                method = HttpMethod.Post
+                headers.append("original", "old")
+                headers.append("deleted", "old")
+                headers.append("changed", "old")
+                setBody("test")
+            }) {
+                assertEquals("test", bodyAsText())
             }
         }
 
@@ -737,17 +733,14 @@ abstract class HttpServerCommonTestSuite<TEngine : ApplicationEngine, TConfigura
                 }
             }
 
-            HttpClient().use { client ->
+            withUrl("/", {
+                method = HttpMethod.Post
                 val requestBody = ByteChannel(true)
                 requestBody.writeStringUtf8("test")
                 requestBody.close()
-
-                val response =
-                    client.post("http://127.0.0.1:$port/") {
-                        setBody(requestBody)
-                    }
-
-                assertEquals("starttestfinish", response.bodyAsText())
+                setBody(requestBody)
+            }) {
+                assertEquals("starttestfinish", bodyAsText())
             }
         }
 
@@ -888,39 +881,53 @@ abstract class HttpServerCommonTestSuite<TEngine : ApplicationEngine, TConfigura
     @Test
     open fun testFlushDuringActiveSSEConnection() =
         runTest {
-            val sseIsActive = Job()
+            // the event stream is open until the client has read the other answer: an event or an answer held back until the
+            // stream's end never comes
+            val answered = Channel<Unit>(Channel.UNLIMITED)
 
             createAndStartServer {
                 application.install(SSE)
                 application.routing {
                     sse("/sse") {
-                        send("active")
-                        sseIsActive.complete()
-                        delay(5.seconds)
+                        send("active from ${call.request.local.remotePort}")
+                        answered.receive()
                     }
                     get("/regular") {
-                        sseIsActive.join()
-                        call.respondText("ok")
+                        call.respondText("ok from ${call.request.local.remotePort}")
                     }
                 }
             }
 
-            val sseJob =
-                launch {
-                    withUrl("/sse", {
+            withClient { url, _ ->
+                withTimeout(20.seconds) {
+                    prepareGet("$url/sse") {
                         header(HttpHeaders.Accept, "text/event-stream")
-                    }) {
-                        bodyAsText()
+                    }.execute { sse ->
+                        sse.assertProtocol()
+                        val events = sse.bodyAsChannel()
+                        val event = events.readLineStrict() ?: fail("the event stream ended")
+                        assertTrue(event.startsWith("data: active from "), event)
+
+                        val regular = get("$url/regular")
+                        regular.assertProtocol()
+                        val answer = regular.bodyAsText()
+                        assertTrue(answer.startsWith("ok from "), answer)
+                        // over HTTP/2 and HTTP/3 on the event stream's own connection
+                        if (protocol != ContractProtocol.H1) assertEquals(event.substringAfter("from "), answer.substringAfter("from "))
+
+                        answered.send(Unit)
+                        assertEquals(
+                            "",
+                            events
+                                .readBuffer()
+                                .readByteArray()
+                                .decodeToString()
+                                .trim(),
+                            "nothing after the event",
+                        )
                     }
                 }
-
-            withUrl("/regular") {
-                withTimeout(3.seconds) {
-                    assertEquals("ok", bodyAsText())
-                }
             }
-
-            sseJob.cancelAndJoin()
         }
 
     @Test
