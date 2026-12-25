@@ -239,9 +239,6 @@ what the peers really do, and is delivered whole or not at all.
   unavailable, documented.
 - ML-DSA (FIPS 204) signatures in TLS 1.3 for both roles, from OpenSSL 4.x, as an opt-in next to the classical
   schemes; the key exchange is already post-quantum by default (X25519MLKEM768). Added to 0.4.0 on 2026-12-04.
-- An OkHttp and Retrofit bridge, `kuicksilver-okhttp`: an `OkHttpClient`'s calls, and so Retrofit's, served through
-  Kuicksilver, for apps that cannot move their calls to the Ktor client yet; its shape is not final
-  ([Migrating from OkHttp and Retrofit](guide/migrating-from-okhttp.md#retrofit)).
 - mTLS client keys that never leave the Android Keystore or the Apple Keychain: non-exportable keys, with the TLS
   signature made through the platform's key handle.
 - A client certificate per host: an identity chosen per origin, the proxy included.
@@ -277,6 +274,13 @@ Proposals, in no fixed order:
 - Restarting a server without dropping connections.
 - The ORIGIN frame.
 - Kotlin/Native for Linux with musl, Windows on arm64, tvOS and watchOS.
+
+### Ideas without a version
+
+- An OkHttp and Retrofit bridge, `kuicksilver-okhttp`: an `OkHttpClient`'s calls, and so Retrofit's, served through
+  Kuicksilver. It was on the 0.4.0 list until 2026-12-25. Nobody has asked for it, and on Android Google's
+  [okhttp-httpengine](https://github.com/google/okhttp-httpengine) (first alpha 2026-12-22) carries OkHttp's calls over the
+  system's HTTP/3 stack ([Migrating from OkHttp and Retrofit](guide/migrating-from-okhttp.md#retrofit)).
 
 ### Not planned
 
