@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package io.kuicksilver.http3.runtime
 
 import io.ktor.utils.io.ByteReadChannel
@@ -25,6 +27,7 @@ import io.kuicksilver.http3.qpack.QpackEncoder
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitSendStopped
@@ -34,8 +37,11 @@ import io.kuicksilver.quic.readAhead
 import io.kuicksilver.quic.receivedAll
 import io.kuicksilver.quic.sendCredit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelChildren
@@ -47,15 +53,19 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -309,71 +319,85 @@ class QpackDynamicTest {
             }
         }
 
+    /** Runs on [base]; while [aside] is a list, what is dispatched here waits in it instead. */
+    @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+    private class HeldDispatcher(
+        private val base: TestDispatcher,
+    ) : CoroutineDispatcher(),
+        Delay by base {
+        var aside: ArrayList<Runnable>? = null
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            aside?.add(block) ?: base.dispatch(context, block)
+        }
+    }
+
     /**
-     * A peer that stops one of our critical streams (STOP_SENDING on our control, QPACK encoder or decoder stream) closes it:
-     * RFC 9114 section 6.2.1 and RFC 9204 section 4.2 make that a connection error H3_CLOSED_CRITICAL_STREAM (review S-b;
-     * before, the failed write ended the connection with H3_INTERNAL_ERROR).
+     * A write of ours that meets the peer's STOP_SENDING on our control, QPACK encoder or decoder stream is the closing of a
+     * critical stream: RFC 9114 section 6.2.1 and RFC 9204 section 4.2 make that a connection error
+     * H3_CLOSED_CRITICAL_STREAM (review S-b; before, the failed write ended the connection with H3_INTERNAL_ERROR). The
+     * coroutine that watches for the stop ends the connection with the same code
+     * ([negative_aStoppedCriticalStreamEndsTheConnectionWithoutAWrite]): here it is set aside, so only the write can.
      */
-    @Test fun negative_aStoppedCriticalStreamIsClosedCriticalStream() =
-        h3Test {
-            for (target in listOf(StreamType.CONTROL, StreamType.QPACK_ENCODER, StreamType.QPACK_DECODER)) {
-                QuicPair.open().use { q ->
-                    val (c, s) = q.connect()
-                    val raw = RawPeer(s)
-                    raw.openControl(listOf(SettingsId.QPACK_MAX_TABLE_CAPACITY to 4096L, SettingsId.QPACK_BLOCKED_STREAMS to 16L))
-                    val stopped = CompletableDeferred<Unit>()
-                    launch {
+    @Test fun negative_aStoppedCriticalStreamIsClosedCriticalStream() {
+        for (target in listOf(StreamType.CONTROL, StreamType.QPACK_ENCODER, StreamType.QPACK_DECODER)) {
+            virtualTest(sessions = ::HeldDispatcher) {
+                val (c, s) = connect(quicPair())
+                val client = now { Http3Connection.client(c, dyn) }
+                val session = client.session
+                val stream =
+                    now {
+                        RawPeer(s).openControl(
+                            listOf(SettingsId.QPACK_MAX_TABLE_CAPACITY to 4096L, SettingsId.QPACK_BLOCKED_STREAMS to 16L),
+                        )
+                        var st = s.acceptStream()
+                        while (st.readVarInt() != target) st = s.acceptStream()
+                        st
+                    }
+                // the encoder makes no insert once it knows its stream was stopped (no credit): its write is under way before
+                val underWay = target == StreamType.QPACK_ENCODER
+                val writer = CompletableDeferred<Unit>()
+                session.beforeEncoderInstructionsForTest = { writer.await() }
+                val write =
+                    scope.async(start = CoroutineStart.LAZY) {
                         runCatching {
-                            while (true) {
-                                val st = s.acceptStream()
-                                if (st.readVarInt() == target) {
-                                    st.stopSending(0x3ff)
-                                    stopped.complete(Unit)
+                            withContext(session.dispatcher) {
+                                when (target) {
+                                    StreamType.CONTROL -> session.sendControl(FrameType.GOAWAY, ControlFrames.goAwayPayload(0))
+                                    StreamType.QPACK_ENCODER -> session.qpack.encode(0, listOf("x-unique" to "a value to insert"))
+                                    else -> session.qpack.cancelStream(0)
                                 }
                             }
                         }
                     }
-                    // the stop can come while the critical streams are still being opened: then client() itself fails with
-                    // H3_CLOSED_CRITICAL_STREAM (see negative_aStopWhileOpeningStartsNoSecondAttempt), the same outcome
-                    val client =
-                        try {
-                            Http3Connection.client(c, dyn)
-                        } catch (e: Http3Exception.Protocol) {
-                            assertEquals(Http3ErrorCode.CLOSED_CRITICAL_STREAM, e.h3Code, "type $target: $e")
-                            coroutineContext.cancelChildren()
-                            return@use
-                        }
-                    awaitCondition("the peer stopping critical stream type $target") { stopped.isCompleted }
-                    var i = 0
-                    awaitCondition("the connection ending after the peer stopped critical stream type $target") {
-                        // something to write on the stopped stream, until the write meets the STOP_SENDING
-                        runCatching {
-                            when (target) {
-                                StreamType.CONTROL -> {
-                                    // a GOAWAY each time (an equal identifier is allowed, RFC 9114 section 5.2): goAway() writes once
-                                    client.session.sendControl(FrameType.GOAWAY, ControlFrames.goAwayPayload(0))
-                                }
-
-                                StreamType.QPACK_DECODER -> {
-                                    withContext(client.session.dispatcher) {
-                                        client.session.qpack.cancelStream(4L * i)
-                                    }
-                                }
-
-                                else -> {
-                                    launch { runCatching { client.request(get("/", Http3Headers.of("x-unique" to "value ${i++}"))) } }
-                                }
-                            }
-                        }
-                        i++
-                        client.closed.isCompleted
-                    }
-                    val end = client.closed.await() as Http3Exception.Protocol
-                    assertEquals(Http3ErrorCode.CLOSED_CRITICAL_STREAM, end.h3Code, "critical stream type $target: $end")
-                    coroutineContext.cancelChildren()
-                }
+                if (underWay) write.start()
+                scheduler.runCurrent()
+                assertEquals(underWay, session.encoderQueuedForTest > 0, "the encoder's instructions wait for their writer")
+                val held = sessionDispatcher as HeldDispatcher
+                val watcher = ArrayList<Runnable>()
+                held.aside = watcher
+                now { stream.stopSending(0x3ff) }
+                held.aside = null
+                assertEquals(1, watcher.size, "the stop woke the coroutine that watches for it, and nothing else")
+                assertFalse(client.closed.isCompleted)
+                writer.complete(Unit)
+                write.start()
+                scheduler.runCurrent()
+                assertTrue(write.isCompleted, "type $target: the write still waits")
+                // the decoder stream's writer has the failure: a cancellation does not wait for its instruction
+                assertEquals(target != StreamType.QPACK_DECODER, write.getCompleted().isFailure, "type $target: $write")
+                assertTrue(client.closed.isCompleted, "type $target: the write that met the stop left the connection open")
+                val end = assertIs<Http3Exception.Protocol>(client.closed.getCompleted())
+                assertEquals(Http3ErrorCode.CLOSED_CRITICAL_STREAM, end.h3Code, "type $target: $end")
+                assertEquals(Initiator.Local, end.initiator)
+                assertEquals(Http3ErrorCode.CLOSED_CRITICAL_STREAM, now { peerSawClose(s) }, "type $target: what the peer is told")
+                watcher.forEach { held.dispatch(EmptyCoroutineContext, it) }
             }
         }
+    }
 
     /**
      * A STOP_SENDING on one of our critical streams ends the connection with H3_CLOSED_CRITICAL_STREAM by itself, without a
