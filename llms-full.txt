@@ -468,7 +468,7 @@ major.minor is not supported even when it happens to link.
 
 - **At startup.** Creating a client engine (`HttpClient(Kuicksilver)`, also through `ServiceLoader`) checks
   `ktor-client-core`, `ktor-http-cio`, `ktor-network`, `ktor-io` and `ktor-websockets`; starting a server engine checks
-  `ktor-server-core`, `ktor-http-cio`, `ktor-network` and `ktor-io` (every artifact whose internals the engines use or
+  `ktor-server-core`, `ktor-http`, `ktor-http-cio`, `ktor-network` and `ktor-io` (every artifact whose internals the engines use or
   whose code they adapt). On the JVM and Android the version is the `Implementation-Version` in the manifest of the jar
   that holds each class, when its `Implementation-Title` is that artifact's (an application packed into one jar has its
   own title and version there); when the major.minor is not 3.6, the engine fails with an `IllegalStateException` naming the
