@@ -36,6 +36,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
@@ -404,14 +405,18 @@ class ServerProxyProtocolTest {
                     log = debugLinesTo(lines),
                 ) { reportOrigin() }
             try {
-                for (header in mappedHeaders.map { it.second } + "PROXY UNKNOWN\r\n".encodeToByteArray()) viaProxy(port, header)
-                val failed =
-                    withTimeout(10.seconds) { lines.first { l -> l.count { it.startsWith("TLS handshake with ") } == 3 } }
-                        .filter { it.startsWith("TLS handshake with ") }
-                assertEquals(
-                    List(2) { "TLS handshake with 127.0.0.1 (for 192.0.2.1, PROXY protocol)" } + "TLS handshake with 127.0.0.1",
-                    failed.map { it.substringBefore(" on port ") },
-                )
+                val named = "TLS handshake with 127.0.0.1 (for 192.0.2.1, PROXY protocol)"
+                val cases =
+                    mappedHeaders.map { it.second to named } + ("PROXY UNKNOWN\r\n".encodeToByteArray() to "TLS handshake with 127.0.0.1")
+                for ((i, case) in cases.withIndex()) {
+                    viaProxy(port, case.first)
+                    // its line, before the next connection: the lines of two connections have no order
+                    val failed =
+                        withTimeout(10.seconds) {
+                            lines.map { l -> l.filter { it.startsWith("TLS handshake with ") } }.first { it.size == i + 1 }
+                        }
+                    assertEquals(case.second, failed.last().substringBefore(" on port "))
+                }
                 assertEquals(
                     List(3) { "127.0.0.1" },
                     withTimeout(10.seconds) { peers.first { it.size == 3 } },
