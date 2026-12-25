@@ -219,10 +219,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   minute per loop. It was only counted in `EndpointStats.uncaughtFailures`, so a report could not say what had failed. That
   counter now also has the completion handlers of the application that threw; the line says which of the two it was.
 - QUIC: a socket whose `close()` throws, or a completion handler the application attached to `QuicConnection.closed` or to a
-  stream's final size that does, is logged and affects nothing else. After a path's socket failed to close, the endpoint ran no
-  timer any more, so connects and connections on it waited without end, and a handler that threw kept the connection's streams
-  and waiting calls from learning of its end. An endpoint loop that dies now always closes the endpoint and tells every
-  connection and every connect under way.
+  stream's final size that does, is logged and affects nothing else (a handler is also counted, with at most one line a minute
+  per loop). After a path's socket failed to close, the endpoint ran no timer any more, so connects and connections on it
+  waited without end, and a handler that threw could end the connection, or keep its streams and waiting calls from learning of
+  its end. An endpoint loop that dies now always closes the endpoint and tells every connection and every connect under way.
 - HTTP/3: a completion handler the application attached to `Http3Connection.closed`, to a message's `trailers` or
   `bodyReceived` or to `WebTransportSession.closed` may throw without effect on the connection; the endpoint logs and counts
   it (`EndpointStats.uncaughtFailures`). The close that tells the peer of a connection error, and the end of a WebTransport

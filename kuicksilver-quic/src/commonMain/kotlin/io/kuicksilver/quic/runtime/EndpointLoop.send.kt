@@ -366,10 +366,8 @@ private fun EndpointLoop.failAlone(
         rt.drainEvents()
     } catch (again: Throwable) {
         uncaught(again)
-        // its Closed event may be lost with the drain that failed
-        logged({ "ending connection ${rt.info.id} failed" }) {
-            rt.failed(QuicException.ConnectionLost.Internal("internal error: ${e.message ?: e::class.simpleName}", e))
-        }
+        // its Closed event may be lost with the drain that failed; each step of `failed` is guarded on its own
+        rt.failed(QuicException.ConnectionLost.Internal("internal error: ${e.message ?: e::class.simpleName}", e))
     }
     if (c.state == ConnectionState.Closing) core.markDirty(c) // the next round sends its CONNECTION_CLOSE
 }

@@ -287,8 +287,21 @@ class FailingSocketCloseTest {
             withTimeout(20.seconds) { while (io.closes == 0) yield() }
             assertTimersRun()
             assertTrue(!other.closed.isCompleted)
-            assertEquals(0L, client.stats.uncaughtFailures)
+            assertOneHandlerLine(failures = 2, others = 1) // the path's socket
         }
+
+    /** `closed` and the streams' Deferreds alike: every failing handler is counted, and the peer that ends them all makes one line. */
+    private fun Endpoints.assertOneHandlerLine(
+        failures: Long,
+        others: Int = 0,
+    ) {
+        assertEquals(failures, client.stats.uncaughtFailures, "every failing handler is counted")
+        val lines = log.taken()
+        assertEquals(1 + others, lines.size, "$lines")
+        val (level, line) = lines.single { "handler the application attached" in it.second }
+        assertEquals(LogLevel.Error, level)
+        assertTrue("end handler (test)" in line, line)
+    }
 
     /** Every stream's half that ends with a reset completes a public Deferred on the loop: the handler's throw is not the loop's. */
     @Test fun aFinalSizeHandlerThatThrowsLeavesItsConnectionUp() =
@@ -299,6 +312,7 @@ class FailingSocketCloseTest {
             s.reset(5)
             assertEquals(0L, withTimeout(20.seconds) { s.sentFinalSize!!.await() })
             c.assertStillServes()
+            assertOneHandlerLine(failures = 1)
         }
 
     /** Two such handlers in one turn of the loop: one packet of the peer's ends both halves. */
@@ -327,6 +341,7 @@ class FailingSocketCloseTest {
             c.assertStillServes()
             other.assertStillServes()
             assertTrue(!client.closing, "the endpoint goes on")
+            assertOneHandlerLine(failures = 4)
         }
 
     /** A connection whose events cannot be taken, not even for its own end, ends alone, and its application is told. */

@@ -402,7 +402,8 @@ of its `cause`.
 The same counter and level also cover a completion handler of your own: code given to `invokeOnCompletion` of a `Deferred`
 of the library (`closed`, a stream's final sizes, `trailers`, `bodyReceived`) runs inside the library, and when it throws the
 line says "endpoint <address> loop <n>: a completion handler the application attached to a connection or a stream threw
-(the application's own failure): <exception>". The connection goes on. The fix is in the handler its stack trace names.
+(the application's own failure): <exception>", at most once a minute per loop whatever the line above did. The connection
+goes on. The fix is in the handler its stack trace names.
 
 ### 0-RTT is rejected
 

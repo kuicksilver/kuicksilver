@@ -1318,12 +1318,11 @@ internal class ConnectionRuntime(
         verifyJob?.cancel()
         val handshakeDone = handshake.isCompleted && !handshake.isCancelled
         // the observer (application callbacks) runs last, once every waiter can see the end: whatever it does, `closed`,
-        // the handshake and the streams are complete. Each step on its own ([ending]): a completion handler an application
-        // attached to a public Deferred (`closed`, a stream's final size) throws here, out of `complete`, and it must not
-        // keep the others from learning of the end
+        // the handshake and the streams are complete. Each step on its own ([ending]; [settling] where the application's
+        // completion handlers run): none keeps the others from learning of the end
         // before `closed` completes: whoever learns of the end from it sees which streams arrived whole
         for (s in streams.values) ending { s.updateReceivedAll() }
-        ending { closedDeferred.complete(reason) }
+        settling { closedDeferred.complete(reason) }
         ending { handshake.completeExceptionally(reason) }
         ending { accepted.close(reason) }
         for (s in streams.values) s.connectionLost(reason)
@@ -1339,15 +1338,27 @@ internal class ConnectionRuntime(
         loop.observer.closed(this, reason, handshakeDone)
     }
 
-    /** Runs [step] of this connection's end, or of one of its streams'; what it throws is logged, and the next step runs. */
-    internal inline fun ending(step: () -> Unit) = loop.logged({ "a completion handler failed at the end of connection ${info.id}" }, step)
+    /** Runs [step] of this connection's end; what it throws is reported as the loop's own failure, and the next step runs. */
+    private inline fun ending(step: () -> Unit) {
+        try {
+            step()
+        } catch (e: Throwable) {
+            loop.uncaught(e)
+        }
+    }
 
     /**
      * Completes a Deferred the application sees ([step]): it may have attached a completion handler, which runs inside that
-     * call. What the handler throws is logged and goes no further: the Deferred is complete, and what the loop does next (the
+     * call. What the handler throws is reported ([EndpointLoop.handlerFailed]) and goes no further: the Deferred is complete, and what the loop does next (the
      * stream's other half, the other streams, the connection itself) does not depend on it.
      */
-    internal inline fun settling(step: () -> Unit) = loop.logged({ "a completion handler of the application failed on connection ${info.id}" }, step)
+    internal inline fun settling(step: () -> Unit) {
+        try {
+            step()
+        } catch (e: Throwable) {
+            loop.handlerFailed(e)
+        }
+    }
 
     private fun releasePaths() {
         for (p in pathList) {
