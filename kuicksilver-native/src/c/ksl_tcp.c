@@ -69,9 +69,9 @@ static int map_error(ksl_ssl *s, int r) {
    TLS 1.2 has no KeyUpdate. RFC 9325 section 4.4: "When a sender is approaching CL, the implementation SHOULD initiate a new
    handshake", and for AES-GCM "it is RECOMMENDED that the same limit of 2^24.5 records is used for both versions". ksl allows no
    renegotiation (a new handshake on the connection), so a TLS 1.2 connection ends before its keys reach the same limit of its
-   AEAD (the CCM figure is the AEAD's, not the version's), with internal_error where an alert can be sent (a TLS 1.2 client):
-   close_notify would end the application's stream as if it were complete. The new handshake is a new connection's, made by the
-   caller, which KSL_GET_RECORD_LIMIT_NEAR tells while an eighth of the records is left. */
+   AEAD (the CCM figure is the AEAD's, not the version's), with internal_error where an alert can be sent (a TLS 1.2 client), else
+   with the caller's close_notify (ksl_tcp_shutdown): the last record the limit allows either way. The new handshake is a new
+   connection's, made by the caller, which KSL_GET_RECORD_LIMIT_NEAR tells while an eighth of the records is left. */
 #define KSL_GCM_RECORD_LIMIT UINT64_C(23726566) /* 2^24.5, rounded down */
 #define KSL_CCM_RECORD_LIMIT (UINT64_C(1) << 23)
 #define KSL_NO_RECORD_LIMIT UINT64_MAX
@@ -238,14 +238,17 @@ int ksl_tcp_read(ksl_ssl *s, uint8_t *out, size_t cap, size_t *read) {
     }
 }
 /* RFC 9846 section 6.1: "Each party MUST send a 'close_notify' alert before closing its write side of the connection, unless it has
-   already sent some error alert". A session whose application failed must not end with close_notify: the peer would take the cut
-   stream for a whole one. OpenSSL 3.5 has no call that sends an alert on an established connection, but it sends one whenever
-   building a handshake message fails, and two of those messages run a ksl callback first: a TLS 1.3 server's NewSessionTicket
-   and a TLS 1.2 client's renegotiation ClientHello (both reach ksl_ctx.c abort_ext_add_cb, before any byte of them is written). With
-   abort_alert set the callback fails them with that alert (internal_error for a failed stream, the certificate alert of a peer
-   refused after its handshake completed), and OpenSSL writes the alert under the current keys, after everything it wrote before.
+   already sent some error alert". A session whose application failed ends with an error alert where it can: the peer then knows
+   that the stream was cut. OpenSSL has no public call that sends an alert on an established connection (4.1.1: ssl.h names
+   alerts, SSL_alert_desc_string, and sends none; ssl3_send_alert is internal, and SSL_shutdown sends close_notify alone), but it
+   sends one whenever building a handshake message fails, and two of those messages run a ksl callback first: a TLS 1.3 server's
+   NewSessionTicket and a TLS 1.2 client's renegotiation ClientHello (both reach ksl_ctx.c abort_ext_add_cb, before any byte of
+   them is written). With abort_alert set the callback fails them with that alert (internal_error for a failed stream, the
+   certificate alert of a peer refused after its handshake completed), and OpenSSL writes the alert under the current keys, after
+   everything it wrote before.
    A TLS 1.3 client (it can only start a KeyUpdate, which runs no callback) and a TLS 1.2 server (its HelloRequest runs none
-   either) have no such message: they send nothing, and the caller resets the transport.
+   either) have no such message: the abort sends nothing, and close_notify is what section 6.1 leaves them. The caller sends it
+   with ksl_tcp_shutdown (close_notify_owed), unless a record write is still pending: a close_notify would hide that it is missing.
    What is under way goes out first, as OpenSSL would send it before anything after it: a record ksl_tcp_write left pending (OpenSSL
    drops an alert behind a pending write, ssl3_dispatch_alert), then a handshake message in progress (a KeyUpdate ksl_ssl_key_update
    or the record bound queued, or the answer to the peer's update_requested), during which SSL_new_session_ticket starts nothing.
@@ -306,6 +309,8 @@ static int abort_session(ksl_ssl *s, int alert, const char *why) {
             (void)SSL_do_handshake(s->ssl);
     }
     int sent = alert_sent(s);
+    int half_done = s->pending_write || s->pending_write_unkept || (started && SSL_in_init(s->ssl));
+    s->close_notify_owed = !sent && !half_done;
     /* a TLS 1.2 client whose last received record arrived in part: OpenSSL keeps its first bytes and starts no renegotiation while
        it does (ssl3_renegotiate_check), and only the rest of the record, from the peer, would release them */
     if (!sent && !stuck && client && started && SSL_version(s->ssl) < TLS1_3_VERSION && SSL_has_pending(s->ssl) &&
@@ -340,7 +345,7 @@ int ksl_tcp_abort_with(ksl_ssl *s, int alert) {
 int ksl_tcp_shutdown(ksl_ssl *s) {
     if (!tcp_only(s))
         return KSL_ERROR;
-    if (s->fatal)
+    if (s->fatal && !s->close_notify_owed)
         return KSL_ERROR;
     ERR_clear_error();
     if (s->done && SSL_in_init(s->ssl)) {

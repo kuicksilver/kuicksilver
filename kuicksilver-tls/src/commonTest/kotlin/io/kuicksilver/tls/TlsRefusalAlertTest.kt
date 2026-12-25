@@ -68,13 +68,12 @@ internal suspend fun TlsConnection.assertRefusedWith(
 }
 
 /**
- * This side's handshake completed, and the peer gave the connection up without an alert: the input fails with the transport,
- * never as at the peer's close_notify.
+ * This side's handshake completed, and the peer, a side that can send no error alert by then, gave the connection up with
+ * close_notify (RFC 9846 section 6.1): the input ends, nothing came on it.
  */
-internal suspend fun TlsConnection.assertNoCleanEnd() {
-    val e = assertFails { withTimeout(10.seconds) { input.awaitContent() } }
-    assertIs<TlsException.Protocol>(generateSequence(e) { it.cause }.firstOrNull { it is TlsException }, "$e")
-    assertNotNull(input.closedCause)
+internal suspend fun TlsConnection.assertEndedByCloseNotify() {
+    assertFalse(withTimeout(10.seconds) { input.awaitContent() }, "nothing was sent")
+    assertEquals(null, input.closedCause)
     assertFalse(peerAlerted)
 }
 
@@ -105,8 +104,7 @@ internal suspend fun connectServerFirst(
  * judged with the certificate, so the refusal leaves before this side's handshake completes, on every version and role; the
  * peer's is not complete either, except a TLS 1.3 client's, which had the server's Finished before it sent its certificate
  * and reads the alert afterwards. What only shows once this side's handshake completed is an alert where OpenSSL can send
- * one; elsewhere the transport fails. The peer never reads a refusal as the clean end of a stream, nor the end of a side
- * that gave up once its handshake had completed.
+ * one, close_notify elsewhere (section 6.1), as is the end of a side that gave up once its handshake had completed.
  */
 class TlsRefusalAlertTest {
     private val caches = TestCaches()
@@ -340,7 +338,7 @@ class TlsRefusalAlertTest {
 
     /**
      * A client gives up once its handshake completed for OpenSSL, before [TlsConnection.client] returned: the server's is
-     * complete too, and it reads no clean end. [giveUp] gets the job the client runs in and the connection's own parent.
+     * complete too, and it reads close_notify, all a TLS 1.3 client can send (section 6.1). [giveUp] gets the job the client runs in and the connection's own parent.
      */
     private fun abandonedClient(
         config: TlsConfig = TcpFixtures.client(),
@@ -366,9 +364,8 @@ class TlsRefusalAlertTest {
                 try {
                     serverDone.complete(Unit)
                     withTimeout(10.seconds) { done.await() }
-                    resetCause(pair.clientOut)
-                    val e = assertFails { withTimeout(10.seconds) { s.input.awaitContent() } }
-                    assertIs<TlsException.Protocol>(generateSequence(e) { it.cause }.firstOrNull { it is TlsException }, "$e")
+                    assertClosedCleanly(pair.clientOut)
+                    s.assertEndedByCloseNotify()
                 } finally {
                     s.close()
                 }
@@ -378,15 +375,15 @@ class TlsRefusalAlertTest {
             }
         }
 
-    @Test fun negative_aCallerCancelledAfterTheHandshakeFailsTheTransport() =
+    @Test fun negative_aCallerCancelledAfterTheHandshakeSendsCloseNotify() =
         abandonedClient { caller, _ ->
             caller.cancel()
             awaitCancellation()
         }
 
-    @Test fun negative_aContextCancelledAfterTheHandshakeFailsTheTransport() = abandonedClient { _, context -> context.cancel() }
+    @Test fun negative_aContextCancelledAfterTheHandshakeSendsCloseNotify() = abandonedClient { _, context -> context.cancel() }
 
-    @Test fun negative_aStoreThatFailsAfterTheHandshakeFailsTheTransport() =
+    @Test fun negative_aStoreThatFailsAfterTheHandshakeSendsCloseNotify() =
         abandonedClient(
             TcpFixtures.client {
                 trust =
@@ -682,7 +679,7 @@ class TlsRefusalAlertTest {
 
     /**
      * Handshakes ([established] completes with it) and reads on until the peer ends: the alert it failed the session with,
-     * null when the transport just ended. [onFirstFlight] runs once the peer's first bytes are here, before any answer to them.
+     * [CLEAN_END] at its close_notify, null when the transport just ended. [onFirstFlight] runs once the peer's first bytes are here, before any answer to them.
      */
     private suspend fun readToTheEnd(
         ssl: Long,
@@ -700,7 +697,7 @@ class TlsRefusalAlertTest {
                 if (done) established.complete(Unit)
                 while (done) {
                     val r = Ksl.tcpRead(ssl, buf, 0, buf.size)
-                    check(r != -KslConst.EOF) { "a clean end" }
+                    if (r == -KslConst.EOF) return CLEAN_END
                     if (r <= 0) break
                 }
             } catch (e: KslException.Internal) {
@@ -955,16 +952,16 @@ class TlsRefusalAlertTest {
 
     /**
      * Replaced once a TLS 1.2 server's handshake completed, before the connection was handed out: the client is refused
-     * still, and as OpenSSL has no alert to send there the transport fails.
+     * still, and as OpenSSL has no alert to send there the server ends with close_notify.
      */
-    @Test fun negative_aClientRefusedAfterATls12ServersHandshakeReadsNoCleanEnd() {
+    @Test fun negative_aClientRefusedAfterATls12ServersHandshakeReadsCloseNotify() {
         val clientCa = TrustConfig.reloadable(TrustConfig.AnchoredCa(listOf(Fixtures.testCa)))
         val (end, established, e) =
             refusedByATls12Server(tls12Server(clientCa)) { clientDone ->
                 clientDone.join() // a transport that failed under the client's handshake would end it anyway
                 clientCa.reload(otherCa)
             }
-        assertEquals(null, end, "no alert")
+        assertEquals(CLEAN_END, end)
         assertTrue(established, "the client had finished its handshake")
         assertIs<VerifyReason.UnknownIssuer>(e.reason)
     }
@@ -972,5 +969,8 @@ class TlsRefusalAlertTest {
     private companion object {
         const val CLOSE_NOTIFY = 0
         const val USER_CANCELED = 90
+
+        /** Not an alert's code: the peer ended with close_notify. */
+        const val CLEAN_END = -1
     }
 }

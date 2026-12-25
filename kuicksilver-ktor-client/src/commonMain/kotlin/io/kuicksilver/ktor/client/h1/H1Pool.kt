@@ -265,7 +265,7 @@ internal class H1Connection(
     // a closed connection is watched no longer (a socket's close need not end the channel the watch waits on)
     override fun closeTransport() {
         takeIdleWatch()?.cancel()
-        endTransport(tls, socket, enders)
+        endTransport(tls, socket, enders, tcpIn = tcpIn, bounds = endBoundsForTest)
     }
 
     override fun closeTransportOrderly() {
@@ -304,12 +304,7 @@ internal class H1Connection(
         val at = SentAtHandOver(raw, tls?.plaintextSent ?: 0, tls?.ciphertextSent ?: 0)
         sentAtHandOver = at
         return { handed ->
-            // the socket's writer usually takes the last bytes within a millisecond: short steps first
-            var step = 1.milliseconds
-            while (outputTaken(at, handed) == false) {
-                delay(step)
-                step = minOf(step * 2, OUTPUT_TAKEN_POLL)
-            }
+            pollUntil { outputTaken(at, handed) != false }
         }
     }
 
@@ -360,6 +355,34 @@ internal class H1Connection(
         takeIdleWatch()?.cancel()
         socket.abort()
         tls?.close()
+    }
+
+    /** The bounds of this connection's [endTransport] (a test hook: a slow host does not pass a test's). */
+    internal var endBoundsForTest: EndBounds = EndBounds()
+
+    /**
+     * Ends the connection of a WebSocket session that may not go on sending: cut inside a frame, its writer failed, or
+     * frames still queued as its close wait passed ([WebSocketTransportEnd.Reset]). Without TLS a reset, at once ([abort]).
+     * Over TLS its last word goes first (RFC 9846 section 6.1): what the session has not encrypted yet is dropped, the
+     * records already on their way go out, then internal_error or, from a TLS 1.3 client, close_notify, then a FIN; the
+     * server finds the frame cut, or the closing handshake missing. A server that has not taken all of that within
+     * [EndBounds.word] gets a reset, and nothing leaves after it: the kernel's count says so, as the socket's channel takes
+     * the last word also in front of a kernel that takes nothing. Returns, and gives the slot back, once the connection
+     * ended; a cancellation (the end handlers' bound) or a [close] meanwhile resets it.
+     */
+    suspend fun endCutWebSocket() {
+        if (tls == null) return abort()
+        if (!claimClose()) return
+        val end = endTransport(tls, socket, enders, tcpIn = tcpIn, bounds = endBoundsForTest) { outputTaken(0) != false }
+        try {
+            lingering = end
+            if (abortRequested) end?.cancel()
+            end?.join()
+        } finally {
+            withContext(NonCancellable) { end?.cancelAndJoin() } // its finally block resets the connection, without waiting
+            lingering = null
+            slotBack()
+        }
     }
 
     /**
@@ -491,42 +514,75 @@ internal class H1Connection(
  * connection, unless it has already sent some error alert"), else a reset (the raw socket first: the session's close ends
  * its output, and a raw writer still draining would send a FIN ahead of the reset), never a FIN without close_notify.
  *
- * A session that ended on a fatal alert (RFC 9846 section 6.2) is ended in a coroutine of its own, bounded: an alert ksl
- * raised reading the server's records that has not left yet goes out first, and the transport's output is closed under
+ * A session that has said nothing yet (a request cut halfway) is failed first ([TlsConnection.abortOutput]): behind what was
+ * sent goes internal_error, or close_notify from a TLS 1.3 client, which has no error alert to send. The server does not
+ * take the request for whole after either: the request's own framing is cut (RFC 9112 section 8). Whoever reads or writes
+ * the connection fails at once. A session that cannot say either within [EndBounds.word] (closed already, its
+ * transport failed or taken by nobody) is reset. [hard]: one that says nothing more is reset at once. With [taken] (whether
+ * the kernel has everything this side wrote) a session is also reset when the kernel has not taken it all within that bound.
+ *
+ * Behind the FIN, what the server still sends on [tcpIn] (an early answer to the request cut here) is read and dropped until
+ * it closes too, for [EndBounds.linger] and [END_LINGER_BYTES] at most: a close over unread input makes the kernel send a
+ * reset, which can erase the last word before the server read it (RFC 9112 section 9.6 stages a close for that reason).
+ *
+ * What a session still says is said in a coroutine of its own, bounded: an alert ksl raised reading the server's records that
+ * has not left yet goes out first, and the transport's output is closed under
  * the session's drain lock ([TlsConnection.closeTransportOutput]): the drainer pump, woken for the alert, may still be
  * draining into it, and ktor-io's close of a channel moves its buffer unsynchronized against a write running then.
  * That coroutine is [enders]' (the pool's, [H1Pool.closeAll] waits for it before the selector the socket is on goes):
  * started whatever [enders]' state and never cut before the transport ended, so a scope that is cancelled, as the pool's
- * is at the end of its close, resets the connection instead of leaving its socket open.
+ * is at the end of its close, resets the connection instead of leaving its socket open. Returns it; null when the
+ * connection ended here.
  */
 private fun endTransport(
     tls: TlsConnection?,
     socket: Socket,
     enders: CoroutineScope,
-) {
-    if (tls != null && !tls.closeNotifySent && (tls.alertUnsent || tls.alertSent || tls.peerAlerted)) {
+    hard: Boolean = false,
+    tcpIn: ByteReadChannel? = null,
+    bounds: EndBounds = EndBounds(),
+    taken: (() -> Boolean)? = null,
+): Job? {
+    if (tls != null && (taken != null || !tls.closeNotifySent) && (!hard || tls.alertUnsent || tls.mayEndTransport)) {
+        val silent = !tls.alertUnsent && !tls.mayEndTransport
+        val end = TlsException.Protocol(null, "connection closed", null) // what the session's close fails its users with
+        if (silent) {
+            tls.cancelInput(end)
+            tls.output.cancel(end)
+        }
         // ATOMIC: an end started as its scope is cancelled still runs to its finally block
         @OptIn(DelicateCoroutinesApi::class)
-        enders.launch(start = CoroutineStart.ATOMIC) {
+        return enders.launch(start = CoroutineStart.ATOMIC) {
             var ended = false
             try {
-                tls.sendPendingAlert(PENDING_ALERT_TIMEOUT)
+                if (silent) tls.abortOutput(end, bounds.word)
+                tls.sendPendingAlert(bounds.word)
+                if (taken != null && tls.mayEndTransport) withTimeoutOrNull(bounds.word) { pollUntil(taken) }
                 // decided on what the close did, not on the bounded call's result: a bound that fires just as the close
                 // returned must not reset a connection whose alert and FIN were handed on already
-                if (tls.mayEndTransport) runCatching { withTimeoutOrNull(PENDING_ALERT_TIMEOUT) { tls.closeTransportOutput() } }
-                if (tls.mayEndTransport && tls.transportOutputClosed) {
-                    ended = true
-                    tls.close()
-                    socket.close()
+                if (tls.mayEndTransport && taken?.invoke() != false) {
+                    runCatching { withTimeoutOrNull(bounds.word) { tls.closeTransportOutput() } }
+                    ended = tls.transportOutputClosed
+                }
+                if (ended && tcpIn != null) {
+                    // once the session's pumps no longer read it; a failure is the server's reset: nothing left to protect
+                    runCatching {
+                        withTimeoutOrNull(bounds.linger) {
+                            tls.closeAndAwaitPumps()
+                            tcpIn.discard(END_LINGER_BYTES)
+                        }
+                    }
                 }
             } finally {
-                if (!ended) {
+                if (ended) {
+                    tls.close()
+                    socket.close()
+                } else {
                     socket.abort()
                     tls.close()
                 }
             }
         }
-        return
     }
     if (tls == null || tls.mayEndTransport) {
         tls?.close()
@@ -535,10 +591,33 @@ private fun endTransport(
         socket.abort()
         tls.close()
     }
+    return null
 }
 
-/** How long [endTransport] waits for a pending alert, and then for the transport's output to close, before it resets. */
+/** Returns once [done], asked from every millisecond up to every [OUTPUT_TAKEN_POLL]. The caller bounds it. */
+private suspend fun pollUntil(done: () -> Boolean) {
+    var step = 1.milliseconds // the socket's writer usually takes the last bytes within a millisecond
+    while (!done()) {
+        delay(step)
+        step = minOf(step * 2, OUTPUT_TAKEN_POLL)
+    }
+}
+
+/** How long [endTransport] waits for the session's last word, and then for the transport's output to close, before it resets. */
 private val PENDING_ALERT_TIMEOUT = 1.seconds
+
+/**
+ * The bounds of [endTransport]: [word] each for the session's last word, for the kernel to take it and for the transport's
+ * output to close behind it, before a reset; [linger] for the server's close after that, as long as a client's failed
+ * handshake waits for it.
+ */
+internal class EndBounds(
+    val word: Duration = PENDING_ALERT_TIMEOUT,
+    val linger: Duration = 250.milliseconds,
+)
+
+/** How much [endTransport] reads and drops at most behind the FIN. */
+private const val END_LINGER_BYTES = 256L * 1024
 
 /** Where a connection made without a pool (a test's) ends a session that owes an alert: nothing waits for it. */
 private val UnpooledEnders = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineName("kuicksilver-end"))
@@ -2005,8 +2084,8 @@ internal class H1Pool(
             var between = true
 
             // RFC 9846 section 6.1: an exchange that failed after the whole request went out (a malformed response head,
-            // a timeout, the call cancelled) leaves our write side whole: the connection ends with close_notify (a TLS 1.3
-            // client cannot send an error alert). A request cut off, or a TLS session that failed, is closed at once.
+            // a timeout, the call cancelled) leaves our write side whole: the connection ends in order, with close_notify. A
+            // request cut off, or a TLS session that failed, is closed at once ([endTransport]).
             fun closesInOrder(e: Throwable?): Boolean {
                 val sender = bodyJob
                 val whole =
@@ -2173,11 +2252,12 @@ internal class H1Pool(
                                     // stream is whole and the socket took all of it: the frame guard stopped between frames
                                     // (that the writer ended says nothing: Ktor's ends its channel in order also when
                                     // cancelled inside a frame), and nothing waits in front of the kernel (a Close that went out,
-                                    // the server's never came; a session cancelled while idle). It is reset otherwise: a
+                                    // the server's never came; a session cancelled while idle). It is cut otherwise: a
                                     // writer stopped inside a frame (behind a server that does not read, at the close
                                     // wait), frames still queued in front of the socket after the close wait, or a writer
                                     // that failed; a clean close would go on sending them after the close wait, or end a
-                                    // cut frame as if the stream were whole
+                                    // cut frame as if the stream were whole. Without TLS that is a reset; over TLS its last
+                                    // word goes before the end (endCutWebSocket)
                                     AfterResponse.HandOver -> {
                                         val ws = webSocket
                                         if (ws != null) {
@@ -2223,7 +2303,7 @@ internal class H1Pool(
                                                         }
 
                                                         WebSocketTransportEnd.Reset -> {
-                                                            conn.abort()
+                                                            conn.endCutWebSocket()
                                                         }
                                                     }
                                                 } finally {
@@ -2710,7 +2790,7 @@ internal class H1Pool(
                                     h2Settings,
                                     h2Scope,
                                     config.http2.pingInterval ?: kotlin.time.Duration.INFINITE,
-                                    closeTransport = { endTransport(tls, tcp, enders) },
+                                    closeTransport = { endTransport(tls, tcp, enders, hard = true, tcpIn = rawIn) },
                                     // the last GOAWAY is in tls.output: it goes out, then close_notify (RFC 9113 sections
                                     // 5.4.1 and 6.8, RFC 9846 section 6.1)
                                     // the read loop has stopped (the connection is closed): what the server still
@@ -2760,9 +2840,8 @@ internal class H1Pool(
                                         },
                                 )
                             } catch (e: Throwable) {
-                                // no close_notify went out: the connection is reset, never ended with a FIN (RFC 9846
-                                // section 6.1), and the setup's own close below leaves the socket to this end
-                                endTransport(tls, tcp, enders)
+                                // the setup's own close below leaves the socket to this end
+                                endTransport(tls, tcp, enders, tcpIn = rawIn)
                                 h2Owned = true
                                 throw e
                             }
@@ -3124,14 +3203,18 @@ internal enum class WebSocketTransportEnd {
     /** The stream is whole: what is queued goes out, then a FIN (over TLS close_notify first), bounded. */
     Orderly,
 
-    /** A frame cut in the middle, a failed writer, or frames still queued when the close wait cut the session. */
+    /**
+     * A frame cut in the middle, a failed writer, or frames still queued when the close wait cut the session: a reset, of
+     * the TCP connection or the stream. Over TLS and HTTP/1.1 internal_error or close_notify and a FIN, when the server
+     * takes them within the bound (`H1Connection.endCutWebSocket`).
+     */
     Reset,
 }
 
 /**
  * The end of a client WebSocket's transport (an HTTP/1.1 connection, an HTTP/3 stream) from what is left of its stream. Whole frames still queued in front of the
  * socket (the frame guard stopped between frames) go out in order unless the close wait cut the session
- * (`WebSocketLifetime.cutByCloseWait`: nothing it queued leaves after T1); a session cancelled by its call while idle is
+ * (`WebSocketLifetime.cutByCloseWait`: the connection is cut after T1, [H1Connection.endCutWebSocket]); a session cancelled by its call while idle is
  * closed in order whether or not the socket's writer has taken its last frames yet.
  *
  * Only the frame guard says the stream is whole, [writerDone] does not: Ktor's `WebSocketWriter` ends its channel with

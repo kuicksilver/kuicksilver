@@ -14,6 +14,7 @@ import io.ktor.utils.io.WriterJob
 import io.ktor.utils.io.availableForRead
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.copyTo
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.reader
 import io.ktor.utils.io.writeFully
@@ -186,9 +187,12 @@ class TlsHandshakeFailureCloseTest {
 
     /**
      * How long after its deadline a client whose own work, [trust]'s call of `hold`, outlasts the handshake closed its
-     * socket, the server's end never coming. From the deadline's own moment: it counts the time the machine took, too.
+     * socket, the server's end never coming; [duringWork] runs as that work starts. From the deadline's own moment: it counts the time the machine took, too.
      */
-    private suspend fun TestScope.closedAfterOwnWork(trust: (hold: suspend () -> Nothing) -> TrustConfig): Long {
+    private suspend fun TestScope.closedAfterOwnWork(
+        duringWork: (PeerSocket) -> Unit = {},
+        trust: (hold: suspend () -> Nothing) -> TrustConfig,
+    ): Long {
         var deadline = -1L
         val peer = PeerSocket(coroutineContext[ContinuationInterceptor]!!)
         val handshake =
@@ -198,6 +202,7 @@ class TlsHandshakeFailureCloseTest {
                         clientConfig {
                             this.trust =
                                 trust {
+                                    duringWork(peer)
                                     try {
                                         awaitCancellation()
                                     } finally {
@@ -211,7 +216,19 @@ class TlsHandshakeFailureCloseTest {
             }
         val fromServer = ByteChannel()
         val server = launch { runCatching { TlsConnection.server(peer.fromServer, fromServer, serverConfig(), coroutineContext).close() } }
-        val wire = launch { fromServer.copyTo(peer.toServer) }
+        val wire =
+            launch {
+                // not copyTo, which would end the client's input with the server's output
+                runCatching {
+                    val b = ByteArray(4096)
+                    while (true) {
+                        val n = fromServer.readAvailable(b, 0, b.size)
+                        if (n < 0) break
+                        peer.toServer.writeFully(b, 0, n)
+                        peer.toServer.flush()
+                    }
+                }
+            }
         peer.closed.await()
         val at = currentTime
         assertIs<TlsException.Protocol>(handshake.await())
@@ -231,24 +248,26 @@ class TlsHandshakeFailureCloseTest {
             assertEquals(TlsSocket.CLIENT_ALERT_LINGER.inWholeMilliseconds, at)
         }
 
-    /** A TLS 1.3 client whose handshake completed can send no alert: its output failed, and nothing is left to wait for. */
-    @Test fun aDeadlineAfterWhichNothingCanBeSentClosesAtOnce() =
-        runTest {
-            val after =
-                closedAfterOwnWork { hold ->
-                    TrustConfig.Tofu(
-                        object : TofuStore {
-                            override suspend fun get(name: String): SpkiSha256? = null
+    /** A TLS 1.3 client whose handshake completed has close_notify for an alert, which is protected like one. */
+    @Test fun negative_aDeadlineAfterACompletedHandshakeProtectsItsCloseNotify() =
+        runTest { assertEquals(TlsSocket.CLIENT_ALERT_LINGER.inWholeMilliseconds, closedAfterOwnWork(trust = ::pinsOnFirstUse)) }
 
-                            override suspend fun put(
-                                name: String,
-                                pin: SpkiSha256,
-                            ) = hold()
-                        },
-                    )
-                }
-            assertEquals(0L, after)
-        }
+    /** The same over a transport that takes nothing any more: no close_notify went out, and nothing is left to wait for. */
+    @Test fun aDeadlineAfterWhichNothingCanBeSentClosesAtOnce() =
+        runTest { assertEquals(0L, closedAfterOwnWork({ it.fromServer.cancel(IOException("a broken pipe")) }, ::pinsOnFirstUse)) }
+
+    /** A trust whose store runs [hold] as it keeps the server's pin, after the handshake. */
+    private fun pinsOnFirstUse(hold: suspend () -> Nothing): TrustConfig =
+        TrustConfig.Tofu(
+            object : TofuStore {
+                override suspend fun get(name: String): SpkiSha256? = null
+
+                override suspend fun put(
+                    name: String,
+                    pin: SpkiSha256,
+                ) = hold()
+            },
+        )
 
     /** A caller's deadline that passes during the wait for the peer leaves the handshake's own failure the one thrown. */
     @Test fun aCallersDeadlineDuringTheWaitKeepsTheHandshakeFailure() =

@@ -9,6 +9,7 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ClosedByteChannelException
 import io.ktor.utils.io.readAvailable
@@ -25,11 +26,14 @@ import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -80,6 +84,129 @@ class H1CloseNotifyRuleTest {
                     withTimeout(20.seconds) { conn.closeAfterWebSocket(waitMillis = 100, inputDone = Job()) }
                 },
             )
+        }
+
+    /**
+     * A request cut while the server reads nothing ([PooledConnection.close] with the body still queued): neither an alert
+     * nor close_notify can leave, so the connection is reset within the bound.
+     */
+    @Test fun negative_aCutRequestThatCannotSayItsEndResetsTheConnection() =
+        clientTest {
+            assertEquals(
+                "reset",
+                stuckThenClosed { tls, _, tcp ->
+                    val pool = H1Pool(KuicksilverEngineConfig(), selector)
+                    pool.connectionForTest(tcp, tls, "k").close()
+                    assertTrue(tls.output.isClosedForWrite, "a writer of the cut request goes on")
+                    withTimeout(20.seconds) { tcp.socketContext.join() } // by the end's own bound, before the pool's close cuts it
+                    pool.closeAll()
+                },
+            )
+        }
+
+    /** The same for a WebSocket session cut inside a frame ([H1Connection.endCutWebSocket]): the call returns once it was reset. */
+    @Test fun negative_aCutWebSocketThatCannotSayItsEndResetsTheConnection() =
+        clientTest {
+            assertEquals(
+                "reset",
+                stuckThenClosed { tls, _, tcp ->
+                    val conn = H1Connection(tcp, tls, tls.input, tls.output, "k")
+                    withTimeout(20.seconds) { conn.endCutWebSocket() }
+                    assertTrue(tls.output.isClosedForWrite, "a writer of the cut session goes on")
+                },
+            )
+        }
+
+    /** A close of the connection (the pool's, the engine's) while its last word waits for the server resets it now, not at the bound. */
+    @Test fun negative_aCloseMeanwhileCutsTheLastWordOfACutWebSocket() =
+        clientTest {
+            assertEquals(
+                "reset",
+                stuckThenClosed { tls, _, tcp ->
+                    val conn = H1Connection(tcp, tls, tls.input, tls.output, "k")
+                    conn.endBoundsForTest = EndBounds(word = 60.seconds)
+                    coroutineScope {
+                        val ending = launch(start = CoroutineStart.UNDISPATCHED) { conn.endCutWebSocket() }
+                        assertTrue(ending.isActive, "the end waits for the server")
+                        conn.close()
+                        withTimeout(20.seconds) { ending.join() }
+                    }
+                },
+            )
+        }
+
+    /** The same when the end handler that runs the end is cancelled at its own bound: it leaves once the connection was reset. */
+    @Test fun negative_aCancelledEndOfACutWebSocketResetsTheConnection() =
+        clientTest {
+            assertEquals(
+                "reset",
+                stuckThenClosed { tls, _, tcp ->
+                    val conn = H1Connection(tcp, tls, tls.input, tls.output, "k")
+                    conn.endBoundsForTest = EndBounds(word = 60.seconds)
+                    coroutineScope {
+                        val ending = launch(start = CoroutineStart.UNDISPATCHED) { conn.endCutWebSocket() }
+                        withTimeout(20.seconds) { ending.cancelAndJoin() }
+                    }
+                },
+            )
+        }
+
+    /**
+     * A request cut while the server is still answering it: behind close_notify and the FIN what the server sends is read and
+     * dropped until it closes, and only then the socket closes. A close over unread input makes the kernel send a reset, which
+     * can erase close_notify before the server read it. The socket's input is a channel of the test, so that what is read
+     * from it is seen.
+     */
+    @Test fun negative_theServersInputIsDrainedBehindTheLastWord() =
+        clientTest {
+            val serverEnd = CompletableDeferred<String>()
+            val listener = bindTcp(selector, "127.0.0.1", 0)
+            try {
+                coroutineScope {
+                    val server =
+                        launch(Dispatchers.IO) {
+                            listener.accept().use { s ->
+                                val tls = TlsConnection.server(s.openReadChannel(), s.openWriteChannel(autoFlush = true), serverConfig())
+                                try {
+                                    serverEnd.complete(endOf(tls.input, {}, {}))
+                                    awaitCancellation()
+                                } finally {
+                                    tls.close()
+                                }
+                            }
+                        }
+                    val tcp = connectTcp(selector, InetSocketAddress("127.0.0.1", (listener.localAddress as InetSocketAddress).port))
+                    val tls = TlsConnection.client(tcp.openReadChannel(), tcp.openWriteChannel(autoFlush = true), clientConfig())
+                    try {
+                        val answer = ByteChannel()
+                        val waited = CompletableDeferred<Unit>()
+                        val watched =
+                            object : ByteReadChannel by answer {
+                                override suspend fun awaitContent(min: Int): Boolean {
+                                    waited.complete(Unit)
+                                    return answer.awaitContent(min)
+                                }
+                            }
+                        val conn = H1Connection(tcp, tls, tls.input, tls.output, "k", tcpIn = watched)
+                        conn.endBoundsForTest = EndBounds(linger = 60.seconds)
+                        conn.close()
+                        assertEquals("close_notify", withTimeout(20.seconds) { serverEnd.await() })
+                        withTimeout(20.seconds) { waited.await() }
+                        answer.writeFully(ByteArray(64 shl 10))
+                        answer.flush()
+                        assertTrue(!tcp.socketContext.isCompleted, "the socket closed before the server did")
+                        answer.flushAndClose()
+                        withTimeout(20.seconds) { tcp.socketContext.join() }
+                    } finally {
+                        tls.close()
+                        tcp.close()
+                        server.cancel()
+                    }
+                }
+            } finally {
+                listener.close()
+                selector.close()
+            }
         }
 
     /**

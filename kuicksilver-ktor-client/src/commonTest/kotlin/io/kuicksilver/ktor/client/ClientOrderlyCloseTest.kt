@@ -52,11 +52,15 @@ class ClientOrderlyCloseTest {
 
     private fun engine(c: io.ktor.client.HttpClient) = c.engine as KuicksilverEngine
 
-    /** Reads [this] to its end: true when it ended with close_notify, false on a truncation or another failure. */
-    private suspend fun ByteReadChannel.endsCleanly(): Boolean =
+    /** Reads [this] to its end, into [text]: true when it ended with close_notify, false on a truncation or another failure. */
+    private suspend fun ByteReadChannel.endsCleanly(text: StringBuilder = StringBuilder()): Boolean =
         runCatching {
             val b = ByteArray(4096)
-            while (readAvailable(b, 0, b.size) >= 0) continue
+            while (true) {
+                val n = readAvailable(b, 0, b.size)
+                if (n < 0) break
+                text.append(b.decodeToString(0, n))
+            }
             closedCause == null
         }.getOrDefault(false)
 
@@ -196,21 +200,22 @@ class ClientOrderlyCloseTest {
 
     /**
      * The socket timeout fires while a streamed request body is still being sent (it wrote its first KiB and then waits). A
-     * request cut mid-body is closed hard: the call fails with SocketTimeoutException (no NullPointerException from a
-     * buffer), no orderly close runs, and the server sees a truncation, never a close_notify, which would end the cut body as
-     * if whole (RFC 9846 section 6.1: close_notify closes the write side of a stream sent whole).
+     * request cut mid-body is closed at once: the call fails with SocketTimeoutException (no NullPointerException from a
+     * buffer), no orderly close runs, and the TLS session ends with close_notify, the one alert a TLS 1.3 client can send
+     * there (RFC 9846 section 6.1). What says that the request is cut is its body, without a last chunk (RFC 9112 section 8).
      */
-    @Test fun negative_aSocketTimeoutUnderABodyMidSendClosesHard() =
+    @Test fun negative_aSocketTimeoutUnderABodyMidSendEndsTheCutRequestWithCloseNotify() =
         clientTest {
             val clean = CompletableDeferred<Boolean>()
+            val body = StringBuilder()
             tlsH1WithSilentUdp(silentUdp = false, handler = { _, input, _ ->
                 readRequest(input)
-                clean.complete(input.endsCleanly())
+                clean.complete(input.endsCleanly(body))
             }) { port ->
                 testClient(block = { install(HttpTimeout) { socketTimeoutMillis = 300 } }).use { c ->
                     var orderly = 0
                     engine(c).h1.orderlyCloseTookForTest = { orderly++ }
-                    val body =
+                    val upload =
                         object : io.ktor.http.content.OutgoingContent.WriteChannelContent() {
                             override suspend fun writeTo(channel: ByteWriteChannel) {
                                 channel.writeFully(ByteArray(1024))
@@ -218,10 +223,12 @@ class ClientOrderlyCloseTest {
                                 kotlinx.coroutines.awaitCancellation() // mid-body: the rest never comes
                             }
                         }
-                    val e = runCatching { c.post("https://127.0.0.1:$port/up") { setBody(body) } }.exceptionOrNull()
+                    val e = runCatching { c.post("https://127.0.0.1:$port/up") { setBody(upload) } }.exceptionOrNull()
                     assertTrue(e is io.ktor.client.network.sockets.SocketTimeoutException, "failed with $e")
                     assertFalse(generateSequence<Throwable>(e) { it.cause }.any { it is NullPointerException }, "a buffer failed: $e")
-                    assertFalse(withTimeout(10.seconds) { clean.await() }, "the server saw a close_notify after a cut body")
+                    assertTrue(withTimeout(10.seconds) { clean.await() }, "the cut request ended without close_notify")
+                    assertTrue(body.startsWith("400\r\n"), "the body's one chunk of 1 KiB")
+                    assertFalse(body.endsWith("0\r\n\r\n"), "a cut body ended with a last chunk")
                     assertEquals(0, orderly, "the connection was closed in order under the body's writer")
                 }
             }
@@ -726,6 +733,28 @@ class ClientOrderlyCloseTest {
                 testClient(engine = { pool { idleTimeout = 1.milliseconds } }).use { c ->
                     assertEquals(HttpProtocolVersion.HTTP_2_0, c.get("https://127.0.0.1:$port/").version)
                     end.assertOneGoAwayThenCleanEnd(Http2ErrorCode.NO_ERROR)
+                }
+            }
+        }
+
+    /**
+     * The hard close of an HTTP/2 connection, for one whose orderly close ran out of its bound: a reset at once, over a
+     * server that reads on too, with no time taken to say anything over TLS.
+     */
+    @Test fun negative_anH2ConnectionClosedHardIsReset() =
+        clientTest {
+            val end = H2End()
+            tlsWithSilentUdp(listOf("h2"), silentUdp = false, handler = { _, _, input, output ->
+                h2Server(input, output, end, violate = false)
+            }) { port ->
+                testClient().use { c ->
+                    assertEquals(HttpProtocolVersion.HTTP_2_0, c.get("https://127.0.0.1:$port/").version)
+                    engine(c)
+                        .h1.h2
+                        .connectionsForTest()
+                        .single()
+                        .close()
+                    assertFalse(withTimeout(10.seconds) { end.clean.await() }, "a connection closed hard ended with close_notify")
                 }
             }
         }

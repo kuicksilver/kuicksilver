@@ -209,9 +209,9 @@ class TofuOverlapTest {
             val e = assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { cd.await() } }
             assertIs<VerifyReason.PinMismatch>(e.reason)
             assertTrue(e.chain.isNotEmpty())
-            // the server's handshake is complete, and its connection ends with the transport: a TLS 1.3 client on OpenSSL can
-            // send no error alert after its Finished (docs/spec/rfc/9846.md, section 6.2)
-            server.assertNoCleanEnd()
+            // the server's handshake is complete: a TLS 1.3 client on OpenSSL can send no error alert after its Finished, and
+            // ends with close_notify (docs/spec/rfc/9846.md, sections 6.1 and 6.2)
+            server.assertEndedByCloseNotify()
             server.close()
             cache.close()
         }

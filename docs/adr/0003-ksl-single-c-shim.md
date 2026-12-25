@@ -76,7 +76,8 @@ ticket ahead of `close_notify` and answering `KSL_WANT_PEER` (new code 6) while 
 part (it failed the session in both states), and the local-address calls of a
 wildcard UDP socket: `KSL_UDP_PKTINFO`, `ksl_udp_send_src` (a source per slot) and `ksl_udp_recv_dst` (each datagram's
 destination), additive (ADR-0006, "Local addresses on a wildcard bind"), and `ksl_tcp_abort` (a failed stream ends with the
-fatal alert internal_error instead of a clean close); 75 functions. Also additive under 7:
+fatal alert internal_error instead of a clean close; where the session has no message to carry it, `ksl_tcp_shutdown` still
+sends `close_notify` afterwards); 75 functions. Also additive under 7:
 `ksl_chain_level` and `KSL_OPT_LEVEL_AFTER_PAUSE` (OpenSSL's security level on the path the platform verifier built,
 checked after its yes under `TrustConfig.Platform`, instead of on the presented chain before the pause; T.5b); 76 functions.
 

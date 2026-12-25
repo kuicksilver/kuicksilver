@@ -97,6 +97,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- TLS over TCP: a connection whose application cancelled its output, or failed halfway through it, now ends with
+  `close_notify` and a FIN where OpenSSL has no error alert to send: from a TLS 1.3 client and a TLS 1.2 server (RFC 9846
+  section 6.1: "Each party MUST send a "close_notify" alert before closing its write side of the connection, unless it has
+  already sent some error alert"). The peer saw a reset without either. A TLS 1.3 server and a TLS 1.2 client still send
+  `internal_error`; so does the Ktor client over TLS 1.2 for a request body that was cut and for an HTTP/1.1 WebSocket cut
+  inside a frame or with frames still queued at its close wait, where it reset the connection. A peer reads `close_notify`
+  as the clean end of the TLS stream, so what shows that a message was cut is its own framing, which does not change:
+  HTTP/1.1 sends no last chunk or stays short of its Content-Length, HTTP/2 resets the stream, a WebSocket frame stays
+  incomplete. A protocol that only the end of the connection delimits needs an end mark of its own (docs/guide/tls.md).
+  Among the ends that are still resets: an explicit `abort()`, a transport that failed, a peer that does not read within
+  the bound, a stop past its grace, a `TlsSocket` whose coroutine context was cancelled, and a session that holds part of
+  a handshake message of the peer.
 - Ktor server on the JVM (breaking): `tls { cipherSuites }`, `tls { sniSelector }`, `tls { sessionTickets }` and
   `tls { keylog }` next to Ktor's own `sslConnector` (`-sslPort`) fail the start with `TlsException.Config` naming them,
   as the other settings that connector cannot express already did. They were dropped without a word, and the port served
@@ -606,21 +618,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - TLS over TCP: a peer whose certificate is refused only once the handshake completed (another connection stored another
   `Tofu` key meanwhile, or the client CA was reloaded after the certificate was verified) gets the certificate's alert, as
   over QUIC, or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose handshake had succeeded
-  read an empty, complete stream. OpenSSL can send no alert there for a TLS 1.3 client and a TLS 1.2 server:
-  `transportOut` is cancelled with a `TlsException` instead of closed, and its owner resets the transport. The same holds
-  when the alert is cut short, and a deadline that passes over it no longer hides the refusal it was sent for.
+  read an empty, complete stream. OpenSSL can send no alert there for a TLS 1.3 client and a TLS 1.2 server, which still end
+  with `close_notify`. When the alert is cut short, `transportOut` is cancelled with a `TlsException` instead of closed, and
+  its owner resets the transport; a deadline that passes over it no longer hides the refusal it was sent for.
 - TLS over TCP: a handshake given up says so (RFC 9846 section 6.1): when its deadline passes or its caller or its `context`
   is cancelled, the peer gets `user_canceled` and `close_notify` while the handshake is in plaintext (also from a server
   that still waits for the ClientHello), `internal_error` while the certificate is under verification or, once the
-  handshake completed, from a TLS 1.3 server and a TLS 1.2 client; a `TofuStore` that fails is reported the same way. In the
-  other states `transportOut` is cancelled with a `TlsException`, so that its owner can reset the transport: between the
-  ServerHello and the end of a TLS 1.3 handshake, and between this side's ChangeCipherSpec and the end of a TLS 1.2 one,
-  OpenSSL can send nothing, nor can a side whose flight of more than about 17 KiB stopped inside a record; from a TLS 1.3
-  client and a TLS 1.2 server whose handshake completed it can send `close_notify` but no alert, and that alone would tell
-  the peer of a complete, empty stream. The transport ended in order with neither an alert nor `close_notify` in all of
-  these cases. The engines' own sockets are reset; ktor-network's (`aSocket(...).tcp()` under `Socket.tls`) may still end
-  with a FIN. The end waits for room on the transport for 1 s at most, and `Socket.tls` reads what the peer still sends
-  before it closes unless the deadline passed waiting for a silent peer or the call or its `context` was cancelled.
+  handshake completed, from a TLS 1.3 server and a TLS 1.2 client, `close_notify` from the other two; a `TofuStore` that
+  fails is reported the same way. In the other states `transportOut` is cancelled with a `TlsException`, so that its owner
+  can reset the transport: between the ServerHello and the end of a TLS 1.3 handshake, and between this side's
+  ChangeCipherSpec and the end of a TLS 1.2 one, OpenSSL can send nothing, nor can a side whose flight of more than about
+  17 KiB stopped inside a record. The transport ended in order with neither an alert nor `close_notify` in all of these
+  cases. The engines' own sockets are reset; ktor-network's (`aSocket(...).tcp()` under `Socket.tls`) may still end with a
+  FIN. The end waits for room on the transport for 1 s at most, and `Socket.tls` reads what the peer still sends before it
+  closes unless the deadline passed waiting for a silent peer or the call or its `context` was cancelled.
 - TLS over TCP: cancelling the `context` of `TlsConnection.client` or `server` ends a handshake at once, whatever it waits
   for: the peer, a verifier, a `TofuStore`, an `sniSelector`, room on the transport. Code of the application that must
   finish there needs `NonCancellable`, as under a cancelled call.

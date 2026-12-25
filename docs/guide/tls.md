@@ -488,6 +488,11 @@ TCP socket. On a client (`Socket.tls`) it drops what is left after 3 s in all (a
 socket anyway; on a server (`Socket.tlsServer`) it waits for the client to take everything, however slowly it reads, so
 bound the connection yourself (an idle or stall timeout) where a client may never read.
 
+A write channel that is cancelled, or fails, ends the connection after what was already sent: with the TLS alert
+`internal_error` from a TLS 1.3 server and a TLS 1.2 client, with `close_notify` from a TLS 1.3 client and a TLS 1.2 server,
+which have no alert to send. The peer of those two reads a clean end of the TLS stream, so a protocol of your own needs its
+own end mark or a length to show that a message was cut short. `Socket.abort()` resets the connection and sends neither.
+
 The same works on the server side with `Socket.tlsServer(config)` after `ServerSocket.accept()`.
 
 ### Middleboxes
@@ -526,12 +531,12 @@ carries the transport's failure as its cause; what the peer sent before a write 
 
 A handshake that fails says why before it ends `transportOut`: with an alert, or with `user_canceled` and `close_notify`
 when the call or its `context` was cancelled, or the deadline passed, while the handshake is still in plaintext (a server
-that waits for the ClientHello included). An alert received from the peer needs no answer. Where nothing can be sent (under
-TLS 1.3 between the ServerHello and the end of the handshake, or once a TLS 1.3 client refused the server for its pins over
-a trust OpenSSL verifies, for example), `transportOut` is cancelled with a `TlsException` instead: reset the transport then,
-so that the peer does not take its end for a complete stream. The sockets of the Kuicksilver engines do. A socket of
-ktor-network itself (`aSocket(selector).tcp()`, as under `Socket.tls` above) may still end with a FIN: its writer decides
-that, and its peer then has only the missing `close_notify` to tell the two apart.
+that waits for the ClientHello included). An alert received from the peer needs no answer. Where nothing can be sent
+(under TLS 1.3 between the ServerHello and the end of the handshake, for example), `transportOut` is cancelled with a
+`TlsException` instead: reset the transport then, so that the peer does not take its end for a complete stream. The
+sockets of the Kuicksilver engines do. A socket of ktor-network itself (`aSocket(selector).tcp()`, as under `Socket.tls`
+above) may still end with a FIN: its writer decides that, and its peer then has only the missing `close_notify` to tell
+the two apart.
 
 ## Key logging
 

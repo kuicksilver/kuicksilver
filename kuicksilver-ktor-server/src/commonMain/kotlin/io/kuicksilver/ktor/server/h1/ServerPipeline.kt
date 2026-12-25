@@ -1900,8 +1900,9 @@ private suspend fun ByteReadChannel.copyToClient(
                 thrown
             }
         cancel(keptCause(cause))
-        // none of it went out: the caller ends the connection cleanly. Part of it went out: only a failure (a reset) keeps
-        // the client from taking that part for the whole response (one delimited by the close, or chunked)
+        // none of it went out: the caller ends the connection cleanly. Part of it went out: the output fails, so that no
+        // last chunk follows and the connection ends with a reset or a TLS alert (from a TLS 1.2 server, which has none to
+        // send, close_notify: a response that only the close delimits then ends like a whole one)
         if (!sent && cause !is ClientNotReading && cause !is CancellationException) throw FailedBeforeItsFirstByte(cause)
         output.close(keptCause(cause))
         throw cause

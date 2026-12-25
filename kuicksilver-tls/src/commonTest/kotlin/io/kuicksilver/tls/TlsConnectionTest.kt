@@ -45,6 +45,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -399,16 +400,13 @@ class TlsConnectionTest {
         }
 
     /**
-     * An output the application failed (cancelled with a cause, a handler that threw mid-stream) is not an end: no
-     * close_notify, so the peer, reading to the end, gets an error when the transport ends, not a clean end of a cut
-     * stream. ktor's `readAvailable` answers -1 for a failed channel as for a closed one when the failure is there
-     * before the call; the writer pump, busy on a full transport when the failure came, took that -1 for the end and sent
-     * close_notify (a clean end after 8 KiB here before).
+     * An output the application failed (cancelled with a cause, a body cut mid-stream) on a side that has no error alert to
+     * send, a TLS 1.3 client: what had been encrypted goes out, then close_notify (RFC 9846 section 6.1), although the writer
+     * pump is busy on a full transport when the failure comes; the peer, reading to the end, is told of no truncation.
      */
-    @Test fun negative_aFailedOutputSendsNoCloseNotify(): Unit =
+    @Test fun negative_aClientsFailedOutputEndsWithCloseNotify(): Unit =
         runBlocking {
-            val pair = BoundedChannelPair()
-            val (c, s) = both(pair = pair)
+            val (c, s) = both(pair = BoundedChannelPair())
             try {
                 // more than the server takes while its application does not read (its plaintext buffer, about 1 MiB, and
                 // the few KiB of the transport): the writer pump is still on this data, not waiting for more, when the
@@ -416,34 +414,32 @@ class TlsConnectionTest {
                 c.output.writeFully(ByteArray(3 shl 19), 0, 3 shl 19)
                 c.output.flush()
                 c.output.cancel(IOException("the application's stream failed"))
-                // the client's session fails with it; then its transport ends, as a socket's close would end it
-                launch {
-                    runCatching { c.input.awaitContent() }
-                    pair.clientOut.flushAndClose()
-                }
-                val buf = ByteArray(8192)
-                val seen =
-                    runCatching {
-                        withTimeout(10.seconds) {
-                            var got = 0L
-                            while (true) {
-                                val n = s.input.readAvailable(buf, 0, buf.size)
-                                if (n < 0) break
-                                got += n
-                            }
-                            s.input.closedCause?.let { throw it }
-                            got
-                        }
+                val ended =
+                    async {
+                        c.abortOutput(IOException("the owner ends it")).also { c.closeTransportOutput() }
                     }
-                assertTrue(seen.isFailure, "the peer read a clean end after ${seen.getOrNull()} bytes of a failed stream")
-                val e = seen.exceptionOrNull()!!
-                val tls = generateSequence(e) { it.cause }.filterIsInstance<TlsException.Protocol>().firstOrNull()
-                assertTrue(tls?.message.orEmpty().contains("truncation"), "the peer never learned of the end: $e / cause ${e.cause}")
+                val got = withTimeout(20.seconds) { readToCleanEnd(s) }
+                assertTrue(got < 3 shl 19, "the peer read all $got bytes of a stream that was cut")
+                assertTrue(ended.await(), "close_notify left")
+                assertTrue(c.closeNotifySent && c.mayEndTransport && !c.alertSent)
             } finally {
                 c.close()
                 s.close()
             }
         }
+
+    /** What [c] reads until its input ends; fails with the cause of an end that is not clean. */
+    private suspend fun readToCleanEnd(c: TlsConnection): Long {
+        val buf = ByteArray(8192)
+        var got = 0L
+        while (true) {
+            val n = c.input.readAvailable(buf, 0, buf.size)
+            if (n < 0) break
+            got += n
+        }
+        c.input.closedCause?.let { throw it }
+        return got
+    }
 
     /**
      * RFC 9846 section 6.1: "Each party MUST send a 'close_notify' alert before closing its write side of the connection,
@@ -475,12 +471,22 @@ class TlsConnectionTest {
             }
         }
 
-    /** A TLS 1.3 client has no way to send an alert through OpenSSL 3.5: [TlsConnection.abortOutput] says so at once. */
-    @Test fun aFailedClientOutputCannotSendAnAlert(): Unit =
+    /**
+     * A TLS 1.3 client has no way to send an alert through OpenSSL: its stream ends with close_notify, which
+     * [TlsConnection.abortOutput] answers as it does an alert. Its own input ends with the failure all the same, and an abort
+     * that comes again changes nothing.
+     */
+    @Test fun negative_aFailedClientOutputIsAnsweredWithCloseNotify(): Unit =
         runBlocking {
             val (c, s) = both()
             try {
-                assertEquals(false, c.abortOutput(IOException("the application's stream failed")))
+                c.output.writeFully(byteArrayOf(1, 2, 3), 0, 3)
+                c.output.flush()
+                assertContentEquals(byteArrayOf(1, 2, 3), withTimeout(10.seconds) { s.input.readExactly(3) })
+                repeat(2) { assertTrue(c.abortOutput(IOException("the application's stream failed")), "close_notify did not leave") }
+                assertEquals(0L, withTimeout(10.seconds) { readToCleanEnd(s) })
+                val end = assertFails { withTimeout(10.seconds) { readToCleanEnd(c) } }
+                assertTrue("the application's stream failed" in end.stackTraceToString(), "$end")
             } finally {
                 c.close()
                 s.close()

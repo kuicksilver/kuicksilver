@@ -1967,10 +1967,10 @@ static int read_after_abort(ksl_ssl *peer, int *alert) {
 static void test_abort_sends_an_alert(void) {
     SECTION("tcp_abort_sends_internal_error");
     /* RFC 9846 section 6.1: "Each party MUST send a 'close_notify' alert before closing its write side of the connection, unless it
-       has already sent some error alert"; a session whose application failed must not end with close_notify (the peer would take a
-       cut stream for a whole one), so ksl_tcp_abort sends internal_error (80) where OpenSSL 3.5 can: a TLS 1.3 server (a
-       NewSessionTicket whose construction ksl fails) and a TLS 1.2 client (a renegotiation ClientHello whose construction ksl
-       fails, so none is sent). */
+       has already sent some error alert"; for a session whose application failed ksl_tcp_abort sends internal_error (80) where OpenSSL
+       4.1 can: a TLS 1.3 server (a NewSessionTicket whose construction ksl fails) and a TLS 1.2 client (a renegotiation
+       ClientHello whose construction ksl fails, so none is sent). The other two roles have no alert to send, and end with the
+       close_notify ksl_tcp_shutdown still sends after the abort. */
     ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
     int alert = 0, hellos = 0;
     uint8_t out[512];
@@ -1987,15 +1987,19 @@ static void test_abort_sends_an_alert(void) {
           "the aborted session takes no more data and sends no close_notify");
     ksl_ssl_free(c);
     ksl_ssl_free(s);
-    /* TLS 1.3 client: OpenSSL has no way to send an alert there; nothing is sent, close_notify least of all */
+    /* TLS 1.3 client: OpenSSL has no way to send an alert there; the abort sends nothing, and close_notify can follow it */
     c = tcp_client(cc, "server.test");
     s = ksl_ssl_new(sc, KSL_MODE_TCP);
     CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.3 handshake");
     uint32_t code;
     CHECK(ksl_tcp_abort(c) == KSL_ERROR && (code = last_code(c, NULL)) == KSL_E_NOT_SUPPORTED,
           "a TLS 1.3 client: no alert (KSL_E_NOT_SUPPORTED)");
-    CHECK(ksl_tcp_drain(c, out, sizeof out, &n) == KSL_OK && n == 0 && ksl_tcp_shutdown(c) == KSL_ERROR,
-          "negative: nothing leaves the client, no close_notify");
+    CHECK(ksl_tcp_drain(c, out, sizeof out, &n) == KSL_OK && n == 0, "the abort alone sends nothing");
+    CHECK(ksl_tcp_write(c, out, 1, &n) == KSL_ERROR && ksl_tcp_read(c, out, sizeof out, &n) == KSL_ERROR,
+          "negative: the aborted session takes and gives no more data");
+    CHECK(ksl_tcp_shutdown(c) == KSL_WANT_READ && last_code(c, NULL) == KSL_E_NOT_SUPPORTED,
+          "close_notify is queued, and the session keeps the error that ended it");
+    CHECK(shuttle(c, s) > 0 && ksl_tcp_read(s, out, sizeof out, &n) == KSL_EOF, "the server receives close_notify");
     ksl_ssl_free(c);
     ksl_ssl_free(s);
     /* TLS 1.2 */
@@ -2031,7 +2035,10 @@ static void test_abort_sends_an_alert(void) {
     CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.2 handshake");
     CHECK(ksl_tcp_abort(s) == KSL_ERROR && last_code(s, NULL) == KSL_E_NOT_SUPPORTED,
           "a TLS 1.2 server: no alert (KSL_E_NOT_SUPPORTED)");
-    CHECK(ksl_tcp_drain(s, out, sizeof out, &n) == KSL_OK && n == 0, "negative: nothing leaves the server");
+    CHECK(ksl_tcp_drain(s, out, sizeof out, &n) == KSL_OK && n == 0, "the abort alone sends nothing");
+    CHECK(ksl_tcp_write(s, out, 1, &n) == KSL_ERROR && ksl_tcp_shutdown(s) == KSL_WANT_READ && shuttle(s, c) > 0 &&
+              ksl_tcp_read(c, out, sizeof out, &n) == KSL_EOF,
+          "no more data leaves the server, close_notify does");
     ksl_ssl_free(c);
     ksl_ssl_free(s);
     ksl_ctx_free(cc);
@@ -2200,6 +2207,7 @@ static void test_abort_after_pending_messages(void) {
     CHECK(ksl_tcp_write(s, big, sizeof big, &n) == KSL_WANT_WRITE && n == 0, "the next one is pending");
     CHECK(ksl_tcp_abort(s) == KSL_ERROR && last_code(s, NULL) == KSL_E_NOT_SUPPORTED && last_message_has(s, "pending"),
           "negative: no room for the pending record: no alert, and the error names the cause");
+    CHECK(ksl_tcp_shutdown(s) == KSL_ERROR, "negative: nor close_notify, which would hide the record that is missing");
     ksl_ssl_free(c);
     ksl_ssl_free(s);
     c = tcp_client(cc, "server.test");
@@ -2346,10 +2354,37 @@ static void test_abort_after_pending_messages(void) {
                   last_message_has(c, "incomplete"),
               "negative: no alert behind an incomplete record, and the error names the cause");
         CHECK(ksl_tcp_drain(c, out, sizeof out, &n) == KSL_OK && n == 0, "nothing left the client");
+        CHECK(ksl_tcp_shutdown(c) == KSL_WANT_READ && shuttle(c, s) > 0 &&
+                  ksl_tcp_read(s, part, sizeof part, &n) == KSL_EOF,
+              "close_notify can: the server receives it, and no ClientHello");
     }
     ksl_ssl_free(c);
     ksl_ssl_free(s);
     ksl_ctx_free(cc12);
+    /* a KeyUpdate the pair has no room for, under a TLS 1.3 client, which has no alert: it goes out first, then close_notify */
+    ksl_ctx_set_option(sc, KSL_OPT_MIN_VERSION, KSL_TLS1_3);
+    c = tcp_client(cc, "server.test");
+    s = ksl_ssl_new(sc, KSL_MODE_TCP);
+    ku.updates = 0;
+    ksl_ssl_msg_observer_for_test(s, key_update_kind_cb, &ku);
+    CHECK(tcp_pump(c, s, NULL, NULL) == KSL_OK, "TLS 1.3 handshake");
+    CHECK(ksl_tcp_write(c, big, sizeof big, &n) == KSL_OK, "a record");
+    size_t room = BIO_ctrl_get_write_guarantee(SSL_get_wbio(ksl_ssl_raw_for_test(c)));
+    CHECK(room > 27 && ksl_tcp_write(c, big, room - 27, &n) == KSL_OK && ksl_ssl_key_update(c, 0) == KSL_OK,
+          "a second one leaves 5 bytes of the pair (22 are the record's own), a KeyUpdate is queued");
+    CHECK(ksl_tcp_abort(c) == KSL_ERROR, "no alert");
+    CHECK(ksl_tcp_shutdown(c) == KSL_WANT_WRITE, "no room for the KeyUpdate yet");
+    held_n = 0;
+    while (held_n < sizeof held && ksl_tcp_drain(c, held + held_n, sizeof held - held_n, &k2) == KSL_OK && k2)
+        held_n += k2;
+    CHECK(held_n > 0 && ksl_tcp_shutdown(c) == KSL_WANT_READ, "the KeyUpdate goes out, then close_notify");
+    for (size_t off = 0; off < held_n; off += used)
+        if (ksl_tcp_feed(s, held + off, held_n - off, &used) != KSL_OK || !used)
+            break;
+    CHECK(read_all_after_abort_from(c, s, &alert, &rc) == sizeof big + room - 27 && rc == KSL_EOF && ku.updates == 1,
+          "the server receives the records, the KeyUpdate, then close_notify");
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
     ksl_ctx_free(cc);
     ksl_ctx_free(sc);
     END();
@@ -2386,7 +2421,7 @@ static void test_record_limits_per_cipher(void) {
         ksl_ctx_free(sc);
     }
     /* a session whose KeyUpdates do not go out ends before its keys reach the limit (here 4 records, test hook): with internal_error
-       where an alert can be sent (a TLS 1.3 server), else with nothing more (a TLS 1.3 client) */
+       where an alert can be sent (a TLS 1.3 server), else with close_notify, the last record the limit allows (a TLS 1.3 client) */
     ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
     uint8_t b = 3, r[16], out[64];
     size_t n;
@@ -2413,8 +2448,10 @@ static void test_record_limits_per_cipher(void) {
                       alert == (SSL_AD_INTERNAL_ERROR | 0x100),
                   "the client receives internal_error");
         else
-            CHECK(ksl_tcp_drain(w, out, sizeof out, &n) == KSL_OK && n == 0 && ksl_tcp_shutdown(w) == KSL_ERROR,
-                  "the client sends nothing more, no close_notify");
+            CHECK(ksl_tcp_drain(w, out, sizeof out, &n) == KSL_OK && n == 0 && ksl_tcp_shutdown(w) == KSL_WANT_READ &&
+                      w->records_sent <= w->record_limit && shuttle(w, peer) > 0 &&
+                      ksl_tcp_read(peer, r, sizeof r, &n) == KSL_EOF,
+                  "the client sends close_notify and nothing past the limit");
         ksl_ssl_free(c);
         ksl_ssl_free(s);
     }
@@ -2474,8 +2511,10 @@ static void test_record_limits_per_cipher(void) {
                       alert == (SSL_AD_INTERNAL_ERROR | 0x100),
                   "the server receives internal_error");
         else
-            CHECK(ksl_tcp_drain(w, out, sizeof out, &n) == KSL_OK && n == 0 && ksl_tcp_shutdown(w) == KSL_ERROR,
-                  "the server sends nothing more, no close_notify");
+            CHECK(ksl_tcp_drain(w, out, sizeof out, &n) == KSL_OK && n == 0 && ksl_tcp_shutdown(w) == KSL_WANT_READ &&
+                      w->records_sent <= w->record_limit && shuttle(w, peer) > 0 &&
+                      ksl_tcp_read(peer, r, sizeof r, &n) == KSL_EOF,
+                  "the server sends close_notify and nothing past the limit");
         ksl_ssl_free(c);
         ksl_ssl_free(s);
     }
@@ -3359,6 +3398,11 @@ static void test_write_waiting_for_the_peer_says_so(void) {
           "the client read its first record");
     CHECK(ksl_tcp_abort(c) == KSL_ERROR && last_message_has(c, "a handshake message of the peer is incomplete"),
           "no alert can follow, and the error says what is missing");
+    CHECK(ksl_tcp_shutdown(c) == KSL_WANT_PEER && ksl_tcp_drain(c, r, sizeof r, &n) == KSL_OK && n == 0,
+          "nor close_notify before it");
+    CHECK(ksl_tcp_feed(c, wire + first, len - first, &used) == KSL_OK && used == len - first &&
+              ksl_tcp_shutdown(c) == KSL_WANT_READ,
+          "with the rest of the message close_notify goes out");
     ksl_ssl_free(c);
     ksl_ssl_free(s);
     ksl_ctx_free(cc);

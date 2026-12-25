@@ -152,13 +152,18 @@ public class TlsConnection private constructor(
     public val input: ByteReadChannel get() = inputView
 
     /**
-     * Plaintext to the peer. Closing it sends `close_notify`; cancelling it with a cause fails the connection instead (no
-     * `close_notify`; an alert where OpenSSL can send one). On Android and a JVM without -ea a job's own cancellation (a
-     * `JobCancellationException`, as Ktor's `writer {}` or `use` hand it on under a cancelled job) is not kept as a cause by
-     * this ktor-io channel: cancelled with one, the output ends as if closed, with `close_notify`. Cancel it with a plain
-     * `CancellationException` that carries the job's (`CancellationException(e.message, e)`), or another failure, to cut
-     * the stream. While data already written waits for the rest of a handshake message the peer has sent only in part, the
-     * connection does not see that cancel until the rest comes or the transport ends; [close] ends it at once.
+     * Plaintext to the peer. Closing it sends `close_notify`; cancelling it with a cause fails the connection instead. The
+     * peer then gets the fatal alert `internal_error` where OpenSSL can send one (a TLS 1.3 server, a TLS 1.2 client). A TLS
+     * 1.3 client and a TLS 1.2 server have none, and end with `close_notify` (RFC 9846 section 6.1), as a stream closed in
+     * order does: such a peer cannot see from TLS that the stream was cut, so a protocol whose messages end with the connection
+     * alone needs an end mark of its own. What was cancelled before it was encrypted is dropped either way.
+     *
+     * On Android and a JVM without -ea a job's own cancellation (a `JobCancellationException`, as Ktor's `writer {}` or
+     * `use` hand it on under a cancelled job) is not kept as a cause by this ktor-io channel: cancelled with one, the
+     * output ends as if closed, with `close_notify` for every role. Cancel it with a plain `CancellationException` that
+     * carries the job's (`CancellationException(e.message, e)`), or another failure, to fail the stream. While data already
+     * written waits for the rest of a handshake message the peer has sent only in part, the connection does not see that
+     * cancel until the rest comes or the transport ends; [close] ends it at once.
      */
     public val output: ByteWriteChannel get() = outputChannel
 
@@ -664,19 +669,40 @@ public class TlsConnection private constructor(
     /**
      * Refuses a peer whose handshake completed for OpenSSL, on both sides perhaps: RFC 9846 section 6.2, "it SHOULD send an
      * appropriate fatal alert", the alert of [reason] as a refusal during the handshake sends it ([resume]), where OpenSSL
-     * can send one ([canSendFailureAlert]). Elsewhere nothing is sent, and [start] fails the transport. Never close_notify: the
-     * peer, whose handshake may have succeeded, would read a complete, empty stream.
+     * can send one ([canSendFailureAlert]), else close_notify ([sendLastWord]).
      */
     private suspend fun refuse(reason: VerifyReason): Nothing = refuse(TlsException.Verify(reason, presented))
 
     private suspend fun refuse(e: TlsException.Verify): Nothing {
         refusal = e
-        if (lock.withLock { canSendFailureAlert() && Ksl.tcpAbort(s(), config.refusalAlert(e.reason)) }) {
-            drainToTransport()
-            alertSent = true
-        }
+        sendLastWord(config.refusalAlert(e.reason))
         close()
         throw e
+    }
+
+    /**
+     * Ends the session of a completed handshake that is given up, with [alert] where OpenSSL can send one, else with the
+     * close_notify RFC 9846 section 6.1 asks for unless an error alert was sent. Neither while part of a handshake message of
+     * the peer is still to come: the transport fails then ([mayEndTransport]). The native session is used directly: that of a
+     * cancelled context counts as closed, and [start] alone frees it.
+     */
+    private suspend fun sendLastWord(alert: Int) {
+        drainToTransport() // room in ksl's pair for what follows
+        var notified = false
+        val alerted =
+            lock.withLock {
+                if (ssl == 0L) return
+                Ksl.tcpAbort(ssl, alert).also { if (!it) notified = queueCloseNotify(ssl) }
+            }
+        drainToTransport()
+        if (alerted) alertSent = true
+        if (notified) closeNotifySent = true
+    }
+
+    /** Whether [ssl] took this side's close_notify, under [lock]: sent by the next drain. */
+    private fun queueCloseNotify(ssl: Long): Boolean {
+        val answer = runCatching { Ksl.tcpShutdown(ssl) }.getOrNull()
+        return answer == KslConst.OK || answer == KslConst.WANT_READ
     }
 
     /**
@@ -688,25 +714,21 @@ public class TlsConnection private constructor(
      * - the certificate's verdict is awaited: the verdict becomes a refusal with internal_error, OpenSSL's to send;
      * - what this side writes is still plaintext: the records are written here ([closureRecords]);
      * - the handshake keys are in use, or a record is half written: nothing can be sent;
-     * - the handshake completed: internal_error where OpenSSL can send one (`ksl_tcp_abort`). From a TLS 1.3 client and a
-     *   TLS 1.2 server it can send close_notify alone, which is withheld: a peer whose handshake succeeded reads a complete,
-     *   empty stream in it, from a side that failed or never took the connection into use.
+     * - the handshake completed: internal_error where OpenSSL can send one (`ksl_tcp_abort`), else, from a TLS 1.3 client and
+     *   a TLS 1.2 server, close_notify ([sendLastWord]).
      * Where nothing is sent the transport fails instead of ending ([mayEndTransport]).
      * What ksl still holds goes out first: it needs the room, and the peer the bytes before the alert. A refusal whose own
      * alert was cut short ([refuse]) is not tried again.
      */
     private suspend fun giveUp(failure: Throwable?) {
         if (mayEndTransport || refusal != null) return
+        if (handshakeDone) return sendLastWord(ALERT_INTERNAL_ERROR)
         drainToTransport()
         val queued =
             lock.withLock {
                 when {
                     ssl == 0L -> {
                         return
-                    }
-
-                    handshakeDone -> {
-                        Ksl.tcpAbort(ssl)
                     }
 
                     awaitsVerdict -> {
@@ -731,7 +753,7 @@ public class TlsConnection private constructor(
         if (queued) {
             drainToTransport()
             alertSent = true
-        } else if (!handshakeDone && !awaitsVerdict) {
+        } else if (!awaitsVerdict) {
             val records = closureRecords(failure, peerEnded)
             drainLock.withLock {
                 transportOut.writeFully(records)
@@ -1157,8 +1179,8 @@ public class TlsConnection private constructor(
                     }
                 if (n < 0) {
                     // ktor answers -1 for an output failed with a cause as for one closed: a failed one (the application's
-                    // stream failed) gets no close_notify, which would end the stream for the peer as if complete, but an
-                    // error alert where OpenSSL can send one (RFC 9846 section 6.1)
+                    // stream failed) gets an error alert where OpenSSL can send one, and close_notify elsewhere (RFC 9846
+                    // section 6.1)
                     outputChannel.closedCause?.let {
                         sendFailureAlert(it)
                         throw it
@@ -1215,28 +1237,35 @@ public class TlsConnection private constructor(
     /**
      * RFC 9846 section 6.1: "Each party MUST send a 'close_notify' alert before closing its write side of the connection,
      * unless it has already sent some error alert". The application's stream failed: internal_error (80) follows what was
-     * already sent, where OpenSSL can send one ([canSendFailureAlert]); never close_notify. The session takes no more data
-     * and gives none, so [input] ends with [cause] too. Nothing is sent once the writes had failed ([writesFailed] cancelled
-     * the output): no alert would reach the peer, and the reader pump still needs the session for what the transport holds.
+     * already sent, where OpenSSL can send one ([canSendFailureAlert]). That session takes no more data and gives none, so
+     * [input] ends with [cause] too. Elsewhere close_notify follows it: the session still reads what the transport holds, then
+     * [input] ends with [cause], without waiting for the peer. Nothing is sent once the writes had failed ([writesFailed]
+     * cancelled the output): neither would reach the peer, and the reader pump still needs the session for what the transport
+     * holds.
      */
     private suspend fun sendFailureAlert(cause: Throwable) {
+        val alerts = canSendFailureAlert()
         val sent =
             lock.withLock {
-                if (ssl == 0L || closed || !canSendFailureAlert() || writeFailure != null) return
+                if (ssl == 0L || closed || writeFailure != null) return
                 writeFailure = failureOf(cause)
-                sessionAborted = true
-                Ksl.tcpAbort(ssl)
+                sessionAborted = alerts
+                alerts && Ksl.tcpAbort(ssl)
             }
         if (sent) {
             drainToTransport()
             alertSent = true
+        } else {
+            transportWait.cancel() // the input ends now, not once the peer made room for what is sent here
+            withTimeoutOrNull(SHUTDOWN_TIMEOUT) { shutdownSend(awaitPeer = false) }
         }
     }
 
     /**
-     * Whether OpenSSL 3.5 can send an alert on this established connection: it sends one only when building a handshake
-     * message fails, and only two of those run a callback of ksl first (`ksl_tcp_abort`): a TLS 1.3 server's
-     * NewSessionTicket and a TLS 1.2 client's renegotiation ClientHello. A TLS 1.3 client and a TLS 1.2 server have none.
+     * Whether OpenSSL can send an error alert on this established connection. It has no public call for that (4.1): it sends
+     * one only when building a handshake message fails, and only two of those run a callback of ksl first (`ksl_tcp_abort`): a
+     * TLS 1.3 server's NewSessionTicket and a TLS 1.2 client's renegotiation ClientHello. A TLS 1.3 client and a TLS 1.2
+     * server have none.
      */
     private fun canSendFailureAlert(): Boolean = (protocolVersion == TlsVersion.Tls13) == (config.role == TlsRole.Server)
 
@@ -1269,8 +1298,11 @@ public class TlsConnection private constructor(
 
     /**
      * Whether the owner may end the transport's write side with a FIN: this side's close_notify ([closeNotifySent]) or a
-     * fatal alert of either side ([alertSent], [peerAlerted]) ended the session. Otherwise a FIN would end the stream for
-     * the peer as if complete (RFC 9846 section 6.1), and the owner resets the transport instead.
+     * fatal alert of either side ([alertSent], [peerAlerted]) ended the session. That a FIN is allowed does not say that the
+     * application's stream was complete: a failed [output] ends with close_notify where OpenSSL can send no alert. False: the
+     * session said nothing to its peer (its transport failed or takes nothing, it was closed or its job cancelled first, part
+     * of a handshake message of the peer is still to come), RFC 9846 section 6.1 allows no FIN, and the owner resets the
+     * transport.
      */
     @InternalKuicksilverApi
     public val mayEndTransport: Boolean get() = closeNotifySent || alertSent || peerAlerted
@@ -1298,11 +1330,10 @@ public class TlsConnection private constructor(
 
     /**
      * This side's `close_notify` was queued by ksl and written and flushed to the transport (the writer pump's end of a
-     * closed [output]). Only then may the owner end the transport's write side with a FIN (RFC 9846 section 6.1: "Each
-     * party MUST send a "close_notify" alert before closing its write side of the connection, unless it has already sent
-     * some error alert"): with neither this nor [alertSent], a FIN reads as a complete stream to the peer, so the
-     * owner resets the transport instead. Not set by [shutdown]'s `afterSent`, which runs after the writer pump ended
-     * however it ended.
+     * closed [output], or of a failed one where no alert can be sent). Only then may the owner end the transport's write
+     * side with a FIN (RFC 9846 section 6.1: "Each party MUST send a "close_notify" alert before closing its write side of
+     * the connection, unless it has already sent some error alert"): with neither this nor [alertSent] the owner resets the
+     * transport instead. Not set by [shutdown]'s `afterSent`, which runs after the writer pump ended however it ended.
      */
     @InternalKuicksilverApi
     @Volatile
@@ -1312,15 +1343,22 @@ public class TlsConnection private constructor(
     /**
      * A write ksl refused may have ended the session with a fatal alert it queued: at the sending keys' record limit (RFC 9846
      * section 5.5) internal_error where one can be sent, or an alert OpenSSL raised. It leaves on the transport now, after
-     * everything sent before, as [sendFailureAlert]'s does, and the connection then counts as alerted ([abortOutput] true: the
-     * socket ends with a FIN, the peer failing on the alert); a failure with no alert sent leaves it reset.
+     * everything sent before, as [sendFailureAlert]'s does. Where the session ended there without an alert, close_notify leaves
+     * instead: ksl queues it for a session it ended itself, and for no other failed one. The transport may end in order after
+     * either ([abortOutput] true); a failure with neither leaves it reset. Bounded by [SHUTDOWN_TIMEOUT], as
+     * [sendFailureAlert]: the application's writer gets the failure after it, also over a transport that takes nothing.
      */
     private suspend fun alertAfterFailedWrite(e: KslException.Internal) {
         val sent = e.alert and 0x100 == 0 && e.alert and 0xff != 0
-        if (!sent) return
         try {
-            drainToTransport()
-            alertSent = true
+            withTimeoutOrNull(SHUTDOWN_TIMEOUT) {
+                if (sent) {
+                    drainToTransport()
+                    alertSent = true
+                } else {
+                    shutdownSend(awaitPeer = false)
+                }
+            }
         } catch (c: Throwable) {
             if (cancelledItself(c)) throw c // the writer's cancellation stays its cause
             // the transport failed: no alert reached it, and the ksl failure stays the writer's cause
@@ -1328,11 +1366,12 @@ public class TlsConnection private constructor(
     }
 
     /**
-     * Fails [output] with [cause] (the application's stream failed) and waits, at most [timeout], until the internal_error
-     * alert that ends the connection is written and flushed to the transport after everything sent before it. True when it
-     * was: the caller may end the transport gracefully, the peer fails on the alert. False when no alert can be sent (a TLS
-     * 1.3 client, a TLS 1.2 server: OpenSSL offers no way, see [canSendFailureAlert]), when the transport did not take it in
-     * time, or when the connection had ended already: the caller resets the transport, so that the peer never sees a clean end.
+     * Fails [output] with [cause] (the application's stream failed) and waits, at most [timeout], until what ends the
+     * connection is written and flushed to the transport after everything sent before it: internal_error where OpenSSL can
+     * send one (a TLS 1.3 server, a TLS 1.2 client), close_notify elsewhere (RFC 9846 section 6.1). True when it was, also by
+     * an end before this call: the caller may end the transport gracefully. False when the transport did not take it in time,
+     * when part of a handshake message of the peer is still to come (OpenSSL sends nothing before the rest), or when the
+     * connection had ended already without either: the caller resets the transport.
      */
     @InternalKuicksilverApi
     public suspend fun abortOutput(
@@ -1340,9 +1379,8 @@ public class TlsConnection private constructor(
         timeout: Duration = SHUTDOWN_TIMEOUT,
     ): Boolean {
         outputChannel.cancel(keptCause(cause))
-        if (closed || !canSendFailureAlert()) return false
-        withTimeoutOrNull(timeout) { writerJob?.join() }
-        return alertSent
+        if (!closed) withTimeoutOrNull(timeout) { writerJob?.join() }
+        return alertSent || closeNotifySent
     }
 
     /**
@@ -1398,20 +1436,21 @@ public class TlsConnection private constructor(
     }
 
     /**
-     * Queues close_notify and hands it to the transport. OK: both alerts exchanged; WANT_READ: ours queued, the peer's still to
-     * come; WANT_WRITE: ksl's pair had no room, so the pair is drained and the call made again (bounded); WANT_PEER: part of a
-     * handshake message of the peer arrived and OpenSSL sends nothing before its rest, so the call is made again after the
-     * reader pump's next read, as for a write ([writeAwaitsPeer]); none comes once that pump ended. Any other answer (a session
-     * that failed) queued none.
+     * Queues close_notify and hands it to the transport. OK: both alerts exchanged; WANT_READ: ours queued, the peer's
+     * still to come; WANT_WRITE: ksl's pair had no room, so the pair is drained and the call made again (bounded);
+     * WANT_PEER: part of a handshake message of the peer arrived and OpenSSL sends nothing before its rest, so the call is
+     * made again after the reader pump's next read, as for a write ([writeAwaitsPeer]); none comes once that pump ended.
+     * Without [awaitPeer] (a stream that failed) that call is not made: none is queued. Any other answer (a session that
+     * failed) queued none.
      */
-    private suspend fun shutdownSend() {
+    private suspend fun shutdownSend(awaitPeer: Boolean = true) {
         var retries = 0
         while (true) {
             val answer =
                 lock.withLock {
                     runCatching {
                         Ksl.tcpShutdown(s()).also {
-                            if (it == KslConst.WANT_PEER) writeAwaitsPeer = true
+                            if (it == KslConst.WANT_PEER && awaitPeer) writeAwaitsPeer = true
                             deliverKeylog() // a queued KeyUpdate goes out ahead of the alert
                         }
                     }.getOrNull()
@@ -1423,7 +1462,7 @@ public class TlsConnection private constructor(
                 }
 
                 KslConst.WANT_PEER -> {
-                    if (inputProgress.receiveCatching().isClosed) return
+                    if (!awaitPeer || inputProgress.receiveCatching().isClosed) return
                 }
 
                 else -> {
@@ -1746,21 +1785,21 @@ public class TlsConnection private constructor(
         /**
          * Runs a client handshake over `transportIn`/`transportOut` and returns once it completed and the server passed
          * [TlsConfig.trust] and the host name check. A cached session for the same name and trust is resumed automatically
-         * and re-checked. The pumps run in [context] (their parent job, if any); cancelling it ends the connection as [close] does
-         * (the channels fail, the native session is freed).
-         * Throws [TlsException]: [TlsException.Config] for a server configuration or a client without a reference identifier,
-         * [TlsException.Verify], [TlsException.AlertReceived], or [TlsException.Protocol] (also after
-         * [TlsConfig.handshakeTimeout]). Cancelling [context] ends a handshake as cancelling the call does, whatever it waits
-         * for, with a [TlsException.Protocol]. On failure `transportOut` ends behind what RFC 9846 section 6.1 asks for: the
-         * alert, this side's or the server's, or for a call or a [context] that is cancelled, or a deadline that passes,
-         * while the handshake is in plaintext, user_canceled and close_notify. Elsewhere `transportOut` is cancelled with a
-         * [TlsException] instead: reset the transport then, so that the server does not take the end for a complete stream.
-         * That is so where OpenSSL can send neither: under TLS 1.3 from the ServerHello to the end of the handshake, a
-         * certificate under verification excepted, and under TLS 1.2 from this side's ChangeCipherSpec to there. It is so too
-         * under TLS 1.3 once the handshake had completed (a [TofuStore] that fails, or that got another key for the name
-         * meanwhile): OpenSSL can send close_notify there and no alert, and close_notify alone would tell the
-         * server of a complete, empty stream. The wait for room on `transportOut` is bounded: a server that reads nothing gets
-         * the failed transport. A configuration for the other role is refused before the transport is touched.
+         * and re-checked. The pumps run in [context] (their parent job, if any); cancelling it ends the connection as
+         * [close] does (the channels fail, the native session is freed). Throws [TlsException]: [TlsException.Config] for a
+         * server configuration or a client without a reference identifier, [TlsException.Verify],
+         * [TlsException.AlertReceived], or [TlsException.Protocol] (also after [TlsConfig.handshakeTimeout]). Cancelling
+         * [context] ends a handshake as cancelling the call does, whatever it waits for, with a [TlsException.Protocol]. On
+         * failure `transportOut` ends behind what RFC 9846 section 6.1 asks for: the alert, this side's or the server's, or
+         * for a call or a [context] that is cancelled, or a deadline that passes, while the handshake is in plaintext,
+         * user_canceled and close_notify. Elsewhere `transportOut` is cancelled with a [TlsException] instead: reset the
+         * transport then, so that the server does not take the end for a complete stream. That is so where OpenSSL can send
+         * neither: under TLS 1.3 from the ServerHello to the end of the handshake, a certificate under verification
+         * excepted, and under TLS 1.2 from this side's ChangeCipherSpec to there. Once the handshake had completed (a
+         * [TofuStore] that fails, or that got another key for the name meanwhile) `transportOut` ends behind an alert under
+         * TLS 1.2 and behind close_notify under TLS 1.3, where OpenSSL can send no alert. The wait for room on
+         * `transportOut` is bounded: a server that reads nothing gets the failed transport. A configuration for the other
+         * role is refused before the transport is touched.
          */
         public suspend fun client(
             transportIn: ByteReadChannel,
@@ -1784,11 +1823,11 @@ public class TlsConnection private constructor(
 
         /**
          * Runs a server handshake over `transportIn`/`transportOut` and returns once it completed: the identity is chosen
-         * (through [TlsConfig.sniSelector] when set) and a client certificate, when requested, passed [TlsConfig.trust]
-         * and the pins. Same [context], errors and failure handling as [client], from the call on: a server that still waits
-         * for the ClientHello ends `transportOut` behind user_canceled and close_notify too. Here an alert after a completed
-         * handshake (a client CA reloaded once the certificate was judged) goes out under TLS 1.3, and `transportOut` is
-         * cancelled instead under TLS 1.2, and under TLS 1.3 between the ServerHello and the client's Finished.
+         * (through [TlsConfig.sniSelector] when set) and a client certificate, when requested, passed [TlsConfig.trust] and
+         * the pins. Same [context], errors and failure handling as [client], from the call on: a server that still waits
+         * for the ClientHello ends `transportOut` behind user_canceled and close_notify too. Here a completed handshake (a
+         * client CA reloaded once the certificate was judged) is given up with an alert under TLS 1.3 and with close_notify
+         * under TLS 1.2; under TLS 1.3 `transportOut` is cancelled between the ServerHello and the client's Finished.
          */
         public suspend fun server(
             transportIn: ByteReadChannel,

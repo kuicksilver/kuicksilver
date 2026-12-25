@@ -25,6 +25,8 @@ import io.ktor.websocket.close
 import io.kuicksilver.http2.Http2ErrorCode
 import io.kuicksilver.http2.runtime.Http2Exception
 import io.kuicksilver.http3.Http3Endpoint
+import io.kuicksilver.ktor.client.h1.EndBounds
+import io.kuicksilver.ktor.client.h1.WebSocketTransportEnd
 import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QlogSink
@@ -561,6 +563,88 @@ class ClientWebSocketCloseOrderTest {
                 }
             }
         }
+
+    /**
+     * The same queue in front of a full kernel, but the server reads on as the close wait cuts the session: what was
+     * encrypted by then goes out whole, then close_notify and the FIN (RFC 9846 section 6.1), never a reset over it.
+     */
+    @Test fun negative_aSessionCutWithFramesQueuedOverTlsEndsWithCloseNotifyWhenTheServerReads() =
+        cutWithFramesQueuedOverTls(readsAtTheCut = true) { frames, read, ends ->
+            assertEquals(frames + "close 4002 client bye", read)
+            assertTrue("client RST" !in ends && "client close_notify" in ends, "close_notify and a FIN: $ends")
+        }
+
+    /**
+     * And a server that reads on only once the connection was given back: the kernel did not take the queue and the
+     * close_notify behind it within their bound, so the connection was reset and nothing of them leaves any more, although
+     * the socket's channel, with room left, had taken all of it.
+     */
+    @Test fun negative_nothingQueuedOverTlsLeavesOnceTheCutConnectionIsGivenBack() =
+        cutWithFramesQueuedOverTls(readsAtTheCut = false) { frames, read, ends ->
+            assertEquals("reset", read.last(), "the TLS stream failed, it did not end: $read")
+            assertTrue(read.size - 1 < frames.size && read.dropLast(1).all { it == frames[0] }, "the queue left: $read")
+            assertTrue("client RST" in ends && "client close_notify" !in ends, "a reset only: $ends")
+        }
+
+    /**
+     * A session with whole frames and its Close queued in front of a full kernel, cut by its close wait; the server reads on
+     * then ([readsAtTheCut]) or once the connection was released. [check] gets the frames sent, what the server read and how
+     * the connection ended.
+     */
+    private fun cutWithFramesQueuedOverTls(
+        readsAtTheCut: Boolean,
+        check: (List<String>, List<String>, List<String>) -> Unit,
+    ) = clientTest {
+        val cut = CompletableDeferred<WebSocketTransportEnd>()
+        val released = CompletableDeferred<Unit>()
+        val handed = CompletableDeferred<io.kuicksilver.ktor.client.h1.H1Connection>()
+        val served = CompletableDeferred<RawConnection>()
+        val result = CompletableDeferred<Pair<List<String>, List<String>>>()
+        val listener =
+            object : KuicksilverEventListener() {
+                override fun connectionReleased(
+                    request: io.ktor.client.request.HttpRequestData,
+                    protocol: io.ktor.http.HttpProtocolVersion,
+                    kept: Boolean,
+                ) {
+                    released.complete(Unit)
+                }
+            }
+        rawServer(true, serve = { conn ->
+            served.complete(conn)
+            if (readsAtTheCut) cut.await() else released.await()
+            val read = if (readsAtTheCut) readClientFrames(conn.input) else probing(conn.output) { readClientFrames(conn.input, it) }
+            val closed = read.last().startsWith("close")
+            if (closed) conn.watchEnd() else conn.stopFeeding()
+            withTimeout(20.seconds) { conn.events.all.first { "client FIN" in it || "client RST" in it } }
+            // the TLS session takes the close_notify from the copy after the socket's reader saw the FIN, or not at all
+            if (closed) kotlinx.coroutines.withTimeoutOrNull(5.seconds) { conn.events.await("client close_notify") }
+            result.complete(read to conn.events.all.value)
+        }) { port ->
+            testClient(engine = { observability { eventListener = listener } }, block = { install(WebSockets) }).use { c ->
+                engine(c).h1.webSocketCloseWaitMillis = 2_000
+                engine(c).h1.webSocketConnectionForTest = { handed.complete(it) }
+                engine(c).h1.webSocketEndForTest = { end, _ -> cut.complete(end) }
+                coroutineScope {
+                    val session = c.webSocketSession("wss://127.0.0.1:$port/ws")
+                    val raw = withTimeout(10.seconds) { served.await() }
+                    val conn = withTimeout(10.seconds) { handed.await() }
+                    // a slow host's server gets the time to read; one that reads nothing meets the engine's own bound
+                    if (readsAtTheCut) conn.endBoundsForTest = EndBounds(word = 30.seconds)
+                    val frame = ByteArray(64 * 1024)
+                    val frames = fillUntilAFrameStaysQueued(session, conn, frame, raw.readLoopHeld)
+                    launch { session.close(CloseReason(4002, "client bye")) }
+                    val (read, ends) = withTimeout(40.seconds) { result.await() }
+                    if (cut.await() == WebSocketTransportEnd.Reset) {
+                        check(List(frames) { "binary ${frame.size}" }, read, ends)
+                    } else {
+                        // the kernel took the queue within the close wait after all (KernelTake: Windows may): not this case
+                        println("precondition not met, the session ended as ${cut.await()}: $read, $ends")
+                    }
+                }
+            }
+        }
+    }
 
     /**
      * A session cancelled with its call before it queued its Close, its writer idle between frames with everything sent:

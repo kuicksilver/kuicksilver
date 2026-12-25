@@ -26,6 +26,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -257,5 +258,39 @@ class TlsIncompleteMessageTest {
             runTest { assertEquals(false, side.server.abortOutput(kotlinx.io.IOException("the stream failed"))) }
             side.server.close()
             withTimeout(10.seconds) { while (!side.server.nativeFreedForTest) yield() }
+        }
+
+    /**
+     * A TLS 1.3 client has close_notify alone to end a failed output with, and OpenSSL writes none before the rest of its
+     * server's message: the failure does not wait for the server, and the transport may not end in order.
+     */
+    @Test fun negative_aClientsFailedOutputDoesNotWaitForTheRestOfAMessage(): Unit =
+        runBlocking {
+            val log = KeylogSink.inMemory()
+            val pair = ChannelPair()
+            val client =
+                TcpFixtures.client {
+                    cipherSuites = CipherSuites(listOf("TLS_AES_128_GCM_SHA256"))
+                    keylog = log
+                }
+            val (cd, sd) = connect(client, TcpFixtures.server(), pair, caches.new())
+            val c = withTimeout(20.seconds) { cd.await() }
+            val s = withTimeout(20.seconds) { sd.await() }
+            try {
+                val records = Tls13Records.of(log, "SERVER_TRAFFIC_SECRET_0")
+                repeat(TlsConnection.TCP_TICKETS) { records.seal(Tls13Records.HANDSHAKE, ByteArray(1)) } // the numbers its own records took
+                pair.serverOut.writeFully(
+                    records.seal(Tls13Records.APPLICATION_DATA, byteArrayOf(7)) +
+                        records.seal(Tls13Records.HANDSHAKE, keyUpdateHeader),
+                )
+                pair.serverOut.flush()
+                assertContentEquals(byteArrayOf(7), withTimeout(10.seconds) { c.input.readExactly(1) })
+                val sent = withTimeout(10.seconds) { c.abortOutput(kotlinx.io.IOException("the stream failed"), 1.hours) }
+                assertEquals(false, sent)
+                assertEquals(false, c.mayEndTransport)
+            } finally {
+                c.close()
+                s.close()
+            }
         }
 }
