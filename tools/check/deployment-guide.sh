@@ -73,12 +73,13 @@ export CURL_CA_BUNDLE=/tmp/ca.pem
 
 /out/deployment-server.kexe 0.0.0.0 443 leaf.pem leaf.key > /out/server.log 2>&1 &
 server=$!
+# anywhere in a line: the engine's log lines go to the same output from other threads and may share the line
 for _ in $(seq 1 60); do
-  grep -q '^deployment-server listening on 443$' /out/server.log && break
+  grep -q 'deployment-server listening on 443' /out/server.log && break
   kill -0 $server 2> /dev/null || { echo "the server exited:"; cat /out/server.log; exit 1; }
   sleep 1
 done
-grep -q '^deployment-server listening on 443$' /out/server.log || { echo "the server did not start within 60 s"; cat /out/server.log; exit 1; }
+grep -q 'deployment-server listening on 443' /out/server.log || { echo "the server did not start within 60 s"; cat /out/server.log; exit 1; }
 
 # the tcpdump commands first, in the background and bounded, so they see the curl commands' packets
 captures=()
