@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
 
 package io.kuicksilver.ktor.client.pac
 
@@ -18,9 +18,10 @@ import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import platform.JavaScriptCore.JSContextGetGlobalObject
+import platform.JavaScriptCore.JSContextGetGroup
 import platform.JavaScriptCore.JSContextRef
 import platform.JavaScriptCore.JSEvaluateScript
-import platform.JavaScriptCore.JSGlobalContextCreate
+import platform.JavaScriptCore.JSGlobalContextCreateInGroup
 import platform.JavaScriptCore.JSGlobalContextRef
 import platform.JavaScriptCore.JSGlobalContextRelease
 import platform.JavaScriptCore.JSObjectCallAsFunction
@@ -47,8 +48,10 @@ import platform.JavaScriptCore.JSValueRefVar
 import platform.JavaScriptCore.JSValueToObject
 import platform.JavaScriptCore.JSValueToStringCopy
 import platform.JavaScriptCore.JSValueUnprotect
-import platform.JavaScriptCore.kJSPropertyAttributeDontDelete
-import platform.JavaScriptCore.kJSPropertyAttributeReadOnly
+import platform.JavaScriptCore.kJSPropertyAttributeNone
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.decrementAndFetch
+import kotlin.concurrent.atomics.incrementAndFetch
 
 /** The longest answer `FindProxyForURL` may give (64 KiB of characters); a longer one fails the run. */
 internal const val PAC_MAX_ANSWER_CHARS: Int = 64 * 1024
@@ -96,7 +99,10 @@ internal class PacSource(
 }
 
 /**
- * One PAC script in a JavaScriptCore context of its own (`JSGlobalContextCreate`): ECMAScript's built-ins, the PAC
+ * One PAC script in a JavaScriptCore context and virtual machine of its own (`JSGlobalContextCreateInGroup` without a
+ * group; `JSGlobalContextCreate` gives every context the process's one machine, with one lock, when the application's
+ * executable does not link JavaScriptCore itself): JavaScriptCore's built-ins (ECMAScript's, `Intl`, `WebAssembly`, a
+ * `console`), the PAC
  * utility functions ([PAC_UTILS_JS]) and four native ones ([PacHost]: `dnsResolve`, `dnsResolveEx`, `myIpAddress`,
  * `myIpAddressEx`), nothing else: no network, file, timer or module API, and nothing of the process reaches the script.
  * The script's top-level code runs here, so [PacRunner] creates it within a run's time limit, from a [source] prepared
@@ -106,7 +112,7 @@ internal class PacSource(
 internal class PacContext(
     source: PacSource,
 ) {
-    private val ctx: JSGlobalContextRef = JSGlobalContextCreate(null) ?: throw PacScriptException("no JavaScript context")
+    private val ctx: JSGlobalContextRef = JSGlobalContextCreateInGroup(null, null) ?: throw PacScriptException("no JavaScript context")
 
     init {
         try {
@@ -124,6 +130,14 @@ internal class PacContext(
             JSGlobalContextRelease(ctx)
             throw e
         }
+        live.incrementAndFetch()
+    }
+
+    companion object {
+        private val live = AtomicInt(0)
+
+        /** Tests: the contexts whose script loaded and that are not released yet. */
+        val liveForTest: Int get() = live.load()
     }
 
     /**
@@ -200,8 +214,12 @@ internal class PacContext(
     fun eval(code: String): String? =
         evaluate(code, "eval.js")?.takeUnless { JSValueIsUndefined(ctx, it) || JSValueIsNull(ctx, it) }?.let { toText(it) }
 
+    /** Tests: the virtual machine (context group) the context lives in. */
+    val machineForTest: Any? get() = JSContextGetGroup(ctx)
+
     fun close() {
         JSGlobalContextRelease(ctx)
+        live.decrementAndFetch()
     }
 
     private fun evaluate(
@@ -252,14 +270,8 @@ internal class PacContext(
         val n = jsString(name)
         try {
             val f = JSObjectMakeFunctionWithCallback(ctx, n, fn)
-            JSObjectSetProperty(
-                ctx,
-                JSContextGetGlobalObject(ctx),
-                n,
-                f,
-                kJSPropertyAttributeReadOnly or kJSPropertyAttributeDontDelete,
-                null,
-            )
+            // an ordinary property, as in the browsers: a script may declare a function of that name, in its own context
+            JSObjectSetProperty(ctx, JSContextGetGlobalObject(ctx), n, f, kJSPropertyAttributeNone, null)
         } finally {
             JSStringRelease(n)
         }

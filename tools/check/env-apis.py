@@ -14,6 +14,11 @@ test/), comments and strings left out, this check reports every use of:
   canonicalHostName, getCanonicalHostName(   a reverse lookup, then a forward one
   getLocalHost                   InetAddress.getLocalHost: the host's name, then a lookup of it
   gethostname, getnameinfo, gethostbyaddr, GetNameInfoW, NSHost   the native equivalents
+and one call whose result depends on how the application is linked:
+  JSGlobalContextCreate          JavaScriptCore gives such a context the process's one shared virtual machine, with one lock,
+                                 when the executable does not link JavaScriptCore itself (an app over a dynamic framework), and
+                                 one of its own otherwise, as in the test binary: JSGlobalContextCreateInGroup(null, null) always
+                                 makes its own
 A use that does no lookup (Kotlin/Native's InetSocketAddress keeps the text it was built from) is named in
 tools/check/env-apis.allow as `<path> | <api> | <count> | <reason>`, the api as listed above: a file with more uses than
 the count fails, so a new use in an allowed file is looked at too; an entry with more than the file has, or without a
@@ -41,7 +46,12 @@ APIS = [
     ("gethostbyaddr", re.compile(r"\bgethostbyaddr\b")),
     ("GetNameInfoW", re.compile(r"\bGetNameInfoW?\b")),
     ("NSHost", re.compile(r"\bNSHost\b")),
+    ("JSGlobalContextCreate", re.compile(r"\bJSGlobalContextCreate\b")),
 ]
+ADVICE = {"JSGlobalContextCreate": "one virtual machine for the whole process in some applications: use "
+                                   "JSGlobalContextCreateInGroup(null, null)"}
+NAME_SERVICE = ("a name-service call in library or test code: use the address (its bytes, or the literal it was built from); "
+                f"if this use does no lookup, name it in {ALLOW} with the count and the reason")
 LIB_KT = re.compile(r"^kuicksilver-[\w-]+/src/[A-Za-z0-9]*(?:Main|Test)/.*\.(?:kt|java)$")
 LIB_C = re.compile(r"^kuicksilver-native/src/c/(?!test/).*\.[ch]$")
 
@@ -78,9 +88,7 @@ def main(argv):
                                 f"{ALLOW}:{line} allows {n}: check the new one; if it does no lookup either, raise the count")
             else:
                 for ln in lines:
-                    findings.append(f"{f}:{ln} | {api} | a name-service call in library or test code: use the address (its bytes, "
-                                    f"or the literal it was built from); if this use does no lookup, name it in {ALLOW} "
-                                    "with the count and the reason")
+                    findings.append(f"{f}:{ln} | {api} | {ADVICE.get(api, NAME_SERVICE)}")
     for (f, api), (n, line) in sorted(allow.items(), key=lambda x: x[1][1]):
         have = len(uses.get((f, api), []))
         if have < n:

@@ -6,9 +6,11 @@ package io.kuicksilver.ktor.client.pac
 
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.UByteVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
+import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
@@ -101,6 +103,33 @@ internal object SystemPacHost : PacHost {
         sourceAddress(AF_INET, "198.51.100.1")?.let { out += it }
         if (!ipv4Only) sourceAddress(AF_INET6, "2001:db8::1")?.let { out += it }
         return out
+    }
+
+    /**
+     * What tells the network of now from others, read from the routing table with two UDP sockets as [myAddresses]
+     * does (no packet, no permission, about 0.1 ms): the IPv4 source address and the /64 prefix of the IPv6 one that a
+     * public destination would get ([networkOf]). It is compared in memory only, never logged or stored.
+     *
+     * Two networks that give this host the same IPv4 address (`192.168.1.2` at home and in a café) and no global IPv6 read
+     * alike, as do all networks without a route. A VPN that takes only some routes changes nothing; one that takes the default
+     * route reads the same whatever network it runs over. One network reads as another when its address changes: a new DHCP
+     * lease, a VPN that takes the default route. Temporary IPv6 addresses (RFC 8981) do not matter, as the prefix stays.
+     */
+    fun network(): String = networkOf(sourceAddress(AF_INET, "198.51.100.1"), sourceAddress(AF_INET6, "2001:db8::1"))
+
+    /** [network] of the source addresses [ipv4] and [ipv6], as text; null for a family without a route. */
+    internal fun networkOf(
+        ipv4: String?,
+        ipv6: String?,
+    ): String {
+        val prefix =
+            ipv6?.let {
+                memScoped {
+                    val b = allocArray<UByteVar>(16)
+                    if (inet_pton(AF_INET6, it, b) == 1) (0 until 8).joinToString("") { i -> b[i].toString(16).padStart(2, '0') } else it
+                }
+            }
+        return "${ipv4.orEmpty()}|${prefix.orEmpty()}"
     }
 
     private fun sourceAddress(

@@ -1863,6 +1863,23 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client, macOS and iOS: `timeRange` in a PAC script reads its ranges as Firefox and Chrome do: `timeRange(8, 17)`
   includes the hour from 17:00, and a range with minutes that ends before it starts (`timeRange(22, 0, 6, 0)`) goes past
   midnight.
+- Ktor client, macOS and iOS: every PAC script runs in a JavaScriptCore virtual machine of its own, also in an application
+  whose Kotlin code is a dynamic framework, where they shared one, so one script could wait for another.
+- Ktor client, macOS and iOS: `isPlainHostName` in a PAC script is false for an IPv6 address, as in Firefox; it was true,
+  so a script that connects directly to plain host names did so for such an address too.
+- Ktor client, macOS and iOS: a PAC script may declare a function named `dnsResolve`, `dnsResolveEx`, `myIpAddress` or
+  `myIpAddressEx` itself, as in the browsers; such a script did not load, so the next proxy setting or a direct
+  connection was used.
+- Ktor client, macOS and iOS: a lookup that waits behind a PAC script which runs over its time limit is answered on the
+  next thread, as one made after it, instead of failing with it.
+- Ktor client, macOS and iOS: a PAC script that runs over its time limit is not run again until that run has ended, and
+  scripts that never end on one network no longer keep the next network's from running (at most four threads are held by
+  such scripts in all). Requests meanwhile use the next setting or a direct connection, which is not remembered for them.
+  This needs no `networkId` or `migration`: the engine reads the host's own addresses.
+- Ktor client, macOS and iOS: a PAC script, WPAD's or the settings' URL's, or that there was none, is kept only for the
+  network it was fetched on, as the host's own addresses tell networks apart, also without `networkId` or `migration`;
+  it was used on every next network for up to 30 minutes (WPAD's for 5). Networks that give the host the same addresses
+  still share it.
 - Ktor client, Windows (Kotlin/Native): when more than four hosts are looked up in a PAC or WPAD script at once, the
   others wait for their turn, within the same 5 seconds, instead of using the fixed proxy or a direct connection for 30
   seconds with a warning that the script failed.

@@ -8,10 +8,11 @@ package io.kuicksilver.ktor.client.pac
  * `dnsResolve`, `dnsResolveEx`, `myIpAddress` and `myIpAddressEx` are native functions of [PacContext]; everything else is
  * here. Times are local time unless the last argument is "GMT". `shExpMatch` takes `*` and `?` as its only wildcards and
  * every other character literally (`.`, `[`, `]`, `+`, `(` …); Mozilla's and Chromium's versions escape only `.` and
- * so read other regular-expression characters as such (read in the copies Firefox and Chrome ship, 2026-12).
+ * so read other regular-expression characters as such (read in the copies Firefox and Chrome ship, 2026-12). An IPv6
+ * literal is no plain host name, as in Firefox.
  */
 internal const val PAC_UTILS_JS: String = """
-function isPlainHostName(host) { return String(host).indexOf('.') < 0; }
+function isPlainHostName(host) { return !/[.:]/.test(String(host)); }
 
 function dnsDomainIs(host, domain) {
   host = String(host).toLowerCase(); domain = String(domain).toLowerCase();

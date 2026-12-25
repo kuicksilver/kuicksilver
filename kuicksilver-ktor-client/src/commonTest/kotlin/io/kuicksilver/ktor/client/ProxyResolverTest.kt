@@ -1081,6 +1081,50 @@ class ProxyResolverTest {
             assertEquals(listOf(LogLevel.Info to WPAD_NOT_FOUND, LogLevel.Warn to PAC_FAILED), lines)
         }
 
+    /**
+     * What stands in for a PAC script that may not run now is asked for again by the next request, and its warning logged
+     * once; the script's own answer is kept, and so is what stands in for one that failed.
+     */
+    @Test fun negative_aStandInForAScriptNotRunNowIsNotKept() =
+        runBlocking {
+            var calls = 0
+            val outcomes =
+                ArrayDeque(
+                    listOf(PacOutcome.NotNow, PacOutcome.NotNow, PacOutcome.Answer(listOf(CfProxy(CfProxy.Type.Http, "pac.test", 3128)))),
+                )
+            val resolver =
+                object : WarningProxyResolver {
+                    override suspend fun proxyFor(
+                        url: Url,
+                        warn: (String) -> Unit,
+                    ): ResolvedProxy? {
+                        calls++
+                        val pac = CfProxy(CfProxy.Type.AutoConfiguration, null, null)
+                        return pickCfProxyWithPac(listOf(pac), { outcomes.removeFirstOrNull() ?: PacOutcome.Failed }, warn)
+                    }
+                }
+            val lines = ArrayList<String>()
+            val logger =
+                object : KuicksilverLogger {
+                    override fun isEnabled(level: LogLevel) = true
+
+                    override fun log(
+                        level: LogLevel,
+                        message: String,
+                        cause: Throwable?,
+                    ) {
+                        lines += message
+                    }
+                }
+            val routing = ProxyRouting(KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } }, logger)
+            repeat(2) { assertNull(routing.lookup(Url("https://x.test/"))) }
+            repeat(3) { assertEquals(ResolvedProxy.http("pac.test", 3128), routing.lookup(Url("https://x.test/"))) }
+            assertEquals(3, calls)
+            repeat(3) { assertNull(routing.lookup(Url("https://failed.test/"))) }
+            assertEquals(4, calls)
+            assertEquals(listOf(PAC_NOT_NOW), lines)
+        }
+
     @Test fun routingCachesAndWarnsOnce() =
         runBlocking {
             var now = 0L

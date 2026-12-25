@@ -46,6 +46,24 @@ class PacUtilsAppleTest {
         assertEquals("false", js("isPlainHostName('www.example.com')"))
     }
 
+    /** An IPv6 literal is an address to every function: no plain host name (as in Firefox), no name in a domain. */
+    @Test fun negative_anIpv6LiteralIsNoHostName() {
+        for (ip in listOf("2001:db8::1", "::1", "fe80::1%en0", "::ffff:10.1.2.3")) {
+            assertEquals("false", js("isPlainHostName('$ip')"), ip)
+            assertEquals("false", js("dnsDomainIs('$ip', '.example.com')"), ip)
+            assertEquals("false", js("localHostOrDomainIs('$ip', 'www.example.com')"), ip)
+            assertEquals("true", js("localHostOrDomainIs('$ip', '$ip')"), ip)
+            assertEquals("false", js("isInNet('$ip', '10.0.0.0', '255.0.0.0')"), ip)
+            assertEquals("true", js("shExpMatch('$ip', '*:*')"), ip)
+        }
+        assertEquals("0", js("dnsDomainLevels('2001:db8::1')"))
+        assertEquals("true", js("shExpMatch('2001:db8::1', '2001:db8:*')"))
+        assertEquals("true", js("isInNetEx('2001:db8::1', '2001:db8::/32')"))
+        assertEquals("false", js("isInNetEx('2001:db9::1', '2001:db8::/32')"))
+        assertEquals("true", js("isInNetEx('fe80::1%en0', 'fe80::/10')"))
+        assertEquals("false", js("isInNetEx('2001:db8::1', '10.0.0.0/8')"))
+    }
+
     @Test fun dnsDomainIs() {
         assertEquals("true", js("dnsDomainIs('www.example.com', '.example.com')"))
         assertEquals("false", js("dnsDomainIs('www', '.example.com')"))

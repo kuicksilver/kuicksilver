@@ -5,7 +5,8 @@
 # (a `hostname` parameter, a named argument, a comment, a string and samples do not count); Ktor's .hostname
 # (also through an implicit receiver, the H1Request case), java.net's hostName and canonicalHostName,
 # InetAddress.getLocalHost, the C gethostname / getnameinfo, a call inside a string template, a reference ::getHostName,
-# a Java source and a use in a test source set (commonTest, jvmTest) each fail; an allowlist entry with its count and
+# a Java source and a use in a test source set (commonTest, jvmTest) each fail; JSGlobalContextCreate fails and
+# JSGlobalContextCreateInGroup passes; an allowlist entry with its count and
 # reason lets that many uses of one file pass, one more fails, and an entry without a count or a reason, with an unknown
 # api or with more than the file has fails.
 # Usage: env-apis-test.sh
@@ -49,6 +50,8 @@ case_ 1 "negative: a reference ::getHostName" "| getHostName( |" "$m/A.kt" 'val 
 case_ 1 "negative: a Java source" "| getHostName( |" "kuicksilver-x/src/jvmMain/java/x/J.java" 'class J { String h(java.net.InetAddress a) { return a.getHostName(); } }'
 case_ 1 "negative: a test source set's .hostname (the wildcard bind's reverse lookup)" "kuicksilver-x/src/commonTest/kotlin/x/T.kt:1 | hostname | a name-service call in library or test code" \
   "kuicksilver-x/src/commonTest/kotlin/x/T.kt" 'val f: suspend (io.ktor.network.sockets.InetSocketAddress) -> Boolean = { a -> ":" in a.hostname }'
+case_ 1 "negative: a JavaScriptCore context in the shared group" "$m/A.kt:1 | JSGlobalContextCreate | one virtual machine" "$m/A.kt" 'val c = JSGlobalContextCreate(null)'
+case_ 0 "a JavaScriptCore context in a group of its own passes" "0 use(s), 0 allowed, 0 finding(s)" "$m/A.kt" 'val c = JSGlobalContextCreateInGroup(null, null)'
 case_ 1 "negative: a jvmTest getHostName" "| getHostName( |" "kuicksilver-x/src/jvmTest/kotlin/x/J.kt" 'fun f(a: java.net.InetSocketAddress) = a.getHostName()'
 printf '%s | hostname | 1 | the address is always built from the literal text, so no lookup runs\n' "$m/A.kt" > "$r/tools/check/env-apis.allow"
 case_ 0 "an allowlisted use passes" "1 use(s), 1 allowed, 0 finding(s)" "$m/A.kt" 'fun f(a: io.ktor.network.sockets.InetSocketAddress) = a.hostname'

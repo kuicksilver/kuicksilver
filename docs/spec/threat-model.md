@@ -534,8 +534,12 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   memory, exfiltrate the URLs it is given, send requests through a proxy of its choice, or turn the proxy off; WPAD
   could fetch scripts from a domain someone else owns (`wpad.co.uk` from a walk up `corp.example.co.uk`).
 - **Mitigations:** since 0.3.0 the engine runs PAC scripts itself on JavaScriptCore (`io.kuicksilver.ktor.client.pac`).
-  Each script gets a bare `JSGlobalContextCreate` context: ECMAScript's built-ins, the PAC utility functions written in
-  JavaScript, and four native functions (`dnsResolve`, `dnsResolveEx`, `myIpAddress`, `myIpAddressEx`, read-only; an
+  Each script gets a bare context in a virtual machine of its own (`JSGlobalContextCreateInGroup` without a group, whatever
+  links JavaScriptCore, so a script that runs long holds no lock another waits for):
+  JavaScriptCore's built-ins (ECMAScript's, `Intl`, `WebAssembly`, a
+  `console`), the PAC utility functions written in
+  JavaScript, and four native functions (`dnsResolve`, `dnsResolveEx`, `myIpAddress`, `myIpAddressEx`; a
+  script may put its own in their place, in its context only; an
   argument longer than 1024 characters or holding a NUL gives nothing), so no network, file, timer, module or process API; scripts share
   no context. A lookup's script is limited to 2 s from its start (not from its queueing, nor from the engine's
   preparation of a new script's text before it: the size check and the copy into JavaScriptCore, in which no script
@@ -546,23 +550,35 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   start with the answer, as in Chromium, so the PAC thread never waits for a resolver and a slow one delays no other
   lookup; the runs share the 2 s; at most 64 threads hold `getaddrinfo` calls given up), a lookup with its download to
   5 s. JavaScriptCore's public API cannot interrupt a script, so a run that overruns gives no answer and its thread is
-  abandoned, also when its caller gave up first (the next run finds it busy past its limit); the next run gets a new
-  thread. While two threads are abandoned no script runs (lookups fall back to the next setting or a direct connection,
-  with one warning); when an abandoned run ends its thread and contexts are released and scripts run again. A script is
+  abandoned, also when its caller gave up first; the next run, and those queued behind it, get a
+  new thread. While that run goes on its script is not run again, on any network, and while two such runs of the
+  current network go on, or four in all, no script runs (lookups fall back at once to the next setting or a direct
+  connection, with one warning); when an abandoned run ends its answer goes to nobody, its thread and contexts are
+  released, and its script runs again. The fallback of a lookup refused so, without a wait, is not kept, so the next
+  request asks again; that of a lookup that waited for a script in vain is kept 30 s for its scheme, host and port, as
+  every answer, so that a script that is always slow is not waited for by each request. The network is what the engine reads itself as a run starts (the host's IPv4
+  address and IPv6 /64 prefix towards a public destination, from the routing table, no packet sent), so this needs no
+  `networkId` or `migration` and is the same for every engine of the process; networks that read alike (the same private
+  address, no global IPv6) share their two, and one whose address changes is bounded by the four. A script is
   at most 1 MiB: a larger Content-Length is refused before the body, a body without one is read only up to the cap, a
   file only up to it. Scripts are fetched directly (never through a proxy) with the engine's TLS and the platform trust,
   one download per URL at a time; scripts are cached 30 min, those WPAD found 5 min, failures and timed-out downloads
   1 min (a lookup cancelled for another reason records nothing and does not disturb the others waiting for the
-  download), and so is an answer that does not load as a script (a captive portal's page). A network change the engine
-  sees forgets them all, with the contexts of the scripts and, before them, the name lookups under way (a new download
+  download), and so is an answer that does not load as a script (a captive portal's page). Each counts only on the
+  network (as the engine reads it, above) it was asked for on, and again when that one is back within its time, so a
+  network that flaps costs a download per network and time and not one per lookup; what a download gives is not kept
+  when the network at its end is not the one at its start. A network change that `networkId` or `migration` tells an engine forgets them all, also between
+  networks that read alike, with the contexts of the scripts and, before them, the name lookups under way (a new download
   joins none of the last network's), and each download has connections of its own, closed with it
-  (one kept open would lead to the last network's server), so one network's script does not route another's requests.
+  (one kept open would lead to the last network's server), so one network's script does not route another's requests, except where networks read alike and no engine reports the
+  change (residual below), and for an answer already given, which an engine without `networkId` or `migration` keeps for
+  its 30 s.
   WPAD runs only when the system settings say "auto discover": a DHCP option 252 URL only if `http` or `https` (never `file`), then
   `wpad.<domain>` for each configured DNS search domain exactly (the engine never walks up to a parent domain, so
   `corp.example.co.uk` never leads to `wpad.co.uk`; but a search domain from DHCP or the settings is used as given, so
   one that is itself a public suffix gives `wpad.<that suffix>`, and a rogue DHCP server could hand out option 252
   anyway), then `http://wpad/wpad.dat` for the system resolver to complete; each candidate gets a share of the 5 s. An answer
-  can pick only `DIRECT`, HTTP and SOCKS5; one naming only proxies the engine cannot use (`HTTPS`, `SOCKS4`) fails
+  can pick only `DIRECT`, HTTP, `HTTPS` (TLS to the proxy) and SOCKS5; one naming only proxies the engine cannot use (`SOCKS4`) fails
   closed (the next setting, else the request fails), never a silent direct connection. An answer is at most 64 KiB of
   ASCII (measured before it is copied out of the context); an entry that breaks the grammar (`DIRECT` with more after
   it, a host that is no DNS name or IP address, a bad port) is skipped, and an answer with none left counts as a failed
@@ -584,9 +600,16 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 - **Residual (accepted):** the engine uses JavaScriptCore's public API only; the execution time limit of
   `JSContextGroupSetExecutionTimeLimit` is declared in a private header and was left out for App Review. So a hostile
   script (a PAC URL an attacker controls, or, on a LAN, whoever answers WPAD's DHCP option or `wpad.<domain>`, which
-  needs no access to the device) can keep up to two threads busy at full CPU for as long as it runs, which for a script
-  that never ends is until the process exits, and while it holds two, PAC is off and lookups use the next setting or a
-  direct connection. The memory a script allocates is bounded only by JavaScriptCore itself, not by the engine (its
+  needs no access to the device) can keep a thread busy at full CPU for as long as it runs, which for a script that never
+  ends is until the process exits; the scripts of one network can hold two, and PAC is then off on it, those of several
+  networks four, and PAC is then off on every network until one ends or the process does: lookups use the next setting or
+  a direct connection. A script that was slow once, on a busy device say, is off only until that run ends, and
+  for the origins whose own lookups waited for it up to 30 s from then; one that is
+  slow every time holds one thread at a time.
+  Scripts run one after another on one thread: one just under its 2 s limit delays the lookups of other hosts behind it, and
+  those that so wait longer than their 5 s fail to get an answer (with a script of 1.9 s and six hosts at once, two are
+  answered). At most 32 contexts live at a time (eight on a thread; with four threads given up none is in use), each a
+  virtual machine of its own (about 0.7 MB before the script allocates). The memory a script allocates is bounded only by JavaScriptCore itself, not by the engine (its
   public API has no heap limit): a string that doubles stops at JavaScriptCore's string length limit (a test pins it),
   and deep recursion at its stack check, but a script that allocates without end (an array that grows) can grow the
   process for up to the run's 2 s and on, on its abandoned thread, until it ends or the system stops the process; only
@@ -594,7 +617,10 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   the settings name sees `wss` paths and queries: an application turns it on only for a script it trusts; a server
   behind the `https` PAC URL that is compromised, or a local file someone else can write, still reads them. A script served by a WPAD hijacker can
   send plain `http` and WebSocket `ws` traffic through a proxy of its choice, or direct, as on every platform that runs
-  WPAD; `https` and `wss` stay protected by TLS to the origin.
+  WPAD; `https` and `wss` stay protected by TLS to the origin. Networks that read alike share scripts too: whoever runs one
+  network chooses the addresses it gives, so with the IPv4 address and /64 the device has on another its WPAD script is
+  used on that one for up to the rest of its 5 min, and a VPN that takes only some routes does not separate the scripts of
+  before and after it came up. `networkId` or `migration` closes this: a reported change forgets them.
 - **Verification:** `pac.PacEngineAppleTest.negative_theScriptHasNoHostAccess`, `.negative_runawayScriptIsAbandonedAndPacRecovers`,
   `.negative_slowDnsIsNotARunaway`, `.negative_queuedRunsAreNotRunaways`, `.negative_overrunAfterTheCallerGaveUpIsFoundByTheNextRun`,
   `.negative_oversizedScriptIsRefused`, `.negative_endlessScriptStopsAtTheCap`, `.negative_pacUrlThatHangsTimesOut`,
@@ -609,7 +635,27 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   `.negative_aDownloadNeverUsesTheConnectionOfAnEarlierOne`, `.negative_aNetworkChangeDuringADownloadLeavesItsConnectionBehind`,
   `.negative_aLookupsHangingDownloadIsRemembered`, `.negative_anAnswerThatIsNoScriptIsAFailedDownload`,
   `.negative_interruptedRunsShareTheLimitsOfOneLookup`, `.negative_aLookupCancelledDuringItsDnsWaitLeavesNothing`,
-  `.negative_aScriptThatCatchesTheDnsInterruptionGetsTheAnswer` (macOS);
+  `.negative_aLookupQueuedBehindAnOverrunRunsOnTheNextThread`,
+  `.negative_aLookupQueuedBehindARunWithoutACallerIsServed`,
+  `.negative_aLookupCancelledInTheQueueNeverRuns`,
+  `.negative_aScriptIsNotRunAgainWhileItsOverrunGoesOn`,
+  `.negative_aScriptSlowOnceAnswersAgainWhenItsRunEnded`,
+  `.negative_aScriptSlowEachTimeHoldsOneThreadAtATime`,
+  `.negative_aRunThatEndsAfterANetworkChangeCountsNoMore`,
+  `.negative_aNetworkThatComesBackIsTheSameOne`,
+  `.negative_aScriptIsUsedOnlyOnTheNetworkItCameFrom`,
+  `.negative_aFailureCountsOnlyOnItsNetwork`,
+  `.negative_aDownloadThatEndsAfterTheChangeIsNotKept`,
+  `.negative_onlyALookupThatDidNotWaitIsNotNow`,
+  `.negative_severalEnginesOnOneNetworkCountItOnce`,
+  `.negative_aScriptHoldsOneThreadAcrossNetworks`,
+  `.negative_aTemporaryAddressIsNoOtherNetwork`,
+  `.negative_aContextIsNotKeptAcrossNetworks`,
+  `.negative_theNextNetworksScriptsRunAndTheTotalIsBounded`,
+  `.negative_anOverrunCountsForTheNetworkItStartedOn`,
+  `.negative_mixedLookupsLeaveNothingBehind`,
+  `.negative_aScriptThatCatchesTheDnsInterruptionGetsTheAnswer`,
+  `pac.PacUtilsAppleTest.negative_anIpv6LiteralIsNoHostName` (macOS);
   `ClientDnsTest.negative_aNetworkChangeForgetsTheNameLookupsBeforeTheProxyScripts`,
   `ProxyResolverTest.negative_unsupportedOnlyPacAnswerFailsClosed`, `.negative_pacTargetOfASecureUrlIsItsOriginOnly`,
   `.negative_wpadScriptOnWindowsGetsTheOriginOnly`, `.negative_plainHttpPacUrlOnWindowsGetsTheOriginOnly`, `.negative_remoteFilePacUrlGetsTheOriginOnly`, `.pacHostIsLowerCase`.
@@ -1608,7 +1654,7 @@ The other classes of the CWE Top 25:
 | CWE-287 improper authentication, CWE-306 missing authentication for a critical function | yes: the peer is authenticated by its certificate | 3.6, 3.6a (server and client certificates, CWE-295 above), 3.3 and 3.4 (Retry and reset tokens authenticated by keys only `ksl` holds) |
 | CWE-862 missing authorization, CWE-863 incorrect authorization | in part: which requests a peer may make is the application's decision | the library's own decisions of that kind: early data only for requests that are safe methods and allowed by the application, and the server's policy for the others, such as `425 Too Early` (3.8), 421 for a host the connection's certificate does not name (RFC 9110 §7.4), proxy credentials only to the proxy that asked (3.20) |
 | CWE-798 hard-coded credentials | no | no key, password or token is built in: ticket, token and reset keys are generated at run time (section 1); the certificates and keys under test sources are test fixtures, out of scope ([SECURITY.md](../../SECURITY.md#scope)) |
-| CWE-94 code injection | yes, on Apple platforms: a proxy auto-configuration script is code from the network | since 0.3.0 the engine runs PAC scripts itself on JavaScriptCore, each in a bare context with only ECMAScript's built-ins, the PAC utility functions and four read-only lookups (no network, file, timer, module or process API), a 2 s run limit, a 1 MiB size cap and no context shared between scripts (3.20.3, CWE-829 above); nothing else is evaluated |
+| CWE-94 code injection | yes, on Apple platforms: a proxy auto-configuration script is code from the network | since 0.3.0 the engine runs PAC scripts itself on JavaScriptCore, each in a bare context with only JavaScriptCore's built-ins, the PAC utility functions and four read-only lookups (no network, file, timer, module or process API), a 2 s run limit, a 1 MiB size cap and no context shared between scripts (3.20.3, CWE-829 above); nothing else is evaluated |
 | CWE-77 command injection | no | the library starts no processes and builds no command lines |
 | CWE-269 improper privilege management | no | the library neither gains nor drops privileges; what it writes is created private to the user (the native library's directory, the key log; 3.7, 3.11) |
 
