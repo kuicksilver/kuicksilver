@@ -25,12 +25,17 @@ import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.IOException
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -101,7 +106,10 @@ class ProxiedQuicTest {
             }
         }
 
-    /** The tunnel's socket has no ECN, GSO or DF, answers for the target and refuses a second taker. */
+    /**
+     * The tunnel's socket has no ECN, GSO or DF, answers for the target and refuses a second taker. Closed, it fails a
+     * receive, one that waits and a later one, as a closed UDP socket does ([io.kuicksilver.quic.DatagramIo.receive]).
+     */
     @Test fun tunnelSocketShape() =
         h3Test {
             ProxyRig(H3Pair.open(serverSettings = proxySettings)) { f -> allowAllConfig(f) }.use { rig ->
@@ -128,9 +136,17 @@ class ProxiedQuicTest {
                 )
                 out.close()
                 into.close()
-                io.close()
+                PacketBatch(1, 1500).use { b ->
+                    // the timeouts are outside: running into one is no failed receive
+                    val waiting = async(start = CoroutineStart.UNDISPATCHED) { runCatching { io.receive(b) } }
+                    assertTrue(waiting.isActive, "nothing is there to receive")
+                    io.close()
+                    val cut = withTimeout(5.seconds) { waiting.await() }.exceptionOrNull()
+                    assertEquals("the UDP tunnel to 192.0.2.50:5000 ended", assertIs<IOException>(cut).message)
+                    val later = withTimeout(5.seconds) { assertFailsWith<IOException> { io.receive(b) } }
+                    assertEquals("the socket is closed", later.message)
+                }
                 withTimeout(10.seconds) { rig.socketsClosed.receive() }
-                PacketBatch(1, 1500).use { b -> assertFailsWith<Exception> { withTimeout(5.seconds) { io.receive(b) } } }
             }
         }
 
