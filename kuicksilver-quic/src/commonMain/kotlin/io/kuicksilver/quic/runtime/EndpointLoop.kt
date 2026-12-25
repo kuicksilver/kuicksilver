@@ -195,6 +195,9 @@ internal class EndpointLoop private constructor(
     /** Test hook: called on the loop each time [stuckDeadlinesForTest] counts. */
     @Volatile internal var onStuckDeadlineForTest: (() -> Unit)? = null
 
+    /** Test hook: called with the connection before its events are taken; what it throws is that drain's failure. Loop dispatcher only. */
+    internal var beforeDrainForTest: ((ConnectionRuntime) -> Unit)? = null
+
     /** Drain rounds asked of the receivers before an idle close (test hook). */
     @Volatile internal var idleDrainRoundsForTest = 0L
 

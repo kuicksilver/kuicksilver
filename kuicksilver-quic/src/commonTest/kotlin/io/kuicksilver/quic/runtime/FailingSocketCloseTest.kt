@@ -3,7 +3,10 @@
 package io.kuicksilver.quic.runtime
 
 import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.utils.io.readByte
+import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.DatagramIo
@@ -20,7 +23,9 @@ import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.quic.awaitFinished
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.receiveAborted
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -45,7 +50,7 @@ import kotlin.time.Duration.Companion.seconds
  * A socket whose close throws, or an application's completion handler that does, is logged and changes nothing else: the
  * loop's timers, its other connections and sockets go on, and an endpoint that dies tells every connection and connect.
  */
-@OptIn(ExperimentalKuicksilverApi::class)
+@OptIn(ExperimentalKuicksilverApi::class, InternalKuicksilverApi::class)
 class FailingSocketCloseTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -284,6 +289,70 @@ class FailingSocketCloseTest {
             assertTrue(!other.closed.isCompleted)
             assertEquals(0L, client.stats.uncaughtFailures)
         }
+
+    /** Every stream's half that ends with a reset completes a public Deferred on the loop: the handler's throw is not the loop's. */
+    @Test fun aFinalSizeHandlerThatThrowsLeavesItsConnectionUp() =
+        withPair {
+            val c = connect()
+            val s = c.openBidi()
+            s.sentFinalSize!!.failingHandler()
+            s.reset(5)
+            assertEquals(0L, withTimeout(20.seconds) { s.sentFinalSize!!.await() })
+            c.assertStillServes()
+        }
+
+    /** Two such handlers in one turn of the loop: one packet of the peer's ends both halves. */
+    @Test fun twoFinalSizeHandlersThatThrowInOneTurnLeaveTheEndpointUp() =
+        withPair {
+            val accepted = async { server.accept() }
+            val c = client.connect(server.localAddress, clientConfig())
+            val peer = accepted.await() as ConnectionRuntime
+            val other = connect()
+            val streams = List(2) { peer.openBidi() as StreamRuntime }
+            for (s in streams) {
+                s.output.writeFully(byteArrayOf(1))
+                s.output.flush()
+            }
+            val got = List(2) { c.acceptStream() }
+            for (s in got) {
+                s.input.readByte()
+                s.receivedFinalSize!!.failingHandler()
+                s.receiveAborted!!.failingHandler()
+            }
+            withContext(peer.loopDispatcherForTest) {
+                for (s in streams) peer.core.resetStream(s.id, 5)
+                streams[0].loop.flush(peer.core)
+            }
+            for (s in got) assertEquals(1L, withTimeout(20.seconds) { s.receivedFinalSize!!.await() })
+            c.assertStillServes()
+            other.assertStillServes()
+            assertTrue(!client.closing, "the endpoint goes on")
+        }
+
+    /** A connection whose events cannot be taken, not even for its own end, ends alone, and its application is told. */
+    @Test fun aConnectionThatFailsTwiceInOneFlushEndsAlone() =
+        withPair {
+            val c = connect() as ConnectionRuntime
+            val other = connect()
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { runCatching { c.acceptStream() } }
+            withContext(client.dispatcher) {
+                client.beforeDrainForTest = { if (it === c) throw IllegalStateException("drain fails (test)") }
+            }
+            runCatching { c.openBidi() } // the flush it asks for fails
+            assertIs<QuicException.ConnectionLost.Internal>(withTimeout(20.seconds) { c.closed.await() })
+            assertIs<QuicException.ConnectionLost.Internal>(withTimeout(20.seconds) { waiting.await() }.exceptionOrNull())
+            withTimeout(20.seconds) { while (withContext(client.dispatcher) { c.core in client.runtimes }) yield() }
+            other.assertStillServes()
+            assertTrue(!client.closing, "the endpoint goes on")
+        }
+
+    private suspend fun QuicConnection.assertStillServes() {
+        val s = openUni()
+        s.output.writeFully(byteArrayOf(7))
+        s.output.flushAndClose()
+        withTimeout(20.seconds) { s.awaitFinished() } // acknowledged by the peer, or the connection ended
+        assertTrue(!closed.isCompleted, "the connection goes on")
+    }
 
     @Test fun anEndpointThatDiesTellsEveryConnectionAndConnectWhateverThrows() =
         withPair {

@@ -351,6 +351,29 @@ private const val DUE_ROUNDS = 16
 /** How much later a connection whose deadline nothing serves is woken again ([rearmAfterFlush]). */
 private val STUCK_DEADLINE_DELAY: Duration = Duration.parse("1ms")
 
+/**
+ * [rt]'s connection failed with [e] in a flush: it ends and its application is told. Never throws, whatever fails again on
+ * the way (the same drain, say): out of here a failure would end the endpoint with every other connection.
+ */
+private fun EndpointLoop.failAlone(
+    rt: ConnectionRuntime,
+    e: Throwable,
+    now: TimeMark,
+) {
+    val c = rt.core
+    try {
+        c.failInternal(e, now)
+        rt.drainEvents()
+    } catch (again: Throwable) {
+        uncaught(again)
+        // its Closed event may be lost with the drain that failed
+        logged({ "ending connection ${rt.info.id} failed" }) {
+            rt.failed(QuicException.ConnectionLost.Internal("internal error: ${e.message ?: e::class.simpleName}", e))
+        }
+    }
+    if (c.state == ConnectionState.Closing) core.markDirty(c) // the next round sends its CONNECTION_CLOSE
+}
+
 /** What a flush does, with its two kinds of send passed in; `flushLock` held, nothing cancels it. */
 private inline fun EndpointLoop.flushBody(
     signalTimer: Boolean,
@@ -396,9 +419,7 @@ private inline fun EndpointLoop.flushBody(
                     rt.tick()
                 } catch (e: Throwable) {
                     // a CancellationException too: out of a callback, it is that connection's failure
-                    c.failInternal(e, now)
-                    rt.drainEvents()
-                    if (c.state == ConnectionState.Closing) core.markDirty(c) // the next round sends its CONNECTION_CLOSE
+                    failAlone(rt, e, now)
                 }
                 if (c.state ==
                     ConnectionState.Closed

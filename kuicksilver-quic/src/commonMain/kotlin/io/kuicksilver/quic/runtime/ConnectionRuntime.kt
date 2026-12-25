@@ -934,6 +934,7 @@ internal class ConnectionRuntime(
     private fun isLocal(id: Long) = (id and 1L == 0L) == (role == io.kuicksilver.tls.TlsRole.Client)
 
     internal fun drainEvents() {
+        loop.beforeDrainForTest?.invoke(this)
         refreshPathRemotes()
         noteClosingPeriod()
         val limit = core.datagramPayloadLimit
@@ -1340,6 +1341,13 @@ internal class ConnectionRuntime(
 
     /** Runs [step] of this connection's end, or of one of its streams'; what it throws is logged, and the next step runs. */
     internal inline fun ending(step: () -> Unit) = loop.logged({ "a completion handler failed at the end of connection ${info.id}" }, step)
+
+    /**
+     * Completes a Deferred the application sees ([step]): it may have attached a completion handler, which runs inside that
+     * call. What the handler throws is logged and goes no further: the Deferred is complete, and what the loop does next (the
+     * stream's other half, the other streams, the connection itself) does not depend on it.
+     */
+    internal inline fun settling(step: () -> Unit) = loop.logged({ "a completion handler of the application failed on connection ${info.id}" }, step)
 
     private fun releasePaths() {
         for (p in pathList) {

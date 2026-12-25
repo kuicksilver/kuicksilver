@@ -149,24 +149,21 @@ internal class StreamRuntime(
         val lost = finalsLost
         val sent = sentFinalKnown
         val received = receivedFinalKnown
-        try {
-            settle(w.sentFinal, sent, lost)
-        } finally {
-            // also when a completion handler an application attached to the first one threw
-            settle(w.receivedFinal, received, lost)
-            grow(w.receivedOffset, receivedHigh)
-            grow(w.sendReleased, sendReleasedTotal)
-        }
+        settle(w.sentFinal, sent, lost)
+        settle(w.receivedFinal, received, lost)
+        grow(w.receivedOffset, receivedHigh)
+        grow(w.sendReleased, sendReleasedTotal)
     }
 
+    /** Completes [d], which the application sees, once its outcome is known; its handlers' failures stay here ([ConnectionRuntime.settling]). */
     private fun settle(
         d: kotlinx.coroutines.CompletableDeferred<Long>,
         size: Long,
         lost: Throwable?,
     ) {
         when {
-            size >= 0 -> d.complete(size)
-            lost != null -> d.completeExceptionally(lost)
+            size >= 0 -> conn.settling { d.complete(size) }
+            lost != null -> conn.settling { d.completeExceptionally(lost) }
         }
     }
 
@@ -479,7 +476,7 @@ internal class StreamRuntime(
     private fun settleReceiveAbort(e: Throwable) {
         if (receiveAbortCause != null) return
         receiveAbortCause = e
-        receiveAbortWaiter.load()?.complete(e)
+        receiveAbortWaiter.load()?.let { w -> conn.settling { w.complete(e) } }
     }
 
     /**
@@ -494,8 +491,8 @@ internal class StreamRuntime(
             receiveAbortWaiter.load()?.let { return it }
             val made = kotlinx.coroutines.CompletableDeferred<Throwable>()
             if (!receiveAbortWaiter.compareAndSet(null, made)) return receiveAbortWaiter.load()!!
-            receiveAbortCause?.let { made.complete(it) }
-            confirmOnLoop { receiveAbortCause?.let { made.complete(it) } }
+            receiveAbortCause?.let { conn.settling { made.complete(it) } }
+            confirmOnLoop { receiveAbortCause?.let { conn.settling { made.complete(it) } } }
             return made
         }
 
@@ -590,8 +587,7 @@ internal class StreamRuntime(
         outChannel?.fail(reason)
         inChannel?.wake()
         outChannel?.wake()
-        // public Deferreds: an application's completion handler that throws keeps no other waiter from the end
-        conn.ending { finalSizesLost(reason) } // after the output's end, as a final size: an observer it wakes finds the output's cause
+        finalSizesLost(reason) // after the output's end, as a final size: an observer it wakes finds the output's cause
         settleStop(reason)
         noteSendReleased(sentToCore) // the buffer went with the connection
         creditTick()
