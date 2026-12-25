@@ -2588,6 +2588,16 @@
             <sha256 value="6c73c16ccf120b80be31afe5b751111b301ce456776fc32966d8ab9105113a6c" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
+      <component group="io.ktor" name="ktor-client-cio-iosarm64" version="3.6.3">
+         <artifact name="ktor-client-cio-iosarm64-3.6.3.module">
+            <sha256 value="4afbfd1fba7f4e922a6658a934087149af34848ab787835a57dbbf298ed7aad0" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="io.ktor" name="ktor-client-cio-iossimulatorarm64" version="3.6.3">
+         <artifact name="ktor-client-cio-iossimulatorarm64-3.6.3.module">
+            <sha256 value="b1a840624475c2187470773ae96808a5e3f25ab05b93b7154b485a0365e1824c" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
       <component group="io.ktor" name="ktor-client-cio-jvm" version="3.6.3">
          <artifact name="ktor-client-cio-jvm-3.6.3.module">
             <sha256 value="5826abeae3d23e737324147f10bcc743d3b68d77a00c832e5c907233c8c71b9a" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
@@ -2633,6 +2643,21 @@
             <sha256 value="de89c7aa6c5c6738e62ab64eaf6a6ed33c54020c458f32b9f34809eadb6a6a5a" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
+      <component group="io.ktor" name="ktor-client-darwin" version="3.6.3">
+         <artifact name="ktor-client-darwin-3.6.3.module">
+            <sha256 value="3033236a2aae1159c581224bb82df37562ce33368a935d1c5fba8665d6cec2b5" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="io.ktor" name="ktor-client-darwin-iosarm64" version="3.6.3">
+         <artifact name="ktor-client-darwin-iosarm64-3.6.3.module">
+            <sha256 value="9a3f252d1523cd71a04f2b71b511b66c96e5f6020d3585bd1fd1d33160f7b074" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="io.ktor" name="ktor-client-darwin-iossimulatorarm64" version="3.6.3">
+         <artifact name="ktor-client-darwin-iossimulatorarm64-3.6.3.module">
+            <sha256 value="311a4267c76c626b7583f9b984582c6bc2e5ea868fb7bb02632e730a7343ac8e" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
       <component group="io.ktor" name="ktor-client-java" version="3.6.3">
          <artifact name="ktor-client-java-3.6.3.module">
             <sha256 value="9e280ee99390914795fe7577bde55158c490759dd8c1e64c7a9a61b8191c0c8a" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
@@ -2641,6 +2666,26 @@
       <component group="io.ktor" name="ktor-client-java-jvm" version="3.6.3">
          <artifact name="ktor-client-java-jvm-3.6.3.module">
             <sha256 value="a7240738e8c5c744e398615a4401155516bf3fcdcebeafd95ba87fdbd90e0270" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="io.ktor" name="ktor-client-mock" version="3.6.3">
+         <artifact name="ktor-client-mock-3.6.3.module">
+            <sha256 value="855d10ace3723a90654b2c8f24bb96f42fce9bc53d220a53f76220eeb7a3e490" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="io.ktor" name="ktor-client-mock-iosarm64" version="3.6.3">
+         <artifact name="ktor-client-mock-iosarm64-3.6.3.module">
+            <sha256 value="d0d957b46a5513288b962326baee3b9a72feec0b31afafa4a3ca35a7cebb129e" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="io.ktor" name="ktor-client-mock-iossimulatorarm64" version="3.6.3">
+         <artifact name="ktor-client-mock-iossimulatorarm64-3.6.3.module">
+            <sha256 value="4be060f91a27fb5d574db4e6c793cc75afa2579366eb7d5ff8a2370b7fd4d35b" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="io.ktor" name="ktor-client-mock-jvm" version="3.6.3">
+         <artifact name="ktor-client-mock-jvm-3.6.3.module">
+            <sha256 value="0be712a6517cd1a7b1f9e404727093b4f879bc96b0d39c01de9575f21f0ae34f" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="io.ktor" name="ktor-client-okhttp" version="3.6.3">
@@ -2856,6 +2901,16 @@
       <component group="io.ktor" name="ktor-network-tls" version="3.6.3">
          <artifact name="ktor-network-tls-3.6.3.module">
             <sha256 value="5e13670acda2f9d19458a9d43269ea600ad99e898167e34f0a3c89a3306eaf58" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="io.ktor" name="ktor-network-tls-iosarm64" version="3.6.3">
+         <artifact name="ktor-network-tls-iosarm64-3.6.3.module">
+            <sha256 value="84bbf0cc95ae0ff1ce9a9eadc6a6534e35728fea4c5a6f71c30a53229143c107" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
+         </artifact>
+      </component>
+      <component group="io.ktor" name="ktor-network-tls-iossimulatorarm64" version="3.6.3">
+         <artifact name="ktor-network-tls-iossimulatorarm64-3.6.3.module">
+            <sha256 value="8b0e35f6a117abbf2c99803ecdcf281b5ff05ec80e1f56152f716d76fdfb5432" origin="Gradle cache, PGP signature verified" reason="Metadata: kept when its signature cannot be fetched"/>
          </artifact>
       </component>
       <component group="io.ktor" name="ktor-network-tls-jvm" version="3.6.3">

@@ -5,7 +5,7 @@
 // an exchange that neither ends nor closes fails instead of counting as a rejection, an empty line before a request is
 // ignored, and the tests of the CONNECT and Upgrade exemptions of Netty's validator are left out. Three expectations are
 // Netty's rather than the RFCs': a chunk size with 16 leading zeros and an empty element after `chunked` are valid (RFC 9112
-// section 7.1, RFC 9110 section 5.6.1.2), and a Content-Length beyond 64 bits gets 413, not 400.
+// section 7.1, RFC 9110 section 5.6.1.2), and a Content-Length of more than 18 digits gets 413, not 400.
 package io.kuicksilver.ktor.server.contract
 
 import io.ktor.server.engine.*
