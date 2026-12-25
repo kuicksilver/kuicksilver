@@ -49,10 +49,26 @@ class ServerQuicConfigTest {
             }
         }
 
-    @Test fun theQuicBlockReachesTheListeners() {
-        val c = KuicksilverApplicationEngine.Configuration().apply { http3 { quic { maxIdleTimeout = 7.seconds } } }
-        assertEquals(7.seconds, c.resolveQuic().maxIdleTimeout)
-    }
+    /** The settings are read from the configuration the TLS connector's QUIC endpoint is bound with. */
+    @Test fun theQuicBlockReachesTheListeners() =
+        h3ServerTest {
+            val bound = ArrayList<QuicConfig?>()
+            val (server, _) =
+                tlsServer({
+                    http3 { quic { maxIdleTimeout = 7.seconds } }
+                    assertEquals(7.seconds, resolveQuic().maxIdleTimeout)
+                    val bind = http3Bind
+                    http3Bind = { a, c, s ->
+                        bound += c.server?.quic
+                        bind(a, c, s)
+                    }
+                }) {}
+            try {
+                assertEquals(listOf(7.seconds), bound.map { it?.maxIdleTimeout })
+            } finally {
+                server.stop(100, 500)
+            }
+        }
 
     /**
      * `http3 { endpoint { loops = 4 } }` serves HTTP/3 on every platform with a QUIC server: four loops on the port, with SO_REUSEPORT where
