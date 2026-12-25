@@ -126,6 +126,8 @@
   "public.intro": "Kuicksilver 的 Ktor 客户端每周通过互联网访问公共 HTTP/3 服务器，每台服务器使用不同的 QUIC 实现。该检查在 GitHub 的运行器上以 JVM 运行。",
   "public.runThis": "该提交（{sha}）的 public-h3.yml 运行结果，开始于 {date}。",
   "public.runOther": "构建这些页面时最近一次有结果的 public-h3.yml 运行，开始于 {date}，基于另一个提交（{sha}）。",
+  "public.runOlder": "public-h3.yml 运行的结果，开始于 {date}，基于另一个提交（{sha}）。更新的一次运行的结果无法读取。",
+  "public.failedRun": "该运行的结论为 {conclusion}：某项检查失败，或运行未完成。",
   "public.none": "未找到有结果的运行。",
   "public.pass": "通过",
   "public.fail": "失败",

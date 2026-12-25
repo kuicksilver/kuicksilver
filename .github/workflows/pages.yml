@@ -372,13 +372,15 @@ jobs:
           # shows): with its own commit and date. A run whose build failed has none, so the last five are tried
           pub=$(gh run list --repo "$REPO" --workflow public-h3.yml --branch main --status completed --limit 5 --json databaseId --jq '.[].databaseId') \
             || { echo "::warning::the public-h3.yml runs could not be listed: their page says so"; pub=""; }
+          newest=true   # false once a newer run was passed over: the page then does not call this one the newest
           for id in $pub; do
             rm -rf "$d/public-h3"
             if gh run download "$id" --repo "$REPO" --name public-h3-results --dir "$d/public-h3" && [ -f "$d/public-h3/results.json" ] \
-              && gh run view "$id" --repo "$REPO" --json databaseId,headSha,createdAt,url,event,conclusion > "$d/public-h3-meta.json"; then
+              && gh run view "$id" --repo "$REPO" --json databaseId,headSha,createdAt,url,event,conclusion > "$d/public-h3-raw.json" \
+              && jq --argjson newest "$newest" '. + {newest: $newest}' "$d/public-h3-raw.json" > "$d/public-h3-meta.json"; then
               break
             fi
-            rm -rf "$d/public-h3" "$d/public-h3-meta.json"
+            rm -rf "$d/public-h3" "$d/public-h3-meta.json"; newest=false
             echo "::warning::public-h3.yml run $id: no results, an older run is tried"
           done
           # a perf.yml run of this commit, if one was started: its result files only (perf-<peer>, not perf-<peer>-logs)

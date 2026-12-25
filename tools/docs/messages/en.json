@@ -126,6 +126,8 @@
   "public.intro": "Once a week the Kuicksilver Ktor client contacts public HTTP/3 servers over the internet, each running another QUIC implementation. The check runs on GitHub's runners, on the JVM.",
   "public.runThis": "Results of the public-h3.yml run of this commit ({sha}), started {date}.",
   "public.runOther": "Results of the public-h3.yml run started {date}, the newest with results when these pages were built. It ran on another commit ({sha}).",
+  "public.runOlder": "Results of the public-h3.yml run started {date}. It ran on another commit ({sha}). The results of a newer run could not be read.",
+  "public.failedRun": "The run ended as {conclusion}: a check failed, or the run did not finish.",
   "public.none": "No run with results was found.",
   "public.pass": "pass",
   "public.fail": "fail",

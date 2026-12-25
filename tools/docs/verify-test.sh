@@ -241,10 +241,12 @@ en, ru = (open(f"{v}/{l}verify/public.html", encoding="utf-8").read() for l in (
 assert "run started 2026-11-17 04:41 UTC" in en and "on another commit (" + "fedcba987654" + ")" in en and "actions/runs/4004" in en, en
 assert "Data from the successful" not in en   # the commit's build.yml run is not where these come from
 rows = [re.findall(r"<td[^>]*>(.*?)</td>", x) for x in re.findall(r"<tr>(<td.*?)</tr>", en)]
-assert rows == [["Cloudflare", "Cloudflare quiche", '<span class="pass">pass</span>', "—", "—", '<span class="nodata">not offered</span>', '<span class="fail">fail</span>'],
-                ["Google", "Google QUICHE", '<span class="pass">pass</span>', "—", "—", '<span class="warn">warning</span>', "—"]], rows
+assert rows[:2] == [["Cloudflare", "Cloudflare quiche", '<span class="pass">pass</span>', "—", "—", '<span class="nodata">not offered</span>', '<span class="fail">fail</span>'],
+                ["Google", "Google QUICHE", '<span class="pass">pass</span>', "—", "—", '<span class="warn">warning</span>', "—"]], rows[:2]
+assert [x[0] for x in rows[2:]] == ["Meta", "Fastly", "LiteSpeed", "nginx"] and all(c == '<span class="nodata">no data</span>' for x in rows[2:] for c in x[2:]), rows
+assert "The run ended as failure" in en and "the newest with results" in en
 assert "&lt;b&gt;sni=plaintext&lt;/b&gt; second line" in en and "<b>sni" not in en, en
-assert "ValidationTimeout at 04:41:07; QUIC went to &lt;address&gt;, &lt;address&gt;" in en and "192.0.2" not in en + json.dumps(json.load(open(f"{v}/verify/data.json"))), en
+assert "ValidationTimeout at 04:41:07; QUIC went to &lt;address&gt;, &lt;address&gt;, /&lt;address&gt;:443" in en and "192.0.2" not in en + json.dumps(json.load(open(f"{v}/verify/data.json"))), en
 assert "предупреждение" in ru and "status 200" not in en   # a pass needs no reason
 spec = importlib.util.spec_from_file_location("v", "tools/docs/verify.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 src = open("kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/publich3/PublicH3Targets.kt", encoding="utf-8").read()

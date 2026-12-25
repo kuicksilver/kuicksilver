@@ -694,7 +694,7 @@ PUBLIC_H3_STACKS = {"Cloudflare": "Cloudflare quiche", "Google": "Google QUICHE"
 PUBLIC_H3_CHECKS = ["HTTP/3", "Alt-Svc", "0-RTT", "Migration", "ECH"]
 PUBLIC_H3_VERDICTS = {"Pass": "pass", "NotApplicable": "na", "Warn": "warn", "Fail": "fail"}
 # an IPv4 or IPv6 address (IPv6: with "::" or its seven colons, so a time of day stays)
-_ADDRESS = re.compile(r"(?<![\w.:])(?:\d{1,3}(?:\.\d{1,3}){3}|(?=[0-9A-Fa-f:]*::|(?:[0-9A-Fa-f]{1,4}:){6})[0-9A-Fa-f:]{2,}"
+_ADDRESS = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)|(?<![\w.:])(?:(?=[0-9A-Fa-f:]*::|(?:[0-9A-Fa-f]{1,4}:){6})[0-9A-Fa-f:]{2,}"
                       r"(?:\.\d{1,3}){0,3})(?![\w:])")
 REASON_CHARS = 300
 
@@ -719,7 +719,8 @@ def public_h3_model(meta_path, results_path):
         print(f"verify.py build: the public-h3 results are not used: {type(e).__name__}: {e}", file=sys.stderr)
         return None
     return {"run_id": meta.get("databaseId"), "sha": meta.get("headSha", ""), "date": meta.get("createdAt", ""),
-            "url": meta.get("url", ""), "cells": cells}
+            "url": meta.get("url", ""), "conclusion": meta.get("conclusion", ""), "newest": meta.get("newest") is True,
+            "cells": cells}
 
 
 def has_data(model):
@@ -1215,17 +1216,24 @@ def page_public(m, model):
     if not p:
         out.append(nodata(m, "public.none"))
     else:
-        key = "public.runThis" if p["sha"] == model["sha"] else "public.runOther"
+        key = "public.runThis" if p["sha"] == model["sha"] else "public.runOther" if p["newest"] else "public.runOlder"
         out.append(f'<p class="note">{esc(m(key, sha=short(p["sha"]), date=date_of(p["date"])))} '
                    f'<a href="{esc(p["url"])}">{esc(m("prov.link", id=p["run_id"]))}</a></p>')
         by = {(c["target"], c["check"]): c for c in p["cells"]}
-        targets = list(dict.fromkeys(c["target"] for c in p["cells"]))
+        # every server of the check, also one a run cut short never reached
+        targets = list(PUBLIC_H3_STACKS) + [t for t in dict.fromkeys(c["target"] for c in p["cells"]) if t not in PUBLIC_H3_STACKS]
+        reached = {c["target"] for c in p["cells"]}
+        if p["conclusion"] != "success":
+            out.append(f'<p class="note"><span class="fail">{esc(m("public.failedRun", conclusion=p["conclusion"]))}</span></p>')
         checks = PUBLIC_H3_CHECKS + [c for c in dict.fromkeys(c["check"] for c in p["cells"]) if c not in PUBLIC_H3_CHECKS]
         cls = {"pass": "pass", "fail": "fail", "warn": "warn", "na": "nodata"}
         rows = []
         for t in targets:
             row = [esc(t), esc(PUBLIC_H3_STACKS.get(t, "—"))]
             for c in checks:
+                if t not in reached:
+                    row.append(mark(m, "none"))
+                    continue
                 cell = by.get((t, c))
                 row.append(f'<span class="{cls[cell["verdict"]]}">{esc(m("public." + cell["verdict"]))}</span>' if cell else "—")
             rows.append(row)
