@@ -613,12 +613,20 @@ class IdleDrainTest {
             }
         }
 
-    /** Until [c] has nothing under way: no acknowledgment or probe is due that would wake the timer coroutine by itself. */
-    private suspend fun quiet(c: QuicConnection) {
-        while (!(c as ConnectionRuntime).quietForTest()) kotlinx.coroutines.yield()
+    /**
+     * Until neither end has anything under way: no acknowledgment or probe of [c] is due that would wake the timer coroutine by
+     * itself, and no packet of its peer [s] is still to come. Twice in turn: an end found quiet before and after the other one
+     * was sends no more.
+     */
+    private suspend fun quiet(
+        c: QuicConnection,
+        s: QuicConnection,
+    ) {
+        val ends = listOf(c as ConnectionRuntime, s as ConnectionRuntime)
+        while (!(ends + ends).all { it.quietForTest() }) kotlinx.coroutines.yield()
     }
 
-    /** [quiet] for a connection whose next timer is the one at [deadline]. */
+    /** Until [c]'s next timer is the one at [deadline] and nothing it sent is outstanding. */
     private suspend fun quietBefore(
         c: QuicConnection,
         deadline: (ConnectionCore) -> TimeMark,
@@ -633,8 +641,8 @@ class IdleDrainTest {
     }
 
     /**
-     * The client's device sleeps for [time]: the clock that counts sleep went on, and nothing else did (the timer coroutine's
-     * wait has as much left as before). Returns the datagrams the client had sent until then.
+     * The client's device sleeps for [time]: the clock that counts sleep went on, and nothing else did (the timer coroutine
+     * waits for the connection's next deadline and has as much left as before). Returns the datagrams the client had sent until then.
      */
     private suspend fun doze(
         e: Endpoints,
@@ -652,8 +660,8 @@ class IdleDrainTest {
                 val idle = 10.minutes // the timer coroutine waits as long: only the opened stream can wake it here
                 val e = endpoints(idle)
                 try {
-                    val (c, _) = connect(e, idle)
-                    quiet(c)
+                    val (c, s) = connect(e, idle)
+                    quiet(c, s)
                     val sent = doze(e, 1.hours)
                     idleTimeout(assertFails { c.openBidi() })
                     idleTimeout(c.closed.await())
@@ -671,9 +679,9 @@ class IdleDrainTest {
                 val idle = 10.minutes
                 val e = endpoints(idle)
                 try {
-                    val (c, _) = connect(e, idle)
+                    val (c, s) = connect(e, idle)
                     val up = c.openUni()
-                    quiet(c)
+                    quiet(c, s)
                     val sent = doze(e, 1.hours)
                     runCatching {
                         up.output.writeByte(3)
@@ -696,7 +704,7 @@ class IdleDrainTest {
                 val e = endpoints(idle)
                 try {
                     val (c, s) = connect(e, idle)
-                    quiet(c)
+                    quiet(c, s)
                     val down = s.openUni()
                     val (kept) = verdicts(e, c)
                     e.cio.stalled = true
@@ -725,7 +733,7 @@ class IdleDrainTest {
                 val e = endpoints(idle)
                 try {
                     val (c, s) = connect(e, idle)
-                    quiet(c)
+                    quiet(c, s)
                     doze(e, 5.minutes)
                     val up = c.openUni()
                     up.output.writeByte(8)
@@ -746,8 +754,8 @@ class IdleDrainTest {
                 val idle = 10.minutes
                 val e = endpoints(idle)
                 try {
-                    val (c, _) = connect(e, idle)
-                    quiet(c)
+                    val (c, s) = connect(e, idle)
+                    quiet(c, s)
                     e.cio.stalled = true
                     val gate = holdDrains(e)
                     val held = heldAtOnce(e, 1)
@@ -781,7 +789,7 @@ class IdleDrainTest {
                     val (c, s) = connect(e, idle)
                     val core = (c as ConnectionRuntime).core
                     val up = c.openUni()
-                    quiet(c)
+                    quiet(c, s)
                     val ack = captureNext(e, s)
                     dropToClient = true // probes may go out before the sleep: only the first acknowledgment comes back
                     val before = kotlinx.coroutines.withContext(e.client.dispatcher) { core.loss.space(SpaceId.Application).largestAcked }
@@ -816,7 +824,8 @@ class IdleDrainTest {
                 val idle = 10.minutes
                 val e = endpoints(idle)
                 try {
-                    val (c, _) = connect(e, idle, keepAlive = 4.minutes)
+                    val (c, s) = connect(e, idle, keepAlive = 4.minutes)
+                    while (!(s as ConnectionRuntime).quietForTest()) kotlinx.coroutines.yield()
                     quietBefore(c) { it.keepAliveDeadline() }
                     val sent = doze(e, 5.minutes)
                     kotlinx.coroutines.withContext(e.client.dispatcher) { e.client.timeAwake() } // whatever runs on the loop first
@@ -836,8 +845,8 @@ class IdleDrainTest {
                 val idle = 10.minutes
                 val e = endpoints(idle)
                 try {
-                    val (old, _) = connect(e, idle)
-                    quiet(old)
+                    val (old, oldPeer) = connect(e, idle)
+                    quiet(old, oldPeer)
                     doze(e, 1.hours)
                     val (c, s) = connect(e, idle)
                     idleTimeout(old.closed.await())
@@ -861,7 +870,7 @@ class IdleDrainTest {
                 try {
                     val (c, s) = connect(e, idle)
                     val down = s.openUni()
-                    quiet(c)
+                    quiet(c, s)
                     doze(e, 1.hours)
                     down.output.writeByte(7)
                     down.output.flush()

@@ -234,8 +234,18 @@ internal class EndpointLoop private constructor(
     /** Test hook: nanoseconds the device slept since: only the clock that counts sleep went on (no wait of the loop ended). */
     @Volatile private var sleptForTest: Long = 0
 
-    /** Test hook: the device sleeps for [time] between two tasks of the loop. */
-    internal suspend fun sleepForTest(time: Duration): Unit = withContext(dispatcher) { sleptForTest += time.inWholeNanoseconds }
+    /**
+     * Test hook: the device sleeps for [time] between two tasks of the loop. The timer coroutine looks at its deadlines again
+     * first: a flush that moves the next deadline back does not wake it, so on a quiet connection it may still wait for a probe
+     * timeout that no longer applies, and that wait would end right after the sleep and be the first to notice it.
+     */
+    internal suspend fun sleepForTest(time: Duration): Unit =
+        withContext(dispatcher) {
+            val rounds = timerRoundsForTest
+            wake.trySend(Unit)
+            while (timerRoundsForTest == rounds && timerJob?.isActive == true) kotlinx.coroutines.yield()
+            sleptForTest += time.inWholeNanoseconds
+        }
 
     /** The time asleep up to now, from an arbitrary origin: how far the clock that counts it is ahead of the loop's ([timeAwake]). */
     internal fun asleepNanos(): Long = bootNanos() + sleptForTest - awakeNanos()

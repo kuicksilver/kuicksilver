@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -93,8 +94,14 @@ public class AsyncQlogSink(
         val done: CompletableDeferred<Unit>,
     ) : Op
 
-    /** A [Barrier] the writer never gets to (its dispatcher was closed) is answered as the channel drops it: no [flush] waits for it. */
-    private val ops = Channel<Op>(Channel.UNLIMITED) { op -> if (op is Barrier) op.done.complete(Unit) }
+    /**
+     * A [Barrier] the writer never gets to (its dispatcher was closed) is answered once the writer is over. Not as the channel
+     * drops it: a writer cancelled while it was handed the barrier drops it first and closes the traces still open after.
+     */
+    private val ops =
+        Channel<Op>(Channel.UNLIMITED) { op ->
+            if (op is Barrier) writer.invokeOnCompletion { op.done.complete(Unit) }
+        }
     private val queued = AtomicInt(0)
     private val droppedCount = AtomicLong(0)
     private val connections = AtomicLong(0)
@@ -110,16 +117,17 @@ public class AsyncQlogSink(
     public val failures: Long get() = failureCount.load()
     private val failureCount = AtomicLong(0)
 
-    init {
-        val writer =
-            scope.launch {
-                val live = HashSet<Trace>() // the writer's own: traces still open in the delegate
-                try {
-                    for (op in ops) perform(op, live)
-                } finally {
-                    for (t in live) closeLive(t) // close(): what live connections traced so far is kept
-                }
+    private val writer: Job =
+        scope.launch {
+            val live = HashSet<Trace>() // the writer's own: traces still open in the delegate
+            try {
+                for (op in ops) perform(op, live)
+            } finally {
+                for (t in live) closeLive(t) // close(): what live connections traced so far is kept
             }
+        }
+
+    init {
         // nothing queues behind a writer that is over, whatever ended it: close(), or a dispatcher the application closed,
         // which cancels the writer (before it ran at all, if it was closed already). Nothing to drop after a close()
         writer.invokeOnCompletion { ops.cancel() }
@@ -217,10 +225,14 @@ public class AsyncQlogSink(
         return t
     }
 
-    /** Waits until everything queued before the call has reached `delegate`, or until the writer is over ([close], a closed `dispatcher`). */
+    /**
+     * Waits until everything queued before the call has reached `delegate`, or until the writer is over (a closed `dispatcher`). After
+     * [close] it waits for the writer's end, with every trace closed: call both before closing a `dispatcher` of your own, which
+     * may drop what it was handed as it closes.
+     */
     public suspend fun flush() {
         val done = CompletableDeferred<Unit>()
-        if (ops.trySend(Barrier(done)).isFailure) return
+        if (ops.trySend(Barrier(done)).isFailure) return writer.join() // closed: what is queued is still being written
         done.await()
     }
 

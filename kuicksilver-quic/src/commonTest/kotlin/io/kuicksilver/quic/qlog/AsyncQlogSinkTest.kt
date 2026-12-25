@@ -17,8 +17,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -260,13 +262,79 @@ class AsyncQlogSinkTest {
             a.write("x")
             dispatcher.closed = true
             withTimeout(10.seconds) { sink.flush() } // this call's own task is the one refused
-            withTimeout(10.seconds) { sink.flush() }
             assertEquals(1, mem.closed.load(), "the open trace was closed")
             a.write("y")
             a.close()
             assertEquals("x", mem.traces.single().toString())
             assertNull(sink.open("bb", TlsRole.Server), "nothing would write the trace")
             sink.close()
+        }
+
+    /**
+     * [AsyncQlogSink.flush] waits "until the writer is over" when the dispatcher was closed, so the delegate's open traces are closed
+     * by then. The refused task is kept here until the test runs it, as Dispatchers.IO may be slow to; in it the writer drops the
+     * barrier it was handed before it closes the traces, and the caller of flush runs as soon as it is answered (Unconfined).
+     */
+    @Test fun negative_aFlushTheWriterNeverTookReturnsOnlyAfterTheTracesWereClosed() =
+        runTest {
+            val order = ArrayList<String>()
+            val delegate =
+                object : QlogSink {
+                    override fun open(
+                        odcidHex: String,
+                        role: TlsRole,
+                    ): QlogTrace =
+                        object : QlogTrace {
+                            override fun write(record: String) = Unit
+
+                            override fun close() {
+                                order += "trace closed"
+                            }
+                        }
+                }
+            var refused: Runnable? = null
+            var closed = false
+            val dispatcher =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        if (!closed) return block.run()
+                        context[Job]!!.cancel(kotlinx.coroutines.CancellationException("The task was rejected"))
+                        refused = block
+                    }
+                }
+            val sink = AsyncQlogSink(delegate, dispatcher = dispatcher)
+            assertNotNull(sink.open("aa", TlsRole.Server))
+            closed = true
+            val flush =
+                launch(Dispatchers.Unconfined) {
+                    sink.flush()
+                    order += "flush returned"
+                }
+            assertEquals(emptyList(), order, "the writer has not run yet")
+            assertNotNull(refused, "the task of the flush was refused").run()
+            withTimeout(10.seconds) { flush.join() }
+            assertEquals(listOf("trace closed", "flush returned"), order)
+            sink.close()
+        }
+
+    /** [AsyncQlogSink.close] does not wait; a flush after it does, for all that was queued and for the traces' end. */
+    @Test fun negative_aFlushAfterCloseReturnsOnlyOnceTheQueueIsWritten(): Unit =
+        runBlocking {
+            val stalled = StalledSink()
+            val sink = AsyncQlogSink(stalled)
+            val a = assertNotNull(sink.open("aa", TlsRole.Server))
+            a.write("x")
+            a.write("y")
+            sink.close()
+            val flush = launch(Dispatchers.Unconfined) { sink.flush() }
+            assertTrue(flush.isActive, "the queue is not written yet")
+            stalled.gate.complete(Unit)
+            withTimeout(10.seconds) { flush.join() }
+            assertEquals(2, stalled.records.load())
+            assertEquals(1, stalled.closed.load(), "the open trace was closed")
         }
 
     /** The same for a dispatcher that was closed before the sink was made: the writer never ran. */
@@ -289,9 +357,11 @@ class AsyncQlogSinkTest {
             val a = assertNotNull(sink.open("aa", TlsRole.Server))
             a.write("x")
             withTimeout(10.seconds) { sink.flush() }
+            // the writer answers a flush before it waits for the next record, and one still awake would take what is queued
+            // without a look at its dispatcher: a task of its thread that ran after it says it waits
+            withContext(thread) {}
             thread.close()
-            withTimeout(10.seconds) { sink.flush() }
-            withTimeout(10.seconds) { sink.flush() }
+            withTimeout(10.seconds) { sink.flush() } // this call's own task is the one refused
             assertEquals("x", mem.traces.single().toString())
             assertEquals(1, mem.closed.load(), "the open trace was closed")
             assertNull(sink.open("bb", TlsRole.Server), "nothing would write the trace")

@@ -11,14 +11,17 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.toByteArray
 import io.kuicksilver.quic.EcnState
 import io.kuicksilver.quic.api.readExactly
+import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.tls.KslQuicCrypto
 import io.kuicksilver.tls.KslUdpSocket
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -804,6 +807,26 @@ class KslDatagramIoTest {
             }
         }
 
+    /**
+     * The largest size [c]'s search confirmed, once it reached 1452 or ended below. The transfer can be over before: a probe lost in
+     * the socket's receive buffer is repeated no earlier than 1 s after it was sent (RFC 8899 section 5.1.1). The sizes the path
+     * had, not the one it has now: a host that stalls for a few PTOs while that buffer overflows looks like a black hole, and the
+     * size goes back to 1200 for a while (section 4.3). When it does before 1452 was reached the search pauses, and this returns what
+     * it had. That a healthy path is not taken for a black hole is PmtudTest's subject, not this one's.
+     */
+    private suspend fun largestSearched(c: QuicConnection): Int {
+        val rt = c as ConnectionRuntime
+        while (true) {
+            withContext(rt.loopDispatcherForTest) {
+                val largest = rt.core.ccMtuUpdatesForTest.maxOrNull() ?: 1200
+                val search = rt.core.path.pmtud
+                val over = search == null || search.searchDone || search.pausedForTest
+                largest.takeIf { it >= 1452 || over || rt.core.state != ConnectionState.Established }
+            }?.let { return it }
+            yield()
+        }
+    }
+
     @Test fun realUdpServerClient50MiBAccelerated() =
         runBlocking {
             assumeTrue(ready(), "needs the accelerated socket (Linux, macOS, Windows)")
@@ -845,7 +868,8 @@ class KslDatagramIoTest {
                         assertEquals(EcnState.Capable, c.stats.ecnState, "ECN validated over the accelerated socket")
                         assertEquals(EcnState.Capable, s.stats.ecnState)
                     }
-                    assertEquals(1452, c.stats.pathMtu, "PMTUD reached the loopback ceiling")
+                    val sizes = (c as ConnectionRuntime).core.ccMtuUpdatesForTest
+                    assertEquals(1452, largestSearched(c), "PMTUD reached the loopback ceiling: $sizes")
                     // the server only acknowledged: its search waits for application data of its own (RFC 8899 section 4.3)
                     assertEquals(1200, s.stats.pathMtu, "a receiver that only acknowledges sends no probe")
                     c.close()
