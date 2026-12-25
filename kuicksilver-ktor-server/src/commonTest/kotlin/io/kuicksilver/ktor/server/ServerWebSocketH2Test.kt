@@ -1042,13 +1042,18 @@ class ServerWebSocketH2Test {
 
     /**
      * A connection that carries only a WebSocket is in use: the stream counts as an open request, which the idle close
-     * (`tcp { idleTimeout }`) waits to be 0, and the WebSocket keeps it until the session ends.
+     * (`tcp { idleTimeout }`) waits to be 0, and the WebSocket keeps it until the session ends; then the connection is idle.
+     * Two connections without a request, opened after the session one behind the other, tell when the idle time is over:
+     * each gets its GOAWAY, and the older one with the session still has none.
      */
     @Test fun aConnectionCarryingAWebSocketIsNotIdle() =
         serverTest {
-            val (server, port) = h2TlsServer { echo() }
+            val (server, port) = h2TlsServer(configure = { tcp { idleTimeout = 1.seconds } }) { echo() }
+            val goAway = CompletableDeferred<Unit>()
+            var client: H2ClientConnection? = null
             try {
-                h2(port) { c ->
+                h2(port, onChange = { if (client?.goAwayCode != null) goAway.complete(Unit) }) { c ->
+                    client = c
                     val s = c.connect()
                     assertEquals(200, s.response().status)
                     val conn =
@@ -1056,9 +1061,24 @@ class ServerWebSocketH2Test {
                             .live()
                             .single()
                     assertEquals(1, conn.openRequests.value)
-                    s.cancel()
+                    coroutineScopeWithJob { scope ->
+                        val (ws, _) = scope.session(s)
+                        repeat(2) {
+                            RawH2Client.connect(port).use { raw ->
+                                raw.preface()
+                                assertNotNull(raw.await(within = 15.seconds) { it.type == RawFrame.GOAWAY }, "an idle connection's GOAWAY")
+                            }
+                        }
+                        // the echo is behind whatever the server sent before it
+                        ws.outgoing.send(Frame.Text("a"))
+                        assertEquals("HTTP/2:a", (withTimeout(10.seconds) { ws.incoming.receive() } as Frame.Text).readText())
+                        assertNull(c.goAwayCode, "GOAWAY under an open WebSocket")
+                        ws.outgoing.send(Frame.Close(CloseReason(CloseReason.Codes.NORMAL, "bye")))
+                        assertIs<Frame.Close>(withTimeout(10.seconds) { ws.incoming.receive() })
+                    }
                     withTimeout(10.seconds) { conn.openRequests.first { it == 0 } }
                     s.release()
+                    withTimeout(15.seconds) { goAway.await() }
                 }
             } finally {
                 server.stop(100, 500)
