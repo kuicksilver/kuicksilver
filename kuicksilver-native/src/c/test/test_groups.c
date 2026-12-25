@@ -477,6 +477,21 @@ static void test_resumption_with_other_groups(void) {
     END();
 }
 
+/* a server of `list` with an RSA certificate for server.test (testdata/weak): in TLS 1.2 it needs no curve of the client's list
+   (RFC 8422 section 5.1), an ECDSA one does; the client trusts its root */
+static ksl_ctx *rsa_server(const char *list, ksl_ctx *client) {
+    ksl_ctx *c = ksl_ctx_new(KSL_SERVER);
+    blob chain = chain_of(1, "weak/leaf-rsa2048"), root = chain_of(1, "weak/weak-root");
+    size_t kl;
+    uint8_t *k = key_of("weak/leaf-rsa2048", &kl);
+    CHECK(ksl_ctx_set_identity(c, chain.buf, chain.len, k, kl) == KSL_OK, "an RSA identity");
+    CHECK(ksl_ctx_set_roots(client, root.buf, root.len) == KSL_OK, "its root");
+    CHECK(ksl_ctx_set_groups(c, list) == KSL_OK, "the server's groups");
+    free(chain.buf);
+    free(root.buf);
+    free(k);
+    return c;
+}
 /* TLS 1.2 (TCP) takes the list's elliptic curves, by the server's order; a list without one leaves TLS 1.2 nothing */
 static void test_tls12_groups(void) {
     SECTION("groups_tls12_curves");
@@ -494,18 +509,32 @@ static void test_tls12_groups(void) {
     ksl_ssl_free(s);
     ksl_ctx_free(cc);
     ksl_ctx_free(sc);
-    cc = groups_client("*X25519MLKEM768");
-    sc = groups_server("X25519MLKEM768:X25519");
-    ksl_ctx_set_option(cc, KSL_OPT_MIN_VERSION, KSL_TLS1_2);
-    ksl_ctx_set_option(cc, KSL_OPT_MAX_VERSION, KSL_TLS1_2);
-    ksl_ctx_set_option(sc, KSL_OPT_MIN_VERSION, KSL_TLS1_2);
-    c = new_client(cc, 1);
-    s = new_server(sc, 1);
-    CHECK(tcp_pump(c, s, NULL, NULL) == KSL_ERROR, "negative: TLS 1.2 with a hybrid group alone has no key exchange");
-    ksl_ssl_free(c);
-    ksl_ssl_free(s);
-    ksl_ctx_free(cc);
-    ksl_ctx_free(sc);
+    /* the server's certificate is RSA, so that no curve is missing for it: with X25519 in the list the handshake completes */
+    static const char *const lists[] = {"*X25519MLKEM768", "*X25519MLKEM768:X25519"};
+    for (int with_curve = 0; with_curve < 2; with_curve++) {
+        cc = client_ctx(NULL, KSL_VERIFY_OPENSSL);
+        CHECK(ksl_ctx_set_groups(cc, lists[with_curve]) == KSL_OK, "the client's groups");
+        sc = rsa_server("X25519MLKEM768:X25519", cc);
+        ksl_ctx_set_option(cc, KSL_OPT_MIN_VERSION, KSL_TLS1_2);
+        ksl_ctx_set_option(cc, KSL_OPT_MAX_VERSION, KSL_TLS1_2);
+        ksl_ctx_set_option(sc, KSL_OPT_MIN_VERSION, KSL_TLS1_2);
+        c = new_client(cc, 1);
+        s = new_server(sc, 1);
+        int r = tcp_pump(c, s, NULL, NULL), alert_c = 0, alert_s = 0;
+        last_code(c, &alert_c);
+        last_code(s, &alert_s);
+        if (with_curve)
+            CHECK(r == KSL_OK && group_of(c) == G_X25519 && group_of(s) == G_X25519,
+                  "control: TLS 1.2 with X25519 behind the hybrid group takes X25519");
+        else
+            CHECK(r == KSL_ERROR && alert_s == SSL_AD_HANDSHAKE_FAILURE &&
+                      alert_c == (SSL_AD_HANDSHAKE_FAILURE | 0x100),
+                  "negative: TLS 1.2 with a hybrid group alone has no key exchange: the server's handshake_failure");
+        ksl_ssl_free(c);
+        ksl_ssl_free(s);
+        ksl_ctx_free(cc);
+        ksl_ctx_free(sc);
+    }
     /* RFC 8422 section 5.1: in TLS 1.2 supported_groups also names the curves a client accepts in ECDSA certificates, so a list
        without P-256 refuses the server's P-256 certificate (handshake_failure); TLS 1.3 negotiates signatures apart (RFC 9846
        section 4.3.7: "Signature algorithms are now negotiated independently") */

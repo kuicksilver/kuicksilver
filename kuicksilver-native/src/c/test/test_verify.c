@@ -499,7 +499,8 @@ static void test_system_store_missing(void) {
    other type must not linger in the X509_VERIFY_PARAM, or a host mismatch would be reported against the stale host. */
 static void test_name_switch(void) {
     SECTION("verify_name_switch_clears_other_type");
-    const char *seq[2][2] = {{"wrong.test", "127.0.0.1"}, {"127.0.0.1", "server.test"}};
+    /* neither first name is in the certificate: one that stayed fails the handshake */
+    const char *seq[2][2] = {{"wrong.test", "127.0.0.1"}, {"192.0.2.1", "server.test"}};
     for (int i = 0; i < 2; i++) {
         ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
         ksl_ssl *c = ksl_ssl_new(cc, KSL_MODE_QUIC), *s = ksl_ssl_new(sc, KSL_MODE_QUIC);
