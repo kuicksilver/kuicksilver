@@ -104,8 +104,8 @@ public class EndpointStats internal constructor(
     @property:ExperimentalKuicksilverApi
     public val pathValidationFailures: Long = 0,
     /**
-     * Exceptions nobody was there to take, counted and logged at [LogLevel.Error] (at most one line a minute per loop) instead
-     * of reaching the thread's uncaught-exception handler. Two kinds, and the log line says which: a task of the endpoint's
+     * Exceptions nobody was there to take, counted and logged at [LogLevel.Error] (at most one line a minute per loop and
+     * kind) instead of reaching the thread's uncaught-exception handler. Two kinds, and the log line says which: a task of the endpoint's
      * loop or of a protocol on it that failed (none is expected; please report it), and a completion handler the application
      * attached to a `Deferred` of a connection, a stream, a message or a session (`invokeOnCompletion`) that threw, which is
      * the application's own.

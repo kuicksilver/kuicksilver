@@ -112,6 +112,21 @@ class UncaughtFailureLogTest {
             assertEquals(1L, loop.stats.uncaughtFailures, "counted with the others")
         }
 
+    /** Each kind has its own line a minute: a handler that fails often does not hide a failure of the loop, nor the reverse. */
+    @Test fun oneKindDoesNotKeepBackTheOthersLine() =
+        withLoop { loop, log ->
+            loop.clockForTest = { 0L }
+            repeat(3) { loop.handlerFailed(IllegalStateException("handler (test)")) }
+            loop.failTask(IllegalStateException("task (test)"))
+            loop.handlerFailed(IllegalStateException("handler (test)"))
+            loop.failTask(IllegalStateException("task (test)"))
+            val lines = log.taken().map { it.message }
+            assertEquals(2, lines.size, "$lines")
+            assertTrue("handler (test)" in lines[0] && "task (test)" in lines[1], "$lines")
+            assertTrue("more since" !in lines[1], "what the other kind kept back is not counted here: $lines")
+            assertEquals(6L, loop.stats.uncaughtFailures)
+        }
+
     @Test fun aLoggerThatThrowsThereChangesNothing() =
         withLoop(failingLogger = true) { loop, log ->
             loop.failTask(IllegalStateException("task one (test)"))

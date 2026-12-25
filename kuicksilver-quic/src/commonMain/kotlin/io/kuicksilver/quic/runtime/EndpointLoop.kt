@@ -118,10 +118,12 @@ internal class EndpointLoop private constructor(
     /** Lifecycle counters, the connection listener and the logger of this loop (docs/guide/quic.md, "Observability"). */
     internal val observer = LoopObserver(config.logger, config.listener)
 
+    // a limiter for each kind: an application's handler that fails often never keeps back the line of a failure of ours, nor the reverse
     private val uncaughtLines = LineLimiter(UNCAUGHT_LINE_EVERY) { now().nanos }
+    private val handlerLines = LineLimiter(UNCAUGHT_LINE_EVERY) { now().nanos }
 
     /** [e] left a coroutine of the loop, or of a protocol on one of its connections: counted, and named in the log, one line per [UNCAUGHT_LINE_EVERY] at most. Any thread; never throws. */
-    internal fun uncaught(e: Throwable) = dropped(": a task of the loop failed and was dropped: ", e)
+    internal fun uncaught(e: Throwable) = dropped(": a task of the loop failed and was dropped: ", e, uncaughtLines)
 
     /**
      * [e] came out of a completion handler the application attached to a Deferred of a connection or a stream, which runs
@@ -129,14 +131,15 @@ internal class EndpointLoop private constructor(
      * thread; never throws.
      */
     internal fun handlerFailed(e: Throwable) =
-        dropped(": a completion handler the application attached to a connection or a stream threw (the application's own failure): ", e)
+        dropped(": a completion handler the application attached to a connection or a stream threw (the application's own failure): ", e, handlerLines)
 
     private fun dropped(
         what: String,
         e: Throwable,
+        lines: LineLimiter,
     ) {
         uncaughtFailures.incrementAndFetch()
-        val kept = uncaughtLines.take()
+        val kept = lines.take()
         if (kept < 0) return
         observer.logger.emit(LogLevel.Error, e) {
             "endpoint ${io.localAddress} loop $index$what$e" + if (kept > 0) " ($kept more since the last such line)" else ""
