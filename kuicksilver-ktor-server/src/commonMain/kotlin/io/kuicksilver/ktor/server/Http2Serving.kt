@@ -8,6 +8,7 @@ import io.ktor.http.HttpProtocolVersion
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.openWriteChannel
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.engine.handleFailure
 import io.ktor.util.logging.Logger
 import io.ktor.util.pipeline.execute
@@ -38,6 +39,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -435,6 +437,7 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
                     this@handleH2.stopping,
                 )
             call.response.allowNonAsciiFieldValues = configuration.allowNonAsciiFieldValues
+            call.handledBy(job)
             call.applyProxyHeader(proxy)
             events.emit("requestStarted") { requestStarted(HttpProtocolVersion.HTTP_2_0, call) }
             var failure: Throwable? = null
@@ -459,10 +462,10 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
             } finally {
                 runCatching { call.finish() }
                 answered = call.response.answered
-                val gone = callIsGone(failure)
+                val gone = callIsGone(call, failure)
                 // the reset of a call without an answer comes first, as over HTTP/3: neither a plugin nor what the
                 // application launched in the call (which the reset cancels) holds it up
-                if (!answered && !r.failed) runCatching { r.reset(unansweredCode()) }
+                if (!answered && !r.failed) runCatching { r.reset(unansweredCode(call)) }
                 call.endForPlugins(gone, pluginEndWait)
                 events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_2_0, call, failure) }
             }
@@ -487,23 +490,14 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
 }
 
 /**
- * The code that resets the stream of a call without an answer, asked in the call's coroutine: INTERNAL_ERROR for a failure,
- * also one of a coroutine the application launched in the call, which cancels it; CANCEL for a call that was cancelled (the
- * server stopping past its grace period, the application): the request is abandoned on purpose, "the stream is no longer
+ * The code that resets the stream of [call], which ends without an answer, asked in its coroutine: INTERNAL_ERROR for a
+ * failure, also one that cancelled the call from the inside ([ownFailure]); CANCEL for a call that was cancelled (the server
+ * stopping past its grace period, the application without a failure to name): the request is abandoned on purpose, "the stream is no longer
  * needed" (RFC 9113 section 7), as HTTP/3 resets such a request with H3_REQUEST_CANCELLED, which CANCEL maps to (RFC 9114
  * appendix A.4.1).
  */
-private suspend fun unansweredCode(): Http2ErrorCode {
-    val cancellation =
-        try {
-            currentCoroutineContext().ensureActive()
-            return Http2ErrorCode.INTERNAL_ERROR
-        } catch (e: CancellationException) {
-            e
-        }
-    val cause = cancellation.cause
-    return if (cause == null || cause is CancellationException) Http2ErrorCode.CANCEL else Http2ErrorCode.INTERNAL_ERROR
-}
+private suspend fun unansweredCode(call: ApplicationCall): Http2ErrorCode =
+    if (currentCoroutineContext().isActive || call.ownFailure() != null) Http2ErrorCode.INTERNAL_ERROR else Http2ErrorCode.CANCEL
 
 /**
  * A request stream's release at the end of its handling. A release that throws (an engine callback's exception in its

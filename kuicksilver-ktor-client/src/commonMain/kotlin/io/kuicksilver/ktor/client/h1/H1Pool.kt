@@ -666,7 +666,7 @@ internal class H1Pool(
     private val closers = CoroutineScope(selector.coroutineContext.minusKey(Job) + SupervisorJob() + CoroutineName("kuicksilver-close"))
 
     /**
-     * The ends of sessions that owe an alert ([endTransport]), each bounded by twice [PENDING_ALERT_TIMEOUT]: the pool's own,
+     * The ends of sessions that owe an alert ([endTransport]), each step of one bounded by [PENDING_ALERT_TIMEOUT]: the pool's own,
      * so [closeAll] waits for them before the selector their sockets are on closes. Before, they ran in GlobalScope, and
      * the selector could close under an alert or a FIN still on its way.
      */

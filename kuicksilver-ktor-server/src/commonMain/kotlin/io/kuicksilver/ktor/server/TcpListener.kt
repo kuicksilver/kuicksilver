@@ -68,9 +68,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -836,6 +838,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
             return respondFromEngine(scope, request, HttpStatusCode.TooEarly)
         }
         configuration.h1BeforeApplicationForTest?.invoke()
+        val handler = currentCoroutineContext().job
         withContext(userDispatcher) requestContext@{
             val call =
                 H1Call(
@@ -860,6 +863,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                     stopping,
                 )
             call.response.allowNonAsciiFieldValues = configuration.allowNonAsciiFieldValues
+            call.handledBy(handler)
             clientClosed.tell = { call.tellClientClosed() }
             call.applyProxyHeader(proxy)
             events.emit("requestStarted") { requestStarted(HttpProtocolVersion.HTTP_1_1, call) }
@@ -893,7 +897,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                 // a call cancelled under its handler takes no answer (the call phase logged its failure)
                 if (error !== call.keptCallFailure()) handleFailure(call, error)
             } finally {
-                call.endForPlugins(!call.endedByItself(failure) && callIsGone(failure), pluginEndWait)
+                call.endForPlugins(!call.endedByItself(failure) && callIsGone(call, failure), pluginEndWait)
                 events.emit("requestEnded") { requestEnded(HttpProtocolVersion.HTTP_1_1, call, failure) }
                 call.release()
             }

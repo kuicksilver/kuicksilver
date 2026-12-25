@@ -40,6 +40,7 @@ import io.ktor.server.websocket.webSocketRaw
 import io.ktor.util.AttributeKey
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.readByte
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.http3.Http3Endpoint
@@ -64,6 +65,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,10 +73,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.IOException
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -102,6 +106,7 @@ class ServerPluginEndTest {
         val statusPages = MutableStateFlow(0)
         val started = MutableStateFlow(0)
         val ended = MutableStateFlow(emptyList<Int?>())
+        val causes = MutableStateFlow(emptyList<Throwable?>())
         val listener =
             object : KuicksilverServerEventListener() {
                 override fun requestEnded(
@@ -109,6 +114,7 @@ class ServerPluginEndTest {
                     call: ApplicationCall,
                     cause: Throwable?,
                 ) {
+                    causes.update { it + cause }
                     ended.update { it + call.response.status()?.value }
                 }
             }
@@ -728,10 +734,164 @@ class ServerPluginEndTest {
                 server.stop(100, 500)
             }
             assertEquals(0, heard.active.value, "$protocol")
-            assertEquals(setOf<Int?>(499, 500), heard.logged.value.toSet(), "$protocol: ${heard.logged.value}")
-            assertEquals(setOf<Int?>(499, 500), heard.ended.value.toSet(), "$protocol: ${heard.ended.value}")
+            val statuses = listOf<Int?>(499, 500, 500, 500) // of the four only the cancelled call has nobody to answer
+            assertEquals(statuses, heard.logged.value.sortedBy { it }, "$protocol: ${heard.logged.value}")
+            assertEquals(statuses, heard.ended.value.sortedBy { it }, "$protocol: ${heard.ended.value}")
             assertEquals(4, heard.wrapped.value, "$protocol: once each")
         }
+
+    /**
+     * A coroutine the application launched in the call fails while the client waits: the call fails with that, not as one
+     * whose client left. The status is 500, `requestEnded` has the failure, and it is logged once, as an error (an I/O
+     * failure at debug, Ktor's level for those): also when the handler takes the cancellation and returns. A call that the
+     * application cancels without a failure stays a cancelled one.
+     */
+    @Test fun negative_aFailureOfACoroutineOfTheCallIsTheCallsFailure() =
+        eachProtocol { protocol ->
+            for (path in listOf("/state", "/caught", "/io", "/cancelled")) {
+                val heard = Heard()
+                val log = CapturedLog()
+                val (server, port) =
+                    server(protocol, heard, log) {
+                        intercept(ApplicationCallPipeline.Call) {
+                            when (path) {
+                                "/cancelled" -> call.coroutineContext.cancel(CancellationException("no longer needed"))
+                                "/io" -> call.launch { throw IOException("a coroutine of the call failed") }
+                                else -> call.launch { throw IllegalStateException("a coroutine of the call failed") }
+                            }
+                            if (path == "/caught") runCatching { awaitCancellation() } else awaitCancellation()
+                            finish()
+                        }
+                    }
+                try {
+                    getWithoutAnswer(protocol, port, path)
+                    heard.awaitEnded(1)
+                } finally {
+                    server.stop(100, 500)
+                }
+                val failed = path != "/cancelled"
+                val status = if (failed) 500 else 499
+                assertEquals(listOf<Int?>(status), heard.ended.value, "$protocol $path")
+                assertEquals(listOf<Int?>(status), heard.logged.value, "$protocol $path")
+                val cause = heard.causes.value.single()
+                assertEquals(failed, cause !is CancellationException, "$protocol $path: $cause")
+                val errors = log.callLines.filter { line -> generateSequence(line.cause) { it.cause }.any { it === cause } }
+                assertEquals(if (failed && path != "/io") 1 else 0, errors.size, "$protocol $path: ${log.callLines}")
+            }
+        }
+
+    /**
+     * A client that resets its upload while a coroutine the application launched in the call reads it: the read may fail, and
+     * cancel the call from the inside, before the engine does. The client left all the same: 499, and nothing is logged.
+     */
+    @Test fun negative_anUploadTheClientCutsUnderACoroutineOfTheCallIsTheClientsLeaving() =
+        eachProtocol { protocol ->
+            val heard = Heard()
+            val log = CapturedLog()
+            val (server, port) =
+                server(protocol, heard, log) {
+                    intercept(ApplicationCallPipeline.Call) {
+                        val body = call.request.receiveChannel()
+                        call.launch {
+                            body.readByte()
+                            heard.started.update { it + 1 }
+                            while (true) body.readByte()
+                        }
+                        awaitCancellation()
+                    }
+                }
+            try {
+                resetUpload(protocol, port) { heard.awaitStarted(1) }
+                heard.awaitEnded(1)
+            } finally {
+                server.stop(100, 500)
+            }
+            assertEquals(listOf<Int?>(499), heard.ended.value, "$protocol: ${heard.causes.value}")
+            assertEquals(emptyList(), log.callLines, "$protocol")
+        }
+
+    /** Sends a POST and the first bytes of its body, and resets it once [arrived] returns; nothing else tells the server. */
+    private suspend fun resetUpload(
+        protocol: Protocol,
+        port: Int,
+        arrived: suspend () -> Unit,
+    ) {
+        val post = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/upload")
+        when (protocol) {
+            Protocol.H1 -> {
+                val c = open(port)
+                try {
+                    c.output.writeStringUtf8("POST /upload HTTP/1.1\r\nHost: server.test\r\nContent-Length: 100\r\n\r\nabc")
+                    arrived()
+                    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                    c.socket.abort()
+                } finally {
+                    c.close()
+                }
+            }
+
+            Protocol.H2 -> {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    raw.headers(1, post, endStream = false)
+                    raw.data(1, "abc".encodeToByteArray(), false)
+                    arrived()
+                    raw.rstStream(1, 0x8)
+                }
+            }
+
+            Protocol.H3 -> {
+                val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+                try {
+                    val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                    val st = c.quic.openBidi()
+                    st.output.writeFully(rawHeadersFrame(rawFieldSection(post)))
+                    st.output.writeFully(byteArrayOf(0, 3, 1, 2, 3)) // DATA, three bytes
+                    st.output.flush()
+                    arrived()
+                    st.reset(Http3ErrorCode.REQUEST_CANCELLED)
+                    // the server's answer to the reset: its own end of the stream, before the connection goes
+                    runCatching { withTimeout(10.seconds) { st.input.readOrFail(ByteArray(1)) } }
+                    c.close()
+                } finally {
+                    ep.close()
+                }
+            }
+        }
+    }
+
+    /** Sends a GET for [path] and stays until the server ended the exchange: with no response. */
+    private suspend fun getWithoutAnswer(
+        protocol: Protocol,
+        port: Int,
+        path: String,
+    ) {
+        when (protocol) {
+            Protocol.H1 -> {
+                assertEquals("", rawHttp(port, "GET $path HTTP/1.1\r\nHost: server.test\r\n\r\n", tls = null))
+            }
+
+            Protocol.H2 -> {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    raw.headers(1, RawH2Client.get(path))
+                    assertEquals(RawFrame.RST_STREAM, raw.await { it.stream == 1 && it.type != RawFrame.WINDOW_UPDATE }?.type)
+                }
+            }
+
+            Protocol.H3 -> {
+                val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+                try {
+                    val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                    val failure = runCatching { withTimeout(10.seconds) { c.request(http3Request("GET", "server.test", path)) } }
+                    assertFalse(assertNotNull(failure.exceptionOrNull()) is TimeoutCancellationException)
+                    c.close()
+                } finally {
+                    ep.close()
+                }
+            }
+        }
+    }
 
     /** An upgrade whose session runs until its call is cancelled, or that [fails] at once. */
     private class Session(

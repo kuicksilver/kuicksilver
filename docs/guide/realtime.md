@@ -511,8 +511,9 @@ client's close_notify is not waited for), END_STREAM or FIN right after the sess
 How long `client.close()` can wait for a WebSocket whose server stays silent: it waits for the session's end, and that is
 bounded by three close waits (15 s) after the session's own Close at most: 5 s for the server's Close (then the session
 is cancelled and the connection or stream ended at once: an HTTP/1.1 connection is closed cleanly when everything the
-session wrote was whole and taken by the socket, and reset when something was still queued, cut inside a frame or failed,
-so nothing leaves after the wait (on macOS a server that stopped reading, its receive window at 0, ignores that reset
+session wrote was whole and taken by the socket. When something was still queued, cut inside a frame or failed, a
+connection without TLS is reset, so nothing leaves after the wait; over TLS what is already encrypted still goes out, then
+an alert or `close_notify` and the FIN, and it is reset only when the server does not take one of these within 1 s (on macOS a server that stopped reading, its receive window at 0, ignores that reset
 until it sends something itself); an HTTP/2 or HTTP/3 stream is reset), 5 s for the server's close of the transport (then the client
 closes its side cleanly), and over HTTP/2 and HTTP/3 5 s more for the server's END_STREAM or FIN after the client's own
 (then the stream is reset). The session's end handlers are cut off two close waits after the session ended, whatever

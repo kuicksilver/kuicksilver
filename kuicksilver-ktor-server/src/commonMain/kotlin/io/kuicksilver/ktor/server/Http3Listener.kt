@@ -51,10 +51,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -519,6 +521,7 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
         runCatching { req.respond(425, io.kuicksilver.http3.Http3Headers(listOf("date" to httpDateNow()))).finish() }
         return
     }
+    val handler = currentCoroutineContext().job
     withContext(userDispatcher) requestContext@{
         val call =
             H3Call(
@@ -541,6 +544,7 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
                 afterWebTransportFailureClosedForTest,
             )
         call.response.allowNonAsciiFieldValues = configuration.allowNonAsciiFieldValues
+        call.handledBy(handler)
         events.emit("requestStarted") { requestStarted(HttpProtocolVersion.HTTP_3_0, call) }
         // RFC 9110 section 10.1.1: `Expect: 100-continue` with content to follow gets an immediate 100 (Continue) as the call
         // starts, as on HTTP/1.1 and HTTP/2 (the head-determined final statuses, 425 and 501, went out above). Before, it
@@ -569,7 +573,7 @@ private suspend fun KuicksilverApplicationEngine.handleHttp3(
                 }
             }
         } finally {
-            val gone = callIsGone(failure)
+            val gone = callIsGone(call, failure)
             // a call that failed after Ktor committed its response (an upgrade that failed before its answer went out)
             // cannot get the 500 any more: the response is abandoned after partial processing, so the stream is reset with
             // H3_REQUEST_CANCELLED (RFC 9114 section 4.1.1), never left waiting for an answer

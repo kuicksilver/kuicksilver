@@ -3830,8 +3830,9 @@ client's close_notify is not waited for), END_STREAM or FIN right after the sess
 How long `client.close()` can wait for a WebSocket whose server stays silent: it waits for the session's end, and that is
 bounded by three close waits (15 s) after the session's own Close at most: 5 s for the server's Close (then the session
 is cancelled and the connection or stream ended at once: an HTTP/1.1 connection is closed cleanly when everything the
-session wrote was whole and taken by the socket, and reset when something was still queued, cut inside a frame or failed,
-so nothing leaves after the wait (on macOS a server that stopped reading, its receive window at 0, ignores that reset
+session wrote was whole and taken by the socket. When something was still queued, cut inside a frame or failed, a
+connection without TLS is reset, so nothing leaves after the wait; over TLS what is already encrypted still goes out, then
+an alert or `close_notify` and the FIN, and it is reset only when the server does not take one of these within 1 s (on macOS a server that stopped reading, its receive window at 0, ignores that reset
 until it sends something itself); an HTTP/2 or HTTP/3 stream is reset), 5 s for the server's close of the transport (then the client
 closes its side cleanly), and over HTTP/2 and HTTP/3 5 s more for the server's END_STREAM or FIN after the client's own
 (then the stream is reset). The session's end handlers are cut off two close waits after the session ended, whatever
@@ -3924,7 +3925,8 @@ not match its `Content-Length`, which is logged as a warning over HTTP/2 and HTT
 A call cancelled before a response was written for it (its client left, the server stopped) ends with the status 499, the one
 nginx logs for such a request; it is only reported, never sent. A response the application writes for the cancellation itself
 (`StatusPages` with a handler for every exception) counts, and the call ends with its status, unless the client reset the
-stream it would go out on (HTTP/2, HTTP/3).
+stream it would go out on (HTTP/2, HTTP/3). A call that a failure of its own cancelled, in a coroutine the application launched in
+it (`call.launch`), is not one of those: it ends with that failure and the status 500, and the failure is logged as one that the handler throws.
 
 <a id="ktors-plugins-and-calls-without-a-response"></a>Ktor's own plugins see every call end once too: `MicrometerMetrics`
 lowers its `active` gauge and records the call, `CallLogging` writes its line, and so does any plugin that uses Ktor's

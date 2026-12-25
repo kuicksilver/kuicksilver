@@ -16,6 +16,7 @@ import io.ktor.util.pipeline.execute
 import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
 import io.kuicksilver.ktor.server.PluginEndResponse
 import io.kuicksilver.ktor.server.contentFailure
+import io.kuicksilver.ktor.server.ownFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -61,7 +62,8 @@ internal fun EnginePipeline.installH1CallHandling() {
         try {
             call.application.execute(call)
         } catch (thrown: Throwable) {
-            val error = call.ownFailureBefore(thrown) ?: thrown
+            val error =
+                call.ownFailureBefore(thrown) ?: (if (thrown is CancellationException) call.failureBehindCancellation() else null) ?: thrown
             if (!currentCoroutineContext().isActive) {
                 // the call's own coroutine was cancelled under it (the client's RST_STREAM, its connection gone, the
                 // engine stopping): nobody is left to answer, and a cancellation is not a failure of the application.
@@ -121,11 +123,26 @@ private fun ApplicationCall.ownFailureBefore(cause: Throwable): Throwable? {
 }
 
 /**
- * Whether [failure], which this call ends with, is of its own response ([ownFailureBefore]): its client was there until the
- * engine cut the connection for it, so the call is not [callIsGone][io.kuicksilver.ktor.server.callIsGone], cancelled or not.
+ * What this call failed with by itself, when its coroutine (this one) was cancelled for that or after it: what had failed its
+ * response ([ownFailureBefore]), or what cancelled it from the inside ([ownFailure], a coroutine the application launched in
+ * it). The cancellation the handler sees stands for that failure, which nothing else would log or report. Null otherwise.
  */
-internal fun H1Call.endedByItself(failure: Throwable?): Boolean =
-    failure != null && failure !is CancellationException && response.failedWith != null
+private suspend fun ApplicationCall.failureBehindCancellation(): Throwable? {
+    val context = currentCoroutineContext()
+    val cancellation = runCatching { context.ensureActive() }.exceptionOrNull() ?: return null
+    return ownFailureBefore(cancellation) ?: ownFailure()
+}
+
+/**
+ * Whether this call, which ends with [failure], ended by its own response ([ownFailureBefore]): its client was there until the
+ * engine cut the connection for it, so the call is not [callIsGone][io.kuicksilver.ktor.server.callIsGone], cancelled or not.
+ * Also when the handler caught what failed the response, or then ended with a cancellation of its own; a response that was
+ * itself failed by a cancellation counts only with a [failure] that is none, for it may be the server's stop.
+ */
+internal fun H1Call.endedByItself(failure: Throwable?): Boolean {
+    val failedWith = response.failedWith ?: return false
+    return failedWith !is CancellationException || (failure != null && failure !is CancellationException)
+}
 
 /**
  * The routing call of [call], which Ktor's phase hands to `handleFailure`, and whose send pipeline has its route's
@@ -158,17 +175,22 @@ internal fun ApplicationCall.keptCallFailure(): Throwable? = attributes.getOrNul
 
 /**
  * The failure the engine's call site throws after the pipeline: what the call phase kept ([keptCallFailure]), or,
- * for a handler that took its call's cancellation and returned without answering, the cancellation itself (kept as the
+ * for a handler that took its call's cancellation and returned without answering, the cancellation itself, or the call's own
+ * failure behind it ([failureBehindCancellation]) (kept as the
  * [keptCallFailure] from then on, so the call site does not answer it either). Null for a call that was not
  * cancelled, or that was answered before its cancellation: that one is not failed by it.
  */
 internal suspend fun ApplicationCall.failureAfterPipeline(): Throwable? {
     keptCallFailure()?.let { return it }
     val context = currentCoroutineContext()
-    if (context.isActive || response.isCommitted) return null
     val cancellation = runCatching { context.ensureActive() }.exceptionOrNull() ?: return null
-    attributes.put(KeptCallFailureKey, cancellation)
-    return cancellation
+    // a committed response is the call's answer, unless it is what failed (one refused before its head went out, say)
+    if (response.isCommitted && ownFailureBefore(cancellation) == null) return null
+    // a failure of the call's own that its handler kept to itself: logged here, as the call phase logs one it is thrown
+    val own = failureBehindCancellation()?.also { withContext(NonCancellable) { runCatching { logError(this@failureAfterPipeline, it) } } }
+    val failure = own ?: cancellation
+    attributes.put(KeptCallFailureKey, failure)
+    return failure
 }
 
 /** The fixed body of the 408 for a request body that stopped arriving: no exception message reaches the client. */

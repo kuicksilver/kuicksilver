@@ -65,7 +65,8 @@ not match its `Content-Length`, which is logged as a warning over HTTP/2 and HTT
 A call cancelled before a response was written for it (its client left, the server stopped) ends with the status 499, the one
 nginx logs for such a request; it is only reported, never sent. A response the application writes for the cancellation itself
 (`StatusPages` with a handler for every exception) counts, and the call ends with its status, unless the client reset the
-stream it would go out on (HTTP/2, HTTP/3).
+stream it would go out on (HTTP/2, HTTP/3). A call that a failure of its own cancelled, in a coroutine the application launched in
+it (`call.launch`), is not one of those: it ends with that failure and the status 500, and the failure is logged as one that the handler throws.
 
 <a id="ktors-plugins-and-calls-without-a-response"></a>Ktor's own plugins see every call end once too: `MicrometerMetrics`
 lowers its `active` gauge and records the call, `CallLogging` writes its line, and so does any plugin that uses Ktor's
