@@ -2,7 +2,50 @@
  * SPDX-License-Identifier: Apache-2.0 */
 /* ksl_resolve and ksl_addr_info: one family per query, arguments checked before any lookup, answers bounded by cap, and the
  * loopback addresses every host has (no network needed). */
+#if defined(__linux__) && !defined(__ANDROID__)
+#define _GNU_SOURCE /* as ksl_net.c, which is included below */
+#endif
 #include "test_common.h"
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN 1
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netdb.h>
+#endif
+
+/* ksl_net.c once more, under other names and with a system resolver that answers fed_list: how many addresses a real name has
+   is the host's business, and no name has more than one everywhere */
+static struct addrinfo *fed_list;
+static int fed_freed;
+static int fed_getaddrinfo(const char *name, const char *service, const struct addrinfo *hints, struct addrinfo **res) {
+    (void)name;
+    (void)service;
+    (void)hints;
+    *res = fed_list;
+    return 0;
+}
+static void fed_freeaddrinfo(struct addrinfo *list) {
+    fed_freed += list == fed_list;
+}
+#undef getaddrinfo
+#undef freeaddrinfo
+#define getaddrinfo fed_getaddrinfo
+#define freeaddrinfo fed_freeaddrinfo
+#define ksl_resolve fed_resolve
+#define ksl_nat64_synthesize fed_nat64_synthesize
+#define ksl_addr_info fed_addr_info
+#include "ksl_net.c"
+#undef getaddrinfo
+#undef freeaddrinfo
+#undef ksl_resolve
+#undef ksl_nat64_synthesize
+#undef ksl_addr_info
 
 /* whether out (len bytes of entries) holds the address a of the family */
 static int net_has(const uint8_t *out, size_t len, int family, const uint8_t *a, size_t alen) {
@@ -46,10 +89,44 @@ static void resolve_bad_arguments(void) {
     len = 9;
     CHECK(ksl_resolve("127.0.0.1", KSL_ADDR_V4, out, KSL_RESOLVE_ENTRY_LEN - 1, &len) == KSL_ERROR && len == 0,
           "a buffer below one entry is refused");
-    uint8_t one[KSL_RESOLVE_ENTRY_LEN + 3];
-    len = 0;
-    CHECK(ksl_resolve("localhost", KSL_ADDR_V4, one, sizeof one, &len) == KSL_OK && len == KSL_RESOLVE_ENTRY_LEN,
-          "more addresses than fit: the first one, nothing written past the cap");
+}
+
+/* a name with two addresses: a buffer for one entry and a bit takes the first and nothing is written behind that entry; one for two
+   takes both */
+static void resolve_more_addresses_than_fit(void) {
+    static const uint8_t ip[2][4] = {{192, 0, 2, 1}, {192, 0, 2, 2}};
+    struct sockaddr_in sa[2];
+    struct addrinfo ai[2];
+    memset(sa, 0, sizeof sa);
+    memset(ai, 0, sizeof ai);
+    for (int i = 0; i < 2; i++) {
+        sa[i].sin_family = AF_INET;
+        memcpy(&sa[i].sin_addr, ip[i], 4);
+        ai[i].ai_family = AF_INET;
+        ai[i].ai_addr = (struct sockaddr *)&sa[i];
+        ai[i].ai_addrlen = sizeof sa[i];
+    }
+    ai[0].ai_next = &ai[1];
+    fed_list = &ai[0];
+    fed_freed = 0;
+    for (size_t fit = 1; fit <= 2; fit++) {
+        uint8_t out[KSL_RESOLVE_ENTRY_LEN * 4]; /* longer than the cap given, so that a write past it is seen */
+        size_t len = 0, end = fit * KSL_RESOLVE_ENTRY_LEN;
+        memset(out, 0xa5, sizeof out);
+        int r = fed_resolve("two.test", KSL_ADDR_V4, out, end + 3, &len);
+        CHECK(r == KSL_OK && len == end,
+              fit == 1 ? "more addresses than fit: the first one" : "two addresses fit: both");
+        for (size_t i = 0; i < fit; i++)
+            CHECK(out[i * KSL_RESOLVE_ENTRY_LEN] == KSL_ADDR_V4 &&
+                      memcmp(out + i * KSL_RESOLVE_ENTRY_LEN + 1, ip[i], 4) == 0,
+                  "the addresses in the resolver's order");
+        int clean = 1;
+        for (size_t i = end; i < sizeof out; i++)
+            clean &= out[i] == 0xa5;
+        CHECK(clean, "nothing written behind the last entry");
+    }
+    CHECK(fed_freed == 2, "the resolver's list is freed");
+    fed_list = NULL;
 }
 
 static void addr_info_loopback(void) {
@@ -88,6 +165,7 @@ void run_net(void) {
     SECTION("net");
     resolve_one_family();
     resolve_bad_arguments();
+    resolve_more_addresses_than_fit();
     addr_info_loopback();
     nat64_synthesize_off_nat64();
     END();
