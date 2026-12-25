@@ -336,8 +336,8 @@ class ClientWebSocketCloseOrderTest {
     }
 
     /**
-     * A server that answers the Close and then never closes: the client closes at T2 (200 ms here), cleanly (close_notify
-     * over TLS, then a FIN, no reset), whichever side closed first.
+     * A server that answers the Close and then never closes: the client closes at T2 ([SILENT_CLOSE_WAIT] here), cleanly
+     * (close_notify over TLS, then a FIN, no reset), whichever side closed first.
      */
     private fun silentServerH1(
         tls: Boolean,
@@ -360,7 +360,7 @@ class ClientWebSocketCloseOrderTest {
         }) { port ->
             testClient(block = { install(WebSockets) }).use { c ->
                 engine(c).h1.webSocketClosingForTest = { hook += it }
-                engine(c).h1.webSocketCloseWaitMillis = 200
+                engine(c).h1.webSocketCloseWaitMillis = SILENT_CLOSE_WAIT
                 val url = "${scheme(tls)}://127.0.0.1:$port/ws"
                 if (clientFirst) {
                     c.webSocketSession(url).close(CloseReason(4000, "client bye"))
@@ -778,7 +778,7 @@ class ClientWebSocketCloseOrderTest {
         ) { port, _ ->
             testClient(block = { install(WebSockets) }).use { c ->
                 engine(c).h1.h2WebSocketClosingForTest = { hook += it }
-                engine(c).h1.webSocketCloseWaitMillis = if (serverEnds) 60_000 else 200
+                engine(c).h1.webSocketCloseWaitMillis = if (serverEnds) 60_000 else SILENT_CLOSE_WAIT
                 c.get("https://127.0.0.1:$port/")
                 val url = "wss://127.0.0.1:$port/ws"
                 if (clientFirst) {
@@ -799,7 +799,7 @@ class ClientWebSocketCloseOrderTest {
                     c.get("https://127.0.0.1:$port/")
                     assertFalse(events.all.value.any { it.startsWith("client RST") }, "${events.timed.value}")
                 } else {
-                    // T2 (200 ms): END_STREAM first, the reset (CANCEL) only one close wait later
+                    // T2: END_STREAM first, the reset (CANCEL) only one close wait later
                     events.await("client END_STREAM")
                     hook.await("T2")
                     events.await("client RST ${Http2ErrorCode.CANCEL}")
@@ -938,7 +938,7 @@ class ClientWebSocketCloseOrderTest {
                         hook += it
                         events.note("hook $it")
                     }
-                    engine(c).h3.webSocketCloseWaitMillis = if (serverEnds) 60_000 else 200
+                    engine(c).h3.webSocketCloseWaitMillis = if (serverEnds) 60_000 else SILENT_CLOSE_WAIT
                     val url = "wss://127.0.0.1:${ep.localAddress.port}/ws"
                     if (clientFirst) {
                         c.webSocketSession(url).close(CloseReason(4000, "client bye"))
@@ -1733,6 +1733,12 @@ private val holdTheWriter: suspend () -> Unit = { kotlinx.coroutines.delay(WRITE
 
 /** How long the slow servers above hold their close once the client waits for it: a behaviour under test, not a wait. */
 private val SLOW_SERVER = 300.milliseconds
+
+/**
+ * The close wait against a server that never closes. All that follows a session's end has two close waits in all, so T2 is
+ * only seen when its timer fires less than one close wait late: 200 ms was too little for a throttled host.
+ */
+private const val SILENT_CLOSE_WAIT = 1_000L
 
 /**
  * A bound counts from just before the code under it starts ([WebSocketSessions.heldEndForTest] is called at once inside
