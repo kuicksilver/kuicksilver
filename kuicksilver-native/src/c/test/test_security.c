@@ -27,6 +27,35 @@ static void test_span_fits_never_wraps(void) {
     END();
 }
 
+/* The blocks of one session's keylog buffer as they are given back to the allocator, by free or realloc: the sanitizer runtimes call a
+   hook at the start of every free, while the block still holds what it held. */
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define KEYLOG_FREES_SEEN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define KEYLOG_FREES_SEEN 1
+#endif
+#endif
+#ifdef KEYLOG_FREES_SEEN
+#include <sanitizer/allocator_interface.h>
+static ksl_ssl *keylog_of; /* the session watched */
+static int keylog_frees, keylog_dirty;
+static void on_malloc(const volatile void *p, size_t n) {
+    (void)p;
+    (void)n;
+}
+static void on_free(const volatile void *p) { /* allocates nothing: it runs inside free */
+    if (!keylog_of || !p || p != (const volatile void *)keylog_of->keylog)
+        return;
+    keylog_frees++;
+    for (size_t i = 0; i < keylog_of->keylog_cap; i++)
+        if (((const volatile char *)p)[i]) {
+            keylog_dirty++;
+            return;
+        }
+}
+#endif
+
 /* review finding 11: the keylog buffer holds TLS secrets; growing it must leave no copy behind in the freed block (realloc did) */
 static void test_secret_buffer_growth_wipes_old_block(void) {
     SECTION("negative_keylogGrowthLeavesNoCopy");
@@ -50,7 +79,23 @@ static void test_secret_buffer_growth_wipes_old_block(void) {
     ksl_quic_set_transport_params(c, TP, sizeof TP);
     ksl_quic_set_transport_params(s, TP, sizeof TP);
     side cs = {0}, ss = {0};
+#ifdef KEYLOG_FREES_SEEN
+    static int hooked;
+    if (!hooked)
+        hooked = __sanitizer_install_malloc_and_free_hooks(on_malloc, on_free) != 0;
+    CHECK(hooked, "the allocator's hooks are installed");
+    keylog_frees = keylog_dirty = 0;
+    keylog_of = s;
+#endif
     pump(c, s, &cs, &ss, 50, NULL, NULL);
+#ifdef KEYLOG_FREES_SEEN
+    keylog_of = NULL;
+    CHECK(keylog_frees >= 1, "the buffer grew during the handshake");
+    CHECK(keylog_dirty == 0,
+          "negative: every block it grew out of was zeroed, all of its capacity, before it was freed");
+#else
+    printf("  keylog growth: freed blocks not seen without a sanitizer runtime\n");
+#endif
     CHECK(cs.done && ss.done, "handshake completes");
     char log[4096];
     size_t n = 0;
@@ -320,7 +365,12 @@ static int64_t share_clock(void) {
 }
 typedef struct {
     int handshakes, resumed, aged, keylog_ok, failures;
+    uint8_t key_names[SHARE_ROUNDS][16]; /* of the key each ticket was encrypted with (RFC 5077 section 4) */
+    int tickets;
 } share_result;
+static int by_name(const void *a, const void *b) {
+    return memcmp(a, b, 16);
+}
 static int random_of(const char *log, size_t n,
                      char out[65]) { /* the client_random of the first line ("LABEL <random> <secret>") */
     const char *sp = memchr(log, ' ', n);
@@ -369,6 +419,12 @@ static void *share_worker(void *arg) {
                 random_of(clog, n, random) && keylog_only(s, random))
                 r->keylog_ok++;
             sess = ksl_ssl_get1_session(c);
+            const unsigned char *ticket = NULL;
+            size_t tl = 0;
+            if (sess)
+                SSL_SESSION_get0_ticket((SSL_SESSION *)sess, &ticket, &tl);
+            if (ticket && tl > 16)
+                memcpy(r->key_names[r->tickets++], ticket, 16);
         } else
             r->failures++;
         ksl_ssl_free(c);
@@ -412,11 +468,12 @@ static void test_shared_context_concurrent_handshakes(void) {
     ksl_ctx_set_option(share_client, KSL_OPT_KEYLOG, 1);
     ksl_ctx_freeze(share_client);
     pthread_t t[SHARE_THREADS];
-    share_result res[SHARE_THREADS];
+    static share_result res[SHARE_THREADS];
+    static uint8_t names[SHARE_THREADS * SHARE_ROUNDS][16];
     memset(res, 0, sizeof res);
     for (int i = 0; i < SHARE_THREADS; i++)
         pthread_create(&t[i], NULL, share_worker, &res[i]);
-    int hs = 0, resumed = 0, aged = 0, keylog = 0, thread_failures = 0;
+    int hs = 0, resumed = 0, aged = 0, keylog = 0, thread_failures = 0, tickets = 0;
     for (int i = 0; i < SHARE_THREADS; i++) {
         pthread_join(t[i], NULL);
         hs += res[i].handshakes;
@@ -424,7 +481,14 @@ static void test_shared_context_concurrent_handshakes(void) {
         aged += res[i].aged;
         keylog += res[i].keylog_ok;
         thread_failures += res[i].failures;
+        memcpy(names[tickets], res[i].key_names, (size_t)res[i].tickets * 16);
+        tickets += res[i].tickets;
     }
+    qsort(names, (size_t)tickets, 16, by_name);
+    int keys = tickets > 0;
+    for (int i = 1; i < tickets; i++)
+        keys += memcmp(names[i - 1], names[i], 16) != 0;
+    int64_t seconds = share_clock() - share_base;
     int all = SHARE_THREADS * SHARE_ROUNDS;
     if (thread_failures || aged)
         printf("handshakes %d, resumed %d, aged %d, keylogs %d, failures %d of %d\n", hs, resumed, aged, keylog,
@@ -434,7 +498,11 @@ static void test_shared_context_concurrent_handshakes(void) {
           "every ticket resumes on the same shared context while the keys rotate, unless two rotations passed");
     CHECK(aged <= all / 20, "tickets that aged past two rotations stay rare (a thread descheduled for 100 handshakes)");
     CHECK(keylog == all, "each session's keylog holds only its own connection's secrets");
-    CHECK(share_clock() - share_base >= 5, "the keys rotated several times during the run");
+    CHECK(tickets == all && seconds >= 5, "a ticket of every handshake, over several periods of the ticket clock");
+    CHECK(keys >= 5, "the keys rotated several times during the run: the tickets name them");
+    CHECK(keys <= seconds + 1, "no more than one new key a period of the clock");
+    if (keys < 5 || keys > seconds + 1)
+        printf("%d keys in %lld periods\n", keys, (long long)seconds);
     ksl_ticket_clock = saved;
     ksl_ctx_free(share_server);
     ksl_ctx_free(share_client);
