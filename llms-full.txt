@@ -6345,7 +6345,7 @@ WebTransport sessions, and keep an explicit value.
 | `maxAckDelay` | `Duration` | 25 ms | 0.3.0 | experimental | | our `max_ack_delay`, 0..2^14-1 ms in whole milliseconds (advertised and used as the ACK deadline alike) |
 | `ackDelayExponent` | `Int` | 3 | 0.3.0 | experimental | | our `ack_delay_exponent`, 0..20 |
 | `activeConnectionIdLimit` | `Int` | 4 | 0.3.0 | experimental | | our `active_connection_id_limit`, at least 2: connection IDs of the peer kept for migration and rotation |
-| `initialVersion` | `VersionProfile?` | `null` (the first of `versions`) | 0.3.0 | experimental | | the version of a client's first flight, one of `versions`: prefer v2 while starting in v1 (RFC 9368) |
+| `initialVersion` | `VersionProfile?` | `null` (the first of `versions`) | 0.3.0 | experimental | | the version of a client's first flight, one of `versions`: prefer v2 while starting in v1 (RFC 9368); a server that upgrades it then gets no resumption and no 0-RTT from this client (RFC 9369 section 5) |
 | `initialRtt` | `Duration` | 333 ms | 0.3.0 | experimental | | RTT assumed before the first sample, in (0, 10 s]: the first PTO is 3 x this and a path validation lasts at least 6 x this; a client endpoint replaces it with the last smoothed RTT to the same server address ([fixed limits](#fixed-limits)) |
 | `cancelErrorCode` | `Long` | 0 | 0.3.0 | experimental | | code of the STOP_SENDING / RESET_STREAM sent when a stream channel is cancelled, or when a peer stream is given up before it was accepted, 0..2^62-1; HTTP/3 uses its own codes (left at 0, `Http3Endpoint` makes it `H3_REQUEST_REJECTED` on a server and `H3_REQUEST_CANCELLED` on a client) |
 | `greaseQuicBit` | `Boolean` | `true` | 0.3.0 | experimental | | send the fixed bit randomly when the peer allows it (RFC 9287) |
@@ -8377,6 +8377,16 @@ out at once and starts the fast gaps again.
 A client that prefers v2 but must start in v1 (the widely deployed version) sets `expert { initialVersion = VersionProfile.V1 }`
 with `versions = listOf(VersionProfile.V2, VersionProfile.V1)`: the first flight is v1, the server upgrades it through
 compatible version negotiation (RFC 9368 section 2.3).
+
+Such a client does not resume against a server that upgrades it. Session tickets and NEW_TOKEN tokens belong to the version
+the connection ended up with, and a client may not start a connection of another version with them (RFC 9369 section 5):
+each connection starts in v1 with a ticket and a token for v2, so it runs a full handshake, without 0-RTT and without
+skipping a Retry. `connectEarly` then sends no early data, and under `EarlyDataState.Required` it fails with
+`ZeroRttRejected`. Where resumption matters more, leave `initialVersion` unset: the client starts in v2, the version of its
+tickets, at the price of one more round trip (a Version Negotiation) with a server that speaks only v1.
+
+A server for HTTP/3 keeps v1 in its `versions`: `h3` in Alt-Svc or DNS does not say which QUIC versions it means, and some
+clients speak only v1 (RFC 9369 section 4).
 
 Which version a connection ended up with is `QuicConnection.version` (experimental, 0.3.0): `VersionProfile.V1` or
 `VersionProfile.V2`, null until the handshake settled it. With more than one version configured it can differ from the

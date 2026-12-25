@@ -265,6 +265,16 @@ A client that prefers v2 but must start in v1 (the widely deployed version) sets
 with `versions = listOf(VersionProfile.V2, VersionProfile.V1)`: the first flight is v1, the server upgrades it through
 compatible version negotiation (RFC 9368 section 2.3).
 
+Such a client does not resume against a server that upgrades it. Session tickets and NEW_TOKEN tokens belong to the version
+the connection ended up with, and a client may not start a connection of another version with them (RFC 9369 section 5):
+each connection starts in v1 with a ticket and a token for v2, so it runs a full handshake, without 0-RTT and without
+skipping a Retry. `connectEarly` then sends no early data, and under `EarlyDataState.Required` it fails with
+`ZeroRttRejected`. Where resumption matters more, leave `initialVersion` unset: the client starts in v2, the version of its
+tickets, at the price of one more round trip (a Version Negotiation) with a server that speaks only v1.
+
+A server for HTTP/3 keeps v1 in its `versions`: `h3` in Alt-Svc or DNS does not say which QUIC versions it means, and some
+clients speak only v1 (RFC 9369 section 4).
+
 Which version a connection ended up with is `QuicConnection.version` (experimental, 0.3.0): `VersionProfile.V1` or
 `VersionProfile.V2`, null until the handshake settled it. With more than one version configured it can differ from the
 one the client's first flight offered, so read it rather than `versions` or `initialVersion`. It is set before

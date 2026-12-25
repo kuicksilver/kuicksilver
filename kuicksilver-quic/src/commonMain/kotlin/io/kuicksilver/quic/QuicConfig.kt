@@ -189,7 +189,8 @@ public class QuicConfig private constructor(
     public val versions: List<VersionProfile>,
     /**
      * The version of a client's first flight (its Chosen Version); null means the first of [versions][QuicConfig.versions]. Lets a client
-     * prefer v2 while still starting in v1 and upgrading through compatible negotiation (RFC 9368 section 2.3).
+     * prefer v2 while still starting in v1 and upgrading through compatible negotiation (RFC 9368 section 2.3). Tickets and tokens of
+     * an upgraded connection are for v2, so a client that starts in v1 cannot use them (RFC 9369 section 5): no resumption, no 0-RTT.
      */
     @property:InternalKuicksilverApi
     public val initialVersion: VersionProfile?,
@@ -679,7 +680,9 @@ public class QuicConfig private constructor(
             /**
              * Default null (the first of `versions`); must be one of them: the version of a client's first flight (its Chosen
              * Version). Lets a client prefer v2 while still starting in v1 and upgrading through compatible negotiation (RFC
-             * 9368 section 2.3).
+             * 9368 section 2.3). Session tickets and NEW_TOKEN tokens belong to the version a connection ended up with, and a
+             * connection that starts in another one may not use them (RFC 9369 section 5): against a server that upgrades it, a
+             * client that starts in v1 never resumes and sends no 0-RTT.
              */
             public var initialVersion: VersionProfile? = null
 
