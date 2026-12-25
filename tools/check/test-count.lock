@@ -2597,6 +2597,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3Endpoi
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3EndpointChoiceTest.negative_aCloseDuringTheBindLeavesNoEndpoint
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3EndpointChoiceTest.negative_aServerElsewhereIsReachedFromTheWildcard
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3EndpointCloseTest.closeClosesEveryEndpoint
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3LostEndpointTest.aFailingCloseInAnEvictionPassLeavesNothingElseOpen
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3LostEndpointTest.negative_aClosedClientBindsNoReplacement
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3LostEndpointTest.negative_aLostEndpointSocketIsReplacedForTheNextConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3LostEndpointTest.negative_aLostSocketDoesNotMarkTheAlternativeBroken
@@ -3231,6 +3232,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectTimeoutMessageTest.httpTimeoutsConnectTimeoutIsTheOneNamed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPlanTest.everyRowOfThePlan
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPlanTest.negative_aTakenTcpTwinGetsAnotherPair
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.aFailingCloseLeavesNoOtherExpiredConnectionOpen
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.aFullRouteDoesNotHoldUpOthers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.aReleaseWithManyRoutesWaitingLooksAtFewOfThem
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.aRouteWhoseOwnConnectionMakesRoomIsStillCounted

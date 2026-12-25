@@ -48,6 +48,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -172,6 +173,38 @@ class ClientH3LostEndpointTest {
                     }
                 } finally {
                     ep.close()
+                    coroutineContext.job.children.forEach { it.cancel() }
+                }
+            }
+        }
+
+    /** One idle connection that cannot be closed leaves neither the others open nor an endpoint without a socket behind. */
+    @Test fun aFailingCloseInAnEvictionPassLeavesNothingElseOpen() =
+        h3Test {
+            coroutineScope {
+                val origins = List(3) { h3Origin() }
+                val sockets = Sockets()
+                try {
+                    testClient(Http3Discovery.H3Only, engine = { http3 { endpointIoForTest = { sockets.open(it) } } }).use { c ->
+                        val engine = c.engine as KuicksilverEngine
+                        for (ep in origins) c.get("https://127.0.0.1:${ep.localAddress.port}/").bodyAsText()
+                        val open = engine.h3.connectionsForTest()
+                        assertEquals(3, open.size)
+                        val closing = AtomicReference(emptyList<io.kuicksilver.http3.Http3Connection>())
+                        engine.h3.beforeCloseForTest = { conn ->
+                            closing.update { it + conn }
+                            if (closing.load().size == 1) throw IllegalStateException("close fails (test)")
+                        }
+                        engine.h3.clock.aheadForTest = 3_600_000
+                        val e = assertFailsWith<IllegalStateException> { engine.h3.evictExpired() }
+                        assertEquals("close fails (test)", e.message, "the reaper names it")
+                        for (conn in open - closing.load().first()) withTimeout(10.seconds) { conn.closed.await() }
+                        assertEquals(3, closing.load().size)
+                        engine.h3.beforeCloseForTest = null
+                        closing.load().first().close()
+                    }
+                } finally {
+                    for (ep in origins) ep.close()
                     coroutineContext.job.children.forEach { it.cancel() }
                 }
             }

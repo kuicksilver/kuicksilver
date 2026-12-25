@@ -9,6 +9,7 @@
 package io.kuicksilver.ktor.client.h1
 
 import io.ktor.client.engine.ClientEngineClosedException
+import io.kuicksilver.ktor.client.CloseAll
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -702,9 +703,12 @@ internal class ConnectionPool<C : PooledConnection>(
         for (w in l) w.result.complete(w.connection)
     }
 
-    /** Connections the pool closes are idle or done with their exchange: in order. */
+    /** Connections the pool closes are idle or done with their exchange: in order. A close that throws is thrown once every other one ran. */
     private fun closeAll(l: List<PooledConnection>) {
-        for (c in l) c.closeOrderly()
+        if (l.isEmpty()) return
+        val closes = CloseAll()
+        for (c in l) closes.run { c.closeOrderly() }
+        closes.rethrow()
     }
 
     private companion object {

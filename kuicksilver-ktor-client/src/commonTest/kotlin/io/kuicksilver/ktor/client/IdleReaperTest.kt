@@ -75,6 +75,7 @@ class IdleReaperTest {
             assertEquals(6 to 6, passesWhile(logger) { pass -> IllegalStateException("eviction fails").takeIf { pass in 2..4 } })
             assertEquals(1, lines.size, "a row of failures is one line: $lines")
             assertTrue("first" in lines[0] && "eviction fails" in lines[0], lines[0])
+            assertTrue("the others" in lines[0], "what the pass did all the same: ${lines[0]}")
         }
 
     /** A CancellationException that is not the reaper's own is a failure like any other; so is a logger that throws at it. */

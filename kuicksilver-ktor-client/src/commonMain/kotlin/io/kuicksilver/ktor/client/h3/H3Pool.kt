@@ -44,6 +44,7 @@ import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.client.AbandonResponseKey
 import io.kuicksilver.ktor.client.Activity
 import io.kuicksilver.ktor.client.CallHeldBody
+import io.kuicksilver.ktor.client.CloseAll
 import io.kuicksilver.ktor.client.ConsumedBody
 import io.kuicksilver.ktor.client.EchRoute
 import io.kuicksilver.ktor.client.EngineEvents
@@ -1904,6 +1905,7 @@ internal class H3Pool(
      */
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, kotlinx.coroutines.DelicateCoroutinesApi::class)
     internal fun goAwayAndClose(c: Http3Connection) {
+        beforeCloseForTest?.invoke(c)
         if (c.ended() || !c.quic.isHandshakeComplete || c.quic.activeSocketLost()) return c.close()
         monitorScope.launch(start = CoroutineStart.ATOMIC) {
             try {
@@ -1921,6 +1923,10 @@ internal class H3Pool(
     /** Test hook: [goAwayAndClose] has a connection to close, and sends its GOAWAY once this returns. */
     @kotlin.concurrent.Volatile
     internal var closingForTest: (suspend (Http3Connection) -> Unit)? = null
+
+    /** Test hook: called with each connection [goAwayAndClose] is given; what it throws is that close's failure. */
+    @kotlin.concurrent.Volatile
+    internal var beforeCloseForTest: ((Http3Connection) -> Unit)? = null
 
     /** How one connection's wait in [closeOrderly] ended (tests). */
     internal enum class SettleOutcome { Settled, Ended, TimedOut }
@@ -3778,7 +3784,8 @@ internal class H3Pool(
 
     /**
      * Closes connections idle for `idleTimeout`, retired ones without requests, and drops entries of connections that
-     * ended; returns the milliseconds until the next connection may expire, or null when none is idle.
+     * ended; returns the milliseconds until the next connection may expire, or null when none is idle. A close that throws
+     * is thrown once every other one ran.
      */
     suspend fun evictExpired(): Long? {
         val toClose = ArrayList<Http3Connection>()
@@ -3827,14 +3834,16 @@ internal class H3Pool(
                 }
             }
         }
-        toClose.distinct().forEach(::goAwayAndClose)
+        val closes = CloseAll()
+        for (c in toClose.distinct()) closes.run { goAwayAndClose(c) }
         // an endpoint whose socket is gone goes once nothing is left on it
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         for (ep in lostEndpoints.load()) {
             if (ep.stats.connectionsActive != 0L) continue
             lostEndpoints.update { it - ep }
-            closeTunnelEndpoint(ep)
+            closes.run { closeTunnelEndpoint(ep) }
         }
+        closes.rethrow()
         return next
     }
 

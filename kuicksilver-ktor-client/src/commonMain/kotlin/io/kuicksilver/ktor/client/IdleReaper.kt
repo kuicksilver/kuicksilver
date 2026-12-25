@@ -46,9 +46,37 @@ internal suspend fun reapIdle(
     }
 }
 
+/** Several closes of which each must run: what one throws waits until all did ([rethrow]). */
+internal class CloseAll {
+    private var failure: Throwable? = null
+
+    inline fun run(close: () -> Unit) {
+        try {
+            close()
+        } catch (e: Throwable) {
+            failed(e)
+        }
+    }
+
+    fun failed(e: Throwable) {
+        val first = failure
+        if (first == null) {
+            failure = e
+        } else if (first !== e) {
+            first.addSuppressed(e)
+        }
+    }
+
+    /** Throws the first failure, with the others suppressed in it, if there was one. */
+    fun rethrow() {
+        failure?.let { throw it }
+    }
+}
+
 /**
  * One pool's part of a pass: [evictExpired] returns the milliseconds until its next expiry. A pass that throws is logged,
- * the first of a row of them, and tried again after the longest sleep; the other pool and the later passes do not depend on it.
+ * the first of a row of them, and the next one follows after the longest sleep; the other pool and the later passes do not
+ * depend on it.
  */
 @OptIn(ExperimentalKuicksilverApi::class)
 internal class PoolSweep(
@@ -67,7 +95,8 @@ internal class PoolSweep(
                 failing = true
                 runCatching {
                     if (logger.isEnabled(LogLevel.Warn)) {
-                        logger.log(LogLevel.Warn, "closing idle $pool connections failed and is tried again: $e", e)
+                        // the pools finish a pass whatever one close of it throws ([CloseAll])
+                        logger.log(LogLevel.Warn, "closing an idle $pool connection failed, the others were closed: $e", e)
                     }
                 }
             }
