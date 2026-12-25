@@ -833,7 +833,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
                 authority = absolute?.first ?: fields[HttpHeaders.Host],
                 path = absolute?.second ?: request.uri.toString(),
                 fields = fields.flattenEntries(),
-                remote = { remoteAddress?.let { InetSocketAddress(it.host, it.port) } },
+                remote = { clientAddress(remoteAddress?.let { InetSocketAddress(it.host, it.port) }, proxy) },
             )
         ) {
             return respondFromEngine(scope, request, HttpStatusCode.TooEarly)

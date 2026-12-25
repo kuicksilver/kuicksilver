@@ -100,6 +100,8 @@ on a TCP-mode backend). The rules ([ADR-0022](../adr/0022-proxy-protocol.md), th
   from the client: install them only when an HTTP proxy in front of the server sets or strips them. `call.request.proxyHeader` gives the whole header:
   version, command, family, both addresses and ports, and the version 2 TLVs (`alpn`, `authority`, `uniqueId`, `ssl`,
   `netns`, any other by type); a CRC32c TLV is verified before the connection is served.
+- The policy of `http3 { earlyData { policy } }` sees the client the header names as the request's `remoteAddress`; the proxy's
+  address for a header that names no client.
 - `http2 { repeatOffenderPenalty }` counts the client the header names and never the proxy (a flood behind a header that
   names no client strikes nobody); `tcp { maxConnectionsPerIp }` counts TCP peers, so on such a connector it limits each proxy's
   connections: leave it off there, or size it for a proxy.

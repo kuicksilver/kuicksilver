@@ -21,9 +21,11 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http2.Http2Settings
 import io.kuicksilver.http2.runtime.H2ClientConnection
+import io.kuicksilver.http3.Http3EarlyDataPolicy
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.network.engineSelector
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.ipLiteralOf
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsConnection
 import kotlinx.coroutines.Dispatchers
@@ -306,6 +308,39 @@ class ServerProxyProtocolTest {
                 val v6 =
                     originOf(viaProxy(port, "PROXY TCP6 2001:db8::1 ::1 1 443\r\n".encodeToByteArray(), tls = ServerFixtures.clientTls()))
                 assertEquals("2001:db8::1:1 ::1:443 tcp=127.0.0.1 v1", v6)
+            } finally {
+                server.stopSuspend(0, 1000)
+            }
+        }
+
+    /** The early-data policy decides by the client the header names; by the connection's peer when it names none. */
+    @Test fun earlyDataPolicySeesTheClientTheHeaderNames() =
+        serverTest {
+            val seen = MutableStateFlow<List<String?>>(emptyList())
+            val (server, port) =
+                tlsServer(
+                    configure = {
+                        http3 {
+                            earlyData {
+                                policy =
+                                    Http3EarlyDataPolicy.WaitForHandshake { req ->
+                                        seen.update { it + peerAddressBytes(req.remoteAddress)?.let { b -> ipLiteralOf(b) } }
+                                        true
+                                    }
+                            }
+                        }
+                    },
+                    connector = { proxyProtocol { trust("127.0.0.1") } },
+                ) { reportOrigin() }
+            try {
+                val marked = "GET / HTTP/1.1\r\nHost: server.test\r\nEarly-Data: 1\r\nConnection: close\r\n\r\n"
+                val headers = listOf(v1) + mappedHeaders.map { it.second } + "PROXY UNKNOWN\r\n".encodeToByteArray()
+                for (header in headers) {
+                    val answer = viaProxy(port, header, marked, tls = ServerFixtures.clientTls())
+                    assertTrue(answer.startsWith("HTTP/1.1 200"), answer)
+                    originOverH2(port, header, listOf("early-data" to "1"))
+                }
+                assertEquals(List(6) { "192.0.2.1" } + List(2) { "127.0.0.1" }, seen.value, "HTTP/1.1, HTTP/2, for each header")
             } finally {
                 server.stopSuspend(0, 1000)
             }

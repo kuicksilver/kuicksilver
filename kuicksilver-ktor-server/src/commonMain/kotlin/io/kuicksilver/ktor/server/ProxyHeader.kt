@@ -4,6 +4,7 @@
 
 package io.kuicksilver.ktor.server
 
+import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.request.ApplicationRequest
@@ -240,4 +241,19 @@ internal fun ApplicationCall.applyProxyHeader(header: ProxyHeader?) {
         origin.localAddress = it
     }
     header.destinationPort?.let { origin.localPort = it }
+}
+
+/**
+ * The client's address on a TCP connection from [peer] that began with [proxy]: the one the header names, else (no PROXY
+ * connector, or a header that names no client: LOCAL, UNKNOWN, UNSPEC, AF_UNIX) the TCP peer's. The header is there only when a
+ * trusted source sent it ([ProxyProtocolConfig.trusts]). An IPv4-mapped address is the IPv4 address it maps, as in
+ * [applyProxyHeader]. Whatever decides by the client's address asks this, not the socket; what is meant for the peer itself
+ * (the limits counted at accept, before a header is read) takes the peer.
+ */
+internal fun clientAddress(
+    peer: InetSocketAddress?,
+    proxy: ProxyHeader?,
+): InetSocketAddress? {
+    val ip = proxy?.sourceIp ?: return peer
+    return InetSocketAddress(ipLiteralOf(unmappedIp(ip)), proxy.sourcePort ?: 0)
 }
