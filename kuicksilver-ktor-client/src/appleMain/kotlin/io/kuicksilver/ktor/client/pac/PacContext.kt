@@ -385,6 +385,22 @@ private fun dnsAnswer(
     return if (ipv4Only) answer(ctx, addresses.firstOrNull()) else answer(ctx, addresses.joinToString(";"))
 }
 
+/**
+ * [body], the work of a native function JavaScriptCore calls: nothing may be thrown through its C frames (Kotlin/Native
+ * ends the process), so a failure is the script's exception, which ends the run unless the script catches it.
+ */
+private inline fun native(
+    ctx: JSContextRef?,
+    exception: CPointer<JSValueRefVar>?,
+    body: () -> JSValueRef?,
+): JSValueRef? =
+    try {
+        body()
+    } catch (e: Throwable) {
+        exception?.pointed?.value = jsValue(ctx, "a native function of the script failed: ${e::class.simpleName}")
+        JSValueMakeUndefined(ctx)
+    }
+
 private val NATIVES: List<Pair<String, JSCallback>> =
     listOf(
         "dnsResolve" to
@@ -396,7 +412,7 @@ private val NATIVES: List<Pair<String, JSCallback>> =
                 a: CPointer<JSValueRefVar>?,
                 e: CPointer<JSValueRefVar>?,
                 ->
-                dnsAnswer(ctx, n, a, e, ipv4Only = true)
+                native(ctx, e) { dnsAnswer(ctx, n, a, e, ipv4Only = true) }
             },
         "dnsResolveEx" to
             staticCFunction {
@@ -407,7 +423,7 @@ private val NATIVES: List<Pair<String, JSCallback>> =
                 a: CPointer<JSValueRefVar>?,
                 e: CPointer<JSValueRefVar>?,
                 ->
-                dnsAnswer(ctx, n, a, e, ipv4Only = false)
+                native(ctx, e) { dnsAnswer(ctx, n, a, e, ipv4Only = false) }
             },
         "myIpAddress" to
             staticCFunction {
@@ -416,9 +432,9 @@ private val NATIVES: List<Pair<String, JSCallback>> =
                 _: JSObjectRef?,
                 _: ULong,
                 _: CPointer<JSValueRefVar>?,
-                _: CPointer<JSValueRefVar>?,
+                e: CPointer<JSValueRefVar>?,
                 ->
-                answer(ctx, PacHost.current.myAddresses(ipv4Only = true).firstOrNull() ?: "127.0.0.1")
+                native(ctx, e) { answer(ctx, PacHost.current.myAddresses(ipv4Only = true).firstOrNull() ?: "127.0.0.1") }
             },
         "myIpAddressEx" to
             staticCFunction {
@@ -427,8 +443,8 @@ private val NATIVES: List<Pair<String, JSCallback>> =
                 _: JSObjectRef?,
                 _: ULong,
                 _: CPointer<JSValueRefVar>?,
-                _: CPointer<JSValueRefVar>?,
+                e: CPointer<JSValueRefVar>?,
                 ->
-                answer(ctx, PacHost.current.myAddresses(ipv4Only = false).joinToString(";"))
+                native(ctx, e) { answer(ctx, PacHost.current.myAddresses(ipv4Only = false).joinToString(";")) }
             },
     )
