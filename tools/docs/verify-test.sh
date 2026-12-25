@@ -100,18 +100,19 @@ build() { # <out site> [extra args]: builds into <out>/0.3.0
   "${py[@]}" build --sha "$SHA" --version 0.3.0 --ref v0.3.0 --src "$src" --out "$out/0.3.0" "$@"
 }
 full=(--meta "$fx/meta.json" --data "$data" --fuzz-meta "$fx/fuzz-meta.json" --fuzz-stats "$fx/fuzz-stats"
-      --fuzz-targets "$fx/fuzz-targets.txt" --perf-meta "$fx/perf-meta.json" --perf "$fx/perf")
+      --fuzz-targets "$fx/fuzz-targets.txt" --perf-meta "$fx/perf-meta.json" --perf "$fx/perf"
+      --public-h3-meta "$fx/public-h3-meta.json" --public-h3 "$fx/public-h3-results.json")
 
 out="$tmp/site"; site_dir "$out"
 if build "$out" "${full[@]}" 2> "$tmp/build.err"; then pass "build: the full fixture set"; else fail "build: the full fixture set" "$(cat "$tmp/build.err")"; fi
 v="$out/0.3.0"
 missing=""
 for l in "" ru/ zh/; do
-  for p in index platforms interop conformance fuzzing sizes benchmarks rfc how; do [ -f "$v/${l}verify/$p.html" ] || missing+=" ${l}verify/$p.html"; done
+  for p in index platforms interop public conformance fuzzing sizes benchmarks rfc how; do [ -f "$v/${l}verify/$p.html" ] || missing+=" ${l}verify/$p.html"; done
 done
 for b in tests platforms engine-interop rfc; do [ -f "$v/verify/badges/$b.svg" ] || missing+=" badges/$b.svg"; done
 [ -f "$v/verify/data.json" ] || missing+=" data.json"
-[ -z "$missing" ] && pass "build: 27 pages, 4 badges and data.json" || fail "build: 27 pages, 4 badges and data.json" "missing$missing"
+[ -z "$missing" ] && pass "build: 30 pages, 4 badges and data.json" || fail "build: 30 pages, 4 badges and data.json" "missing$missing"
 if python3 -I tools/docs/site.py check "$out" > "$tmp/check.out" 2>&1; then pass "build: every link of the pages resolves (site.py check)"
 else fail "build: every link of the pages resolves (site.py check)" "$(cat "$tmp/check.out")"; fi
 
@@ -231,6 +232,28 @@ assert 'actions/workflows/build.yml?query=event%3Aschedule">The weekly runs on G
 assert "<code>kuicksilver-native-jvm.jar</code>" in m.page_sizes(en, model)
 EOF
 
+# the public HTTP/3 servers: the run's own commit and date, a cell per check, reasons escaped, on one line and without
+# addresses; the stack names are those of the check's sources
+python3 -I -B - "$v" <<'EOF' && pass "public servers: cells, provenance, reasons, stack names" || fail "public servers: cells, provenance, reasons, stack names"
+import importlib.util, json, re, sys
+v = sys.argv[1]
+en, ru = (open(f"{v}/{l}verify/public.html", encoding="utf-8").read() for l in ("", "ru/"))
+assert "run started 2026-11-17 04:41 UTC" in en and "on another commit (" + "fedcba987654" + ")" in en and "actions/runs/4004" in en, en
+assert "Data from the successful" not in en   # the commit's build.yml run is not where these come from
+rows = [re.findall(r"<td[^>]*>(.*?)</td>", x) for x in re.findall(r"<tr>(<td.*?)</tr>", en)]
+assert rows[:2] == [["Cloudflare", "Cloudflare quiche", '<span class="pass">pass</span>', "—", "—", '<span class="nodata">not offered</span>', '<span class="fail">fail</span>'],
+                ["Google", "Google QUICHE", '<span class="pass">pass</span>', "—", "—", '<span class="warn">warning</span>', "—"]], rows[:2]
+assert [x[0] for x in rows[2:]] == ["Meta", "Fastly", "LiteSpeed", "nginx"] and all(c == '<span class="nodata">no data</span>' for x in rows[2:] for c in x[2:]), rows
+assert "The run ended as failure" in en and "the newest with results" in en
+assert "&lt;b&gt;sni=plaintext&lt;/b&gt; second line" in en and "<b>sni" not in en, en
+assert "ValidationTimeout at 04:41:07; QUIC went to &lt;address&gt;, &lt;address&gt;, /&lt;address&gt;:443" in en and "192.0.2" not in en + json.dumps(json.load(open(f"{v}/verify/data.json"))), en
+assert "предупреждение" in ru and "status 200" not in en   # a pass needs no reason
+spec = importlib.util.spec_from_file_location("v", "tools/docs/verify.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+src = open("kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/publich3/PublicH3Targets.kt", encoding="utf-8").read()
+got = {re.match(r'\s*(?:name = )?"([^"]+)"', t).group(1): re.search(r'stack = "([^"]+)"', t).group(1) for t in re.split(r"\bTarget\(", src)[2:]}
+assert got == m.PUBLIC_H3_STACKS, got
+EOF
+
 # privacy: nothing of the runner (host and device names, paths, the interop log directory, a finding's file name)
 leaks=$(grep -rlE "fixture-private|fixture-log-dir|crash-0a1b2c3d|$tmp" "$out" || true)
 [ -z "$leaks" ] && pass "privacy: no host, device, path or finding name in the pages" || fail "privacy: no host, device, path or finding name in the pages" "$leaks"
@@ -303,10 +326,20 @@ if build "$ob" --interop-meta "$wk/meta.json" --interop-data "$wk/data" > /dev/n
   pass "negative_weeklyOtherRun: a weekly record of another run is not shown, and the build goes on"
 else fail "negative_weeklyOtherRun"; fi
 
+# results of the public servers that do not read, or hold a verdict the page does not know, are left out with a warning
+for bad in '' '[]' '{"target": 1}' '[{"target": "X", "check": "ECH", "verdict": "Maybe", "reason": ""}]'; do
+  obp="$tmp/pub-bad"; rm -rf "$obp"; site_dir "$obp"; printf '%s' "$bad" > "$tmp/pub-bad.json"
+  if build "$obp" --public-h3-meta "$fx/public-h3-meta.json" --public-h3 "$tmp/pub-bad.json" > "$tmp/bad.out" 2>&1 \
+    && grep -q 'the public-h3 results are not used' "$tmp/bad.out" && has "$obp/0.3.0/verify/public.html" 'No run with results was found'; then
+    pass "negative_publicServersBroken: results of '${bad:-(empty)}' are not used and the build goes on"
+  else fail "negative_publicServersBroken: results of '${bad:-(empty)}' are not used and the build goes on" "$(cat "$tmp/bad.out")"; fi
+done
+
 # --- negative controls: missing data is "no data", not a crash
 o2="$tmp/nodata"; site_dir "$o2"
 if build "$o2" > /dev/null 2>&1 && has "$o2/0.3.0/verify/platforms.html" 'No successful CI run was found for commit' \
   && has "$o2/0.3.0/verify/badges/tests.svg" 'no data' && has "$o2/0.3.0/verify/fuzzing.html" 'No fuzzing campaign was found' \
+  && has "$o2/0.3.0/verify/public.html" 'No run with results was found' \
   && has "$o2/0.3.0/verify/benchmarks.html" 'No perf.yml run for this commit' \
   && has "$o2/0.3.0/verify/platforms.html" '<!--ksl:slink:dev--><!--/ksl:slink--></p>'; then
   pass "negative: no build.yml run: every CI section says no data"

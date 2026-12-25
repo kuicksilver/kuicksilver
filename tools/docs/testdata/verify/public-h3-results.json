@@ -1,0 +1,7 @@
+[
+{"target":"Cloudflare","check":"HTTP/3","verdict":"Pass","reason":"QUIC v1, status 200; the server saw http/3"},
+{"target":"Cloudflare","check":"Migration","verdict":"NotApplicable","reason":"the transport refused to migrate: DisabledByPeer"},
+{"target":"Cloudflare","check":"ECH","verdict":"Fail","reason":"<b>sni=plaintext</b>\nsecond line"},
+{"target":"Google","check":"HTTP/3","verdict":"Pass","reason":"QUIC v1, status 200"},
+{"target":"Google","check":"Migration","verdict":"Warn","reason":"ValidationTimeout at 04:41:07; QUIC went to 2001:db8:482b:7700::, 192.0.2.119, /192.0.2.120:443"}
+]

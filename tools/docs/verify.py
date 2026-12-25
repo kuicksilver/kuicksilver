@@ -30,7 +30,8 @@ Two steps, so that the CI jobs upload a few kilobytes of counts instead of their
         --bench GLOB                the kuicksilver-bench JUnit XML reports: the allocation gate and idle footprint figures
                                     their tests print (tools/docs/history.py BENCH)
   verify.py build --sha SHA --version V --ref REF --src REPO --out VERSION_DIR [--meta FILE --data DIR]
-                  [--fuzz-meta FILE --fuzz-stats DIR] [--fuzz-targets FILE] [--perf-meta FILE --perf DIR] [--base-url URL]
+                  [--fuzz-meta FILE --fuzz-stats DIR] [--fuzz-targets FILE] [--perf-meta FILE --perf DIR]
+                  [--public-h3-meta FILE --public-h3 FILE] [--base-url URL]
       writes VERSION_DIR/verify/*.html (English), VERSION_DIR/<lang>/verify/*.html, VERSION_DIR/verify/badges/*.svg and
       VERSION_DIR/verify/data.json. --meta is the build.yml run (gh run view --json: databaseId, attempt, headSha,
       createdAt, url, event, conclusion) and --data the downloaded verify-* artifacts. The run must be a successful run of
@@ -83,11 +84,11 @@ SITE_URL = "https://kuicksilver.github.io/kuicksilver/"
 SCHEMA = 2   # 2: run_attempt
 # the version of verify/data.json (the model the pages are rendered from): raise it with any change of its keys, so that
 # keep never renders an older one with code that reads it differently
-MODEL_SCHEMA = 3   # 2: dir and snapshot (the development snapshot /dev/); 3: bench (the allocation figures; runner_cells, optional, read with get)
+MODEL_SCHEMA = 3   # 2: dir and snapshot (the development snapshot /dev/); 3: bench (the allocation figures; runner_cells and public_h3, optional, read with get)
 SHA = re.compile(r"^[0-9a-f]{40}$")
 # the platform matrix, in this order; a target without a record shows "no data"
 TARGETS = ["jvm", "android", "iosArm64", "iosSimulatorArm64", "macosArm64", "linuxX64", "linuxArm64", "mingwX64"]
-PAGES = ["index", "platforms", "interop", "conformance", "fuzzing", "sizes", "benchmarks", "rfc", "how"]
+PAGES = ["index", "platforms", "interop", "public", "conformance", "fuzzing", "sizes", "benchmarks", "rfc", "how"]
 STATUS = ["✅", "🔶", "⬜", "❌"]
 
 
@@ -686,6 +687,42 @@ def perf_model(perf_meta, perf_dir, sha):
             "cells": cells}
 
 
+# the public HTTP/3 check's targets (PublicH3Main) and the stack each one runs, as docs/how-we-verify.md lists them;
+# verify-test compares the names with the check's sources
+PUBLIC_H3_STACKS = {"Cloudflare": "Cloudflare quiche", "Google": "Google QUICHE", "Meta": "mvfst", "Fastly": "quicly (H2O)",
+                    "LiteSpeed": "LSQUIC", "nginx": "nginx QUIC"}
+PUBLIC_H3_CHECKS = ["HTTP/3", "Alt-Svc", "0-RTT", "Migration", "ECH"]
+PUBLIC_H3_VERDICTS = {"Pass": "pass", "NotApplicable": "na", "Warn": "warn", "Fail": "fail"}
+# an IPv4 or IPv6 address (IPv6: with "::" or its seven colons, so a time of day stays)
+_ADDRESS = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)|(?<![\w.:])(?:(?=[0-9A-Fa-f:]*::|(?:[0-9A-Fa-f]{1,4}:){6})[0-9A-Fa-f:]{2,}"
+                      r"(?:\.\d{1,3}){0,3})(?![\w:])")
+REASON_CHARS = 300
+
+
+def public_h3_model(meta_path, results_path):
+    """The newest public-h3.yml run on main with results (pages.yml), whatever its conclusion: a red cell is what the page
+    is for. None without one; a file that does not read, or holds something else than the check writes, is left out with
+    a warning and never stops the build. A reason can carry a server's text: one line, cut, without addresses."""
+    if not meta_path or not os.path.isfile(meta_path) or not results_path or not os.path.isfile(results_path):
+        return None
+    try:
+        meta, rows = load_json(meta_path), load_json(results_path)
+        if not isinstance(meta, dict) or not isinstance(rows, list) or not rows:
+            raise ValueError("no run or no results")
+        cells = []
+        for row in rows:
+            reason = _ADDRESS.sub("<address>", " ".join(str(row["reason"]).split()))
+            cells.append({"target": str(row["target"]), "check": str(row["check"]),
+                          "verdict": PUBLIC_H3_VERDICTS[row["verdict"]],
+                          "reason": reason if len(reason) <= REASON_CHARS else reason[:REASON_CHARS] + "…"})
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"verify.py build: the public-h3 results are not used: {type(e).__name__}: {e}", file=sys.stderr)
+        return None
+    return {"run_id": meta.get("databaseId"), "sha": meta.get("headSha", ""), "date": meta.get("createdAt", ""),
+            "url": meta.get("url", ""), "conclusion": meta.get("conclusion", ""), "newest": meta.get("newest") is True,
+            "cells": cells}
+
+
 def has_data(model):
     """CI results to show: a run and at least one of its records (after 30 days the artifacts are gone, the run is not)."""
     return model["run"] is not None and bool(model["lanes"])
@@ -865,6 +902,7 @@ def build_model(args):
         # the figures of the kuicksilver-bench tests (allocation gate, idle footprint), in history.BENCH order
         "bench": [bench[k] for k in history.BENCH_KEYS if k in bench],
         "perf": perf_model(args.perf_meta, args.perf, args.sha),
+        "public_h3": public_h3_model(args.public_h3_meta, args.public_h3),
         "benchmarks": benchmarks_summary(args.src),
         "rfc": rfc_summary(os.path.join(args.src, "docs", "spec", "rfc-compliance.md")),
         "process": process_anchors(args.src),
@@ -1169,6 +1207,44 @@ def runner_matrix(m, model):
             items.append(f'<details id="{_cell_id(c)}" class="failed-cell"><summary><strong>{esc(pair)}: {esc(c["case"])}</strong> '
                          f'({esc(c["image"])}) · {esc(req)}{logs}</summary>{excerpt}</details>')
         out.append("".join(items))
+    return "\n".join(out)
+
+
+def page_public(m, model):
+    out = [f"<p>{esc(m('public.intro'))}</p>"]
+    p = model.get("public_h3")
+    if not p:
+        out.append(nodata(m, "public.none"))
+    else:
+        key = "public.runThis" if p["sha"] == model["sha"] else "public.runOther" if p["newest"] else "public.runOlder"
+        out.append(f'<p class="note">{esc(m(key, sha=short(p["sha"]), date=date_of(p["date"])))} '
+                   f'<a href="{esc(p["url"])}">{esc(m("prov.link", id=p["run_id"]))}</a></p>')
+        by = {(c["target"], c["check"]): c for c in p["cells"]}
+        # every server of the check, also one a run cut short never reached
+        targets = list(PUBLIC_H3_STACKS) + [t for t in dict.fromkeys(c["target"] for c in p["cells"]) if t not in PUBLIC_H3_STACKS]
+        reached = {c["target"] for c in p["cells"]}
+        if p["conclusion"] != "success":
+            out.append(f'<p class="note"><span class="fail">{esc(m("public.failedRun", conclusion=p["conclusion"]))}</span></p>')
+        checks = PUBLIC_H3_CHECKS + [c for c in dict.fromkeys(c["check"] for c in p["cells"]) if c not in PUBLIC_H3_CHECKS]
+        cls = {"pass": "pass", "fail": "fail", "warn": "warn", "na": "nodata"}
+        rows = []
+        for t in targets:
+            row = [esc(t), esc(PUBLIC_H3_STACKS.get(t, "—"))]
+            for c in checks:
+                if t not in reached:
+                    row.append(mark(m, "none"))
+                    continue
+                cell = by.get((t, c))
+                row.append(f'<span class="{cls[cell["verdict"]]}">{esc(m("public." + cell["verdict"]))}</span>' if cell else "—")
+            rows.append(row)
+        out.append(table([esc(m("col.server")), esc(m("col.stack"))] + [esc(c) for c in checks], rows))
+        out.append(f'<p class="note">{esc(m("public.legend"))}</p>')
+        notes = [c for c in p["cells"] if c["verdict"] != "pass"]
+        if notes:
+            out.append(f"<h2>{esc(m('public.details'))}</h2>\n<ul>" + "".join(
+                f'<li>{esc(c["target"])}, {esc(c["check"])}: <span class="{cls[c["verdict"]]}">{esc(m("public." + c["verdict"]))}</span>. '
+                f'<span lang="en">{esc(c["reason"])}</span></li>' for c in notes) + "</ul>")
+    out.append(f'<p><a href="{gh(model, "docs/how-we-verify.md")}#public-http3-servers">{esc(m("public.how"))}</a></p>')
     return "\n".join(out)
 
 
@@ -1492,7 +1568,7 @@ def render(model, langs, out, base_url, history_summary=None):
     stored = model
     if history_summary is not None:
         model = dict(model, history=history_summary)
-    renderers = {"platforms": page_platforms, "interop": page_interop, "conformance": page_conformance,
+    renderers = {"platforms": page_platforms, "interop": page_interop, "public": page_public, "conformance": page_conformance,
                  "fuzzing": page_fuzzing, "sizes": page_sizes, "benchmarks": page_benchmarks, "rfc": page_rfc, "how": page_how}
     written, lay = [], frame(model)
     for code, m in langs.items():
@@ -1506,7 +1582,7 @@ def render(model, langs, out, base_url, history_summary=None):
             if p == "index":
                 body = page_index(m, model, rel_badges)
             else:
-                body = f"<h1>{esc(m('page.' + p))}</h1>\n" + (provenance(m, model) if p not in ("rfc", "how") else "") + renderers[p](m, model)
+                body = f"<h1>{esc(m('page.' + p))}</h1>\n" + (provenance(m, model) if p not in ("public", "rfc", "how") else "") + renderers[p](m, model)
             if code != i18n.DEFAULT:
                 en = root + rel
                 body = f'<p class="note">{esc(m("lang.unreviewed"))} <a href="{en}" hreflang="en" lang="en">English</a></p>\n' + body
@@ -1763,6 +1839,8 @@ def main():
     b.add_argument("--fuzz-targets")
     b.add_argument("--perf-meta")
     b.add_argument("--perf")
+    b.add_argument("--public-h3-meta", help="the newest public-h3.yml run on main with results (gh run view JSON)")
+    b.add_argument("--public-h3", help="that run's results.json")
     b.add_argument("--base-url")
     b.add_argument("--dir", help="the directory the pages are for: the version (default) or dev, a development snapshot")
     b.add_argument("--snapshot-date", help="with --dir dev: the commit date shown in the snapshot banner")
