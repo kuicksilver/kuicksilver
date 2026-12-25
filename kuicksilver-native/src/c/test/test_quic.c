@@ -747,6 +747,146 @@ static void test_no_version_information(void) {
     END();
 }
 
+/* RFC 8446 section 4.1.2 (RFC 9846 section 4.2.2): after a HelloRetryRequest "the client MUST send the same ClientHello without
+   modification, except" for a listed few extensions, which quic_transport_parameters and server_name are not. OpenSSL compares
+   nothing but the group and the cookie and reports the transport parameters of both ClientHellos. ksl keeps the first ones: the
+   version is chosen from them once, they are reported once, and a second ClientHello with others is refused. */
+typedef struct {
+    int hello;                                /* the ClientHello to change: 1 or 2, 0 for none */
+    const uint8_t *from, *to;                 /* every occurrence of `from` becomes `to`, of the same length */
+    size_t len;                               /* 0: a legacy_session_id is added instead */
+    int hellos, changed, tp_events, versions; /* seen; versions: how often the server's version changed */
+    uint32_t last_version;
+} hello_edit;
+static void edit_bytes(uint8_t *b, size_t n, hello_edit *e) {
+    for (size_t i = 0; i + e->len <= n; i++)
+        if (!memcmp(b + i, e->from, e->len)) {
+            memcpy(b + i, e->to, e->len);
+            e->changed++;
+        }
+}
+/* the ClientHello with a legacy_session_id of 32 bytes where it had none: header (4), legacy_version (2), random (32), its length */
+static uint8_t *with_session_id(uint8_t *b, size_t *len, hello_edit *e) {
+    uint8_t *n = calloc(1, *len + 32);
+    memcpy(n, b, 38);
+    n[38] = 32;
+    memcpy(n + 39 + 32, b + 39, *len - 39);
+    e->changed += b[38] == 0;
+    free(b);
+    *len += 32;
+    size_t body = *len - 4;
+    n[1] = (uint8_t)(body >> 16);
+    n[2] = (uint8_t)(body >> 8);
+    n[3] = (uint8_t)body;
+    return n;
+}
+static void hrr_handshake(hello_edit *e, int *server_done, int *alert) {
+    ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+    ksl_ssl *c = ksl_ssl_new(cc, KSL_MODE_QUIC), *s = ksl_ssl_new(sc, KSL_MODE_QUIC);
+    set_str(c, KSL_SET_SNI, "server.test");
+    set_str(c, KSL_SET_VERIFY_NAME, "server.test");
+    CHECK(SSL_set1_groups_list(ksl_ssl_raw_for_test(c), "*brainpoolP256r1tls13:secp256r1") == 1,
+          "client: a key share the server does not take");
+    uint8_t ctp[64], stp[64];
+    uint32_t cav[2] = {1u, V2}, sav[2] = {V2, 1u};
+    ksl_quic_set_transport_params(c, ctp, tp_with_versions(ctp, 1u, cav, 2));
+    ksl_quic_set_transport_params(s, stp, tp_with_versions(stp, V2, sav, 2));
+    e->last_version = get_version(s);
+    *server_done = *alert = 0;
+    int failed = 0;
+    for (int round = 0; round < 12 && !failed; round++) {
+        ksl_event ev;
+        ksl_drive(c);
+        while (ksl_quic_next_event(c, &ev)) {
+            if (ev.type == KSL_EV_KEY)
+                ksl_key_free(ev.key);
+            if (ev.type != KSL_EV_CRYPTO_SEND)
+                continue;
+            uint8_t *copy = malloc(ev.len);
+            memcpy(copy, ev.buf, ev.len);
+            size_t len = ev.len;
+            if (len > 0 && copy[0] == SSL3_MT_CLIENT_HELLO && ev.level == KSL_LEVEL_INITIAL &&
+                ++e->hellos == e->hello) {
+                if (e->len > 0)
+                    edit_bytes(copy, len, e);
+                else
+                    copy = with_session_id(copy, &len, e);
+            }
+            ksl_quic_provide(s, ev.level, copy, len);
+            free(copy);
+        }
+        failed = ksl_drive(s) == KSL_ERROR;
+        if (failed)
+            last_code(s, alert);
+        else if (get_version(s) != e->last_version) {
+            e->last_version = get_version(s);
+            e->versions++;
+        }
+        while (ksl_quic_next_event(s, &ev)) {
+            if (ev.type == KSL_EV_KEY)
+                ksl_key_free(ev.key);
+            else if (ev.type == KSL_EV_TRANSPORT_PARAMS)
+                e->tp_events++;
+            else if (ev.type == KSL_EV_HANDSHAKE_DONE)
+                *server_done = 1;
+            else if (ev.type == KSL_EV_CRYPTO_SEND) {
+                set_version(c, get_version(s)); /* the header of the server's Initial carries it */
+                ksl_quic_provide(c, ev.level, ev.buf, ev.len);
+            }
+        }
+    }
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
+    ksl_ctx_free(cc);
+    ksl_ctx_free(sc);
+}
+static void test_second_client_hello(void) {
+    static const uint8_t list[] = {0, 0, 0, 1, 0, 0, 0, 1, 0x6b, 0x33, 0x43, 0xcf},
+                         other_list[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}, idle[] = {0x01, 0x02, 0x67, 0x10, 0x11},
+                         other_idle[] = {0x01, 0x02, 0x67, 0x11, 0x11}, ext[] = {0x00, 0x39, 0x00, 0x12},
+                         other_ext[] = {0xff, 0x39, 0x00, 0x12};
+    static const uint8_t name[] = "server.test", other_name[] = "other1.test", upper_name[] = "SERVER.test";
+    static const struct {
+        const char *what;
+        int hello;
+        const uint8_t *from, *to;
+        size_t len;
+        int refused;
+    } cases[] = {
+        {"the same ClientHello again", 0, list, list, sizeof list, 0},
+        {"another version list", 2, list, other_list, sizeof list, 1},
+        {"another idle timeout", 2, idle, other_idle, sizeof idle, 1},
+        {"no transport parameters in the second", 2, ext, other_ext, sizeof ext, 1},
+        {"no transport parameters in the first", 1, ext, other_ext, sizeof ext, 1},
+        {"a legacy_session_id", 2, NULL, NULL, 0, 1},
+        {"another server name", 2, name, other_name, sizeof name - 1, 1},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        SECTION(cases[i].refused ? "negative_quic_second_client_hello_changed" : "quic_second_client_hello_unchanged");
+        hello_edit e = {cases[i].hello, cases[i].from, cases[i].to, cases[i].len, 0, 0, 0, 0, 0};
+        int done, alert;
+        hrr_handshake(&e, &done, &alert);
+        CHECK(e.hellos == 2 && e.changed == (cases[i].hello ? 1 : 0), cases[i].what);
+        if (cases[i].refused)
+            CHECK(!done && alert == SSL_AD_ILLEGAL_PARAMETER, "refused with illegal_parameter");
+        else
+            CHECK(done && alert == 0, "the handshake completes");
+        int first_missing = cases[i].hello == 1;
+        CHECK(e.tp_events == (first_missing ? 0 : 1), "the peer's transport parameters are reported once");
+        CHECK(e.versions == (first_missing ? 0 : 1), "the version is chosen once");
+        END();
+    }
+    {
+        /* DNS names compare without case (RFC 4343 section 3), as the ticket's name tag does */
+        SECTION("quic_second_client_hello_name_in_other_case");
+        hello_edit e = {2, name, upper_name, sizeof name - 1, 0, 0, 0, 0, 0};
+        int done, alert;
+        hrr_handshake(&e, &done, &alert);
+        CHECK(e.changed == 1 && alert != SSL_AD_ILLEGAL_PARAMETER, "not taken for another name");
+        END();
+    }
+}
+
 static void test_tp_replace(void) {
     SECTION("quic_transport_params_replace_keeps_buffer");
     /* a rejected replacement must not free the buffer OpenSSL still points at; an empty set must not memcpy from NULL */
@@ -875,6 +1015,7 @@ void run_quic(void) {
     test_server_picks_v2();
     test_server_falls_back_to_original();
     test_no_version_information();
+    test_second_client_hello();
     test_tp_replace();
     test_previous_level_refused();
     test_level_cap();

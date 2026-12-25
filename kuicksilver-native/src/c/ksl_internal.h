@@ -150,6 +150,11 @@ struct ksl_ssl {
     int early_allow, early_ctx_match;
     /* server: digest of the ClientHello's host name, bound into every ticket (RFC 6066 section 3, ksl_client_hello_cb) */
     uint8_t sni_tag[32];
+    /* server, QUIC: digest of the ClientHello's transport parameters and session ID; hello_tagged: both digests were taken, and a second ClientHello
+       (after a HelloRetryRequest) must have the same (ksl_verify.c take_hello_tags) */
+    uint8_t quic_tag[32];
+    int hello_tagged;
+    int tp_reported; /* the peer's transport parameters were reported (KSL_EV_TRANSPORT_PARAMS), and the version chosen from them */
     /* server: when the session being resumed was authenticated (its full handshake, epoch seconds), carried into renewed tickets */
     int64_t auth_time;
     int skip_ticket; /* server: ticket_gen_cb found no time left for a ticket; ticket_cb then issues none */

@@ -390,6 +390,38 @@ static int sni_tag(SSL *ssl, uint8_t out[32]) {
     EVP_MD_CTX_free(m);
     return ok;
 }
+/* The digest of what else a QUIC client may not change in a second ClientHello: its quic_transport_parameters (RFC 9001 section 8.2)
+   with a presence byte, so that none and an empty extension differ, and its legacy_session_id, which the transport sees empty in
+   the first one only (RFC 9001 section 8.4). */
+static int quic_tag(SSL *ssl, uint8_t out[32]) {
+    const unsigned char *tp = NULL, *sid = NULL;
+    size_t len = 0, sid_len = SSL_client_hello_get0_session_id(ssl, &sid);
+    uint8_t head[2] = {SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_quic_transport_parameters, &tp, &len) == 1,
+                       (uint8_t)sid_len}; /* at most 32 bytes */
+    unsigned int ol = 0;
+    EVP_MD_CTX *m = EVP_MD_CTX_new();
+    int ok = m && EVP_DigestInit_ex(m, EVP_sha256(), NULL) == 1 && EVP_DigestUpdate(m, head, sizeof head) == 1 &&
+             (sid_len == 0 || EVP_DigestUpdate(m, sid, sid_len) == 1) &&
+             (len == 0 || EVP_DigestUpdate(m, tp, len) == 1) && EVP_DigestFinal_ex(m, out, &ol) == 1 && ol == 32;
+    EVP_MD_CTX_free(m);
+    return ok;
+}
+/* Takes the digests of this ClientHello's server name (sni_tag) and QUIC part (quic_tag): 0, or the alert that refuses it. RFC 9846
+   section 4.2.2 (RFC 8446 section 4.1.2): after a HelloRetryRequest "the client MUST send the same ClientHello without modification,
+   except" for a few listed changes, and these are not among them. OpenSSL compares none of it, and what the first ClientHello
+   settled stays: the identity chosen for its name, the QUIC version chosen from its transport parameters (RFC 9368 section 2.3), the
+   transport's limits. This callback runs again for the same ClientHello after a pause; its digests are then the same. */
+static int take_hello_tags(SSL *ssl, ksl_ssl *s) {
+    uint8_t name[32], quic[32] = {0};
+    if (!sni_tag(ssl, name) || (s->mode == KSL_MODE_QUIC && !quic_tag(ssl, quic)))
+        return SSL_AD_INTERNAL_ERROR;
+    if (s->hello_tagged && (memcmp(name, s->sni_tag, sizeof name) != 0 || memcmp(quic, s->quic_tag, sizeof quic) != 0))
+        return SSL_AD_ILLEGAL_PARAMETER;
+    memcpy(s->sni_tag, name, sizeof name);
+    memcpy(s->quic_tag, quic, sizeof quic);
+    s->hello_tagged = 1;
+    return 0;
+}
 /* RFC 7301 section 3.1: ProtocolName protocol_name_list<2..2^16-1>, each ProtocolName <1..2^8-1>; the list length is exact (OpenSSL's
    own check, tls_parse_ctos_alpn, which runs after this callback) */
 static int alpn_ext_well_formed(const unsigned char *p, size_t l) {
@@ -460,8 +492,9 @@ int ksl_client_hello_cb(SSL *ssl, int *al, void *arg) {
        same trust, hence the same session context, and the process-wide ticket keys) would accept each other's tickets: every
        ticket carries this tag (ticket_gen_cb), and a ticket of another name runs a full handshake (ticket_dec_cb). Taken from the
        ClientHello itself: OpenSSL decrypts the ticket before it parses server_name, so SSL_get_servername is not yet set then. */
-    if (!sni_tag(ssl, s->sni_tag)) {
-        *al = SSL_AD_INTERNAL_ERROR;
+    int refused = take_hello_tags(ssl, s);
+    if (refused) {
+        *al = refused;
         return SSL_CLIENT_HELLO_ERROR;
     }
     /* without a pause, or a second ClientHello after HelloRetryRequest (under the override chosen for the first) */

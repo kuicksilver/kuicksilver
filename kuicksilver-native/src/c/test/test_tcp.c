@@ -1076,6 +1076,38 @@ static int alpn_policy_alert_with(const uint8_t *offer, size_t offer_len, int po
 static int alpn_policy_alert(const uint8_t *offer, size_t offer_len, int policy, int hrr, int drop) {
     return alpn_policy_alert_with(offer, offer_len, policy, -1, hrr, drop);
 }
+/* RFC 9846 section 4.2.2: the ClientHello after a HelloRetryRequest names the same server; the identity was chosen for the first name */
+static void rename_after_first_hello(int write_p, int version, int content_type, const void *buf, size_t len, SSL *ssl,
+                                     void *arg) {
+    (void)version;
+    int *renamed = arg;
+    const uint8_t *m = buf;
+    if (write_p && content_type == SSL3_RT_HANDSHAKE && len >= 4 && m[0] == SSL3_MT_CLIENT_HELLO && !*renamed)
+        *renamed = SSL_set_tlsext_host_name(ssl, "other.test") == 1;
+}
+static void test_second_hello_other_name(void) {
+    for (int rename = 0; rename < 2; rename++) {
+        SECTION(rename ? "negative_tcp_second_client_hello_with_another_name" : "tcp_second_client_hello_same_name");
+        ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = server_ctx("server");
+        ksl_ctx_set_groups(sc, "secp384r1");
+        ksl_ssl *c = tcp_client(cc, "server.test"), *s = ksl_ssl_new(sc, KSL_MODE_TCP);
+        int hellos = 0, renamed = 0, alert = 0;
+        if (rename)
+            ksl_ssl_msg_observer_for_test(c, rename_after_first_hello, &renamed);
+        ksl_ssl_msg_observer_for_test(s, client_hello_count_cb, &hellos);
+        int rc = tcp_pump(c, s, NULL, NULL);
+        if (rc != KSL_OK)
+            last_code(s, &alert);
+        CHECK(hellos == 2 && renamed == rename, "a HelloRetryRequest was sent");
+        CHECK(rename ? rc != KSL_OK && alert == SSL_AD_ILLEGAL_PARAMETER : rc == KSL_OK,
+              "refused only with another name");
+        ksl_ssl_free(c);
+        ksl_ssl_free(s);
+        ksl_ctx_free(cc);
+        ksl_ctx_free(sc);
+        END();
+    }
+}
 static void test_alpn_policy(void) {
     SECTION("tcp_alpn_policy");
     static const uint8_t x1[] = {2, 'x', '1'}, zz[] = {2, 'z', 'z'};
@@ -4221,6 +4253,7 @@ void run_tcp(void) {
     test_resumption_bounded_by_the_client_certificate();
     test_sni_pause();
     test_sni_override_alpn();
+    test_second_hello_other_name();
     test_alpn_policy();
     test_malformed_alpn_is_decode_error();
     test_sni_override_settings_effective();

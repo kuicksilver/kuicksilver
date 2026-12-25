@@ -218,6 +218,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC server, `versions` with both QUIC versions: after a HelloRetryRequest the version and the client's transport
+  parameters stay those of the first ClientHello. They were taken again from the second one; when that one led to another
+  version, a packet protection key stayed allocated after the connection. A second ClientHello that differs from the first in
+  its transport parameters, its server name (over TCP too) or its session ID now ends the handshake with
+  `illegal_parameter` (RFC 9846 section 4.2.2).
 - Ktor client: in a build without ECH (a system OpenSSL) the `ech` parameter of HTTPS records is ignored: a request whose
   endpoints all have one falls back to the origin, and does not wait for the records longer than
   `network { httpsRecordWait }` (RFC 9848 section 5.1 is for ECH-capable clients).
