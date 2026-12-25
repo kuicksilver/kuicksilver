@@ -321,6 +321,24 @@ internal class QlogWriter(
     ) = event(now, "connectivity:connection_state_updated", "\"old\":\"${stateName(old)}\",\"new\":\"${stateName(new)}\"")
 
     /**
+     * `transport:version_information` (quic-events-04 section 5.1, Figure 9): the versions either side speaks, in its order, as far
+     * as they are known (null or empty: left out, the schema has no empty list), and the [chosen] one, null when none is shared.
+     */
+    internal fun versionInformation(
+        server: IntArray?,
+        client: IntArray?,
+        chosen: Int?,
+        now: TimeMark,
+    ) {
+        fun hex(v: Int) = "\"" + v.toUInt().toString(16).padStart(8, '0') + "\""
+        val members = ArrayList<String>(3)
+        if (server != null && server.isNotEmpty()) members += "\"server_versions\":" + server.joinToString(",", "[", "]") { hex(it) }
+        if (client != null && client.isNotEmpty()) members += "\"client_versions\":" + client.joinToString(",", "[", "]") { hex(it) }
+        if (chosen != null) members += "\"chosen_version\":" + hex(chosen)
+        event(now, "transport:version_information", members.joinToString(","))
+    }
+
+    /**
      * `transport:parameters_set` (quic-events-04 section 5.3, Figure 11) for the transport parameters [tp] of one side: ours
      * ([local]) or the peer's, "two separate event instances" when both are logged. The extensions we speak go as the
      * "unspecified fields" the section allows: `max_datagram_frame_size` (RFC 9221), `reset_stream_at`

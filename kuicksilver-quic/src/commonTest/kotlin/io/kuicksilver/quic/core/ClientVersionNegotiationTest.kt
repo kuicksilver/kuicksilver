@@ -18,10 +18,12 @@ import io.kuicksilver.quic.PathId
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.ksl
+import io.kuicksilver.quic.qlog.QlogLifecycleTest
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
 import io.kuicksilver.quic.wire.VersionNegotiationPacket
+import io.kuicksilver.tls.TlsRole
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -116,6 +118,57 @@ class ClientVersionNegotiationTest {
             assertEquals(VersionProfile.V1, p.client.version)
             assertEquals(VersionProfile.V1, p.server!!.version)
             assertNull(p.closedReason(p.clientEvents))
+        }
+    }
+
+    /**
+     * quic-events-04 section 5.1: "Upon receiving a version negotiation packet from the server, the client logs this event with
+     * client_versions set and server_versions to the versions in the version negotiation packet and chosen_version to the version
+     * it will use for the next initial packet"; "The absence of chosen_version implies no overlap was found".
+     */
+    @Test fun aVersionNegotiationIsInTheTrace() {
+        for (offered in listOf(VersionProfile.V1.version, 0x0a1a2a3a)) {
+            val traces = QlogLifecycleTest.Traces()
+            val p =
+                CorePair(
+                    clientQuic =
+                        quicConfig {
+                            qlog = traces
+                            versions = listOf(VersionProfile.V2, VersionProfile.V1)
+                        },
+                    crypto = ksl,
+                )
+            p.use { _ ->
+                var fed = false
+                p.filterToServer = { _, b ->
+                    val first = !fed
+                    fed = true
+                    if (first) feed(p, vn(b, offered, 0x1a2a3a4a))
+                    !first
+                }
+                val overlap = offered == VersionProfile.V1.version
+                assertEquals(overlap, p.handshake())
+                val logged =
+                    QlogLifecycleTest()
+                        .events(traces.of(TlsRole.Client))
+                        .filter { it["name"] == "transport:version_information" }
+                        .map { it["data"] }
+                val ours = listOf("6b3343cf", "00000001")
+                val expected =
+                    if (overlap) {
+                        listOf(
+                            mapOf(
+                                "server_versions" to listOf("00000001", "1a2a3a4a"),
+                                "client_versions" to ours,
+                                "chosen_version" to "00000001",
+                            ),
+                            mapOf("server_versions" to listOf("00000001"), "client_versions" to ours, "chosen_version" to "00000001"),
+                        )
+                    } else {
+                        listOf(mapOf("server_versions" to listOf("0a1a2a3a", "1a2a3a4a"), "client_versions" to ours))
+                    }
+                assertEquals<List<Any?>>(expected, logged)
+            }
         }
     }
 

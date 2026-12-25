@@ -385,6 +385,8 @@ internal fun ConnectionCore.onVersionNegotiation(offered: IntArray) {
     if (state != ConnectionState.Handshaking || receivedVnVersions != null) return
     if (offered.contains(version.version)) return
     val next = config.versions.firstOrNull { offered.contains(it.version) }
+    // quic-events-04 section 5.1: the packet's versions and the one the next Initial uses, none without an overlap
+    qlog?.versionInformation(server = offered, client = configuredVersions(), chosen = next?.version, now = now)
     if (next ==
         null
     ) {
@@ -427,6 +429,8 @@ internal fun ConnectionCore.onVersionNegotiation(offered: IntArray) {
     installInitialKeys(next)
     tlsDirty = true
 }
+
+private fun ConnectionCore.configuredVersions() = IntArray(config.versions.size) { config.versions[it].version }
 
 /** Client side: the server's Initial arrived in another configured version (RFC 9368 section 2.2). */
 internal fun ConnectionCore.switchClientVersion(profile: VersionProfile): Boolean {
@@ -629,6 +633,17 @@ internal class ConnectionHandshakeSink(
         }
         core.peerTp = tp
         core.peerTpEncoded = encoded
+        // qlog transport:version_information (quic-events-04 section 5.1): the version is settled with the peer's parameters
+        core.qlog?.let { q ->
+            val ours = core.configuredVersions()
+            val client = core.role == TlsRole.Client
+            q.versionInformation(
+                server = if (client) tp.availableVersions else ours,
+                client = if (client) ours else tp.availableVersions,
+                chosen = core.version.version,
+                now = core.now,
+            )
+        }
         // qlog transport:parameters_set (quic-events-04 section 5.3): ours and the peer's, once the peer's are accepted (a
         // forged Initial never gets here, so it opens no trace)
         core.qlog?.let { q ->

@@ -4,14 +4,18 @@ package io.kuicksilver.quic.qlog
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.StreamPriority
+import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.endpoint.EndpointPair
+import io.kuicksilver.quic.ksl
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.tls.KeyExchangeGroups
 import io.kuicksilver.tls.TlsRole
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -56,7 +60,7 @@ class QlogLifecycleTest {
         }
     }
 
-    private fun events(t: Traces.Trace): List<Map<*, *>> =
+    internal fun events(t: Traces.Trace): List<Map<*, *>> =
         t.records.drop(1).map { StrictJson.parse(it.trim('\u001e', '\n')) as Map<*, *> }.onEach {
             QuicQlogSchema.event(it["name"] as String, it["data"] as Map<*, *>)
         }
@@ -153,6 +157,60 @@ class QlogLifecycleTest {
             assertEquals(null, untraced.server!!.qlog, "an untraced server")
         } finally {
             untraced.close()
+        }
+    }
+
+    /**
+     * quic-events-04 section 5.1, `transport:version_information`: once the version is settled each side logs both version lists
+     * and the version chosen, ahead of the transport parameters; once also when the peer's parameters come twice (the two
+     * ClientHellos around a HelloRetryRequest). A list the peer did not send is left out.
+     */
+    @Test fun bothSidesLogHowTheVersionWasSettled() {
+        val one = listOf(VersionProfile.V1)
+        val v1v2 = listOf(VersionProfile.V1, VersionProfile.V2)
+        val v2v1 = listOf(VersionProfile.V2, VersionProfile.V1)
+        val v1 = "00000001"
+        val v2 = "6b3343cf"
+        for ((client, server, chosen) in listOf(Triple(v1v2, v2v1, v2), Triple(v1v2, one, v1), Triple(one, v2v1, v1))) {
+            val traces = Traces()
+
+            fun config(list: List<VersionProfile>) =
+                quicConfig {
+                    qlog = traces
+                    versions = list
+                }
+
+            fun hex(list: List<VersionProfile>) = list.map { if (it == VersionProfile.V1) v1 else v2 }
+            CorePair(
+                clientQuic = config(client),
+                serverQuic = config(server),
+                crypto = ksl,
+                clientTls =
+                    CoreFixtures.client {
+                        keyExchangeGroups =
+                            KeyExchangeGroups(listOf(KeyExchangeGroups.X25519, KeyExchangeGroups.SECP256R1))
+                    },
+                serverTls =
+                    CoreFixtures.server {
+                        keyExchangeGroups =
+                            KeyExchangeGroups(listOf(KeyExchangeGroups.SECP384R1, KeyExchangeGroups.SECP256R1))
+                    },
+            ).use { p ->
+                assertTrue(p.handshake())
+                for (role in listOf(TlsRole.Client, TlsRole.Server)) {
+                    val transport = events(traces.of(role)).filter { !(it["name"] as String).startsWith("transport:packet") }
+                    assertEquals(
+                        listOf("transport:version_information", "transport:parameters_set", "transport:parameters_set"),
+                        transport.map { it["name"] }.filter { (it as String).startsWith("transport:") },
+                        "$role",
+                    )
+                    assertEquals(
+                        mapOf("server_versions" to hex(server), "client_versions" to hex(client), "chosen_version" to chosen),
+                        transport.first { it["name"] == "transport:version_information" }["data"],
+                        "$role",
+                    )
+                }
+            }
         }
     }
 

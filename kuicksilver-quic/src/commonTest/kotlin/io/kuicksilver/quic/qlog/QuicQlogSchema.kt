@@ -315,6 +315,15 @@ internal object QuicQlogSchema {
                     data["old"]?.let { require(it in connectionStates) { "old $it" } }
                 }
 
+                // 5.1, Figure 9; the lists have one version at least, QuicVersion is a hexstring (8.1)
+                "transport:version_information" -> {
+                    members(data, emptySet(), setOf("server_versions", "client_versions", "chosen_version"))
+                    for (k in listOf("server_versions", "client_versions")) {
+                        (data[k] as List<*>?)?.let { l -> require(l.isNotEmpty() && l.all(::quicVersion)) { "$k $l" } }
+                    }
+                    data["chosen_version"]?.let { require(quicVersion(it)) { "chosen_version $it" } }
+                }
+
                 // 5.3, Figure 11: "this event can contain any number of unspecified fields" (ours: max_datagram_frame_size,
                 // reset_stream_at, grease_quic_bit)
                 "transport:parameters_set" -> {
@@ -393,6 +402,8 @@ internal object QuicQlogSchema {
             throw IllegalArgumentException("$name: ${t.message}: $data", t)
         }
     }
+
+    private fun quicVersion(v: Any?) = v is String && Regex("[0-9a-f]{8}").matches(v)
 
     /** PacketHeader (section 8.7) as we write it. */
     private fun header(h: Map<*, *>) {

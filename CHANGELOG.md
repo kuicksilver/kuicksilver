@@ -18,6 +18,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `EngineMain`), `true` by default. With `false`, a header value with characters outside ASCII is refused before anything is
   written, over HTTP/1.1, HTTP/2 and HTTP/3 and in WebSocket and WebTransport handshakes, with an exception that names the
   header and not its value; receiving does not change.
+- QUIC qlog: `transport:version_information` (quic-events-04 section 5.1) with the client's and the server's version lists
+  and the chosen version, on both roles once the version is settled, and on a client for a Version Negotiation packet it
+  acts on. Before, no record named the QUIC version.
 - QUIC guide and the KDoc of `initialVersion`: a client that starts in QUIC v1 and is upgraded to v2 does not resume and
   sends no 0-RTT, since its tickets and tokens belong to v2 (RFC 9369 section 5).
 - Changelog: a release starts with its highlights, each linked to its guide page, here and on the documentation site.
