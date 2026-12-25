@@ -314,6 +314,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.UnreadContentCreditTe
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.UnreadContentCreditTest.negative_unreadContentStaysWithinTheLargestConnectionWindow
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.UnreadContentCreditTest.negative_unreadResponsesLeaveTheConnectionCreditForOthers
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.UnreadContentCreditTest.oneUnreadResponseMovesNoWindow
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.WriterWakeModelTest.everyRefusedWriterIsWoken
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.frame.FrameCodecTest.errorCodesOfSection7
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.frame.FrameCodecTest.negative_dataOnStreamZero
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.frame.FrameCodecTest.negative_frameAboveMaxFrameSizeIsFrameSizeError
