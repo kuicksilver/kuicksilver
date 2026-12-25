@@ -320,6 +320,23 @@ class AsyncQlogSinkTest {
             sink.close()
         }
 
+    /** [AsyncQlogSink.close] does not wait; a flush after it does, for all that was queued and for the traces' end. */
+    @Test fun negative_aFlushAfterCloseReturnsOnlyOnceTheQueueIsWritten(): Unit =
+        runBlocking {
+            val stalled = StalledSink()
+            val sink = AsyncQlogSink(stalled)
+            val a = assertNotNull(sink.open("aa", TlsRole.Server))
+            a.write("x")
+            a.write("y")
+            sink.close()
+            val flush = launch(Dispatchers.Unconfined) { sink.flush() }
+            assertTrue(flush.isActive, "the queue is not written yet")
+            stalled.gate.complete(Unit)
+            withTimeout(10.seconds) { flush.join() }
+            assertEquals(2, stalled.records.load())
+            assertEquals(1, stalled.closed.load(), "the open trace was closed")
+        }
+
     /** The same for a dispatcher that was closed before the sink was made: the writer never ran. */
     @Test fun negative_aDispatcherClosedFromTheStartLeavesNothingWaiting() =
         runTest {

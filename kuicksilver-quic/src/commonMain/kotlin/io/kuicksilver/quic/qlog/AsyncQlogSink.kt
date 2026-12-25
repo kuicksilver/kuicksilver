@@ -225,10 +225,14 @@ public class AsyncQlogSink(
         return t
     }
 
-    /** Waits until everything queued before the call has reached `delegate`, or until the writer is over ([close], a closed `dispatcher`). */
+    /**
+     * Waits until everything queued before the call has reached `delegate`, or until the writer is over (a closed `dispatcher`). After
+     * [close] it waits for the writer's end, with every trace closed: call both before closing a `dispatcher` of your own, which
+     * may drop what it was handed as it closes.
+     */
     public suspend fun flush() {
         val done = CompletableDeferred<Unit>()
-        if (ops.trySend(Barrier(done)).isFailure) return
+        if (ops.trySend(Barrier(done)).isFailure) return writer.join() // closed: what is queued is still being written
         done.await()
     }
 
