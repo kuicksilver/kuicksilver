@@ -131,13 +131,7 @@ internal class EndpointLoop private constructor(
      * thread; never throws.
      */
     internal fun handlerFailed(e: Throwable) =
-        dropped(
-            ": a completion handler the application attached to a connection or a stream threw (the application's own failure): ",
-            // the handler's own exception, which the coroutines library wraps: the reader looks for it, not for the wrapper
-            @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
-            if (e is kotlinx.coroutines.CompletionHandlerException) e.cause ?: e else e,
-            handlerLines,
-        )
+        dropped(HANDLER_THREW, handlerCause(e), handlerLines)
 
     private fun dropped(
         what: String,
