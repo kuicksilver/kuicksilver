@@ -110,24 +110,31 @@ internal class IdentityFileWatcher(
      * Checks every [interval] until cancelled; a changed chain is read again after [settle] (and once more [settle] after it
      * was applied), a failure retried after 1 s, then twice as long each time, up to [interval].
      */
-    suspend fun run(interval: Duration): Unit = pollFiles(interval, settle) { checkOnce().let { lastOutcome } }
+    suspend fun run(interval: Duration) {
+        val check =
+            GuardedCheck(chainPath, log) {
+                checkOnce()
+                lastOutcome
+            }
+        pollFiles(interval, settle, check)
+    }
 }
 
 /**
  * The polling loop of the file watchers ([IdentityFileWatcher], [ClientCaFileWatcher]): [check] once, then again after
  * [interval]; a changed file is read again after [settle] (and once more [settle] after it was applied), a failure retried
- * after 1 s, then twice as long each time, up to [interval]. Runs until cancelled: a [check] that throws failed.
+ * after 1 s, then twice as long each time, up to [interval]. Runs until cancelled.
  */
 internal suspend fun pollFiles(
     interval: Duration,
     settle: Duration,
-    check: suspend () -> IdentityFileWatcher.Outcome,
+    check: GuardedCheck,
 ) {
     val firstRetry = minOf(1.seconds, interval)
     var retry = firstRetry
     while (true) {
         val wait =
-            when (checked(check)) {
+            when (check.run()) {
                 IdentityFileWatcher.Outcome.Failed -> {
                     retry.also { retry = minOf(retry * 2, interval) }
                 }
@@ -147,14 +154,32 @@ internal suspend fun pollFiles(
     }
 }
 
-/** What [check] found; Failed when it throws anything but the caller's own cancellation. */
-internal suspend fun checked(check: suspend () -> IdentityFileWatcher.Outcome): IdentityFileWatcher.Outcome =
-    try {
-        check()
-    } catch (_: Throwable) {
-        currentCoroutineContext().ensureActive()
-        IdentityFileWatcher.Outcome.Failed
-    }
+/**
+ * One watcher's [check] of [path] behind a guard. The watchers log what a file can do wrong themselves; whatever else comes
+ * out of a check (a log that throws, a cancellation that is not the watcher's own, an Error) is a failed check: a warning
+ * names it, once for a row of the same failure, and the watch goes on.
+ */
+internal class GuardedCheck(
+    private val path: String,
+    private val log: Logger,
+    private val check: suspend () -> IdentityFileWatcher.Outcome,
+) {
+    private var lastFailure: String? = null
+
+    /** What [check] found; Failed when it throws anything but the caller's own cancellation. */
+    suspend fun run(): IdentityFileWatcher.Outcome =
+        try {
+            check().also { lastFailure = null }
+        } catch (e: Throwable) {
+            currentCoroutineContext().ensureActive()
+            val reason = e.toString()
+            if (reason != lastFailure) {
+                lastFailure = reason
+                logGuarded { log.warn("a check of $path failed and is tried again: $reason", e) }
+            }
+            IdentityFileWatcher.Outcome.Failed
+        }
+}
 
 /**
  * The key file as characters, without a `String` of it and without kotlinx-io's pooled segments (never wiped): read by

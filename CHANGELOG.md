@@ -238,7 +238,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the engine's background eviction, and idle connections of both pools then stayed open until the client closed.
 - `kuicksilver-ktor-server`: an application log (`environment.log`) that throws no longer fails the engine's start, ends a
   listener's accept loop or ends the watch of the certificate, client CA and OCSP files; its exception is dropped, as that of
-  an `observability { logger }` already was. A file watcher that fails for another reason ends alone and is logged.
+  an `observability { logger }` already was. A check of those files that fails in a way the watcher does not expect is logged
+  as a warning, once for a row of the same failure, and tried again.
 - `kuicksilver-ktor-server`: the version check at startup covers `ktor-http` too, whose internals the engine uses; another
   minor version of it was not reported at startup and could fail while a request was served.
 - QUIC: a peer that stalls for a moment while its socket overflows no longer holds the connection at 1200-byte packets for a

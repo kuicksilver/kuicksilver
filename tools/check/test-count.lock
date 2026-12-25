@@ -4849,6 +4849,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3HeaderDea
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3HeaderDeadlineTest.negative_aLongerFieldSectionDeadlineIsCutToTheRequestHeadDeadline
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3IdleCloseTest.openRequestHoldsTheGoAwayOff
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3IdleCloseTest.requestAtTheDeadlineRestartsTheIdleTime
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.aPassThatFailsUnexpectedlyIsNamedInTheLog
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.aPassThatThrowsDoesNotEndTheWatcher
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.chainCompletedAfterReloadIsAppliedOneSettleLater
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.chainCutBetweenCertificatesIsNotServed
