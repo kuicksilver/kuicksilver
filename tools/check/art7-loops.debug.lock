@@ -312,6 +312,9 @@ io.kuicksilver.ktor.client.RequestDns.family | kotlinx.coroutines.Job.cancel | 1
 io.kuicksilver.ktor.client.RequestDns.family | kotlinx.coroutines.sync.Mutex.lock | 1
 io.kuicksilver.ktor.client.RequestDns.family | kotlinx.coroutines.sync.Mutex.unlock | 1
 io.kuicksilver.ktor.client.RequestDns.family | kotlinx.coroutines.sync.MutexImpl.tryLock | 1
+io.kuicksilver.ktor.client.RouteTickets.size | java.lang.Number.intValue | 1
+io.kuicksilver.ktor.client.RouteTickets.size | java.util.Iterator.hasNext | 1
+io.kuicksilver.ktor.client.RouteTickets.size | java.util.Iterator.next | 1
 io.kuicksilver.ktor.client.SystemDns.lookup | java.util.Collection.add | 1
 io.kuicksilver.ktor.client.SystemDns.lookup | java.util.Iterator.hasNext | 1
 io.kuicksilver.ktor.client.SystemDns.lookup | java.util.Iterator.next | 1
@@ -469,8 +472,6 @@ io.kuicksilver.ktor.client.h3.H3Pool.closeAndJoin | java.util.Set.isEmpty | 1
 io.kuicksilver.ktor.client.h3.H3Pool.closeAndJoin | java.util.Set.iterator | 1
 io.kuicksilver.ktor.client.h3.H3Pool.closeOrderly | java.util.Iterator.hasNext | 1
 io.kuicksilver.ktor.client.h3.H3Pool.closeOrderly | java.util.Iterator.next | 1
-io.kuicksilver.ktor.client.h3.H3Pool.closeSessions | java.util.Iterator.hasNext | 1
-io.kuicksilver.ktor.client.h3.H3Pool.closeSessions | java.util.Iterator.next | 1
 io.kuicksilver.ktor.client.h3.H3Pool.connectionsForTest$io_kuicksilver_kuicksilver_ktor_client | java.util.Collection.add | 1
 io.kuicksilver.ktor.client.h3.H3Pool.connectionsForTest$io_kuicksilver_kuicksilver_ktor_client | java.util.Iterator.hasNext | 1
 io.kuicksilver.ktor.client.h3.H3Pool.connectionsForTest$io_kuicksilver_kuicksilver_ktor_client | java.util.Iterator.next | 1
@@ -567,12 +568,10 @@ io.kuicksilver.ktor.client.h3.QuicReachability.answered | java.util.Map.keySet |
 io.kuicksilver.ktor.client.h3.QuicReachability.answered | java.util.Map.put | 1
 io.kuicksilver.ktor.client.h3.QuicReachability.answered | java.util.Map.values | 1
 io.kuicksilver.ktor.client.h3.QuicReachability.answered | kotlin.jvm.functions.Function0.invoke | 1
-io.kuicksilver.ktor.client.h3.QuicReachability.wasSilent | java.lang.Number.longValue | 1
 io.kuicksilver.ktor.client.h3.QuicReachability.wasSilent | java.util.Map.entrySet | 1
 io.kuicksilver.ktor.client.h3.QuicReachability.wasSilent | java.util.Map.keySet | 1
 io.kuicksilver.ktor.client.h3.QuicReachability.wasSilent | java.util.Map.put | 1
 io.kuicksilver.ktor.client.h3.QuicReachability.wasSilent | java.util.Map.values | 1
-io.kuicksilver.ktor.client.h3.QuicReachability.wasSilent | kotlin.jvm.functions.Function0.invoke | 1
 io.kuicksilver.ktor.client.h3.TouchedBody.fill | io.ktor.utils.io.ByteReadChannel.awaitContent | 1
 io.kuicksilver.ktor.client.h3.TouchedBody.fill | io.ktor.utils.io.ByteReadChannel.getReadBuffer | 1
 io.kuicksilver.ktor.client.h3.TouchedBody.fill | kotlin.jvm.functions.Function1.invoke | 1
