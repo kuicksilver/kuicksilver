@@ -188,9 +188,11 @@ internal class KuicksilverEngine(
         // a socket closed on it is released at once (EngineSelector.kt); a death of its selection loop fails every TCP
         // connection of the engine from then on (connects and the sockets on it fail with an IOException): an error
         engineSelector(dispatcher) { e ->
-            val logger = events.logger
-            if (logger.isEnabled(LogLevel.Error)) {
-                logger.log(LogLevel.Error, "the TCP selector died, the engine's TCP connections fail from now on: $e", e)
+            runCatching {
+                val logger = events.logger
+                if (logger.isEnabled(LogLevel.Error)) {
+                    logger.log(LogLevel.Error, "the TCP selector died, the engine's TCP connections fail from now on: $e", e)
+                }
             }
         }
     private val engineJob = SupervisorJob(requests)
@@ -1107,19 +1109,21 @@ internal class KuicksilverEngine(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (networkCheckWarning.tryAcquire() && events.logger.isEnabled(LogLevel.Warn)) {
-                events.logger.log(
-                    LogLevel.Warn,
-                    if (e is AltSvcStoreBehindException) {
-                        "the network could not be checked: the Alt-Svc store threw while it was recorded; requests go on " +
-                            "without Alt-Svc (over TCP, or to the endpoints of HTTPS records) until it works (H3Only, Preferred " +
-                            "and hinted requests and a WebTransport session go on over HTTP/3); reported at most once per 5 minutes"
-                    } else {
-                        "the network could not be checked: networkId threw; a request over TCP goes on, one over HTTP/3 or " +
-                            "through HTTPS records fails; reported at most once per 5 minutes"
-                    },
-                    e,
-                )
+            runCatching {
+                if (networkCheckWarning.tryAcquire() && events.logger.isEnabled(LogLevel.Warn)) {
+                    events.logger.log(
+                        LogLevel.Warn,
+                        if (e is AltSvcStoreBehindException) {
+                            "the network could not be checked: the Alt-Svc store threw while it was recorded; requests go on " +
+                                "without Alt-Svc (over TCP, or to the endpoints of HTTPS records) until it works (H3Only, Preferred " +
+                                "and hinted requests and a WebTransport session go on over HTTP/3); reported at most once per 5 minutes"
+                        } else {
+                            "the network could not be checked: networkId threw; a request over TCP goes on, one over HTTP/3 or " +
+                                "through HTTPS records fails; reported at most once per 5 minutes"
+                        },
+                        e,
+                    )
+                }
             }
             Result.failure(e)
         }

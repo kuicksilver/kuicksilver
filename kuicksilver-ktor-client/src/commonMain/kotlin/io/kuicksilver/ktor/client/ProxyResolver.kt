@@ -996,14 +996,14 @@ internal class ProxyRouting(
 
     /**
      * Logs the first warning a built-in resolver gives, once per engine; [WPAD_NOT_FOUND] at Info instead, once too (on
-     * Windows automatic detection is on by default, so a network without WPAD is the common case, not a fault).
+     * Windows automatic detection is on by default, so a network without WPAD is the common case, not a fault). A logger
+     * that throws does not fail the lookup, and with it the request.
      */
     private fun warnOnce(message: String) {
-        if (message == WPAD_NOT_FOUND) {
-            if (noted.compareAndSet(0, 1) && logger.isEnabled(LogLevel.Info)) logger.log(LogLevel.Info, message, null)
-            return
-        }
-        if (warned.compareAndSet(0, 1) && logger.isEnabled(LogLevel.Warn)) logger.log(LogLevel.Warn, message, null)
+        val notFound = message == WPAD_NOT_FOUND
+        if (!(if (notFound) noted else warned).compareAndSet(0, 1)) return
+        val level = if (notFound) LogLevel.Info else LogLevel.Warn
+        runCatching { if (logger.isEnabled(level)) logger.log(level, message, null) }
     }
 
     internal companion object {

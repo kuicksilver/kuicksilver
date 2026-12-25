@@ -226,6 +226,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `bodyReceived` or to `WebTransportSession.closed` may throw without effect on the connection; the endpoint logs and counts
   it (`EndpointStats.uncaughtFailures`). The close that tells the peer of a connection error, and the end of a WebTransport
   session's streams, could be skipped. The Ktor server's warning of a peer without WebTransport credit is covered too.
+- `kuicksilver-ktor-client`: a logger that throws no longer fails a request at the warning of a proxy resolver or of a failed
+  network check, and on Apple platforms a failure inside a native function of a proxy auto-configuration script is the
+  script's error; it ended the process.
 - TLS on Apple platforms: a failure while the answer of the platform's trust evaluation is read rejects the certificate chain.
   It ended the process.
 - `kuicksilver-ktor-client`: an error while expired idle connections are closed is logged and the next pass goes on. It ended

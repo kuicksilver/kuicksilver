@@ -1081,6 +1081,40 @@ class ProxyResolverTest {
             assertEquals(listOf(LogLevel.Info to WPAD_NOT_FOUND, LogLevel.Warn to PAC_FAILED), lines)
         }
 
+    /** A logger that throws at a resolver's warning costs the line, not the lookup. */
+    @Test fun negative_aThrowingLoggerDoesNotFailTheLookup() =
+        runBlocking {
+            val proxy = ResolvedProxy.http("proxy.test", 3128)
+            val resolver =
+                object : WarningProxyResolver {
+                    override suspend fun proxyFor(
+                        url: Url,
+                        warn: (String) -> Unit,
+                    ): ResolvedProxy? {
+                        warn(WPAD_NOT_FOUND)
+                        warn(PAC_FAILED)
+                        return proxy
+                    }
+                }
+            var calls = 0
+            val logger =
+                object : KuicksilverLogger {
+                    override fun isEnabled(level: LogLevel) = true
+
+                    override fun log(
+                        level: LogLevel,
+                        message: String,
+                        cause: Throwable?,
+                    ) {
+                        calls++
+                        throw IllegalStateException("log fails")
+                    }
+                }
+            val routing = ProxyRouting(KuicksilverEngineConfig().apply { proxies { this.resolver = resolver } }, logger)
+            assertEquals(proxy, routing.lookup(Url("https://a.test/")))
+            assertEquals(2, calls)
+        }
+
     @Test fun routingCachesAndWarnsOnce() =
         runBlocking {
             var now = 0L
