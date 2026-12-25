@@ -14,10 +14,12 @@ import io.kuicksilver.tls.TlsConnection
 import io.kuicksilver.tls.TlsVersions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -29,7 +31,9 @@ import kotlin.test.assertTrue
  * RFC 9325 section 4.4 on the server's connections: before a TLS 1.2 session runs out of the records its keys may protect, the
  * server asks the client for a new connection, over HTTP/2 with GOAWAY (RFC 9113 section 6.8) and over HTTP/1.1 with
  * `Connection: close` (RFC 9112 section 9.6), and every request is answered. The client is the JDK's HttpClient, which does
- * not send a POST a second time; every session's limit is lowered to [RECORDS] through the native test hooks.
+ * not send a POST a second time; every session's limit is lowered to [RECORDS] through the native test hooks. Over HTTP/2 its
+ * sending thread may still open a stream on the connection whose GOAWAY (and PING) its reading thread has answered; the server
+ * never takes that request, so the test sends it again, and fails when the server had taken it.
  */
 class ServerRecordLimitTest {
     private val handshakes = AtomicInteger()
@@ -49,6 +53,7 @@ class ServerRecordLimitTest {
 
     private fun postsAreAllAnswered(version: HttpClient.Version) =
         serverTest {
+            val taken = ConcurrentHashMap.newKeySet<String>()
             val (server, port) =
                 tlsServer(configure = {
                     http3 { enabled = false }
@@ -58,7 +63,15 @@ class ServerRecordLimitTest {
                         versions = TlsVersions.Tls12And13
                     }
                     allowMisdirectedHosts = true // the RSA leaf names server.test only
-                }) { routing { post("/") { call.respondText("ok " + call.receiveText()) } } }
+                }) {
+                    routing {
+                        post("/") {
+                            val body = call.receiveText()
+                            assertTrue(taken.add(body), "request $body came twice")
+                            call.respondText("ok $body")
+                        }
+                    }
+                }
             try {
                 val client =
                     HttpClient
@@ -72,9 +85,10 @@ class ServerRecordLimitTest {
                         ).connectTimeout(java.time.Duration.ofSeconds(10))
                         .build()
                 var closes = 0
+                var again = 0
                 withContext(Dispatchers.IO) {
                     for (i in 1..REQUESTS) {
-                        val r =
+                        val post = {
                             client.send(
                                 HttpRequest
                                     .newBuilder(URI("https://127.0.0.1:$port/"))
@@ -82,11 +96,21 @@ class ServerRecordLimitTest {
                                     .build(),
                                 HttpResponse.BodyHandlers.ofString(),
                             )
+                        }
+                        val r =
+                            try {
+                                post()
+                            } catch (e: IOException) {
+                                if (version != HttpClient.Version.HTTP_2 || "$i" in taken) throw e
+                                again++
+                                post()
+                            }
                         assertEquals(version, r.version())
                         assertEquals("ok $i", r.body())
                         if (r.headers().firstValue("connection").orElse("") == "close") closes++
                     }
                 }
+                assertTrue(again < handshakes.get(), "$again requests sent again over ${handshakes.get()} connections")
                 assertTrue(handshakes.get() in 2..REQUESTS / 10, "${handshakes.get()} connections")
                 if (version == HttpClient.Version.HTTP_1_1) assertEquals(handshakes.get() - 1, closes, "each but the last was closed so")
             } finally {
