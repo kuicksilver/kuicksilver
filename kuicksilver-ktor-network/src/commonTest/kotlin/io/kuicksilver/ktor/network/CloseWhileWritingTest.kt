@@ -187,69 +187,83 @@ class CloseWhileWritingTest {
         close: suspend (ByteChannel, kotlinx.coroutines.Job) -> Unit,
     ): List<String> {
         val odd = ArrayList<String>()
-        repeat(CLOSE_RACE_ROUNDS) { round ->
-            val channel = ByteChannel(autoFlush = autoFlush)
-            val wrote = CompletableDeferred<Throwable?>()
-            val read = CompletableDeferred<String?>()
-            val writing = kotlin.concurrent.atomics.AtomicInt(0)
-            val writer =
-                launch(kotlinx.coroutines.Dispatchers.Default) {
-                    val chunk = ByteArray(1 + round % 3000)
-                    var next = 0
-                    try {
-                        while (true) {
-                            // a cancelled writer stops at its next write, as the engine's do (each flush is bounded there)
-                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                            for (j in chunk.indices) chunk[j] = (next++).toByte()
-                            channel.writeFully(chunk)
-                            if (!autoFlush) channel.flush()
-                            writing.store(1)
-                        }
-                    } catch (e: Throwable) {
-                        wrote.complete(e)
-                    }
-                }
+        repeat(CLOSE_RACE_ROUNDS) { round -> closeRaceRound(round, odd, autoFlush, writerMayBeCancelled, close) }
+        return odd
+    }
+
+    /**
+     * One round of [closeRace], a method of its own. With the round inside the loop, ART 7.0 (API 24) aborted the device test
+     * in the GC ("Tried to mark 0xebadde09 not contained by any spaces", run 51856921760): the compiled loop was deoptimized
+     * at a call of [close], another lambda than before, and the dead copies of a debug build's state machine kept the marker
+     * the deoptimizer leaves (docs/spec/art7-deopt-loops.md). The loop now calls this method only.
+     */
+    private suspend fun kotlinx.coroutines.CoroutineScope.closeRaceRound(
+        round: Int,
+        odd: MutableList<String>,
+        autoFlush: Boolean,
+        writerMayBeCancelled: Boolean,
+        close: suspend (ByteChannel, kotlinx.coroutines.Job) -> Unit,
+    ) {
+        val channel = ByteChannel(autoFlush = autoFlush)
+        val wrote = CompletableDeferred<Throwable?>()
+        val read = CompletableDeferred<String?>()
+        val writing = kotlin.concurrent.atomics.AtomicInt(0)
+        val writer =
             launch(kotlinx.coroutines.Dispatchers.Default) {
-                val buf = ByteArray(8192)
+                val chunk = ByteArray(1 + round % 3000)
                 var next = 0
                 try {
                     while (true) {
-                        val n = channel.readAvailable(buf)
-                        if (n < 0) break
-                        for (j in 0 until n) {
-                            if (buf[j] != (next++).toByte()) {
-                                read.complete("byte ${next - 1} out of order")
-                                return@launch
-                            }
-                        }
+                        // a cancelled writer stops at its next write, as the engine's do (each flush is bounded there)
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        for (j in chunk.indices) chunk[j] = (next++).toByte()
+                        channel.writeFully(chunk)
+                        if (!autoFlush) channel.flush()
+                        writing.store(1)
                     }
-                    read.complete(null)
                 } catch (e: Throwable) {
-                    read.complete("the read failed: $e")
+                    wrote.complete(e)
                 }
             }
-            // once the write runs, and a little later each round (0 to 49 µs)
-            while (writing.load() == 0) kotlinx.coroutines.yield()
-            val until =
-                kotlin.time.TimeSource.Monotonic
-                    .markNow() + (round % 50).microseconds
-            while (until.hasNotPassedNow()) {
-                // spins: a suspension would hand the thread over and lose the moment
+        launch(kotlinx.coroutines.Dispatchers.Default) {
+            val buf = ByteArray(8192)
+            var next = 0
+            try {
+                while (true) {
+                    val n = channel.readAvailable(buf)
+                    if (n < 0) break
+                    for (j in 0 until n) {
+                        if (buf[j] != (next++).toByte()) {
+                            read.complete("byte ${next - 1} out of order")
+                            return@launch
+                        }
+                    }
+                }
+                read.complete(null)
+            } catch (e: Throwable) {
+                read.complete("the read failed: $e")
             }
-            val closed = runCatching { close(channel, writer) }.exceptionOrNull()
-            if (closed != null) odd += "round $round: the close failed: $closed"
-            val writeEnd = kotlinx.coroutines.withTimeoutOrNull(5.seconds) { wrote.await() }
-            val readEnd = kotlinx.coroutines.withTimeoutOrNull(5.seconds) { read.await() }
-            val endedRight =
-                writeEnd is ClosedWriteChannelException ||
-                    (writerMayBeCancelled && writeEnd is kotlinx.coroutines.CancellationException)
-            if (!endedRight) odd += "round $round: the write ended with $writeEnd"
-            if (!read.isCompleted) odd += "round $round: the reader never saw the end"
-            readEnd?.let { odd += "round $round: $it" }
-            channel.cancel(null)
-            writer.cancel()
         }
-        return odd
+        // once the write runs, and a little later each round (0 to 49 µs)
+        while (writing.load() == 0) kotlinx.coroutines.yield()
+        val until =
+            kotlin.time.TimeSource.Monotonic
+                .markNow() + (round % 50).microseconds
+        while (until.hasNotPassedNow()) {
+            // spins: a suspension would hand the thread over and lose the moment
+        }
+        val closed = runCatching { close(channel, writer) }.exceptionOrNull()
+        if (closed != null) odd += "round $round: the close failed: $closed"
+        val writeEnd = kotlinx.coroutines.withTimeoutOrNull(5.seconds) { wrote.await() }
+        val readEnd = kotlinx.coroutines.withTimeoutOrNull(5.seconds) { read.await() }
+        val endedRight =
+            writeEnd is ClosedWriteChannelException ||
+                (writerMayBeCancelled && writeEnd is kotlinx.coroutines.CancellationException)
+        if (!endedRight) odd += "round $round: the write ended with $writeEnd"
+        if (!read.isCompleted) odd += "round $round: the reader never saw the end"
+        readEnd?.let { odd += "round $round: $it" }
+        channel.cancel(null)
+        writer.cancel()
     }
 
     /**
