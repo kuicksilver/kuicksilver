@@ -1133,7 +1133,8 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   start); every field checked as the spec defines it (no leading zeros in version 1 numbers, no zone IDs in
   TCP6 and a dotted tail only in an IPv4-mapped address, checked as an IPv4 one, valid family and transport nibbles, a PROXY header only with the combinations section 2.2 lists and an address
   block at least its family's size, a LOCAL header (a health check) accepted with any length, every TLV inside the block, the
-  `PP2_TYPE_SSL` sub-TLVs inside it, a unique ID of at most 128 bytes, a `PP2_TYPE_CRC32C` of 4 bytes, once, verified).
+  `PP2_TYPE_SSL` sub-TLVs inside it, a unique ID of at most 128 bytes, a `PP2_TYPE_CRC32C` of 4 bytes, once,
+  verified, also in a header that names no client).
   Any other byte sequence, a late header and a connection that ends inside one are closed with a reset and reported
   (`connectionRefused`, reason `PROXY protocol header`). The reader takes exactly the header, so a request or ClientHello
   sent with it is not lost. An IPv4 client that the proxy names in the IPv4-mapped form is reported in
@@ -1159,7 +1160,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   `.negative_v2ProxyWithAnUnlistedCombinationIsRefused`, `.v2LocalIsAcceptedWhateverItsFamilyAndLength`,
   `.negative_v2AddressBlockShorterThanItsFamilyIsRefused`,
   `.negative_v2HugeLengthIsRefusedFromTheFixedPartAlone`, `.negative_v2TlvOverrunningTheHeaderIsRefused`,
-  `.negative_v2CrcMismatchIsRefused`, `.negative_v2CrcTlvOfAnotherLengthOrTwiceIsRefused`,
+  `.negative_v2CrcMismatchIsRefused`, `.negative_v2CrcMismatchOfAHeaderThatNamesNoClientIsRefused`, `.negative_v2CrcTlvOfAnotherLengthOrTwiceIsRefused`,
   `.negative_readerFailsOnAConnectionThatEndsInsideTheHeader`, `.negative_readerRefusesAHugeV2LengthWithoutWaitingForTheBody`,
   `.negative_readerRefusesAV1LineWithoutCrlfWithoutWaitingForMore`, `.readerTakesAHeaderSplitIntoSingleBytesAndLeavesWhatFollows`,
   `EngineMainTest.negative_proxyProtocolKeysWithSslPortRefused`; fuzzing: `server.proxyHeader` (`ProxyHeaderFuzzTest`: the

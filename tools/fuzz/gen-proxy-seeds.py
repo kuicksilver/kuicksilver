@@ -40,8 +40,8 @@ def v2(body, ver_cmd=0x21, fam=0x11, length=None):
     return SIG + bytes([ver_cmd, fam]) + struct.pack(">H", len(body) if length is None else length) + body
 
 
-def with_crc(body, fam=0x11):
-    h = bytearray(v2(body + tlv(0x03, b"\0\0\0\0"), fam=fam))
+def with_crc(body, fam=0x11, ver_cmd=0x21):
+    h = bytearray(v2(body + tlv(0x03, b"\0\0\0\0"), ver_cmd=ver_cmd, fam=fam))
     h[-4:] = struct.pack(">I", crc32c(bytes(h)))
     return bytes(h)
 
@@ -70,6 +70,8 @@ seeds = {
     "v2-unspec": mode() + v2(b"\x01\x02\x03", fam=0x00) + GET,
     "v2-crc": mode(7) + with_crc(INET + tlv(0x05, bytes(range(16))) + tlv(0x04, b"\0\0")) + HELLO,
     "v2-crc6": mode() + with_crc(INET6, fam=0x21) + GET,
+    "v2-crc-unspec": mode() + with_crc(b"", fam=0x00) + GET,
+    "v2-crc-local": mode() + with_crc(INET, ver_cmd=0x20) + GET,
     "v2-ssl": mode() + v2(INET + tlv(0x20, SSL) + tlv(0x30, b"ns1") + tlv(0xE0, b"custom")) + GET,
     "v2-tlv-overrun": mode() + v2(INET + b"\x02\x00\x09ab") + GET,
     "v2-huge": mode(limit=3) + v2(INET, length=0xFFFF) + bytes(64),

@@ -41,8 +41,9 @@ internal object ProxyV2 {
     fun withCrc(
         body: ByteArray,
         fam: Int = 0x11,
+        verCmd: Int = 0x21,
     ): ByteArray {
-        val h = header(fam = fam, body = body + tlv(0x03, ByteArray(4)))
+        val h = header(verCmd = verCmd, fam = fam, body = body + tlv(0x03, ByteArray(4)))
         val crc = ProxyProtocolCodec.crc32c(h)
         val at = h.size - 4
         for (i in 0 until 4) h[at + i] = (crc ushr (24 - 8 * i)).toByte()
@@ -348,13 +349,66 @@ class ProxyProtocolCodecTest {
     @Test fun negative_v2CrcMismatchIsRefused() {
         val h = ProxyV2.withCrc(ProxyV2.inet(ProxyV2.tlv(0x02, ascii("example.test"))))
         // the addresses and ports, the AUTHORITY value and the checksum itself; a flipped type or length byte frames other
-        // TLVs (a CRC TLV turned into another type is no CRC TLV: nothing can authenticate its presence), and a flipped
-        // command bit makes a LOCAL header, whose block is discarded unread
-        val covered = (16..27) + (31..42) + (46..49)
+        // TLVs (a CRC TLV turned into another type is no CRC TLV: nothing can authenticate its presence). The command byte: a
+        // flipped bit makes a LOCAL header, whose checksum is checked too
+        val covered = listOf(12) + (16..27) + (31..42) + (46..49)
         assertEquals(50, h.size)
         for (i in covered) {
             val bad = h.copyOf().also { it[i] = (it[i].toInt() xor 0x01).toByte() }
             refused(bad, what = "flipped byte $i")
+        }
+    }
+
+    /**
+     * Section 2.2.3 asks for the check "if the checksum is provided as part of the PROXY header", which names no family and no
+     * command: a header that names no client is checked too, its TLVs after the addresses of the family it announces.
+     */
+    @Test fun negative_v2CrcMismatchOfAHeaderThatNamesNoClientIsRefused() {
+        val more = ProxyV2.tlv(0x02, ascii("example.test"))
+        for (
+        (verCmd, fam, body) in
+        listOf(
+            Triple(0x21, 0x00, ByteArray(0)),
+            Triple(0x21, 0x00, more),
+            Triple(0x20, 0x00, ByteArray(0)),
+            Triple(0x20, 0x00, more),
+            Triple(0x20, 0x11, ProxyV2.inet()),
+            Triple(0x20, 0x21, ByteArray(36) + more),
+            Triple(0x20, 0x11, ByteArray(0)), // LOCAL with a family and no address block: the TLVs come at once
+            Triple(0x20, 0x11, more), // the same, longer than the address block would be
+        )
+        ) {
+            val good = ProxyV2.withCrc(body, fam, verCmd)
+            val what = "0x${verCmd.toString(16)} 0x${fam.toString(16)}, ${body.size} bytes"
+            assertFalse(decode(good).namesClient, what)
+            assertTrue(decode(good).tlvs.isEmpty(), what)
+            for (i in good.size - 4 until good.size) {
+                val bad = good.copyOf().also { it[i] = (it[i].toInt() xor 0x01).toByte() }
+                assertEquals("the PROXY protocol header's CRC32c does not match", refused(bad, what = "$what, byte $i").message)
+            }
+        }
+        val twice = ProxyV2.header(fam = 0x00, body = ProxyV2.tlv(0x03, ByteArray(4)) + ProxyV2.tlv(0x03, ByteArray(4)))
+        assertEquals("two PROXY protocol CRC32c TLVs", refused(twice).message)
+        val short = ProxyV2.header(verCmd = 0x20, fam = 0x00, body = ProxyV2.tlv(0x03, ByteArray(3)))
+        assertEquals("a PROXY protocol CRC32c TLV of 3 bytes", refused(short).message)
+    }
+
+    /**
+     * The block of a header that names no client may hold anything ("The receiver should ignore address information", "discard
+     * the protocol block"): one that is no list of TLVs is skipped, whatever its first bytes look like.
+     */
+    @Test fun v2BlockThatIsNoTlvListIsSkippedWhenNoClientIsNamed() {
+        val crc = ProxyV2.tlv(0x03, ByteArray(4))
+        for ((verCmd, fam) in listOf(0x21 to 0x00, 0x20 to 0x00, 0x20 to 0x11, 0x20 to 0x21, 0x20 to 0x31)) {
+            for (body in listOf(
+                byteArrayOf(3),
+                byteArrayOf(3, 0),
+                byteArrayOf(3, 0, 4, 0),
+                crc + byteArrayOf(1),
+                byteArrayOf(9, -1, -1) + crc,
+            )) {
+                assertFalse(decode(ProxyV2.header(verCmd = verCmd, fam = fam, body = body)).namesClient)
+            }
         }
     }
 

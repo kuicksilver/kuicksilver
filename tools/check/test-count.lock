@@ -4862,6 +4862,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolC
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2AddressBlockShorterThanItsFamilyIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2BadVersionCommandOrFamilyIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2CrcMismatchIsRefused
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2CrcMismatchOfAHeaderThatNamesNoClientIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2CrcTlvOfAnotherLengthOrTwiceIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2HugeLengthIsRefusedFromTheFixedPartAlone
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_v2LocalWithAnInvalidNibbleIsRefused
@@ -4874,6 +4875,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolC
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v1Tcp4
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v1Tcp6IsReportedInCanonicalText
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v1UnknownIgnoresWhatFollows
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v2BlockThatIsNoTlvListIsSkippedWhenNoClientIsNamed
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v2CrcThatMatchesIsTaken
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v2LocalAndUnspecKeepTheRealAddresses
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.v2LocalIsAcceptedWhateverItsFamilyAndLength
