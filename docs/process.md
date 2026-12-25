@@ -264,7 +264,7 @@ tests on API 24 (emulator)`, so that a failure on an old runtime shows up before
   `--illegal-native-access=deny --enable-native-access=ALL-UNNAMED`. A missing JDK fails the step with the command that
   installs one.
 - The API 24 step runs `androidConnectedCheck` of the `kuicksilver.kmp` modules, as the `android (24)` job does, with
-  its one retry of a stalled APK install ([`tools/ci/android-connected-check.sh`](../tools/ci/android-connected-check.sh)).
+  its retries of a stalled APK install ([`tools/ci/android-connected-check.sh`](../tools/ci/android-connected-check.sh)).
   It never uses the emulator of the other device steps: [`tools/ci/avd-api24.sh`](../tools/ci/avd-api24.sh) starts the
   AVD `ksl_api24` headless on console port 5580, unless it already runs there, points Gradle at that device alone
   (`ANDROID_SERIAL=emulator-5580`) and shuts it down afterwards only if it started it. Before the tests it checks the

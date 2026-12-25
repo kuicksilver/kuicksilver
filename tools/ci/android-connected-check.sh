@@ -2,7 +2,7 @@
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
 # Runs `./gradlew androidConnectedCheck` on the CI emulator with install timeouts that a slow API 24 emulator can meet,
-# and again, at most twice, only when a run failed because a test APK could not be installed: ddmlib's "Failed to
+# and again, at most twice for each module whose install stalls, only when a run failed because a test APK could not be installed: ddmlib's "Failed to
 # install-write all apks" after the `cmd package install-write` shell stream stalled (ShellCommandUnresponsiveException).
 #
 # Where the stall's 4 minutes came from (runs 40636584799, 40645584772, 43654092978, 46008475587 and 46038965099, API 24;
@@ -17,16 +17,18 @@
 # InstallOption.install_apk_timeout; 360 s when unset, DdmlibAndroidDeviceController.execute). The DSL
 # `installation { timeOutInMs }`, which the KMP androidDeviceTest also has, does not reach either: AGP gives it to its
 # own ConnectedDeviceProvider, and UTP's controller sets ddmlib's DdmPreferences timeout to Int.MAX_VALUE anyway.
-# This script exports ADB_INSTALL_TIMEOUT (4, ddmlib's own default, unless the caller set it; whole minutes, as ddmlib
+# This script exports ADB_INSTALL_TIMEOUT (2 unless the caller set it; whole minutes, as ddmlib
 # parses it) and passes -Pandroid.experimental.testOptions.installApkTimeout=<that + 5 minutes>, so ddmlib's limit fires
 # first, with the message the retry rule below knows. UTP runs inside the Gradle daemon (Launcher.launchRunner in a class
 # loader of its own), and the daemon takes the environment of each build's client, so the variable reaches it also when a
 # daemon was already running. Run 46051828817 raised it to 10 minutes: the stalled install of http3 then stayed silent for
 # exactly 10 (18:55:17 -> 19:05:20) and passed in 3 s on the retry, so a stall is a hang, not slow I/O (healthy installs
-# take 2-8 s), and a longer limit only makes each stall cost more; the retry is what recovers. On each retry this script
+# take 2-8 s), and a longer limit only makes each stall cost more; the retry is what recovers. Each install may stall on
+# its own: in run 51690053922 those of http2, ktor-client and ktor-server did, one after the other, and the first two passed
+# on their retry, so the limit is each module's, not the run's. On each retry this script
 # prints the device's memory and its PackageManager, installd and low-memory-killer lines for that.
 #
-# Any other failure, and a third failure, fails the step. A retry runs the same tasks less the connected test tasks of
+# Any other failure, and a third stall of one module, fails the step. A retry runs the same tasks less the connected test tasks of
 # the modules that passed in an earlier run of this script: those whose task did not fail and that wrote a result XML
 # under <module>/build/outputs/androidTest-results/connected during that run (-x :<module>:connectedAndroidDeviceTest);
 # the stalled modules and the ones Gradle had not reached yet run again. Only the install is the flaky part, and a test
@@ -92,16 +94,17 @@ while [ $# -gt 0 ]; do
 done
 # ddmlib's no-output limit for install-create, install-write and install-commit, and UTP's limit for the whole install
 # (see the header)
-: "${ADB_INSTALL_TIMEOUT:=4}"
+: "${ADB_INSTALL_TIMEOUT:=2}"
 [[ $ADB_INSTALL_TIMEOUT =~ ^[1-9][0-9]{0,2}$ ]] || { echo "android-connected-check.sh: ADB_INSTALL_TIMEOUT must be whole minutes, 1-999" >&2; exit 2; }
 export ADB_INSTALL_TIMEOUT
 # AGP warns that an experimental option is set: expected, this one has no stable name
 args+=("-Pandroid.experimental.testOptions.installApkTimeout=$(( (ADB_INSTALL_TIMEOUT + 5) * 60 ))")
-max_retries=2
+max_stalls=2   # of one module; its next one fails the step
 log=$(mktemp) stamp=$(mktemp)
 trap 'rm -f "$log" "$log.plain" "$stamp"' EXIT
 only_stalled_tasks_failed() {   # every failure is a connected test task of a module whose test APK install stalled
   local what line t m n=0 stalled
+  failed_modules=()
   # the modules with a stall of their own (see the header); a module with any other install failure is not among them
   stalled=$(awk '
     function modof(s,  f) { f = substr(s, index(s, "Failed to install split APK(s): [")); sub(/-androidTest\.apk\].*$/, "", f)
@@ -132,9 +135,16 @@ only_stalled_tasks_failed() {   # every failure is a connected test task of a mo
     # not grep -q after a pipe: an early exit would make the first grep's SIGPIPE the status (pipefail)
     grep -F "Failed to install split APK(s): [" "$log.plain" |
       grep -F "/$m/build/outputs/apk/androidTest/$m-androidTest.apk]" > /dev/null || return 1
-    n=$((n + 1))
+    n=$((n + 1)); failed_modules+=("$m")
   done <<< "$(grep -oE "Execution failed for task '[^']+'" "$log.plain" | sed -E "s/^[^']*'([^']+)'$/\\1/" | sort -u)"
   [ "$n" -gt 0 ]
+}
+stall_allowed() {   # counts the stall of each module in failed_modules; 1 when one of them has had its retries
+  local m
+  for m in "${failed_modules[@]}"; do
+    [ "$(printf '%s\n' ${stalls[@]+"${stalls[@]}"} | grep -cxF -- "$m")" -lt "$max_stalls" ] || return 1
+  done
+  stalls+=("${failed_modules[@]}")
 }
 tests_failed() {
   grep -Eq '.+ > .+\[.+\][[:space:]]+FAILED[[:space:]]*$' "$log.plain" ||
@@ -154,7 +164,7 @@ passed_modules() {   # the modules whose connected test task passed in this run:
     printf '%s\n' "$m"
   done
 }
-excludes=() retry=0
+excludes=() stalls=() failed_modules=() retry=0
 while :; do
   touch "$stamp"
   # find -newer is strict: a second between the stamp and the run keeps a result file of this run newer than the stamp
@@ -165,13 +175,13 @@ while :; do
   [ "$rc" -eq 0 ] && exit 0
   # a colored console wraps FAILED in ANSI escapes (run 45987232788): the rules read the output without them
   LC_ALL=C sed $'s/\x1b\\[[0-9;?]*[ -/]*[@-~]//g' "$log" > "$log.plain"
-  if [ "$retry" -lt "$max_retries" ] && grep -q "Failed to install-write all apks" "$log.plain" &&
-    grep -q "ShellCommandUnresponsiveException" "$log.plain" && only_stalled_tasks_failed && ! tests_failed; then
+  if grep -q "Failed to install-write all apks" "$log.plain" &&
+    grep -q "ShellCommandUnresponsiveException" "$log.plain" && only_stalled_tasks_failed && ! tests_failed && stall_allowed; then
     retry=$((retry + 1))
     while IFS= read -r m; do
       [ -n "$m" ] && excludes+=(-x ":$m:connectedAndroidDeviceTest")
     done <<< "$(passed_modules)"
-    echo "::warning::androidConnectedCheck: a test APK install stalled (ShellCommandUnresponsiveException, ADB_INSTALL_TIMEOUT=$ADB_INSTALL_TIMEOUT min); retry $retry of $max_retries${excludes[*]:+, without the passed ${excludes[*]}}"
+    echo "::warning::androidConnectedCheck: a test APK install stalled (ShellCommandUnresponsiveException, ADB_INSTALL_TIMEOUT=$ADB_INSTALL_TIMEOUT min); retry $retry, of ${failed_modules[*]}${excludes[*]:+, without the passed ${excludes[*]}}"
     # what the device was doing: /data, memory, and the package manager's, installd's and the low memory killer's lines
     adb shell df /data || true
     adb shell cat /proc/meminfo 2> /dev/null | head -n 4 || true
