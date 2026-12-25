@@ -8383,7 +8383,8 @@ the connection ended up with, and a client may not start a connection of another
 each connection starts in v1 with a ticket and a token for v2, so it runs a full handshake, without 0-RTT and without
 skipping a Retry. `connectEarly` then sends no early data, and under `EarlyDataState.Required` it fails with
 `ZeroRttRejected`. Where resumption matters more, leave `initialVersion` unset: the client starts in v2, the version of its
-tickets, at the price of one more round trip (a Version Negotiation) with a server that speaks only v1.
+tickets, at the price of one more round trip (a Version Negotiation) with a server that speaks only v1. With such a server
+it never resumes either, for the same reason: the connection starts in v2, and that server's tickets and tokens are for v1.
 
 A server for HTTP/3 keeps v1 in its `versions`: `h3` in Alt-Svc or DNS does not say which QUIC versions it means, and some
 clients speak only v1 (RFC 9369 section 4).
