@@ -222,6 +222,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   timer any more, so connects and connections on it waited without end, and a handler that threw kept the connection's streams
   and waiting calls from learning of its end. An endpoint loop that dies now always closes the endpoint and tells every
   connection and every connect under way.
+- TLS on Apple platforms: a failure while the answer of the platform's trust evaluation is read rejects the certificate chain.
+  It ended the process.
 - `kuicksilver-ktor-client`: an error while expired idle connections are closed is logged and the next pass goes on. It ended
   the engine's background eviction, and idle connections of both pools then stayed open until the client closed.
 - `kuicksilver-ktor-server`: an application log (`environment.log`) that throws no longer fails the engine's start, ends a
