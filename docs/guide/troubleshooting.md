@@ -394,8 +394,10 @@ unused connections on the client side.
 `ConnectionLost.Internal` is a bug, a `TofuStore` that failed to store a key, or a failing endpoint loop. The peer gets a
 CONNECTION_CLOSE with `INTERNAL_ERROR` (0x01, reason "internal error"); the exception itself stays on your side. When the
 loop itself died nothing is sent, and the peer sees an idle timeout. A loop that died is logged at `Error` ("endpoint <address> loop <n>: <what>; closing the
-endpoint"), and exceptions that escaped a loop coroutine are counted in `EndpointStats.uncaughtFailures`. Please report
-it with the stack trace of its `cause`.
+endpoint"). An exception that ended a single task of the loop does not end the endpoint: it is counted in
+`EndpointStats.uncaughtFailures` and logged at `Error` with its stack trace ("endpoint <address> loop <n>: a task of the
+loop failed and was dropped: <exception>"), at most one line a minute per loop. Please report either with the stack trace
+of its `cause`.
 
 ### 0-RTT is rejected
 

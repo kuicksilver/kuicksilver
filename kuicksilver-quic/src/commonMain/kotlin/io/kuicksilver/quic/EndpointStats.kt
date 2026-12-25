@@ -103,7 +103,7 @@ public class EndpointStats internal constructor(
      */
     @property:ExperimentalKuicksilverApi
     public val pathValidationFailures: Long = 0,
-    /** Exceptions that escaped a coroutine of the endpoint loop (none is expected): counted instead of reaching the thread's uncaught-exception handler. */
+    /** Exceptions that escaped a coroutine of the endpoint loop (none is expected): counted, and logged at [LogLevel.Error] (at most one line a minute per loop), instead of reaching the thread's uncaught-exception handler. */
     @property:ExperimentalKuicksilverApi
     public val uncaughtFailures: Long = 0,
     /** Socket sends that threw (a filter, an unreachable route); their datagrams count in [datagramsDroppedSocket][EndpointStats.datagramsDroppedSocket]. */

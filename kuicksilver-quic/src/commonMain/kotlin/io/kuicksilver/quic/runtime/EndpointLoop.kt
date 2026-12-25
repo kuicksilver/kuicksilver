@@ -105,11 +105,11 @@ internal class EndpointLoop private constructor(
     /** Allocates the batches' buffers (a test seam: a failing allocator). */
     allocate: (Int) -> PacketBuffer = PacketBuffer::allocate,
 ) : QuicEndpoint {
-    /** Last-resort failures of coroutines the loop launched (none is expected to throw): counted, never handed to the thread's uncaught handler, which on Android kills the process. */
+    /** Last-resort failures of coroutines the loop launched (none is expected to throw): counted and logged ([uncaught]), never handed to the thread's uncaught handler, which on Android kills the process. */
     internal val uncaughtFailures = AtomicLong(0)
     internal val scope =
         CoroutineScope(
-            SupervisorJob() + dispatcher + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> uncaughtFailures.incrementAndFetch() },
+            SupervisorJob() + dispatcher + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> uncaught(e) },
         )
 
     /** The preferred-address sockets; emptied when the preferred address goes down ([dropPreferred]). Loop dispatcher only. */
@@ -117,6 +117,19 @@ internal class EndpointLoop private constructor(
 
     /** Lifecycle counters, the connection listener and the logger of this loop (docs/guide/quic.md, "Observability"). */
     internal val observer = LoopObserver(config.logger, config.listener)
+
+    private val uncaughtLines = LineLimiter(UNCAUGHT_LINE_EVERY) { now().nanos }
+
+    /** [e] left a coroutine of the loop: counted, and named in the log, one line per [UNCAUGHT_LINE_EVERY] at most. Any thread; never throws. */
+    private fun uncaught(e: Throwable) {
+        uncaughtFailures.incrementAndFetch()
+        val kept = uncaughtLines.take()
+        if (kept < 0) return
+        observer.logger.emit(LogLevel.Error, e) {
+            "endpoint ${io.localAddress} loop $index: a task of the loop failed and was dropped: $e" +
+                if (kept > 0) " ($kept more since the last such line)" else ""
+        }
+    }
 
     // one unsynchronised CSPRNG stream per loop: every call into the core stays on this loop's thread
     internal val core: EndpointCore
@@ -958,6 +971,9 @@ internal class EndpointLoop private constructor(
         /** Bytes per datagram slot of the runtime's batches: the largest UDP payload it sends or receives. */
         const val SLOT_SIZE: Int = 1500
         const val FORWARD_MAX: Int = SLOT_SIZE
+
+        /** At most one line per this time names an exception that left a coroutine of the loop; the counter counts them all. */
+        internal val UNCAUGHT_LINE_EVERY: Duration = Duration.parse("1m")
 
         /** How long `connect` waits for `QuicTokenStore.take` (and a stored token for `put`) before going on without it. */
         val STORE_CALL_TIMEOUT: Duration = Duration.parse("250ms")
