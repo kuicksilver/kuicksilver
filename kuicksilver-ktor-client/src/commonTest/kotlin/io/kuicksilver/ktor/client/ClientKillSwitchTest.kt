@@ -350,7 +350,8 @@ class ClientKillSwitchTest {
     /**
      * `closeHttp3Connections()` between a request getting its pooled connection and opening its stream: the request is
      * provably unsent (this client's own GOAWAY), so it goes again on a new connection instead of failing. With
-     * [earlyData] the connection is a 0-RTT one, still handshaking when the request takes it.
+     * [earlyData] the connection is a 0-RTT one, still handshaking when the request takes it: what the server sends is held
+     * from before the connection until the close.
      */
     private fun closeWhileAcquired(earlyData: Boolean) =
         h3Test {
@@ -359,22 +360,47 @@ class ClientKillSwitchTest {
                 val accepted = AtomicReference(emptyList<Http3Connection>())
                 val ep = recordingH3(gate, accepted, earlyData)
                 val port = ep.localAddress.port
+                val fromServer = ReceiveGate()
                 try {
-                    testClient(Http3Discovery.H3Only, engine = { http3 { earlyData { enabled = earlyData } } }).use { c ->
+                    testClient(Http3Discovery.H3Only, engine = {
+                        http3 {
+                            earlyData { enabled = earlyData }
+                            endpointIoForTest = { local -> fromServer.open(local) }
+                        }
+                    }).use { c ->
                         val engine = c.engine as KuicksilverEngine
                         assertEquals("ok", c.get("https://127.0.0.1:$port/").bodyAsText())
                         // with 0-RTT: forget the connection, so the next request resumes on a new one in 0-RTT
-                        if (earlyData) engine.h3.dropConnectionsForTest().forEach { it.close() }
+                        if (earlyData) {
+                            withTimeoutOrNull(30.seconds) { while (engine.h3.ticketsForTest() == 0) kotlinx.coroutines.yield() }
+                                ?: fail("no session ticket within 30 s")
+                            engine.h3.dropConnectionsForTest().forEach { it.close() }
+                            fromServer.hold()
+                        }
                         val fired = AtomicBoolean(false)
-                        engine.h3.afterAcquireForTest = { if (fired.compareAndSet(false, true)) c.closeHttp3Connections() }
+                        val handshaken = CompletableDeferred<Boolean>()
+                        engine.h3.afterAcquireForTest = {
+                            if (fired.compareAndSet(false, true)) {
+                                handshaken.complete(
+                                    engine.h3
+                                        .connectionsForTest()
+                                        .single()
+                                        .quic.isHandshakeComplete,
+                                )
+                                c.closeHttp3Connections()
+                                fromServer.release()
+                            }
+                        }
                         val r = c.get("https://127.0.0.1:$port/")
                         assertTrue(fired.load(), "the hook ran")
+                        assertEquals(!earlyData, handshaken.await(), "the handshake was complete when the request had its connection")
                         assertEquals("ok", r.bodyAsText())
                         assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
                         assertEquals(2, r.kuicksilverDiagnostics?.attempts, "repeated once, on a new connection")
                         assertEquals(if (earlyData) 3 else 2, accepted.load().size)
                     }
                 } finally {
+                    fromServer.release()
                     ep.close()
                     coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
                 }

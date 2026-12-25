@@ -12,10 +12,14 @@ import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.serialization.*
+import io.ktor.util.*
 import io.ktor.util.reflect.*
 import io.ktor.utils.io.charsets.*
 import io.ktor.websocket.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlin.test.*
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -374,17 +378,62 @@ class WebSocketTest : ClientLoader(except(ENGINES_WITHOUT_WS)) {
             }
         }
 
+    /**
+     * Ktor's test sends 1000 frames, reads nothing and checks nothing. Here the incoming channel is bounded, the frames are
+     * read once it has overflowed, and each echo is compared.
+     */
     @Test
     fun testIncomingOverflow() =
         clientTests {
+            val capacity = 8
+            lateinit var taken: MutableStateFlow<Int>
             config {
-                install(WebSockets)
+                taken = MutableStateFlow(0)
+                install(WebSockets) {
+                    channels { incoming = bounded(capacity) }
+                    extensions { install(countingIncoming(taken)) }
+                }
             }
 
             test { client ->
                 client.webSocket("$TEST_WEBSOCKET_SERVER/websockets/echo") {
                     repeat(1000) {
-                        send("test")
+                        send("test $it")
+                    }
+                    // the frame after the ones the channel holds was taken from the wire: it waits for room
+                    withTimeout(20.seconds) { taken.first { it > capacity } }
+                    assertTrue(taken.value < 1000, "the incoming channel is not bounded")
+                    repeat(1000) {
+                        assertEquals("test $it", (incoming.receive() as Frame.Text).readText())
+                    }
+                }
+            }
+        }
+
+    /** An extension that offers nothing to the server and counts in [taken] the frames the session took from the wire. */
+    private fun countingIncoming(taken: MutableStateFlow<Int>) =
+        object : WebSocketExtensionFactory<Unit, WebSocketExtension<Unit>> {
+            override val key = AttributeKey<WebSocketExtension<Unit>>("CountingIncoming")
+            override val rsv1 = false
+            override val rsv2 = false
+            override val rsv3 = false
+
+            override fun install(config: Unit.() -> Unit): WebSocketExtension<Unit> {
+                val factory = this
+                return object : WebSocketExtension<Unit> {
+                    override val factory = factory
+                    override val protocols = emptyList<WebSocketExtensionHeader>()
+
+                    override fun clientNegotiation(negotiatedProtocols: List<WebSocketExtensionHeader>) = true
+
+                    override fun serverNegotiation(requestedProtocols: List<WebSocketExtensionHeader>) =
+                        emptyList<WebSocketExtensionHeader>()
+
+                    override fun processOutgoingFrame(frame: Frame) = frame
+
+                    override fun processIncomingFrame(frame: Frame): Frame {
+                        taken.update { it + 1 }
+                        return frame
                     }
                 }
             }

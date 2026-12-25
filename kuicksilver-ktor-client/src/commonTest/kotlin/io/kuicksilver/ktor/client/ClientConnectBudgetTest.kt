@@ -1021,6 +1021,11 @@ class ClientConnectBudgetTest {
         }
     }
 
+    /**
+     * A session whose main connection ended before its CONNECT sets up a new one with what its deadline (3 s) has left, not
+     * with a whole connect timeout. At least 1 s of it is gone when the first connection ends, and the path carries nothing
+     * from then on: the second setup is given no more than the rest, and the session fails at its own deadline.
+     */
     @Test fun negative_aSessionsNewMainConnectionGetsWhatItsDeadlineLeft() {
         if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
         clientTest(60.seconds) {
@@ -1029,29 +1034,50 @@ class ClientConnectBudgetTest {
             try {
                 testClient(Http3Discovery.H3Only, engine = {
                     resolverForTest = { _, p -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), p)) }
-                    connectTimeout = 1500.milliseconds
+                    connectTimeout = 3.seconds
                     http3 { endpointIoForTest = { local -> ios.open(local) } }
                 }).use { c ->
                     val engine = c.engine as KuicksilverEngine
-                    ios.delayReceived(250.milliseconds)
-                    var first = true
+                    val url = Url("https://server.test:$port/wt")
+                    // the session's call as webTransport makes it, here to read the budget of its setups
+                    val call =
+                        HttpRequestBuilder()
+                            .apply {
+                                url("https://server.test:$port/wt")
+                                method = io.ktor.http.HttpMethod("CONNECT")
+                                timeout { connectTimeoutMillis = 3_000 }
+                            }.build()
+                    val budgets = kotlin.concurrent.atomics.AtomicReference(emptyList<Duration>())
+                    engine.h3.beforeSetupForTest = { budgets.store(budgets.load() + call.attributes[ConnectBudgetKey].left()) }
+                    ios.delayReceived(500.milliseconds)
+                    val started = TimeSource.Monotonic.markNow()
+                    val connections = AtomicInt(0)
                     engine.h3.webTransportStepForTest = { step ->
-                        if (step == "connection" && first) {
-                            first = false
+                        if (step == "connection" && connections.addAndFetch(1) == 1) {
                             ios.cut()
                             for (x in engine.h3.connectionsForTest()) x.close()
                         }
                     }
-                    val url = Url("https://server.test:$port/wt")
-                    val started =
-                        kotlin.time.TimeSource.Monotonic
-                            .markNow()
                     val r =
-                        runCatching { engine.h3.webTransport(url, http3Request("CONNECT", "server.test:$port", "/wt"), emptyList(), 1_500) }
+                        runCatching {
+                            engine.h3.webTransport(
+                                url,
+                                http3Request("CONNECT", "server.test:$port", "/wt"),
+                                emptyList(),
+                                3_000,
+                                callData = call,
+                            )
+                        }
                     val took = started.elapsedNow()
                     r.getOrNull()?.close(0, "")
-                    assertTrue(r.isFailure, "the session could not have a connection")
-                    assertTrue(took < 2.seconds, "the session took $took, past its 1.5 s deadline")
+                    assertEquals(1, connections.load(), "the first connection came up, and no other")
+                    val left = budgets.load()
+                    assertEquals(2, left.size, "two setups: $left")
+                    assertTrue(left[1] < 2750.milliseconds, "the second setup was given ${left[1]}, 2.5 s were left at most")
+                    val x = r.exceptionOrNull()
+                    assertTrue(x?.isSetupTimeout() == true, "the session ended as a setup timeout: $r")
+                    assertTrue("connect_timeout=3000 ms" in x.message.orEmpty(), "it names the session's ct: ${x.message}")
+                    assertTrue(took < 3500.milliseconds, "the session took $took, past its 3 s deadline")
                 }
             } finally {
                 server.stopSuspend(0, 0)

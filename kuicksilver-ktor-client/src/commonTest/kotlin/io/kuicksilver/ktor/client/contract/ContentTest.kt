@@ -316,8 +316,8 @@ class ContentTest : ClientLoader(timeout = 1.minutes) {
     fun testFormDataWithContentLength() =
         clientTests {
             test { client ->
-                client
-                    .submitForm {
+                val response =
+                    client.submitForm {
                         url("$TEST_SERVER/content/file-upload")
                         method = HttpMethod.Put
 
@@ -335,7 +335,10 @@ class ContentTest : ClientLoader(timeout = 1.minutes) {
                                 },
                             ),
                         )
-                    }.body<Unit>()
+                    }
+                // Ktor's test takes any status: the server answers 400 or 500 to a length, a part or a value that is wrong
+                assertEquals(HttpStatusCode.OK, response.status)
+                response.body<Unit>()
             }
         }
 

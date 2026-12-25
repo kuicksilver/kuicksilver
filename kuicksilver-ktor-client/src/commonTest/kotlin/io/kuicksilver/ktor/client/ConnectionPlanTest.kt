@@ -25,6 +25,7 @@ import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.ktor.client.dns.SvcbRecord
 import io.kuicksilver.ktor.client.dns.SvcbTestEncoder
 import io.kuicksilver.ktor.network.TcpAddress
+import io.kuicksilver.ktor.network.engineSelector
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.AdmissionDecision
 import io.kuicksilver.quic.ConnectionAdmission
@@ -37,6 +38,7 @@ import io.kuicksilver.tls.EchKey
 import io.kuicksilver.tls.EchServerKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -2291,9 +2293,7 @@ class ConnectionPlanTest {
     @Test fun negative_aTakenTcpTwinGetsAnotherPair() {
         if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
         clientTest {
-            val selector =
-                io.ktor.network.selector
-                    .SelectorManager(Dispatchers.Default)
+            val selector = engineSelector(Dispatchers.IO)
             var held: io.ktor.network.sockets.ServerSocket? = null
             val tried = ArrayList<Int>()
             try {
@@ -2378,9 +2378,7 @@ class ConnectionPlanTest {
                         }
 
                         Ep.RejectsTcpHolds -> {
-                            val selector =
-                                io.ktor.network.selector
-                                    .SelectorManager(Dispatchers.Default)
+                            val selector = engineSelector(Dispatchers.IO)
                             val (q, tcp) = withTcpTwin(selector) { p -> quicServer("h3", port = p).let { it to it.localAddress.port } }
                             serving.launch { rejectEveryRequest(q) }
                             // the connections it holds, closed with the row (the leak sentinel counts each accepted one)
@@ -2479,9 +2477,7 @@ class ConnectionPlanTest {
                         }
 
                         Ep.CrashesTcpForward -> {
-                            val selector =
-                                io.ktor.network.selector
-                                    .SelectorManager(Dispatchers.Default)
+                            val selector = engineSelector(Dispatchers.IO)
                             val (h, tcp) = withTcpTwin(selector) { p -> goAwayServer(port = p).let { it to it.localAddress.port } }
                             serving.launch { takeAndCrash(h, sends) }
                             serving.launch { forwardEvery(tcp, selector, port) }
@@ -2494,9 +2490,7 @@ class ConnectionPlanTest {
                         }
 
                         Ep.CrashesTcpPoisonable -> {
-                            val selector =
-                                io.ktor.network.selector
-                                    .SelectorManager(Dispatchers.Default)
+                            val selector = engineSelector(Dispatchers.IO)
                             val (h, tcp) = withTcpTwin(selector) { p -> goAwayServer(port = p).let { it to it.localAddress.port } }
                             serving.launch { takeAndCrash(h, sends) }
                             val generation = AtomicInt(0)

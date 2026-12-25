@@ -118,6 +118,11 @@ internal class ReceiveGate {
             }
         }
 
+    /** Holds what comes from now on, without a handshake that arms it. */
+    fun hold() {
+        held.compareAndSet(null, kotlinx.coroutines.CompletableDeferred())
+    }
+
     /** Lets the held datagrams through; whether the hold was armed. */
     fun release(): Boolean = held.exchange(null)?.complete(Unit) == true
 

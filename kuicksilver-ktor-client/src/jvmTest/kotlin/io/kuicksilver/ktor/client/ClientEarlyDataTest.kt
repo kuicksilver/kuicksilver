@@ -99,7 +99,9 @@ class ClientEarlyDataTest {
                 }).use { c ->
                     val engine = c.engine as KuicksilverEngine
                     assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version)
-                    assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version) // the ticket arrived meanwhile
+                    assertEquals(HttpProtocolVersion.HTTP_3_0, c.get(url).version)
+                    withTimeoutOrNull(30.seconds) { while (engine.h3.ticketsForTest() == 0) kotlinx.coroutines.yield() }
+                        ?: kotlin.test.fail("no session ticket within 30 s")
                     engine.h3.dropConnectionsForTest().forEach { it.close() }
                     relay.blocked = true
                     onBlocked()
@@ -339,14 +341,35 @@ class ClientEarlyDataTest {
     /**
      * On a network where QUIC was never seen working, a 0-RTT connection does not win the race before the handshake
      * completes (as Chromium requires confirmation there): HTTP/1.1 wins at once, and QUIC is not recorded as working on
-     * that network.
+     * that network. Stall detection is off: it would take a GET sent on the 0-RTT connection to HTTP/1.1 too.
      */
     @Test fun earlyConnectionDoesNotWinTheRaceOnAnUnconfirmedNetwork() =
         h3Test {
             var network = "A"
-            ticketThenUdpBlocked(20.seconds, { network }, onBlocked = { network = "B" }) { url, c, engine ->
+            // the races on B: who won, and why HTTP/3 lost when it failed
+            val races = java.util.concurrent.CopyOnWriteArrayList<Pair<HttpProtocolVersion, Throwable?>>()
+            val listener =
+                object : KuicksilverEventListener() {
+                    override fun raceEnded(
+                        request: io.ktor.client.request.HttpRequestData,
+                        winner: HttpProtocolVersion,
+                        headStart: kotlin.time.Duration,
+                        h3Failure: Throwable?,
+                    ) {
+                        if (network == "B") races += winner to h3Failure
+                    }
+                }
+            ticketThenUdpBlocked(
+                20.seconds,
+                { network },
+                onBlocked = { network = "B" },
+                engine = { http3 { stall { enabled = false } } },
+                listener = listener,
+            ) { url, c, engine ->
                 val t0 = TimeSource.Monotonic.markNow()
                 val r = c.get(url)
+                assertEquals(listOf<Pair<HttpProtocolVersion, Throwable?>>(HttpProtocolVersion.HTTP_1_1 to null), races.toList())
+                assertEquals(FallbackReason.H3NotReady, r.kuicksilverDiagnostics?.fallback)
                 assertEquals(HttpProtocolVersion.HTTP_1_1, r.version)
                 assertEquals("h1", r.bodyAsText())
                 assertTrue(t0.elapsedNow() < 10.seconds, "HTTP/1.1 waited ${t0.elapsedNow()}")

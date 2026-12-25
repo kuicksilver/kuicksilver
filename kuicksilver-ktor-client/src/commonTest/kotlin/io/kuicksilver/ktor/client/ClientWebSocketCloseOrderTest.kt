@@ -1089,6 +1089,8 @@ class ClientWebSocketCloseOrderTest {
         tls: Boolean,
         answers: Boolean,
         slowHeldEnd: (suspend () -> Unit)? = null,
+        /** [slowHeldEnd] never ends by itself: the engine must cut it, at a bound that is not far above the grace. */
+        cut: Boolean = false,
     ) = clientTest {
         val conns = CompletableDeferred<RawConnection>()
         val frames = CompletableDeferred<List<String>>()
@@ -1151,6 +1153,10 @@ class ClientWebSocketCloseOrderTest {
                     )
                     val bound = heldBound.await()
                     assertTrue(bound >= e.webSockets.hurryGraceMillis, "the held end's in-order end got $bound ms, less than the grace")
+                    if (cut) {
+                        assertFalse(slowEnded.isCompleted, "an end that never ends was cut")
+                        assertTrue(bound <= 2 * e.webSockets.hurryGraceMillis, "the held end's in-order end got $bound ms")
+                    }
                     if (!slowEnded.isCompleted) {
                         // the end was cut: by its bound (a stalled host) or by something else
                         assertTrue(heldCutAfter.isCompleted, "the held end's in-order end neither ended nor was cut")
@@ -1185,12 +1191,12 @@ class ClientWebSocketCloseOrderTest {
 
     /**
      * A held end whose in-order end takes longer than the grace: the stall is in the engine's wait for that end (the hook
-     * holds it 400 ms), not in the transport, whose end the release already started and which takes it at once. The engine
+     * holds it for good), not in the transport, whose end the release already started and which takes it at once. The engine
      * cuts the wait at its bound, not before, and the transport still ends cleanly. A transport that is itself still
      * writing when the bound cuts the wait (abandonWebSocketOutputHold, then the engine's reset) is not exercised here.
      */
     @Test fun negative_engineCloseCutsAHeldEndSlowerThanTheGraceAtItsBound() =
-        engineCloseH1(tls = true, answers = false, slowHeldEnd = { kotlinx.coroutines.delay(400) }) // past the 200 ms grace
+        engineCloseH1(tls = true, answers = false, slowHeldEnd = { kotlinx.coroutines.awaitCancellation() }, cut = true)
 
     @Test fun negative_engineCloseEndsT2AgainstAPlainServerThatKeepsTheConnection() = engineCloseH1(tls = false, answers = true)
 

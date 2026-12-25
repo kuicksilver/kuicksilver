@@ -613,11 +613,29 @@ class ClientAltSvcTest {
     /**
      * ALTSVC frames are learned by one coroutine, the last frame of an origin winning: an `h3` followed by a `clear` ends
      * cleared, whatever the scheduling, and a flood waits as at most one value per origin (bounded by the origins kept),
-     * not as a coroutine per frame. Before, every frame launched its own coroutine, unbounded and in no order.
+     * not as a coroutine per frame. Before, every frame launched its own coroutine, unbounded and in no order. For the
+     * bound the learner is held in the store, so that it takes nothing of the flood.
      */
     @Test fun negative_altSvcFramesLearnedInOrderAndBounded() =
         clientTest {
-            testClient(Http3Discovery.Auto).use { c ->
+            val held = "https://held.example"
+            val learning = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val learn = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val kept = InMemoryAltSvcStore()
+            val store =
+                object : AltSvcStore by kept {
+                    override fun put(
+                        origin: String,
+                        entries: List<AltSvcEntry>,
+                    ) {
+                        if (origin.startsWith(held)) {
+                            learning.complete(Unit)
+                            kotlinx.coroutines.runBlocking { learn.await() }
+                        }
+                        kept.put(origin, entries)
+                    }
+                }
+            testClient(Http3Discovery.Auto, engine = { http3 { altSvcStore = store } }).use { c ->
                 val engine = c.engine as KuicksilverEngine
                 val url = io.ktor.http.Url("https://example.com/")
                 repeat(5_000) {
@@ -630,8 +648,14 @@ class ClientAltSvcTest {
                 engine.onAltSvcFrame(url, "h3=\":443\"")
                 engine.altSvcFramesApplied.first { it >= engine.altSvcFramesReceived }
                 assertEquals(listOf(443), engine.altSvcSnapshot(url).map { it.port })
-                repeat(AltSvcCache.MAX_ORIGINS + 500) { engine.onAltSvcFrame(io.ktor.http.Url("https://o$it.example/"), "clear") }
-                assertTrue(engine.altSvcFramesWaiting <= AltSvcCache.MAX_ORIGINS, "${engine.altSvcFramesWaiting} waiting")
+                try {
+                    engine.onAltSvcFrame(io.ktor.http.Url("$held/"), "h3=\":443\"")
+                    kotlinx.coroutines.withTimeout(20.seconds) { learning.await() }
+                    repeat(AltSvcCache.MAX_ORIGINS + 500) { engine.onAltSvcFrame(io.ktor.http.Url("https://o$it.example/"), "clear") }
+                    assertEquals(AltSvcCache.MAX_ORIGINS, engine.altSvcFramesWaiting, "one value for each of the last origins waits")
+                } finally {
+                    learn.complete(Unit)
+                }
                 engine.altSvcFramesApplied.first { it >= engine.altSvcFramesReceived }
             }
         }

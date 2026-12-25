@@ -1159,24 +1159,35 @@ class PacEngineAppleTest {
             assertEquals(0, PacScripts.downloads)
         }
 
+    /** A script is kept for 30 minutes, one WPAD found for 5, a failure for 1: to the millisecond, then downloaded again. */
     @Test fun scriptsAreKeptUntilTheyExpire() =
         runBlocking {
             var now = 0L
             PacScripts.nowForTest = { now }
-            servePac(
-                ArrayList(),
-                "200 OK",
-                "function FindProxyForURL() { return 'DIRECT'; }".encodeToByteArray(),
-                connections = 2,
-            ) { port ->
-                val url = "http://127.0.0.1:$port/p.pac"
-                PacScripts.script(url, 5_000)
-                PacScripts.script(url, 5_000)
-                assertEquals(1, PacScripts.downloads)
-                now += PacScripts.SCRIPT_TTL_MILLIS
-                PacScripts.script(url, 5_000)
-                assertEquals(2, PacScripts.downloads)
+            val script = "function FindProxyForURL() { return 'DIRECT'; }"
+
+            suspend fun keptFor(
+                millis: Long,
+                url: String,
+                expected: String?,
+                discovered: Boolean = false,
+            ) {
+                val before = PacScripts.downloads
+                assertEquals(expected, PacScripts.script(url, 5_000, discovered))
+                assertEquals(before + 1, PacScripts.downloads)
+                now += millis - 1
+                assertEquals(expected, PacScripts.script(url, 5_000, discovered))
+                assertEquals(before + 1, PacScripts.downloads, "$url is downloaded again before its $millis ms are over")
+                now += 1
+                assertEquals(expected, PacScripts.script(url, 5_000, discovered))
+                assertEquals(before + 2, PacScripts.downloads, "$url is kept past its $millis ms")
             }
+            servePac(ArrayList(), "200 OK", script.encodeToByteArray(), connections = 2) { port ->
+                keptFor(30 * 60_000L, "http://127.0.0.1:$port/p.pac", script)
+            }
+            PacScripts.downloadForTest = { url -> script.takeIf { "wpad" in url } }
+            keptFor(5 * 60_000L, "http://wpad.test/wpad.dat", script, discovered = true)
+            keptFor(60_000L, "http://missing.test/p.pac", null)
         }
 
     /**

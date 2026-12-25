@@ -8,6 +8,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * An origin cannot point the client's QUIC Initials at its loopback, link-local or private network, or at a multicast or
@@ -70,7 +71,9 @@ class AltSvcDestinationTest {
      * `1.2.3.4.5`): RFC 1123 section 2.1 keeps host names from looking like a dotted-decimal number.
      */
     @Test fun negative_ambiguousOrInvalidNumericAltSvcHostRefused() {
-        for (origin in listOf("https://example.com/", "https://127.0.0.1:8443/")) {
+        // a loopback origin may name a loopback address, so only "never" keeps these from it
+        assertTrue(AltSvcDestination.allowed("127.0.0.1", "127.0.0.1"))
+        for (origin in listOf("example.com", "127.0.0.1")) {
             for (alt in listOf(
                 "0177.0.0.1",
                 "0x7f.1",
@@ -88,6 +91,7 @@ class AltSvcDestinationTest {
                 "1.16777216",
             )) {
                 assertFalse(AltSvcDestination.allowed(origin, alt), "$alt from $origin")
+                assertEquals(AltSvcDestination.Class.Never, AltSvcDestination.classify(alt), alt)
             }
         }
     }

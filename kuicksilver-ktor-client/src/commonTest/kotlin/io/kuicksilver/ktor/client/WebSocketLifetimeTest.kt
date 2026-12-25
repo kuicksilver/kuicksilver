@@ -670,8 +670,11 @@ class WebSocketLifetimeTest {
                 s.session.outgoing.send(Frame.Close())
                 val first = s.lifetime.remainingCloseWaitMillis()
                 assertTrue(first in 1..60_000, "$first")
+                // the subject is the clock: some of the wait goes by, so that a restarted one is seen to be longer
+                while (s.lifetime.remainingCloseWaitMillis() > first - 100) kotlinx.coroutines.yield()
+                val later = s.lifetime.remainingCloseWaitMillis()
                 s.session.outgoing.send(Frame.Close()) // a second Close does not restart it
-                assertTrue(s.lifetime.remainingCloseWaitMillis() <= first)
+                assertTrue(s.lifetime.remainingCloseWaitMillis() <= later, "a second Close restarted the wait")
                 s.release.complete(Unit)
                 s.call.complete()
                 s.call.join()

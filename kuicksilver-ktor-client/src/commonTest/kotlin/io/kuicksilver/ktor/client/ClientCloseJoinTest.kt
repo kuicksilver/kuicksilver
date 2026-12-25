@@ -6,23 +6,32 @@ package io.kuicksilver.ktor.client
 
 import io.ktor.client.request.get
 import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
+import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.readByteArray
+import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.readByteArray
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -86,22 +95,54 @@ class ClientCloseJoinTest {
             }
         }
 
+    /**
+     * A call reading its body when the engine is closed gets the whole of it: the server holds the second half until the
+     * cleanup was seen not to touch the call's connection after the close.
+     */
     @Test fun joiningWaitsForACallStillReadingItsBody() =
         h3Test {
-            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            val rest = kotlinx.coroutines.CompletableDeferred<Unit>()
+            // the cleanup came to the call's connection: its orderly close began
+            val closing = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val (server, port) =
+                testServer {
+                    routing {
+                        get("/") {
+                            call.respondBytesWriter {
+                                writeStringUtf8("first ")
+                                flush()
+                                rest.await()
+                                writeStringUtf8("second")
+                            }
+                        }
+                    }
+                }
             val sink = CountingQlogSink()
             try {
                 testClient(Http3Discovery.H3Only, engine = { observability { qlog = sink } }).use { c ->
                     val job = c.engine.coroutineContext.job
                     c.prepareGet("https://127.0.0.1:$port/").execute { r ->
-                        c.close() // the call in flight finishes first, then the cleanup
+                        val body = r.bodyAsChannel()
+                        assertEquals("first ", body.readByteArray(6).decodeToString())
+                        (c.engine as KuicksilverEngine).h3.settleStartedForTest = { closing.complete(Unit) }
+                        // the engine itself, as the owner of a shared one closes it: HttpClient.close() comes to it only once the
+                        // client's calls are over
+                        c.engine.close()
+                        // a cleanup that does not wait for the call comes to its connection within a few ms
+                        assertNull(withTimeoutOrNull(500.milliseconds) { closing.await() }, "the cleanup closes a connection in use")
                         assertFalse(job.isCompleted, "the cleanup waits for the call")
-                        assertEquals("ok", r.bodyAsText())
+                        rest.complete(Unit)
+                        assertEquals("second", body.readBuffer().readByteArray().decodeToString())
                     }
+                    withTimeout(10.seconds) { (c.engine as KuicksilverEngine).cleanup.join() }
+                    c.close() // its job is a child of the engine's
                     withTimeout(10.seconds) { job.join() }
+                    assertTrue(closing.isCompleted, "the cleanup came to the connection once the call was over")
+                    assertEquals(1, sink.opened.load())
                     assertEquals(sink.opened.load(), sink.closed.load())
                 }
             } finally {
+                rest.complete(Unit)
                 server.stop(100, 500)
             }
         }
