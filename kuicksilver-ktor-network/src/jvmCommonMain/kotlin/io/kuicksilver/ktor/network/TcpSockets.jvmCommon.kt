@@ -10,6 +10,7 @@ import io.ktor.network.sockets.ServerSocket
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.aSocket
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import kotlinx.coroutines.flow.StateFlow
 import java.net.ProtocolFamily
 import java.net.StandardProtocolFamily
 import java.nio.channels.DatagramChannel
@@ -252,6 +253,8 @@ internal actual fun Socket.sendFailuresForTest(): SendFailures? = (this as? KslN
 internal actual fun Socket.afterAbortChannelEndForTest(hook: (() -> Unit)?) {
     if (this is KslNioSocket) afterAbortChannelEndForTest = hook
 }
+
+internal actual fun Socket.inputDroppedForTest(): StateFlow<Long>? = (this as? KslNioSocket)?.inputDropped
 
 internal actual fun Socket.writeLoopEndedForTest(): Boolean? = (this as? KslNioSocket)?.writeLoopEnded
 

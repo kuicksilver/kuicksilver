@@ -42,10 +42,21 @@ class ResolveTcpTest {
     /** An invalid IPv6 literal fails at once instead of being handed to the system resolver as a name. */
     @Test fun negative_invalidIpv6LiteralIsNotLookedUp() =
         runBlocking<Unit> {
-            blockingLookupForTest = { name, _ -> error("looked up: $name") }
+            // recorded, not thrown: a failed lookup is an IOException to the caller too, as the refusal of a literal is
+            val asked = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            blockingLookupForTest = { name, _ ->
+                asked.trySend(name)
+                emptyList()
+            }
             try {
-                assertFailsWith<IOException> { resolveTcp("[::zz]", 80) }
-                assertFailsWith<IOException> { resolveTcp("g::1", 80) }
+                for (literal in listOf("[::zz]", "g::1")) {
+                    assertFailsWith<IOException>(literal) { resolveTcp(literal, 80) }
+                    // the race of the engines' connect asks one family at a time
+                    assertFailsWith<IOException>(literal) { SystemResolution(literal, 80).addresses(true) }
+                    assertEquals(emptyList(), SystemResolution(literal, 80).addresses(false), literal)
+                }
+                asked.close()
+                assertEquals(emptyList(), asked.toList(), "handed to the resolver as names")
             } finally {
                 blockingLookupForTest = null
             }
@@ -124,25 +135,43 @@ class ResolveTcpTest {
             }
         }
 
-    /** Answers are kept for the platform's TTLs (the JDK's `networkaddress.cache.ttl`), positive and negative alike. */
+    /**
+     * Answers are kept for the platform's TTLs (the JDK's `networkaddress.cache.ttl` and its negative one), each kind for
+     * its own: to the last millisecond, and asked for again after it.
+     */
     @Test fun answersAreKeptForTheirTtl() =
         runBlocking<Unit> {
             var calls = 0
+            var now = 5_000L
             blockingLookupForTest = { name, _ ->
                 calls++
                 if (name == "none.test") throw IOException("NXDOMAIN") else listOf(TcpAddress(byteArrayOf(127, 0, 0, 1), 0))
             }
             try {
                 cacheTtlForTest = LookupTtl(30, 10)
+                lookupClocks = LookupClocks({ now }, { now })
                 clearLookupCacheForTest()
                 repeat(3) { resolveFamily("kept.test", false) }
                 repeat(3) { assertFailsWith<IOException> { resolveFamily("none.test", false) } }
                 assertEquals(2, calls)
+                now += 9_999
+                assertFailsWith<IOException> { resolveFamily("none.test", false) }
+                assertEquals(2, calls, "the failure is kept for its 10 s")
+                now += 1
+                assertFailsWith<IOException> { resolveFamily("none.test", false) }
+                assertEquals(3, calls, "the failure is not kept past its 10 s")
+                now += 19_999
+                resolveFamily("kept.test", false)
+                assertEquals(3, calls, "the address is kept for its 30 s")
+                now += 1
+                resolveFamily("kept.test", false)
+                assertEquals(4, calls, "the address is not kept past its 30 s")
                 cacheTtlForTest = LookupTtl(0, 0)
                 clearLookupCacheForTest()
                 repeat(2) { resolveFamily("kept.test", false) }
-                assertEquals(4, calls)
+                assertEquals(6, calls)
             } finally {
+                lookupClocks = LookupClocks()
                 cacheTtlForTest = null
                 clearLookupCacheForTest()
                 blockingLookupForTest = null

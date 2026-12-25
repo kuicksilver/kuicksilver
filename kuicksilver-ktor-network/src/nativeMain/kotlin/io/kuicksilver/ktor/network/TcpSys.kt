@@ -23,13 +23,6 @@ internal expect val afInet6: Int
 internal expect val bsdSockaddr: Boolean
 
 /**
- * Whether the read loop shuts the receiving direction down when it ends before the end of the stream (the application
- * stopped reading, a failure): POSIX keeps or drops later input quietly, but Winsock resets the connection when data
- * arrives after `SD_RECEIVE`, which can destroy a response still to be written. At the end of the stream it always does.
- */
-internal expect val tcpShutdownReadBeforeEnd: Boolean
-
-/**
  * How long the read loop first waits for the selector to report data or the end of the stream before it tries the
  * receive again, or null to wait until it does. ktor-network's selector on Windows re-issues `WSAEventSelect` for each
  * socket every round and completes only the waits that match the events `WSAEnumNetworkEvents` reports. `FD_CLOSE` (and,

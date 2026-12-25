@@ -80,7 +80,7 @@ kuicksilver-ktor-network/src/jvmTest/kotlin/io/kuicksilver/ktor/network/TcpWrite
 kuicksilver-ktor-network/src/mingwTest/kotlin/io/kuicksilver/ktor/network/WindowsTcpSocketTest.kt	1
 kuicksilver-ktor-network/src/mingwTest/kotlin/io/kuicksilver/ktor/network/WindowsWinsockErrorTest.kt	1
 kuicksilver-ktor-network/src/nativeTest/kotlin/io/kuicksilver/ktor/network/DescriptorClosed.native.kt	1
-kuicksilver-ktor-network/src/nativeTest/kotlin/io/kuicksilver/ktor/network/TcpSocketsNativeTest.kt	8
+kuicksilver-ktor-network/src/nativeTest/kotlin/io/kuicksilver/ktor/network/TcpSocketsNativeTest.kt	6
 kuicksilver-ktor-network/src/posixTest/kotlin/io/kuicksilver/ktor/network/HardStopCloseTest.kt	1
 kuicksilver-ktor-network/src/posixTest/kotlin/io/kuicksilver/ktor/network/ListenerRebindTest.kt	6
 kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/CloseWithinTest.kt	2

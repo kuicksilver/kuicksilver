@@ -24,9 +24,9 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The Native TCP socket's close keeps its order: the write loop drains what the application wrote, and only then is the
- * read loop cancelled (its end shuts the read side down, TCP_SHUT_RD on POSIX) and the descriptor closed. Cancelling the
- * read loop while the write loop still drains lets the kernel drop the response's tail: on Linux a close with unread
- * received data (a pipelined request after `Connection: close`) sends a reset instead of the rest.
+ * read loop cancelled and the descriptor closed. Cancelling the read loop while the write loop still drains lets the kernel
+ * drop the response's tail: on Linux a close with unread received data (a pipelined request after `Connection: close`)
+ * sends a reset instead of the rest.
  */
 class NativeCloseOrderTest {
     @Test fun closeEndsTheReadLoopOnlyAfterTheWriteLoopDrained() =

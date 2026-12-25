@@ -13,6 +13,8 @@ import io.ktor.utils.io.ClosedByteChannelException
 import io.ktor.utils.io.InternalAPI
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.io.keptCause
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -193,5 +195,28 @@ internal class DeliveringReadChannel(
     private companion object {
         /** [recorded]'s mark of a clean end. */
         val CLEAN = ClosedByteChannelException(null)
+    }
+}
+
+/**
+ * How many bytes a TCP socket reads and drops once the application stopped reading (it cancelled the read channel) while
+ * the connection goes on. The connection must outlive that stop: a response may still be on its way out. So the peer's bytes
+ * are taken, its end or its reset is still noticed, and a close finds no unread input, which the kernel would answer with a
+ * reset. Past the limit the read loop ends and the rest is left to flow control: a peer that sends for ever costs neither a
+ * coroutine nor the traffic, and a close then does leave input unread and can reset the connection. The socket's close ends
+ * the dropping in any case: reading on after it, the staged close of RFC 9112 section 9.6, is the caller's (an HTTP server's).
+ */
+internal const val READ_DROP_LIMIT: Long = 256L * 1024
+
+/**
+ * Runs [block], which hands input to this channel. Its failure is dropped when the application has stopped reading: the
+ * channel ended then, not the connection. A cancellation of the caller is thrown all the same.
+ */
+internal suspend inline fun ByteWriteChannel.unlessStopped(block: () -> Unit) {
+    try {
+        block()
+    } catch (e: Exception) {
+        if (!isClosedForWrite) throw e
+        currentCoroutineContext().ensureActive()
     }
 }

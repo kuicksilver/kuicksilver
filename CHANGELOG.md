@@ -224,6 +224,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   when the answer to a certificate evaluation came on another thread before `SecTrustEvaluateAsyncWithError` had returned:
   the answer released the `SecTrust` that call was still using. The verifier now holds it until both are done. Seen twice
   on the iOS simulator; 0.2.0, 0.2.1 and 0.3.0-rc1 have the same code.
+- TCP sockets (`kuicksilver-ktor-network`): when the application stops reading a connection (it cancels the read channel) while
+  a response is still being sent, bytes the peer sends meanwhile no longer reset the connection and cut the response. The socket
+  shuts its receiving direction down only at the peer's end; until then it reads and drops up to 256 KiB of what the peer still
+  sends and leaves the rest to flow control. As before, a close with input unread past that limit, and bytes that arrive after
+  the close, can still reset the connection.
 - QUIC: a peer that stalls for a moment while its socket overflows no longer holds the connection at 1200-byte packets for a
   minute. The lost packets look like a path that stopped carrying large ones, so the size drops to 1200; one probe of the old
   size now follows as soon as the peer answers again, and restores it when it gets through. When it is lost, or the path loses

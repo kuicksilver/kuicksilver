@@ -62,6 +62,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -729,7 +730,10 @@ class SocketTlsTest {
             }
         }
 
-    /** Opens the client's read channel, waits in a read on it, and [end]s the socket meanwhile. */
+    /**
+     * Opens the client's read channel, waits in a read on it, and [end]s the socket meanwhile. With [refuseKtors] the
+     * channel is the application's ([TlsSocket.openReadChannel]), else the one the engines open ([openDeliveringReadChannel]).
+     */
     private fun pendingAtLocalEnd(
         refuseKtors: Boolean,
         aborted: Boolean = false,
@@ -741,7 +745,7 @@ class SocketTlsTest {
                 val c = withTimeout(20.seconds) { srv.client() }
                 // ktor's own extension (a reference typed Socket) is refused, without using up the socket's read channel
                 if (refuseKtors) assertRefusesKtorsChannel(c)
-                val r = c.openReadChannel()
+                val r = if (refuseKtors) c.openReadChannel() else c.openDeliveringReadChannel()
                 val started = CompletableDeferred<Unit>()
                 // undispatched: the read runs here until it suspends, so it waits in awaitContent when [end] comes
                 val read =
@@ -751,7 +755,9 @@ class SocketTlsTest {
                     }
                 assertTrue(started.isCompleted && !read.isCompleted, "the read waits before the end")
                 end(c)
-                val failure = withTimeout(10.seconds) { read.await() }.exceptionOrNull()
+                val waited = withTimeout(10.seconds) { read.await() }
+                // -1 is a clean end, which the peer did not send (RFC 9846 section 6.1: its close_notify)
+                val failure = assertNotNull(waited.exceptionOrNull(), "the pending read returned ${waited.getOrNull()}, no failure")
                 assertTrue(failure !is CancellationException, "the pending read failed with $failure")
                 assertLocalClose(r, failure)
                 withTimeout(20.seconds) { c.socketContext.join() }

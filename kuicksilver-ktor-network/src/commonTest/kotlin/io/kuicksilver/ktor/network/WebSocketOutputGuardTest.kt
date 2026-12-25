@@ -361,12 +361,14 @@ class WebSocketOutputGuardTest {
      */
     @Test fun negative_textEndingInsideACharacterNeverArrivesWhole() =
         runTest {
-            val wire = ByteChannel()
+            val wire = RecordingOutput()
             val guarded = guardWebSocketOutput(wire, masking = true)
             guarded.writeFully(frame(0x01, bytes(0x61)) + frame(0x80, bytes(0x62, 0xE2)))
             assertFails { guarded.flush() }
             assertNotNull(wire.closedCause, "reset inside the frame")
-            assertTrue(runCatching { frames(wire) }.getOrNull()?.any { it.fin } != true, "the message never arrives whole")
+            val first = 2 + 4 + 1 // the header, the key, the payload
+            assertEquals(0x01, wire.byteAt(0), "the first frame went out")
+            assertCutFrame(wire, at = first, b0 = 0x80, length = 2, masked = true)
         }
 
     /** The same for a compressed text message: its decompression ends before its last compressed piece leaves. */
@@ -375,13 +377,27 @@ class WebSocketOutputGuardTest {
             val d = MessageDeflater(6, 15, noContextTakeover = false)
             val data = d.compress(bytes(0x61, 0xE2), fin = true)
             d.close()
-            val wire = ByteChannel()
+            val wire = RecordingOutput()
             val guarded = guardWebSocketOutput(wire, masking = false, compression = SentCompression.PerMessage)
             guarded.writeFully(frame(0xC1, data))
             assertFails { guarded.flush() }
-            assertNotNull(wire.closedCause)
-            assertTrue(runCatching { frames(wire) }.getOrNull()?.any { it.fin } != true, "the message never arrives whole")
+            assertNotNull(wire.closedCause, "reset inside the frame")
+            assertCutFrame(wire, at = 0, b0 = 0xC1, length = data.size, masked = false)
         }
+
+    /** The last frame on [wire] starts [at] with [b0] and announces [length] payload bytes, of which not all went out. */
+    private fun assertCutFrame(
+        wire: RecordingOutput,
+        at: Int,
+        b0: Int,
+        length: Int,
+        masked: Boolean,
+    ) {
+        assertEquals(b0, wire.byteAt(at))
+        assertEquals((if (masked) 0x80 else 0) or length, wire.byteAt(at + 1), "the length the frame announces")
+        val payload = wire.handedOn - at - 2 - (if (masked) 4 else 0)
+        assertTrue(payload in 0 until length, "$payload of $length payload bytes went out: the message never arrives whole")
+    }
 
     /** An empty last frame of a text message that ends inside a character is refused before its header: Close 1011. */
     @Test fun negative_emptyLastFrameOfInvalidTextClosesWith1011() =
@@ -616,6 +632,33 @@ class WebSocketOutputGuardTest {
             assertEquals(2L + payload.size + 4, wire.queued, "the header, the payload and the tail were handed on")
             assertEquals(false, guarded.isAtWebSocketFrameBoundary(), "a frame cut inside its tail is not at a frame boundary")
         }
+
+    /**
+     * An output that keeps every byte handed to it, also once it is cancelled: ktor's `ByteChannel` throws the cause from
+     * then on instead of what it holds, so it cannot show what went out before a reset.
+     */
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
+    private class RecordingOutput : io.ktor.utils.io.ByteWriteChannel {
+        private val buffer = kotlinx.io.Buffer()
+        val handedOn: Int get() = buffer.size.toInt()
+
+        /** The byte at [i], or -1 when no more than [i] bytes were handed on. */
+        fun byteAt(i: Int): Int = if (i < buffer.size) buffer[i.toLong()].toInt() and 0xff else -1
+
+        override var closedCause: Throwable? = null
+            private set
+        override val autoFlush: Boolean get() = true
+        override val isClosedForWrite: Boolean get() = closedCause != null
+        override val writeBuffer: kotlinx.io.Sink get() = buffer
+
+        override suspend fun flush() {}
+
+        override suspend fun flushAndClose() {}
+
+        override fun cancel(cause: Throwable?) {
+            closedCause = cause ?: kotlinx.io.IOException("cancelled without a cause")
+        }
+    }
 
     /**
      * An output that takes writes into its buffer; a flush once it holds [stallAt] bytes or more completes [stalled] and
