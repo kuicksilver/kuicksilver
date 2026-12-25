@@ -490,7 +490,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>223 controls in 66 test classes</summary>
+<details><summary>227 controls in 66 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientBodyCancellationTest`: `negative_aBodyThatCancelsItselfFailsTheCallWithItsReasonH1`, `negative_aCancelledCallWithABodyStaysCancelledH1`
@@ -509,7 +509,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H1AfterResponseTest`: `negative_connectionListsFollowTheListRules`
 - `H1CancelledBodyCopyTest`: `negative_aChunkedRequestBodyCutInsideAChunkFailsForTheHandler`, `negative_aContentLengthRequestBodyCutByACancellationFailsForTheHandler`
 - `H1CancelledBodyTest`: `negative_aBodyCancelledWithAJobsCancellationKeepsTheCause`, `negative_aBodyWhoseCallWasCancelledBeforeItsParserRanFails`, `negative_aChunkedBodyCutAtItsLastChunkFails`, `negative_aChunkedBodyCutBetweenChunksFails`, `negative_aChunkedBodyCutInsideAChunkFails`, `negative_aCloseDelimitedBodyCutByItsCallFails`, `negative_aContentLengthBodyCutByItsCallFails`, `negative_anUploadCutByItsCallFailsTheConnectionsOutput`
-- `H1CloseNotifyRuleTest`: `negative_aCutRequestThatCannotSayItsEndResetsTheConnection`
+- `H1CloseNotifyRuleTest`: `negative_aCancelledEndOfACutWebSocketResetsTheConnection`, `negative_aCloseMeanwhileCutsTheLastWordOfACutWebSocket`, `negative_aCutRequestThatCannotSayItsEndResetsTheConnection`, `negative_aCutWebSocketThatCannotSayItsEndResetsTheConnection`, `negative_theServersInputIsDrainedBehindTheLastWord`
 - `H1ContentLengthTest`: `negative_aKnownLengthIsTheOneDeclared`, `negative_aLengthInTheContentsFieldsFramesIt`, `negative_aLengthThatIsNoNumberIsRefused`, `negative_aRequestWithoutContentNeverDeclaresAny`, `negative_aWrappersLengthGoesBeforeAField`, `negative_theRequestAfterOneWithoutContentArrivesWhole`
 - `H1FailedBodyTest`: `negative_aByteArrayBodyOfAnotherLengthThanItsContentLengthFailsTheCall`, `negative_aFailedWriteChannelBodyIsNotSentAsComplete`, `negative_aStreamedBodyLongerThanItsContentLengthFailsTheCall`, `negative_aStreamedBodyShorterThanItsContentLengthFailsTheCall`
 - `H1IdleConnectionTest`: `negative_strayBytesCloseAnIdleConnectionWhileIdle`, `negative_theIdleWatchIsTheOnlyReaderOfAnIdleConnectionsInput`
@@ -563,9 +563,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ### <a id="s3-20-1"></a>3.20.1 WebSocket handshake and framing (RFC 6455 §4.1, §4.2, §5, §7.4, §8.1, §10.4; RFC 7692 §6.1)
 
-<details><summary>80 controls in 21 test classes</summary>
+<details><summary>84 controls in 22 test classes</summary>
 
-- `ClientWebSocketCloseOrderTest`: `negative_bytesAfterThePlainServersCloseAreDropped`, `negative_bytesAfterTheTlsServersCloseAreDropped`, `negative_h2BytesAfterTheServersCloseAreDropped`, `negative_h3BytesAfterTheServersCloseAreDropped`
+- `ClientWebSocketCloseOrderTest`: `negative_aSessionCutWithFramesQueuedOverTlsEndsWithCloseNotifyWhenTheServerReads`, `negative_bytesAfterThePlainServersCloseAreDropped`, `negative_bytesAfterTheTlsServersCloseAreDropped`, `negative_h2BytesAfterTheServersCloseAreDropped`, `negative_h3BytesAfterTheServersCloseAreDropped`, `negative_nothingQueuedOverTlsLeavesOnceTheCutConnectionIsGivenBack`
+- `ClientWebSocketCutOverTlsTest`: `negative_aFrameCutOverTls12EndsWithInternalError`, `negative_aFrameCutOverTls13EndsWithCloseNotify`
 - `ClientWebSocketHandshakeTest`: `negative_connectionWithoutUpgradeTokenFailsTheHandshake`, `negative_frameOverTheLimitClosesWith1009`, `negative_malformedExtensionsFailTheHandshake`, `negative_missingAcceptFailsTheHandshake`, `negative_missingConnectionFailsTheHandshake`, `negative_missingUpgradeFailsTheHandshake`, `negative_otherUpgradeFailsTheHandshake`, `negative_subprotocolWhenNoneOfferedFailsTheHandshake`, `negative_twoAcceptsFailTheHandshake`, `negative_twoExtensionsFieldsFailTheHandshake`, `negative_twoSubprotocolsFailTheHandshake`, `negative_unicodeSpaceAroundTheAcceptFailsTheHandshake`, `negative_unicodeSpaceAroundTheSubprotocolFailsTheHandshake`, `negative_unicodeSpaceAroundUpgradeFailsTheHandshake`
 - `CutMessageOverTlsTest`: `negative_aWebSocketCutInsideAFrameFailsAtTheClient`, `negative_aWebSocketCutInsideAFrameFailsAtTheServer`
 - `FieldListsTest`: `negative_aWebSocketExtensionListOutsideTheGrammarIsMalformed`

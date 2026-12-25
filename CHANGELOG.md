@@ -101,11 +101,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `close_notify` and a FIN where OpenSSL has no error alert to send: from a TLS 1.3 client and a TLS 1.2 server (RFC 9846
   section 6.1: "Each party MUST send a "close_notify" alert before closing its write side of the connection, unless it has
   already sent some error alert"). The peer saw a reset without either. A TLS 1.3 server and a TLS 1.2 client still send
-  `internal_error`; so does the Ktor client for a request body cut over TLS 1.2, where it reset the connection. A peer reads
-  such an end as the clean end of the TLS stream, so what shows that a message was cut is its own framing, which does not
-  change: HTTP/1.1 sends no last chunk or stays short of its Content-Length, HTTP/2 resets the stream, a WebSocket frame stays
-  incomplete. A protocol that only the end of the connection delimits needs an end mark of its own (docs/guide/tls.md). An
-  explicit `abort()`, a transport that failed, a peer that does not read and a stop past its grace are still resets.
+  `internal_error`; so does the Ktor client over TLS 1.2 for a request body that was cut and for an HTTP/1.1 WebSocket cut
+  inside a frame or with frames still queued at its close wait, where it reset the connection. A peer reads `close_notify`
+  as the clean end of the TLS stream, so what shows that a message was cut is its own framing, which does not change:
+  HTTP/1.1 sends no last chunk or stays short of its Content-Length, HTTP/2 resets the stream, a WebSocket frame stays
+  incomplete. A protocol that only the end of the connection delimits needs an end mark of its own (docs/guide/tls.md).
+  Among the ends that are still resets: an explicit `abort()`, a transport that failed, a peer that does not read within
+  the bound, a stop past its grace, a `TlsSocket` whose coroutine context was cancelled, and a session that holds part of
+  a handshake message of the peer.
 - Ktor server on the JVM (breaking): `tls { cipherSuites }`, `tls { sniSelector }`, `tls { sessionTickets }` and
   `tls { keylog }` next to Ktor's own `sslConnector` (`-sslPort`) fail the start with `TlsException.Config` naming them,
   as the other settings that connector cannot express already did. They were dropped without a word, and the port served

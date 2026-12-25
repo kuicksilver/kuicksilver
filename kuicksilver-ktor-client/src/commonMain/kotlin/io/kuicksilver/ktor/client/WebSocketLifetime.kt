@@ -167,8 +167,8 @@ internal val WebSocketLifetimeKey: AttributeKey<WebSocketLifetime> = AttributeKe
  * - once the session queued its own Close, its coroutines have the close wait (T1, counted from that Close,
  *   [remainingCloseWaitMillis]) to write it and to see the server's Close; a session still running then (a server that
  *   never answers, or never takes the Close) is cancelled, whichever way its call ended (RFC 6455 section 7.1.1: the
- *   client may close "in abnormal cases"), and its transport is ended at once (reset when its writer had not finished:
- *   what it had queued never leaves after the close wait);
+ *   client may close "in abnormal cases"), and its transport is ended at once (reset when its writer had not finished,
+ *   over TLS behind an alert or close_notify when the server still reads: `H1Connection.endCutWebSocket`);
  * - a call that ends with a cause before that closes the session the same way (RFC 6455 sections 7.1.7 and 7.3: an
  *   established connection ends with the closing handshake): one Close, 1001 Going Away, or the application's own code
  *   when it sends one meanwhile (Ktor's own answer to the cancellation, a Close 1000 without a reason, goes out as 1001),
@@ -249,8 +249,9 @@ internal class WebSocketLifetime(
             }
 
     /**
-     * The session was cut at the end of the close wait (T1): what it still had queued must not leave after it, so the
-     * transport is reset rather than closed in order behind it.
+     * The session was cut at the end of the close wait (T1): it sends nothing more, so the transport is reset rather than
+     * closed in order behind what it still had queued (over TLS and HTTP/1.1 the records already encrypted go ahead of the
+     * session's last word, `H1Connection.endCutWebSocket`).
      */
     val cutByCloseWait: Boolean get() = cut.load()
     private val cut = AtomicBoolean(false)
@@ -884,8 +885,7 @@ internal class HeldTransportEnd(
 
     override fun cancel(cause: Throwable?) {
         // the frame guard's reset of a stream its writer cut inside a frame: the engine ends the transport after the session
-        // (a reset, from webSocketTransportEnd), not the output under it now (over TLS a failed output would send an alert
-        // and a FIN before that reset)
+        // (from webSocketTransportEnd), not the output under it now
         @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
         if (cause is io.kuicksilver.ktor.network.WebSocketFrameCutException) return
         out.cancel(keptCause(cause))
