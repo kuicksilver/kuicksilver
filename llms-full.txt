@@ -6664,7 +6664,7 @@ Not configurable, listed so you can plan around them:
 | Limit | Value |
 |---|---|
 | Client endpoint's RTT memory | the last smoothed RTT (1 ms..10 s) of connections that ended on the endpoint's own socket, per server address and port, at most 256 addresses (least recently stored dropped); replaces `expert { initialRtt }` for the next connection to that address |
-| PMTUD | base 1200 bytes, 20-byte steps, 3 probes per size, a new search every 10 minutes, a 60 s pause after a black hole |
+| PMTUD | base 1200 bytes, 20-byte steps, 3 probes per size, a new search every 10 minutes, a 60 s pause after a black hole unless one probe of the old size, sent once the peer answers again, gets through |
 | Retry tokens | valid for 10 s |
 | Glitch bucket | 1000 tokens, 33 back per second (QUIC and HTTP/3) |
 | Connection ID rotation | every migration and every 10 000 1-RTT packets |

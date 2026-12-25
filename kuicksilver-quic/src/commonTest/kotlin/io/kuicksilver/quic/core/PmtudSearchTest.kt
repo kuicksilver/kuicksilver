@@ -304,6 +304,102 @@ class PmtudSearchTest {
         assertEquals(1200, reset.current)
     }
 
+    /** [raised], whose packets 10..12 at the size in use were lost: a black-hole verdict at [now], datagram 20 the last one sent. */
+    private fun Pmtud.verdict(now: TimeMark) {
+        for (seq in 10L..12L) onPacketLost(1340, seq)
+        onDatagramSent(20)
+        assertTrue(takeBlackHole(now))
+        assertEquals(1200, current)
+    }
+
+    /**
+     * A verdict whose lost packets never arrive (a stalled peer whose socket overflowed) is checked with one probe of the size before
+     * it, sent once a packet from after the verdict is acknowledged (RFC 8899 section 5.2, the BASE state): acknowledged, it brings
+     * the search state back without the pause.
+     */
+    @Test fun oneProbeOfTheOldSizeUndoesAWrongBlackHoleVerdict() {
+        val m = raised()
+        m.verdict(t0)
+        assertEquals(0, m.nextProbeSize(at(10.milliseconds)), "nothing sent after the verdict was acknowledged yet")
+        m.onPacketAcked(1200, 20)
+        assertEquals(0, m.nextProbeSize(at(20.milliseconds)), "sent before the verdict: the peer may still be stalled")
+        m.onPacketAcked(60, 21)
+        assertEquals(1340, m.nextProbeSize(at(30.milliseconds)))
+        m.deferProbe()
+        assertEquals(1340, m.nextProbeSize(at(40.milliseconds)), "held by the congestion window: asked for again")
+        m.onProbeSent(30, 1340)
+        assertEquals(0, m.nextProbeSize(at(50.milliseconds)), "one at a time")
+        m.onProbeAcked(1340, 30, at(60.milliseconds), 22)
+        assertEquals(1340, m.current)
+        assertFalse(m.pausedForTest)
+        assertEquals(1420, m.nextProbeSize(at(70.milliseconds)), "the search goes on where it was")
+    }
+
+    /** The probe of the old size is lost: the pause stands, with no second one, and only its own late acknowledgment ends it. */
+    @Test fun negative_aLostProbeOfTheOldSizeLeavesTheBlackHolePause() {
+        val m = raised()
+        m.verdict(t0)
+        m.onPacketAcked(1200, 21)
+        assertEquals(1340, m.nextProbeSize(t0))
+        m.onProbeSent(30, 1340)
+        m.onProbeDeclaredLost(30, at(50.milliseconds))
+        m.onTimeout(at(1.seconds))
+        m.onPacketAcked(1200, 23)
+        assertEquals(0, m.nextProbeSize(at(1.seconds)), "one probe, then the pause")
+        assertEquals(0, m.nextProbeSize(at(59.seconds)))
+        assertTrue(m.pausedForTest)
+        assertEquals(1200, m.current)
+        assertEquals(t0 + 60.seconds, m.timeout())
+        assertEquals(1340, m.nextProbeSize(at(60.seconds)), "after the pause the search starts from the base")
+
+        val late = raised()
+        late.verdict(t0)
+        late.onPacketAcked(1200, 21)
+        assertEquals(1340, late.nextProbeSize(t0))
+        late.onProbeSent(30, 1340)
+        late.onProbeDeclaredLost(30, at(50.milliseconds))
+        late.onTimeout(at(1.seconds))
+        assertTrue(late.ackLostProbesIn(30, 30, at(2.seconds)))
+        assertEquals(1340, late.current, "it got through after all")
+        assertFalse(late.pausedForTest)
+    }
+
+    /**
+     * RFC 8899 section 5.3.3: a path that carries the probe and then drops the data again is inconsistent; the size stays at the base
+     * for the whole pause, so the connection does not go back and forth between the two sizes.
+     */
+    @Test fun negative_aVerdictSoonAfterItsProbeUndidOneIsNotProbedAgain() {
+        fun again(after: Duration): Int {
+            val m = raised()
+            m.verdict(t0)
+            m.onPacketAcked(1200, 21)
+            m.nextProbeSize(t0)
+            m.onProbeSent(30, 1340)
+            m.onProbeAcked(1340, 30, t0, 22)
+            for (seq in 23L..25L) m.onPacketLost(1340, seq)
+            m.onDatagramSent(26)
+            assertTrue(m.takeBlackHole(at(after)))
+            m.onPacketAcked(1200, 27)
+            return m.nextProbeSize(at(after))
+        }
+        assertEquals(0, again(59.seconds))
+        assertEquals(1340, again(60.seconds))
+    }
+
+    /** What lowers the range meanwhile lowers that probe: never a size above the peer's limit, none when nothing is left above the base. */
+    @Test fun negative_theProbeOfTheOldSizeKeepsToThePeersLimit() {
+        val m = raised()
+        m.verdict(t0)
+        m.limitUpperBound(1300)
+        m.onPacketAcked(1200, 21)
+        assertEquals(1300, m.nextProbeSize(t0))
+        val none = raised()
+        none.verdict(t0)
+        none.limitUpperBound(1200)
+        none.onPacketAcked(1200, 21)
+        assertEquals(0, none.nextProbeSize(t0))
+    }
+
     /**
      * The black-hole verdict falls back to the base and pauses the search for 60 s; a full-size packet sent after the packets it
      * rested on and acknowledged later disproves it (RFC 8899 section 4.1: an acknowledged packet confirms its size): the search state

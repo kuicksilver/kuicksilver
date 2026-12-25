@@ -426,7 +426,7 @@ Pre-release status: a `ksl_udp` socket with the `KSL_UDP_DF` flag sets `IP_PMTUD
 
 0.2.0 status (Apple, Windows; ADR-0006): Darwin has no `_PROBE` mode, so DF is `IP_DONTFRAG`/`IPV6_DONTFRAG` and Darwin may cache a path MTU from a forged ICMPv6 PTB (clamped to at least 1280): a datagram above it fails with `EMSGSIZE`, which loses only that slot, and the black-hole rule falls back to 1200, so sending never stops (not tested: no ICMP injection on the macOS host). Windows sets `IP_DONTFRAGMENT`/`IPV6_DONTFRAG` and `IP_MTU_DISCOVER`/`IPV6_MTU_DISCOVER = PROBE` where the system has it (Windows 10 1703+); its wake socket is bound with `SO_EXCLUSIVEADDRUSE` and connected to itself, so no other local process can fake a shutdown. The Windows tests (`test_udp_win.c`) run in CI's Windows job (`ksl_test.exe`); at 0.2.0 they were still pending.
 
-- **Negative controls by name:** 67 further controls: see [controls §3.16](threat-model-controls.md#s3-16).
+- **Negative controls by name:** 70 further controls: see [controls §3.16](threat-model-controls.md#s3-16).
 
 ### 3.17 HTTP/3 and QPACK (RFC 9114 §10, RFC 9204 §7)
 

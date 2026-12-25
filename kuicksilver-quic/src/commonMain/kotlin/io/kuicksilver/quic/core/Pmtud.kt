@@ -21,7 +21,11 @@ import kotlin.time.Duration.Companion.seconds
  * full-size packets lost while later full-size ones arrive. A verdict is undone when a full-size packet from the first of
  * those it rested on is acknowledged later on, one of them included (the path carried it: a loss declared spuriously, a peer
  * that stalled for a few PTOs, delayed ACKs),
- * see [onPacketAcked]. Probes are ack-eliciting and count in flight inside the congestion window ("PMTU probes consume
+ * see [onPacketAcked]. When those were lost too (a stalled peer whose socket overflowed), one probe of the size before the verdict
+ * goes during the pause, as soon as a packet sent after the verdict is acknowledged (RFC 8899 section 5.2: the BASE state is left
+ * once the base size is confirmed): acknowledged, it undoes the verdict; lost, the pause stands. A verdict within [blackHolePause]
+ * of such an undoing is not probed: a path that carries the probe and then drops the data is inconsistent (section 5.3.3: "clamps
+ * the offered MPS to a smaller value for a period of time"). Probes are ack-eliciting and count in flight inside the congestion window ("PMTU probes consume
  * congestion window"), but their loss is not a congestion signal (section 14.4).
  *
  * ICMP Packet Too Big and a local EMSGSIZE are hints, never facts (RFC 8899 section 4.6, RFC 9000 section 14.2.1; threat-model
@@ -104,6 +108,23 @@ internal class Pmtud(
     private var undoAfterSeq = -1L
 
     /**
+     * One probe of [undoCurrent] is still to go in this pause ([nextProbeSize]), once [baseConfirmed]: a packet of a datagram after
+     * [verdictSeq], so sent after the verdict, was acknowledged. [rechecking]: the probe in flight is that probe; [verdictPn] tells
+     * its acknowledgment, however late, from those of probes sent before the verdict.
+     */
+    private var recheckDue = false
+    private var baseConfirmed = false
+    private var rechecking = false
+    private var verdictSeq = -1L
+    private var verdictPn = sentAfterPn
+
+    /** When such a probe last undid a verdict ([TimeMark.NEVER]: none did). */
+    private var recheckedAt: TimeMark = TimeMark.NEVER
+
+    /** The highest sequence number of the datagrams sent on this path ([onDatagramSent]). */
+    private var lastSentSeq = -1L
+
+    /**
      * A validated PTB below the size in use dropped [current] to the base provisionally: the size before it (0: none) and the search
      * state that an acknowledged probe of it restores. [confirming]: the probe in flight is that probe.
      */
@@ -144,6 +165,11 @@ internal class Pmtud(
     /** A datagram with application data went out on this path after the handshake was confirmed (the caller checks both). */
     fun onApplicationDataSent() {
         dataSent = true
+    }
+
+    /** Datagram [seq] went out on this path. */
+    fun onDatagramSent(seq: Long) {
+        if (seq > lastSentSeq) lastSentSeq = seq
     }
 
     /** This search still waits for application data sent after confirmation (tests; [waitsForData] is the probe gate). */
@@ -262,6 +288,8 @@ internal class Pmtud(
      * it is asked for again at the next send opportunity, with the same size.
      */
     fun deferProbe() {
+        if (rechecking) recheckDue = true
+        rechecking = false
         probeInFlight = false
         probeDeadline = TimeMark.NEVER
     }
@@ -284,8 +312,16 @@ internal class Pmtud(
         }
         if (searchDone) return 0
         if (pausedUntil != TimeMark.NEVER) {
-            if (now < pausedUntil) return 0
+            if (now < pausedUntil) {
+                if (!recheckDue || !baseConfirmed || undoCurrent <= current) return 0
+                recheckDue = false
+                probeSize = undoCurrent
+                startProbe(now, pto)
+                rechecking = true
+                return probeSize
+            }
             pausedUntil = TimeMark.NEVER
+            recheckDue = false
         }
         if (ptbHint > 0) {
             // RFC 8899 section 4.6.2: "The PL_PTB_SIZE reported in the PTB message can be used to initialize a search algorithm"
@@ -320,6 +356,7 @@ internal class Pmtud(
         pto: Duration,
     ) {
         probeInFlight = true
+        rechecking = false
         probeSentAt = now
         probePn = -1L
         probeDeadline = now + maxOf(probeTimer, pto * 3)
@@ -361,6 +398,17 @@ internal class Pmtud(
                 if (high - low < step && high <= current && !searchDone) finish(now)
                 return
             }
+        }
+        val recheck = pn > verdictPn
+        if (pausedUntil != TimeMark.NEVER && undoCurrent > current && size >= undoCurrent && (recheck || seq > undoAfterSeq)) {
+            // the size a black-hole verdict gave up gets through, in a probe sent after the verdict or after the packets it rested on
+            undoVerdict()
+            if (recheck) recheckedAt = now
+            if (size > current) current = size
+            low = maxOf(low, size)
+            high = maxOf(high, size)
+            if (high - low < step && high <= current && !searchDone) finish(now)
+            return
         }
         if (size > high) high = size // an ACK outweighs any hint that said this size could not pass
         if (probeInFlight && size != probeSize) {
@@ -476,6 +524,10 @@ internal class Pmtud(
             return
         }
         probeInFlight = false
+        if (rechecking) {
+            rechecking = false // the verdict stands, and so does its pause; a late acknowledgment still undoes both
+            return
+        }
         probeLosses++
         if (probeLosses < maxProbes) return
         probeLosses = 0
@@ -498,30 +550,37 @@ internal class Pmtud(
         seq: Long,
     ): Boolean {
         if (size > base) large.onAcked(size, seq)
+        if (seq > verdictSeq) baseConfirmed = true
         if (size < current) return false
         val undone = size > current && undoCurrent > 0 && seq > undoAfterSeq
         if (undone) {
-            if (size >= undoCurrent) {
-                current = undoCurrent
-                low = undoLow
-                high = undoHigh
-                searchDone = undoSearchDone
-                researchAt = undoResearchAt
-            } else {
+            val whole = size >= undoCurrent
+            undoVerdict()
+            if (!whole) {
                 current = minOf(size, upperBound)
                 low = current
-                high = undoHigh
                 searchDone = false
                 researchAt = TimeMark.NEVER
             }
-            finalProbe = false
-            probeInFlight = false
-            probeLosses = 0
-            pausedUntil = TimeMark.NEVER
-            undoCurrent = 0
         }
         if (seq > largestBigAckedSeq) largestBigAckedSeq = seq
         return undone
+    }
+
+    /** The search state from before the last black-hole verdict comes back, without a pause. */
+    private fun undoVerdict() {
+        current = undoCurrent
+        low = undoLow
+        high = undoHigh
+        searchDone = undoSearchDone
+        researchAt = undoResearchAt
+        finalProbe = false
+        probeInFlight = false
+        probeLosses = 0
+        pausedUntil = TimeMark.NEVER
+        undoCurrent = 0
+        recheckDue = false
+        rechecking = false
     }
 
     /**
@@ -567,6 +626,11 @@ internal class Pmtud(
             undoResearchAt = researchAt
             undoAfterSeq = disprovedAfterSeq
         }
+        recheckDue = current > base && (recheckedAt == TimeMark.NEVER || now >= recheckedAt + blackHolePause)
+        baseConfirmed = false
+        rechecking = false
+        verdictSeq = lastSentSeq
+        verdictPn = lastProbePn
         large.clearLosses()
         confirming = false
         current = base

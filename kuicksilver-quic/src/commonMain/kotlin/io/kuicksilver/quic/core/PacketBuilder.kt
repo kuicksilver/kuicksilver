@@ -95,6 +95,7 @@ internal class PacketBuilder(
             // what a Packet Too Big about this path may claim was too large is the datagram, not its largest packet
             c.paths.byId(io.kuicksilver.quic.PathId(p.pathId))?.let {
                 if (n > it.largestSent) it.largestSent = n
+                it.pmtud?.onDatagramSent(p.datagramSeq)
                 // the first application data after confirmation begins the search (Pmtud.waitsForData, RFC 8899 section 4.3)
                 if (c.state == ConnectionState.Confirmed && !p.zeroRtt && (p.frames.streamCount > 0 || p.frames.dgCount > 0)) {
                     it.pmtud?.onApplicationDataSent()

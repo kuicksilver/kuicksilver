@@ -302,6 +302,7 @@ class PmtudTest {
         p.use { _ ->
             transfer(p, c)
             assertTrue(p.runUntil(20.seconds) { c.stats.pathMtu == 1452 }, "initial search: ${c.stats.pathMtu}")
+            val probesAtTheFall = c.pmtudProbesSentForTest
             p.linkMtuToServer = 1280
             val t0 = p.now // the path shrank under us: full-size datagrams vanish
             val id = c.openStream(true)
@@ -343,12 +344,14 @@ class PmtudTest {
                     }
                     ; w ==
                         bytes &&
+                        !c.streams.hasStreamData() &&
                         c.stats.bytesInFlight == 0L
                 },
                 "the transfer completes at 1200 (state ${c.state}, mtu ${c.stats.pathMtu})",
             )
             val probesBefore = c.pmtudProbesSentForTest
-            p.runUntil(59.seconds) { false }
+            assertEquals(1, probesBefore - probesAtTheFall, "one probe of the old size checked the verdict; it was lost")
+            p.runUntil(maxOf(0.seconds, fellAt + 59.seconds - p.now)) { false }
             assertEquals(probesBefore, c.pmtudProbesSentForTest, "no probe inside the 60 s pause")
             assertTrue(
                 p.runUntil(30.seconds) { c.pmtudProbesSentForTest > probesBefore },
@@ -603,13 +606,67 @@ class PmtudTest {
             assertTrue(
                 p.runUntil(30.seconds) {
                     write()
-                    w == bytes && c.stats.bytesInFlight == 0L
+                    w == bytes && !c.streams.hasStreamData() && c.stats.bytesInFlight == 0L
                 },
                 "the transfer completes (state ${c.state})",
             )
             assertEquals(1452, c.stats.pathMtu, "the late ACKs of full-size packets undo the fallback: ${c.ccMtuUpdatesForTest}")
             assertTrue(c.pmtudSearchDoneForTest, "the search result stands, no pause and no new search")
         }
+    }
+
+    /**
+     * As [stalledPeerIsNotABlackHole], but the stalled peer's socket has room for a few datagrams only and the rest of the flight
+     * overflows it, so no full-size packet from before the fallback need ever be acknowledged. One probe of the old size, sent when
+     * the peer answers again, restores it at once instead of after the 60 s pause.
+     */
+    @Test fun aStalledPeerWhoseSocketOverflowsGetsItsSizeBack() {
+        val short = mutableListOf<String>()
+        for (keep in listOf(0, 1, 2, 5, 10, 20, 40)) {
+            val (p, c) = pair(clientQuic = noIdle, serverQuic = noIdle)
+            p.use { _ ->
+                transfer(p, c)
+                assertTrue(p.runUntil(20.seconds) { c.pmtudSearchDoneForTest && c.stats.pathMtu == 1452 }, "initial search")
+                val id = c.openStream(true)
+                val bytes = 1_000_000
+                var w = 0
+                val write = {
+                    if (w < bytes) {
+                        val n = minOf(16384, bytes - w)
+                        w += c.writeStream(id, ByteArray(n), 0, n, w + n == bytes)
+                    }
+                }
+                p.runUntil(100.milliseconds) {
+                    write()
+                    false
+                }
+                var room = keep
+                p.serverStalled = true
+                p.filterToServer = { _, _ -> room-- > 0 }
+                p.runUntil(1.seconds) {
+                    write()
+                    false
+                }
+                assertEquals(1200, c.stats.pathMtu, "nothing came back: the sender assumed a black hole")
+                p.serverStalled = false
+                p.filterToServer = { _, _ -> true }
+                if (!p.runUntil(10.seconds) {
+                        write()
+                        c.stats.pathMtu == 1452
+                    }
+                ) {
+                    short += "room for $keep: ${c.stats.pathMtu}"
+                }
+                assertTrue(
+                    p.runUntil(30.seconds) {
+                        write()
+                        w == bytes && !c.streams.hasStreamData() && c.stats.bytesInFlight == 0L
+                    },
+                    "the transfer completes",
+                )
+            }
+        }
+        assertEquals(emptyList<String>(), short)
     }
 
     /**

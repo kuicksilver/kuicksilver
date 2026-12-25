@@ -7390,8 +7390,10 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.validationTime
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathTest.validationTimeoutUsesTheNewPathPto
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathValidationOrderTest.everyOrderHoldsTheValidationInvariants
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aLaterVerdictKeepsTheNewerStateToUndo
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aLostProbeOfTheOldSizeLeavesTheBlackHolePause
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aOneStepRangeIsNarrowedNotAbandoned
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aProbeSentBeforeTheDropChangesNothing
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_aVerdictSoonAfterItsProbeUndidOneIsNotProbedAgain
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_anAcknowledgedProbeSettlesEarlierLosses
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_anEmptyRangeEndsTheSearch
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_blackHoleCounting
@@ -7409,6 +7411,8 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negativ
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_peerMaxUdpPayloadSizeOnlyLowersTheRange
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_probeTimerAndItsFloor
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_theFirstLostPacketAcknowledgedAfterAllDisprovesTheBlackHole
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.negative_theProbeOfTheOldSizeKeepsToThePeersLimit
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.oneProbeOfTheOldSizeUndoesAWrongBlackHoleVerdict
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudSearchTest.theBlackHoleCountFollowsItsDefinition
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudStartResumptionTest.aPacketTooBigAboutACoalescedDatagramIsAccepted
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudStartResumptionTest.negative_aClientZeroRttStartAboveTheLinkFallsBackAlthoughEveryPacketIsSmall
@@ -7436,6 +7440,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudStartTest.theClien
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudStartTest.theServersFirstFlightUsesItsConfiguredStart
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudStartTest.withPmtudOffTheStartIsTheCeiling
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.aMigrationToANewSocketKeepsTheWaitForData
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.aStalledPeerWhoseSocketOverflowsGetsItsSizeBack
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.atMostThreeLostProbesPerSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.blackHoleFallsBackTo1200AndPauses60s
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PmtudTest.ccNotifiedOnMtuChange

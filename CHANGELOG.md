@@ -208,6 +208,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a peer that stalls for a moment while its socket overflows no longer holds the connection at 1200-byte packets for a
+  minute. The lost packets look like a path that stopped carrying large ones, so the size drops to 1200; one probe of the old
+  size now follows as soon as the peer answers again, and restores it when it gets through. When it is lost, or the path loses
+  its large packets again within a minute, the 60 s pause stands (RFC 8899 sections 4.3, 5.2 and 5.3.3).
 - QUIC server: a handshake whose packets are lost recovers sooner. When a client's Initial packet shows that it still waits for
   the ServerHello (it repeats the ClientHello, or is a PING because the ClientHello was acknowledged), the server sends all of
   the unacknowledged ServerHello again at once, both packets of it with an ML-KEM key share, and the oldest Handshake packet
