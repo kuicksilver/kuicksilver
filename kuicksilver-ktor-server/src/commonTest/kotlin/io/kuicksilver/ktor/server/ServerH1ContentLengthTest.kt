@@ -78,6 +78,11 @@ class ServerH1ContentLengthTest {
                 call.response.header(HttpHeaders.ContentLength, "10")
                 call.respondBytes(ByteArray(3) { 'd'.code.toByte() })
             }
+            // several of the engine's writes: a part of it would go out before its end shows that it is short
+            get("/bytes-short-large") {
+                call.response.header(HttpHeaders.ContentLength, "1000000")
+                call.respondBytes(ByteArray(500_000) { 'd'.code.toByte() })
+            }
             get("/bytes-same") {
                 call.response.header(HttpHeaders.ContentLength, "3")
                 call.respondBytes(ByteArray(3) { 'e'.code.toByte() })
@@ -278,9 +283,16 @@ class ServerH1ContentLengthTest {
     @Test fun negative_bytesThatDoNotMatchADeclaredLengthAreNotSent() =
         serverTest {
             server { port ->
-                val (got, _) = withTimeout(20.seconds) { exchange(port, get("/bytes-short") + get("/next", close = true)) }
-                assertFalse("next" in got, "the next response followed a body shorter than its Content-Length: $got")
-                assertFalse("Content-Length: 10\r\n" in got && bodyOf(got).length in 1..9 && "next" in got, got)
+                // the response before it shows that the connection served up to it
+                for (path in listOf("/bytes-short", "/bytes-short-large")) {
+                    val requests = get("/next") + get(path) + get("/next", close = true)
+                    val (all, _) = withTimeout(20.seconds) { exchange(port, requests) }
+                    val got = "$path, ${all.length} characters: ${all.take(500)}"
+                    assertFalse("Content-Length: 10" in all, "a head with the wrong length went out: $got")
+                    assertFalse("ddd" in all, "the short body went out: $got")
+                    assertEquals(1, Regex("HTTP/1.1 ").findAll(all).count(), "more than the response before it: $got")
+                    assertTrue(all.endsWith("next"), got)
+                }
             }
         }
 
