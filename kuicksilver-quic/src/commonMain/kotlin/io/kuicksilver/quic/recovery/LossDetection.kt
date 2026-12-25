@@ -734,7 +734,8 @@ internal class LossDetection(
         return paths
     }
 
-    private fun lossDelay(): Duration {
+    /** The time threshold of RFC 9002 section 6.1.2: 9/8 of the larger of the smoothed and the latest RTT, at least 1 ms. */
+    internal fun lossDelay(): Duration {
         val d =
             if (rtt.smoothed >
                 rtt.latest

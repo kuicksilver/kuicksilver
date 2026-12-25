@@ -1176,8 +1176,11 @@ public class ConnectionCore internal constructor(
      */
     internal var testInjectFailure: Throwable? = null
 
-    /** Server: the flight was retransmitted ahead of its PTO for a client's repeated Initial CRYPTO (RFC 9002 section 6.2.3); once. */
-    internal var handshakeRetransmittedEarly = false
+    /** Server: how often the flight was retransmitted ahead of its PTO for a client's Initial probe (RFC 9002 section 6.2.3). */
+    internal val earlyFlights: Int get() = earlyFlightCount.toInt()
+
+    /** [earlyFlights], a byte: every connection holds it for good (`IdleFootprintTest`). */
+    internal var earlyFlightCount: Byte = 0
 
     /** Test hook: a deadline in the past that neither the timers nor a poll serve (the loop's stuck-deadline net). */
     internal var testStuckDeadline: Boolean = false

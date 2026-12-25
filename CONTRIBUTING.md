@@ -385,7 +385,8 @@ request without such tests is not merged. The tests run in the automated suites 
   `docs/architecture.md`, and the HTTP/1.1 targets `H1ResponseFuzzTest` and `H1RequestFuzzTest`;
   `ZeroRttConnectionSeededTest` and `ZeroRttRuntimeSeededTest` run fixed seeds of the 0-RTT target in `jvmTest`,
   `KUICKSILVER_ZRTT_SEEDS=<n>` runs n seeds per case for a longer hunt, and `KUICKSILVER_ZRTT_ONLY=<outcome>,<seed>` runs
-  one scenario of `ZeroRttRuntimeSeededTest`, the one a failure names); `tools/fuzz/ksl/` holds the libFuzzer harness of
+  one scenario of `ZeroRttRuntimeSeededTest`, the one a failure names; `HandshakeLossSeededTest` prints how many handshakes
+  complete at 30 % loss, `KUICKSILVER_HANDSHAKE_LOSS_SEEDS=<n>` of them per case); `tools/fuzz/ksl/` holds the libFuzzer harness of
   the `ksl` parsing code. Their committed inputs run as regression tests in `jvmTest`: the seeds and reproducers in the
   resources through Jazzer, and the campaigns' minimized corpora in `tools/fuzz/corpus/<target>/` through
   `CommittedCorpusReplayTest` (in each module's `FuzzCase.kt`, for the module's rows of the campaign.sh table; a target

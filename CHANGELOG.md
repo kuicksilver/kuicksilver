@@ -196,6 +196,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC server: a handshake whose packets are lost recovers sooner. When a client's Initial packet shows that it still waits for
+  the ServerHello (it repeats the ClientHello, or is a PING because the ClientHello was acknowledged), the server sends all of
+  the unacknowledged ServerHello again at once, both packets of it with an ML-KEM key share, and the oldest Handshake packet
+  with it, up to three times per connection and within the anti-amplification limit and the congestion window (RFC 9002
+  sections 6.2.3 and 7). It answered with an ACK alone until its probe timeout, which backs off under repeated loss, so a
+  client with a short handshake timeout gave up first.
 - Ktor client: `close()` does not wait for the handshake of a 0-RTT connection whose server went silent. The engine noted in the
   background whether QUIC works, and its cleanup (sockets, sessions) waited for that up to the connect timeout.
 - Ktor server: Ktor's plugins (`MicrometerMetrics`, `CallLogging`, any `ResponseSent` hook) hear once of the end of every
@@ -1452,10 +1458,6 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   bytes). BBR counted its 4-datagram floor in the new size from the next ACK on, and NewReno and CUBIC their
   2-datagram minimum from the next loss on, which raised such a window; the minimum now follows a larger size once
   the window has grown to it.
-- QUIC server: a client's Initial that repeats CRYPTO data the server already has (the client did not get the
-  server's flight) is answered with the unacknowledged handshake data at once, once per connection and within the
-  anti-amplification limit (RFC 9002 section 6.2.3), not with an ACK alone until the server's PTO. Under repeated
-  loss that PTO had backed off, and a client with a short handshake timeout gave up first.
 - QUIC: a copy of a `QuicException` (`createCopy()`: what coroutines' stack-trace recovery and a closed channel
   throw) names the exception it was made from in the new `QuicException.copiedFrom`, so the stack where the failure
   was found can still be read. Its `cause` is unchanged: the cause the original was created with.

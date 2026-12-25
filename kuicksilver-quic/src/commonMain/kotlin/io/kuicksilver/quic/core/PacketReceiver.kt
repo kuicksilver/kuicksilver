@@ -68,6 +68,9 @@ internal class PacketReceiver(
     internal val reader = WireReader(NO_PACKET, 0, 0)
     internal var now = TimeMark(0)
 
+    /** A CRYPTO frame of the packet being processed, an Initial, brought data we did not have; cleared before each packet's frames. */
+    var newInitialCrypto = false
+
     /**
      * When the packet being processed arrived: [now], or for a packet held for its keys and fed again ([replayBuffered]) the
      * time it came in. An ACK it carries is an RTT sample from then: the wait for keys is a local delay (RFC 9002 section 5.3). Its
@@ -585,6 +588,7 @@ internal class PacketReceiver(
         // CONNECTION_CLOSE frame and to identify packets as belonging to the connection": the packet is authenticated (above) and
         // scanned for the peer's CONNECTION_CLOSE (section 10.2.2: draining); nothing else in it is acted on
         val closing = c.state == ConnectionState.Closing
+        newInitialCrypto = false
         val ackEliciting =
             try {
                 val handler = if (closing) closingFrames else frames
@@ -641,6 +645,15 @@ internal class PacketReceiver(
         if (c.loss.pathFramePackets > c.config.limits.pathFramePacketsPerConnection) {
             c.fail(TransportError.PROTOCOL_VIOLATION, 0, "${c.loss.pathFramePackets} path validation packets unacknowledged", null)
             return true
+        }
+        // RFC 9002 section 6.2.3: "When a server receives an Initial packet containing duplicate CRYPTO data, it can assume the
+        // client did not receive all of the server's CRYPTO data sent in Initial packets, or the client's estimated RTT is too
+        // small", and so with a PING once the client's own data is acknowledged. Judged for the newest packet only (a reordered
+        // one was sent before what the client sent since), once its own ACK frames settled what they cover
+        if (type == PacketType.Initial && c.role == TlsRole.Server && ackEliciting && !newInitialCrypto &&
+            pn > sp.ack.largestReceived
+        ) {
+            c.retransmitHandshakeEarly()
         }
         // from its arrival, not [now]: "endpoints SHOULD include buffering delays caused by unavailability of decryption keys" (RFC
         // 9000 section 13.2.5) in the ACK Delay, and max_ack_delay counts from then too
