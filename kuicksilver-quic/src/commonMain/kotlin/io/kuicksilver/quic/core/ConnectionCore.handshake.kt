@@ -614,6 +614,7 @@ internal class ConnectionHandshakeSink(
             }
             VersionNegotiationValidator.clientCheck(
                 core.originalVersion.version,
+                core.flightVersion.version,
                 core.version.version,
                 tp,
                 core.receivedVnVersions,

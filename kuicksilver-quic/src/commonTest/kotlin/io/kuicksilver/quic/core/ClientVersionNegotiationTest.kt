@@ -119,6 +119,77 @@ class ClientVersionNegotiationTest {
         }
     }
 
+    private fun headerVersion(b: ByteArray): Int = (1..4).fold(0) { v, i -> (v shl 8) or (b[i].toInt() and 0xff) }
+
+    /**
+     * A pair whose client gets a Version Negotiation packet for [offered] alone while its server speaks [server]. Nothing of the
+     * abandoned attempt reaches the server: its Initials have the connection IDs of the new one.
+     */
+    private fun restartedInto(
+        client: List<VersionProfile>,
+        first: VersionProfile?,
+        server: List<VersionProfile>,
+        offered: VersionProfile,
+    ): CorePair {
+        val p =
+            CorePair(
+                clientQuic =
+                    quicConfig {
+                        versions = client
+                        expert { initialVersion = first }
+                    },
+                serverQuic = quicConfig { versions = server },
+                crypto = ksl,
+            )
+        var fed = false
+        var restarted = false
+        p.filterToServer = { _, b ->
+            if (!fed) {
+                fed = true
+                feed(p, vn(b, offered.version))
+            } else if (headerVersion(b) == offered.version) {
+                restarted = true
+            }
+            restarted
+        }
+        return p
+    }
+
+    /**
+     * RFC 9368 section 4: after a Version Negotiation packet "the client would have selected the same version if it received a
+     * Version Negotiation packet that listed the versions in the server's Available Versions field, plus the Negotiated Version.
+     * If the client would have selected a different version, the client MUST close the connection with a version negotiation
+     * error". The server that speaks the first version would never have sent the packet; that it then upgrades the second
+     * attempt back to the first version (compatible negotiation) does not make the packet right.
+     */
+    @Test fun negative_aServerThatSpeaksTheFirstVersionContradictsTheVersionNegotiation() {
+        val v1 = VersionProfile.V1
+        val v2 = VersionProfile.V2
+
+        class Case(
+            val client: List<VersionProfile>,
+            val first: VersionProfile?,
+            val server: List<VersionProfile>,
+            val offered: VersionProfile,
+        )
+        for (c in listOf(
+            Case(listOf(v2, v1), null, listOf(v2, v1), v1), // upgraded back to v2
+            Case(listOf(v1, v2), null, listOf(v1, v2), v2), // and back to v1
+            Case(listOf(v2, v1), null, listOf(v1, v2), v1), // stays in the second version
+            Case(listOf(v1, v2), null, listOf(v2, v1), v2),
+            Case(listOf(v2, v1), v1, listOf(v2, v1), v2), // the second version is the preferred one: still not what it said
+            Case(listOf(v2, v1), v1, listOf(v1, v2), v2),
+        )) {
+            restartedInto(c.client, c.first, c.server, c.offered).use { p ->
+                val label = "client ${c.client} first ${c.first} server ${c.server}"
+                p.runUntil { p.closedReason(p.clientEvents) != null || p.client.handshakeConfirmedAt != null }
+                val r = p.closedReason(p.clientEvents)
+                assertIs<QuicException.ConnectionLost.TransportClosed>(r, "$label: in ${p.client.version}, closed: $r")
+                assertEquals(0x11L, r.code, "$label: ${r.reason}")
+            }
+        }
+    }
+
     /**
      * RFC 9369 section 5: "Clients MUST NOT use a session ticket or token from a QUIC version 1 connection to initiate a
      * QUIC version 2 connection, and vice versa." The attempt restarted after Version Negotiation is in another version than

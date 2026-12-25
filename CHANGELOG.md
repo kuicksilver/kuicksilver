@@ -223,6 +223,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   version, a packet protection key stayed allocated after the connection. A second ClientHello that differs from the first in
   its transport parameters, its server name (over TCP too) or its session ID now ends the handshake with
   `illegal_parameter` (RFC 9846 section 4.2.2).
+- QUIC client, `versions` with both QUIC versions: after a Version Negotiation packet the server's version list is checked
+  against the version the client then started in (RFC 9368 section 4), not the one the connection ended in. A server that
+  upgraded the connection back to the first version, which it would not have refused, passed the check; the connection now
+  fails with VERSION_NEGOTIATION_ERROR.
 - Ktor client: in a build without ECH (a system OpenSSL) the `ech` parameter of HTTPS records is ignored: a request whose
   endpoints all have one falls back to the origin, and does not wait for the records longer than
   `network { httpsRecordWait }` (RFC 9848 section 5.1 is for ECH-capable clients).

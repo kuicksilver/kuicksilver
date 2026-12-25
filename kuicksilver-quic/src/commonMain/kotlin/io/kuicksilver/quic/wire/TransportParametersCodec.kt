@@ -396,11 +396,13 @@ internal object VersionNegotiationValidator {
 
     /**
      * Client side, on the server's transport parameters: [sentInitialVersion] is the version of our very first Initial,
-     * [currentVersion] the version of the server's packets, [receivedVnVersions] the list from a Version Negotiation
-     * packet we acted on (null when none), [configured] our preference order.
+     * [attemptedVersion] the one this attempt started in (another one after a Version Negotiation packet), [currentVersion] the
+     * version of the server's packets, [receivedVnVersions] the list from a Version Negotiation packet we acted on (null when
+     * none), [configured] our preference order.
      */
     fun clientCheck(
         sentInitialVersion: Int,
+        attemptedVersion: Int,
         currentVersion: Int,
         server: TransportParameters,
         receivedVnVersions: IntArray?,
@@ -432,21 +434,21 @@ internal object VersionNegotiationValidator {
             )
         }
         if (receivedVnVersions != null) {
-            // we restarted with currentVersion after a VN packet: the server must not support the version of our first Initial
-            // nor any version we rank above the current one, and must list some (RFC 9368 section 4)
+            // RFC 9368 section 4: "the client would have selected the same version if it received a Version Negotiation packet that
+            // listed the versions in the server's Available Versions field, plus the Negotiated Version". The version selected is
+            // the one the new attempt started in, not the one a compatible negotiation ended in (section 2.3)
             if (av.isEmpty()) fail("server Available Versions empty after Version Negotiation")
-            if (sentInitialVersion != currentVersion &&
-                av.contains(sentInitialVersion)
-            ) {
+            val offered = av + currentVersion
+            // section 2.1: a packet that lists the version of our very first Initial would have been ignored
+            if (offered.contains(sentInitialVersion)) {
                 fail("downgrade: server supports our original version 0x${sentInitialVersion.toUInt().toString(16)}")
             }
-            for (p in configured) {
-                if (p.version ==
-                    currentVersion
-                ) {
-                    break
-                }
-                if (av.contains(p.version)) fail("downgrade: server supports preferred version 0x${p.version.toUInt().toString(16)}")
+            val selected = configured.firstOrNull { offered.contains(it.version) }?.version
+            if (selected != attemptedVersion) {
+                fail(
+                    "downgrade: with the server's versions we would have attempted 0x${selected?.toUInt()?.toString(16)}, " +
+                        "not 0x${attemptedVersion.toUInt().toString(16)}",
+                )
             }
         }
         if (sentInitialVersion != currentVersion && receivedVnVersions == null &&
