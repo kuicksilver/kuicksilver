@@ -1962,6 +1962,7 @@ kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAp
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.pacFileIsReadAndRun
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.plainHttpPacUrlIsFetchedAndRun
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.scriptsAreKeptUntilTheyExpire
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.scriptsPastTheirTimeAreDropped
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.scriptsWaitForDnsSideBySide
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.wpadCandidatesAreTheSearchDomainsExactly
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacUtilsAppleTest.dateRange

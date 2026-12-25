@@ -57,8 +57,9 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 internal object PacRunner {
     /**
-     * The most contexts kept on the PAC thread. A thread given up keeps its own until its run ends, so at most
-     * [MAX_CONTEXTS] × (1 + [MAX_ABANDONED]) = 40 contexts live at a time, each a virtual machine of its own.
+     * The most contexts kept on the PAC thread. A thread given up keeps its own until its run ends, and with
+     * [MAX_ABANDONED] given up there is no thread in use, so at most [MAX_CONTEXTS] × [MAX_ABANDONED] = 32 contexts live
+     * at a time, each a virtual machine of its own.
      */
     const val MAX_CONTEXTS: Int = 8
 

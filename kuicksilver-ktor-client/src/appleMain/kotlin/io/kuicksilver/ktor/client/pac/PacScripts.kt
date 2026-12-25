@@ -120,6 +120,9 @@ internal object PacScripts {
         return if (entry.fresh(discovered = false)) entry.script != null else null
     }
 
+    /** Entries held, in time or not (tests). */
+    suspend fun heldForTest(): Int = lock.withLock { cache.size }
+
     /** Tests: replaces the clock reading; null for the real one. */
     var nowForTest: (() -> Long)? = null
 
@@ -222,13 +225,17 @@ internal object PacScripts {
         }
     }
 
-    /** Under [lock]: [script], or a failure when null, for [key], unless the network is another by now: whose is it then? */
+    /**
+     * Under [lock]: [script], or a failure when null, for [key], unless the network is another by now: whose is it then?
+     * What is past its time goes, on whatever network it was recorded, so a device that moves about does not collect scripts.
+     */
     private fun record(
         key: Key,
         script: String?,
     ) {
         if (PacRunner.currentNetwork() != key.network) return
         cache.remove(key) // the oldest goes first, below
+        cache.entries.removeAll { !it.value.fresh(discovered = false) }
         cache[key] = Entry(script, now())
         if (cache.size > 64) cache.remove(cache.keys.first())
     }

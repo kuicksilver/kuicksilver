@@ -107,12 +107,13 @@ internal object SystemPacHost : PacHost {
 
     /**
      * What tells the network of now from others, read from the routing table with two UDP sockets as [myAddresses]
-     * does (no packet, no permission, some microseconds): the IPv4 source address and the /64 prefix of the IPv6 one that a public
-     * destination would get ([networkOf]). It is compared in memory only, never logged or stored.
+     * does (no packet, no permission, about 0.1 ms): the IPv4 source address and the /64 prefix of the IPv6 one that a
+     * public destination would get ([networkOf]). It is compared in memory only, never logged or stored.
      *
      * Two networks that give this host the same IPv4 address (`192.168.1.2` at home and in a café) and no global IPv6 read
-     * alike, as do all networks without a route. One network reads as another when its address changes: a new DHCP lease, a
-     * VPN that comes up. Temporary IPv6 addresses (RFC 8981) do not matter, as the prefix stays.
+     * alike, as do all networks without a route. A VPN that takes only some routes changes nothing; one that takes the default
+     * route reads the same whatever network it runs over. One network reads as another when its address changes: a new DHCP
+     * lease, a VPN that takes the default route. Temporary IPv6 addresses (RFC 8981) do not matter, as the prefix stays.
      */
     fun network(): String = networkOf(sourceAddress(AF_INET, "198.51.100.1"), sourceAddress(AF_INET6, "2001:db8::1"))
 

@@ -566,11 +566,13 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   1 min (a lookup cancelled for another reason records nothing and does not disturb the others waiting for the
   download), and so is an answer that does not load as a script (a captive portal's page). Each counts only on the
   network (as the engine reads it, above) it was asked for on, and again when that one is back within its time, so a
-  network that flaps costs a download per network and time and not one per lookup; what a download gives that the network
-  changed under is not kept. A network change that `networkId` or `migration` tells an engine forgets them all, also between
+  network that flaps costs a download per network and time and not one per lookup; what a download gives is not kept
+  when the network at its end is not the one at its start. A network change that `networkId` or `migration` tells an engine forgets them all, also between
   networks that read alike, with the contexts of the scripts and, before them, the name lookups under way (a new download
   joins none of the last network's), and each download has connections of its own, closed with it
-  (one kept open would lead to the last network's server), so one network's script does not route another's requests.
+  (one kept open would lead to the last network's server), so one network's script does not route another's requests, except where networks read alike and no engine reports the
+  change (residual below), and for an answer already given, which an engine without `networkId` or `migration` keeps for
+  its 30 s.
   WPAD runs only when the system settings say "auto discover": a DHCP option 252 URL only if `http` or `https` (never `file`), then
   `wpad.<domain>` for each configured DNS search domain exactly (the engine never walks up to a parent domain, so
   `corp.example.co.uk` never leads to `wpad.co.uk`; but a search domain from DHCP or the settings is used as given, so
@@ -606,7 +608,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   slow every time holds one thread at a time.
   Scripts run one after another on one thread: one just under its 2 s limit delays the lookups of other hosts behind it, and
   those that so wait longer than their 5 s fail to get an answer (with a script of 1.9 s and six hosts at once, two are
-  answered). At most 40 contexts live at a time: eight on the thread in use and eight on each of the four given up, each a
+  answered). At most 32 contexts live at a time (eight on a thread; with four threads given up none is in use), each a
   virtual machine of its own (about 0.7 MB before the script allocates). The memory a script allocates is bounded only by JavaScriptCore itself, not by the engine (its
   public API has no heap limit): a string that doubles stops at JavaScriptCore's string length limit (a test pins it),
   and deep recursion at its stack check, but a script that allocates without end (an array that grows) can grow the
@@ -615,7 +617,10 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   the settings name sees `wss` paths and queries: an application turns it on only for a script it trusts; a server
   behind the `https` PAC URL that is compromised, or a local file someone else can write, still reads them. A script served by a WPAD hijacker can
   send plain `http` and WebSocket `ws` traffic through a proxy of its choice, or direct, as on every platform that runs
-  WPAD; `https` and `wss` stay protected by TLS to the origin.
+  WPAD; `https` and `wss` stay protected by TLS to the origin. Networks that read alike share scripts too: whoever runs one
+  network chooses the addresses it gives, so with the IPv4 address and /64 the device has on another its WPAD script is
+  used on that one for up to the rest of its 5 min, and a VPN that takes only some routes does not separate the scripts of
+  before and after it came up. `networkId` or `migration` closes this: a reported change forgets them.
 - **Verification:** `pac.PacEngineAppleTest.negative_theScriptHasNoHostAccess`, `.negative_runawayScriptIsAbandonedAndPacRecovers`,
   `.negative_slowDnsIsNotARunaway`, `.negative_queuedRunsAreNotRunaways`, `.negative_overrunAfterTheCallerGaveUpIsFoundByTheNextRun`,
   `.negative_oversizedScriptIsRefused`, `.negative_endlessScriptStopsAtTheCap`, `.negative_pacUrlThatHangsTimesOut`,

@@ -674,6 +674,27 @@ class PacEngineAppleTest {
             assertEquals(2, PacScripts.downloads)
         }
 
+    /** What is past its time is dropped, not only unused: a device that moves about does not collect the networks' scripts. */
+    @Test fun scriptsPastTheirTimeAreDropped() =
+        runBlocking {
+            var now = 0L
+            PacScripts.nowForTest = { now }
+            PacScripts.downloadForTest = { answering("a.test") }
+            for (i in 1..10) {
+                network.store("net$i")
+                assertEquals("a.test", evaluated(auto(wpad = true)))
+            }
+            assertEquals(10, PacScripts.heldForTest())
+            now += PacScripts.SCRIPT_TTL_MILLIS - 1
+            network.store("net11")
+            assertEquals("a.test", evaluated(auto(wpad = true)))
+            assertEquals(11, PacScripts.heldForTest(), "those within their time stay")
+            now += 1
+            network.store("net12")
+            assertEquals("a.test", evaluated(auto(wpad = true)))
+            assertEquals(2, PacScripts.heldForTest())
+        }
+
     /**
      * Scripts that wait for DNS do not hold each other up: every one of many lookups at once has its name asked for before
      * any answer came, and gets its script's answer. Another script answers meanwhile.
