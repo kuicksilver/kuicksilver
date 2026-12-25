@@ -265,7 +265,7 @@ internal object ProxyProtocolCodec {
         // LOCAL: "discard the protocol block". PROXY with AF_UNSPEC (only \x00 gets here): "The receiver should ignore address
         // information." Neither gives the application anything, but a checksum the header carries is checked first
         if (local || family == ProxyFamily.Unspecified) {
-            checkCrcOfIgnoredBlock(h, V2_FIXED + addressBytes)
+            checkCrcOfIgnoredBlock(h, if (h.size - V2_FIXED < addressBytes) V2_FIXED else V2_FIXED + addressBytes)
             return ProxyHeader(
                 2,
                 if (local) ProxyCommand.Local else ProxyCommand.Proxy,
@@ -388,15 +388,15 @@ internal object ProxyProtocolCodec {
      * The CRC32c check for a block that is otherwise ignored (LOCAL, AF_UNSPEC). Section 2.2.3 asks for it "If the checksum is
      * provided as part of the PROXY header", whatever the command and the family; section 2.2 has the receiver "accept this
      * connection as valid" and "discard the protocol block including the family which is ignored" for LOCAL, so bytes that are
-     * no list of TLVs to the end of the block are no reason to refuse it: they carry no checksum. The TLVs of a LOCAL header
-     * come after the addresses of its family ([afterAddresses]) or, the family being ignored, at the start of the block, where
-     * HAProxy reads them (it refuses a block that is no list of TLVs there).
+     * no list of TLVs to the end of the block are no reason to refuse it: they carry no checksum. A checksum that does not match
+     * is one. The TLVs start at [from]: after the addresses when the block has room for those of its family, so that no byte of
+     * an address is read as a TLV; at the start of the block when the family has none or the block is shorter than they are.
      */
     private fun checkCrcOfIgnoredBlock(
         h: ByteArray,
-        afterAddresses: Int,
+        from: Int,
     ) {
-        val sums = crcTlvs(h, afterAddresses).ifEmpty { crcTlvs(h, V2_FIXED) }
+        val sums = crcTlvs(h, from)
         // held to what the TLVs of a header with a client are ([tlvs])
         for (at in sums) {
             val len = u16(h, at + 1)

@@ -4853,6 +4853,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatche
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.usableResponseIsQuietAtStartup
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.withoutRereadTheFileIsNotRead
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.crc32cVector
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.localAddressesAreNeverReadAsTlvs
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_readerFailsOnAConnectionThatEndsInsideTheHeader
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_readerRefusesAHugeV2LengthWithoutWaitingForTheBody
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ProxyProtocolCodecTest.negative_readerRefusesAV1LineWithoutCrlfWithoutWaitingForMore

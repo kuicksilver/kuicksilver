@@ -38,7 +38,7 @@ rate limits and access rules, so who may send it, and what happens otherwise, is
   malformed one, one over `maxHeaderSize` or 107 bytes for version 1, one not complete within `headerTimeout`, at least
   3 s) resets the connection (section 2.1: "Any sequence which does not exactly match the protocol must be discarded and
   cause the receiver to abort the connection."). A LOCAL header (a health check) is accepted with any length and any
-  valid family, as section 2.2 requires. The header is read from the socket's read channel, which
+  valid family, as section 2.2 requires, unless it carries a CRC32c that does not match (section 2.2.3). The header is read from the socket's read channel, which
   then goes on to TLS or HTTP/1.1, so bytes sent with it are not lost.
 - **The client goes to `call.request.origin`, not to `call.request.local`.** `local` keeps describing the TCP connection
   (its peer is the proxy) for logs and for whoever needs the real hop, and `origin` is where Ktor already puts a client

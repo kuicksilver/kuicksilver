@@ -375,7 +375,7 @@ class ProxyProtocolCodecTest {
             Triple(0x20, 0x11, ProxyV2.inet()),
             Triple(0x20, 0x21, ByteArray(36) + more),
             Triple(0x20, 0x11, ByteArray(0)), // LOCAL with a family and no address block: the TLVs come at once
-            Triple(0x20, 0x11, more), // the same, longer than the address block would be
+            Triple(0x20, 0x11, ProxyV2.tlv(0x04, ByteArray(1))), // the same, 11 bytes: still no room for the addresses
         )
         ) {
             val good = ProxyV2.withCrc(body, fam, verCmd)
@@ -391,6 +391,32 @@ class ProxyProtocolCodecTest {
         assertEquals("two PROXY protocol CRC32c TLVs", refused(twice).message)
         val short = ProxyV2.header(verCmd = 0x20, fam = 0x00, body = ProxyV2.tlv(0x03, ByteArray(3)))
         assertEquals("a PROXY protocol CRC32c TLV of 3 bytes", refused(short).message)
+    }
+
+    /**
+     * No byte of a LOCAL block's addresses is read as a TLV: with room for the addresses of its family, its TLVs come after them
+     * and nowhere else. The first bytes of these source addresses would read as a CRC32c TLV (type 3) that fills the block.
+     */
+    @Test fun localAddressesAreNeverReadAsTlvs() {
+        val v4 = byteArrayOf(3, 0, 9, 7, 10, 0, 0, 5) + ProxyV2.u16(40000) + ProxyV2.u16(443) // 3.0.9.7 to 10.0.0.5
+        val v6 = byteArrayOf(3, 0, 33) + ByteArray(29) + ProxyV2.u16(40000) + ProxyV2.u16(443) // 300:2100:: to ::
+        val unix = byteArrayOf(3, 0, 213.toByte()) + ByteArray(213)
+        val noop = ProxyV2.tlv(0x04, ByteArray(2))
+        for ((fam, addresses) in listOf(0x11 to v4, 0x21 to v6, 0x31 to unix)) {
+            val what = "LOCAL 0x${fam.toString(16)}"
+            for (body in listOf(addresses, addresses + noop)) {
+                val h = decode(ProxyV2.header(verCmd = 0x20, fam = fam, body = body))
+                assertEquals(ProxyCommand.Local, h.command, what)
+                assertFalse(h.namesClient, what)
+            }
+            val good = ProxyV2.withCrc(addresses + noop, fam, 0x20)
+            assertFalse(decode(good).namesClient, what)
+            val bad = good.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 0x01).toByte() }
+            assertEquals("the PROXY protocol header's CRC32c does not match", refused(bad, what = what).message)
+        }
+        // room for the addresses, and a TLV list from the start of the block all the same: those bytes are addresses
+        val fromTheStart = ProxyV2.tlv(0x02, ascii("example.test")) + ProxyV2.tlv(0x03, ByteArray(4))
+        assertEquals(ProxyCommand.Local, decode(ProxyV2.header(verCmd = 0x20, fam = 0x11, body = fromTheStart)).command)
     }
 
     /**

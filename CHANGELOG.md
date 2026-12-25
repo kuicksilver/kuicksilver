@@ -735,7 +735,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   every connection event; the client is in the calls of `requestStarted` and `requestEnded`.
 - Ktor server engine, PROXY protocol version 2: a CRC32c in a header that names no client (LOCAL, or the family AF_UNSPEC) is
   verified too, and a mismatch closes the connection, as section 2.2.3 of the specification asks for every header that carries
-  one.
+  one. Any other LOCAL header is accepted as before, whatever addresses its block holds.
 - Ktor server engine, HTTP/1.1: a response with `OutgoingContent.NoContent` that declares a `Content-Length` above 0 is refused
   like any content that does not match its length (RFC 9110 section 8.6): the connection ends after the responses before it.
   It went out with that length and no content, so the client waited, or read the next response as this one's content. HEAD

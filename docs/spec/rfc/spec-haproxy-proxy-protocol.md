@@ -164,18 +164,20 @@ exactly, close the connection; NOOP is dropped; every other TLV, known or not, i
 AF_UNSPEC are not given to the application, but their CRC32C is verified: §2.2.3 asks for it "If the checksum is provided as
 part of the PROXY header", with no exception for a command or a family. The other clause, §2.2 for LOCAL, "The receiver must
 accept this connection as valid and must use the real connection endpoints and discard the protocol block including the
-family which is ignored", decides what else may refuse such a header: nothing. A block that is no list of TLVs to its end
-carries no checksum and is skipped. The TLVs are looked for after the addresses of the family byte and, without a checksum there,
-at the start of the block: §2.2 has the family of a LOCAL header ignored.
+family which is ignored", leaves no other reason in the block to refuse it: besides a CRC32C that does not match (or is not
+one TLV of 4 bytes) only the command, the family's nibbles and the length limit do. A block that is no list of TLVs to its end
+carries no checksum and is skipped. The TLVs are read after the addresses when the block has room for those of its family, and
+nowhere else, so no byte of an address is taken for a TLV; from the start of the block when the family has no addresses or the
+block is shorter than they are.
 
 **Tests.** `ProxyProtocolCodecTest.v2Tlvs`, `.crc32cVector`, `.v2CrcThatMatchesIsTaken`, `.negative_v2CrcMismatchIsRefused`,
 `.negative_v2CrcTlvOfAnotherLengthOrTwiceIsRefused`, `.negative_v2TlvOverrunningTheHeaderIsRefused`,
-`.negative_v2CrcMismatchOfAHeaderThatNamesNoClientIsRefused`, `.v2BlockThatIsNoTlvListIsSkippedWhenNoClientIsNamed`,
+`.negative_v2CrcMismatchOfAHeaderThatNamesNoClientIsRefused`, `.localAddressesAreNeverReadAsTlvs`, `.v2BlockThatIsNoTlvListIsSkippedWhenNoClientIsNamed`,
 `ServerProxyProtocolTest.tlsConnectorReadsTheHeaderBeforeTheClientHello` (a header with a CRC32c).
 
 **Notes on peers.** HAProxy (`conn_recv_proxy` in `src/connection.c`) verifies the CRC32C of a LOCAL header as well. It reads
-the TLVs of a LOCAL header at the start of the block whatever the family, and refuses the header when they do not fill it;
-Kuicksilver takes such a header, as §2.2 asks. Netty (`HAProxyMessage`) returns at LOCAL and AF_UNSPEC before it looks at
+the TLVs of a LOCAL header at the start of the block whatever the family, addresses included, and refuses the header when they
+do not fill it; Kuicksilver takes such a header, as §2.2 asks. Netty (`HAProxyMessage`) returns at LOCAL and AF_UNSPEC before it looks at
 TLVs.
 
 ## <a id="receiver"></a>The receiver: access filtering, no guessing, the header first

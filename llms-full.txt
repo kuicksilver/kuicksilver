@@ -2641,7 +2641,8 @@ on a TCP-mode backend). The rules ([ADR-0022](https://github.com/kuicksilver/kui
   `ForwardedHeaders` overwrite the origin whenever their fields are present, and behind an L4 proxy those fields come
   from the client: install them only when an HTTP proxy in front of the server sets or strips them. `call.request.proxyHeader` gives the whole header:
   version, command, family, both addresses and ports, and the version 2 TLVs (`alpn`, `authority`, `uniqueId`, `ssl`,
-  `netns`, any other by type); a CRC32c TLV is verified before the connection is served.
+  `netns`, any other by type); a CRC32c TLV is verified before the connection is served,
+  also in a LOCAL header.
 - The policy of `http3 { earlyData { policy } }` sees the client the header names as the request's `remoteAddress`; the proxy's
   address for a header that names no client.
 - `http2 { repeatOffenderPenalty }` counts the client the header names and never the proxy (a flood behind a header that

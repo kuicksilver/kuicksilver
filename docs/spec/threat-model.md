@@ -1132,7 +1132,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   `requestHeaderTimeout` counted from accept, which must be at least 3 s on such a connector or the engine does not
   start); every field checked as the spec defines it (no leading zeros in version 1 numbers, no zone IDs in
   TCP6 and a dotted tail only in an IPv4-mapped address, checked as an IPv4 one, valid family and transport nibbles, a PROXY header only with the combinations section 2.2 lists and an address
-  block at least its family's size, a LOCAL header (a health check) accepted with any length, every TLV inside the block, the
+  block at least its family's size, a LOCAL header (a health check) accepted with any length unless its checksum does not match, every TLV inside the block, the
   `PP2_TYPE_SSL` sub-TLVs inside it, a unique ID of at most 128 bytes, a `PP2_TYPE_CRC32C` of 4 bytes, once,
   verified, also in a header that names no client).
   Any other byte sequence, a late header and a connection that ends inside one are closed with a reset and reported
