@@ -6413,8 +6413,11 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.aGroupOnAPort
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.aPortableSocketReceivesWhileTheIoThreadsAreBlocked
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.anEndpointReceivesWhileTheIoThreadsAreBlocked
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.onlyAnEndpointsSocketHasAThreadOfItsOwn
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.aWaiterIsWokenByCreditAfterAnotherOneWasCancelled
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.bothWaitersAreWokenByCredit
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.negative_localResetEndsTheWait
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.negative_peerStopEndsTheWait
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.theLastWaiterCancelledGivesTheWriterUp
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.BlockedReportSendTest.aWaitForConnectionCreditIsReported
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.BlockedReportSendTest.aWaitForStreamCreditIsReported
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.BlockedReportSendTest.aWriteWithoutConnectionCreditIsReported
