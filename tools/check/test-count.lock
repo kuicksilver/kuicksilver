@@ -5368,6 +5368,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPriority
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPriorityTest.requestPriorityOverH1
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerPriorityTest.responsePriorityAppliedLocally
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.http2CallsReportTheClient
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.ipv4ClientOfADualStackProxyIsSeenAsIpv4
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.localCommandKeepsTheConnectionsOwnAddresses
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.negative_aFloodBehindAHeaderWithoutAClientStrikesNobody
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.negative_aPenaltyOnTheProxysAddressDoesNotRefuseItsClients

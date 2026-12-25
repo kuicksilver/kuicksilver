@@ -1,5 +1,7 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.server
 
 import io.ktor.server.application.ApplicationCall
@@ -7,6 +9,7 @@ import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.request.ApplicationRequest
 import io.ktor.util.AttributeKey
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.quic.ipLiteralOf
 
 /** The command of a PROXY protocol header: version 2's command nibble; a version 1 header is always [Proxy]. */
 @ExperimentalKuicksilverApi
@@ -124,6 +127,10 @@ public class ProxySsl internal constructor(
  * IPv6 as RFC 5952 recommends) for [ProxyFamily.Inet] and [ProxyFamily.Inet6], the socket path for [ProxyFamily.Unix] (an abstract one
  * as `@` and its name), null for a [ProxyCommand.Local] header and for [ProxyFamily.Unspecified]. The ports are null where the family
  * has none.
+ *
+ * The addresses are as the proxy sent them: an IPv4 client that a proxy with a dual-stack socket names in the IPv4-mapped form
+ * (RFC 4291 section 2.5.5.2) stays `::ffff:192.0.2.1` here, with the family [ProxyFamily.Inet6]. `call.request.origin` reports it
+ * as the IPv4 address it is, `192.0.2.1`, as for a client that connects to the server itself.
  */
 @ExperimentalKuicksilverApi
 public class ProxyHeader internal constructor(
@@ -135,11 +142,11 @@ public class ProxyHeader internal constructor(
     public val family: ProxyFamily,
     /** The transport. */
     public val transport: ProxyTransport,
-    /** The client's address, or null. */
+    /** The client's address as the proxy sent it (an IPv4-mapped one stays so), or null. */
     public val sourceAddress: String?,
     /** The client's port, or null. */
     public val sourcePort: Int?,
-    /** The address the client connected to, or null. */
+    /** The address the client connected to as the proxy sent it (an IPv4-mapped one stays so), or null. */
     public val destinationAddress: String?,
     /** The port the client connected to, or null. */
     public val destinationPort: Int?,
@@ -150,6 +157,8 @@ public class ProxyHeader internal constructor(
     public val tlvs: List<ProxyTlv>,
     /** The source address bytes (4 or 16) of an [ProxyFamily.Inet] or [ProxyFamily.Inet6] header with the PROXY command. */
     internal val sourceIp: ByteArray? = null,
+    /** The destination address bytes (4 or 16), where [sourceIp] has the source's. */
+    internal val destinationIp: ByteArray? = null,
 ) {
     /** The first TLV of [type], or null. */
     public fun tlv(type: Int): ProxyTlv? = tlvs.firstOrNull { it.type == type }
@@ -214,19 +223,19 @@ public val ApplicationRequest.proxyHeader: ProxyHeader? get() = call.attributes.
  * Records [header] on this call and, when it names the client's IP address (the PROXY command with an IPv4 or IPv6
  * family), makes that the call's origin: `origin.remoteHost`, `remoteAddress` and `remotePort` the client's,
  * `origin.localHost`, `localAddress` and `localPort` the address it connected to on the proxy. `request.local` stays
- * the TCP connection (its peer is the proxy), for logs. A plugin that reads forwarding fields (`XForwardedHeaders`,
+ * the TCP connection (its peer is the proxy), for logs. An IPv4-mapped address is reported as the IPv4 address it maps, as the
+ * engine reports an IPv4 client of a dual-stack listener: one client has one spelling, whatever carried it. A plugin that reads forwarding fields (`XForwardedHeaders`,
  * `ForwardedHeaders`) changes the same origin after this, from the client's address on.
  */
 internal fun ApplicationCall.applyProxyHeader(header: ProxyHeader?) {
     if (header == null) return
     attributes.put(ProxyHeaderKey, header)
-    if (!header.namesClient) return
+    val src = header.sourceIp?.let { ipLiteralOf(unmappedIp(it)) } ?: return
     val origin = mutableOriginConnectionPoint
-    val src = header.sourceAddress ?: return
     origin.remoteHost = src
     origin.remoteAddress = src
     header.sourcePort?.let { origin.remotePort = it }
-    header.destinationAddress?.let {
+    header.destinationIp?.let { ipLiteralOf(unmappedIp(it)) }?.let {
         origin.localHost = it
         origin.localAddress = it
     }

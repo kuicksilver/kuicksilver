@@ -452,8 +452,9 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                         }
                                     if (penalised) {
                                         client.abort()
+                                        val named = proxy.sourceIp?.let { describeIp(it) }
                                         log.debug(
-                                            "Refused a connection from ${proxy.sourceAddress} (PROXY protocol): HTTP/2 penalty",
+                                            "Refused a connection from $named (PROXY protocol): HTTP/2 penalty",
                                         )
                                         events.emit("connectionRefused") {
                                             connectionRefused(HttpProtocolVersion.HTTP_1_1, remote, REFUSED_REPEAT_OFFENDER)

@@ -1136,7 +1136,9 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   `PP2_TYPE_SSL` sub-TLVs inside it, a unique ID of at most 128 bytes, a `PP2_TYPE_CRC32C` of 4 bytes, once, verified).
   Any other byte sequence, a late header and a connection that ends inside one are closed with a reset and reported
   (`connectionRefused`, reason `PROXY protocol header`). The reader takes exactly the header, so a request or ClientHello
-  sent with it is not lost. `call.request.local` keeps the TCP peer (the proxy) for logs; `XForwardedHeaders` and
+  sent with it is not lost. An IPv4 client that the proxy names in the IPv4-mapped form is reported in
+  `call.request.origin` as the IPv4 address it is, so an application's rule for that address holds behind the proxy too
+  (`ServerProxyProtocolTest.ipv4ClientOfADualStackProxyIsSeenAsIpv4`). `call.request.local` keeps the TCP peer (the proxy) for logs; `XForwardedHeaders` and
   `ForwardedHeaders` overwrite the origin from fields the client controls behind an L4 proxy, and the guide says to install
   them only behind an HTTP proxy that sets or strips them. `http2 { repeatOffenderPenalty }` strikes and refuses the client the
   header names and never the proxy all clients share (a flood behind a header that names no client strikes nobody, and

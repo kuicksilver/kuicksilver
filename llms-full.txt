@@ -2635,6 +2635,8 @@ on a TCP-mode backend). The rules ([ADR-0022](https://github.com/kuicksilver/kui
   spec's bound for a TCP retransmit; `requestHeaderTimeout` must then be at least 3 s too, or the start fails); otherwise it is reset (reason `PROXY protocol header`). Health checks of the proxy
   must send one too (HAProxy sends LOCAL with `send-proxy-v2`); a LOCAL header, whatever family and length it carries, or
   an `UNKNOWN` one leaves the origin as the connection's.
+- An IPv4 client has one spelling in `call.request.origin`, `192.0.2.1`, also when a proxy with a dual-stack listener names it in
+  the IPv4-mapped form (`::ffff:192.0.2.1`); `call.request.proxyHeader` keeps the address as sent.
 - `call.request.local` stays the TCP connection, for logs that need the real hop. `XForwardedHeaders` and
   `ForwardedHeaders` overwrite the origin whenever their fields are present, and behind an L4 proxy those fields come
   from the client: install them only when an HTTP proxy in front of the server sets or strips them. `call.request.proxyHeader` gives the whole header:

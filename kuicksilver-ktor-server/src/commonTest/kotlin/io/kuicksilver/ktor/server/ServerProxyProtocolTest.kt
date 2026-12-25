@@ -22,6 +22,7 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http2.Http2Settings
 import io.kuicksilver.http2.runtime.H2ClientConnection
 import io.kuicksilver.ktor.network.connectTcp
+import io.kuicksilver.ktor.network.engineSelector
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsConnection
@@ -239,29 +240,73 @@ class ServerProxyProtocolTest {
         serverTest {
             val (server, port) =
                 tlsServer(connector = { proxyProtocol { trust("127.0.0.1") } }) { reportOrigin() }
-            val selector = SelectorManager(Dispatchers.IO)
             try {
-                val tcp = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                assertEquals("192.0.2.1:56324 198.51.100.2:443 tcp=127.0.0.1 v1", originOverH2(port, v1))
+            } finally {
+                server.stopSuspend(0, 1000)
+            }
+        }
+
+    /** The `x-origin` of a GET with [fields] over HTTP/2 and TLS, sent behind the PROXY header [prefix]. */
+    private suspend fun originOverH2(
+        port: Int,
+        prefix: ByteArray,
+        fields: List<Pair<String, String>> = emptyList(),
+    ): String {
+        val selector = engineSelector(Dispatchers.IO)
+        try {
+            val tcp = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+            try {
                 val r = tcp.openReadChannel()
                 val w = tcp.openWriteChannel(autoFlush = false)
-                w.writeFully(v1)
-                val origin =
-                    coroutineScope {
-                        val t = TlsConnection.client(r, w, ServerFixtures.clientTls(alpn = listOf("h2")), coroutineContext)
-                        assertEquals("h2", t.negotiatedAlpn)
-                        val c = H2ClientConnection.start(t.input, t.output, Http2Settings.Default, this, Duration.INFINITE, { t.close() })
-                        assertTrue(c.tryReserve())
-                        val st = c.open("GET", "https", "server.test", "/", emptyList(), endStream = true)
-                        val head = st.response()
-                        st.release()
-                        c.abort(kotlinx.io.IOException("done"))
-                        t.close()
-                        head.fields.first { it.first == "x-origin" }.second
-                    }
-                assertEquals("192.0.2.1:56324 198.51.100.2:443 tcp=127.0.0.1 v1", origin)
-                tcp.close()
+                w.writeFully(prefix)
+                return coroutineScope {
+                    val t = TlsConnection.client(r, w, ServerFixtures.clientTls(alpn = listOf("h2")), coroutineContext)
+                    assertEquals("h2", t.negotiatedAlpn)
+                    val c = H2ClientConnection.start(t.input, t.output, Http2Settings.Default, this, Duration.INFINITE, { t.close() })
+                    assertTrue(c.tryReserve())
+                    val st = c.open("GET", "https", "server.test", "/", fields, endStream = true)
+                    val head = st.response()
+                    st.release()
+                    c.abort(kotlinx.io.IOException("done"))
+                    t.close()
+                    head.fields.first { it.first == "x-origin" }.second
+                }
             } finally {
-                selector.close()
+                tcp.close()
+            }
+        } finally {
+            selector.close()
+        }
+    }
+
+    /** The IPv4 client 192.0.2.1:56324 of 198.51.100.2:443 as a proxy with one dual-stack listener names it, in both versions. */
+    private val mappedHeaders: List<Pair<Int, ByteArray>> =
+        run {
+            val prefix = ByteArray(10) + byteArrayOf(-1, -1)
+            val v4 = ProxyV2.inet()
+            val body = prefix + v4.copyOfRange(0, 4) + prefix + v4.copyOfRange(4, 8) + v4.copyOfRange(8, 12)
+            listOf(
+                1 to "PROXY TCP6 ::ffff:192.0.2.1 ::ffff:198.51.100.2 56324 443\r\n".encodeToByteArray(),
+                2 to ProxyV2.header(fam = 0x21, body = body),
+            )
+        }
+
+    /** An IPv4 client has one spelling, as on a dual-stack listener of the engine (ServerEveryInterfaceTest). */
+    @Test fun ipv4ClientOfADualStackProxyIsSeenAsIpv4() =
+        serverTest {
+            val (server, port) = tlsServer(connector = { proxyProtocol { trust("127.0.0.1") } }) { reportOrigin() }
+            try {
+                for ((version, header) in mappedHeaders) {
+                    val expected = "192.0.2.1:56324 198.51.100.2:443 tcp=127.0.0.1 v$version"
+                    assertEquals(expected, originOf(viaProxy(port, header, tls = ServerFixtures.clientTls())), "HTTP/1.1")
+                    assertEquals(expected, originOverH2(port, header), "HTTP/2")
+                }
+                // an IPv6 client stays IPv6
+                val v6 =
+                    originOf(viaProxy(port, "PROXY TCP6 2001:db8::1 ::1 1 443\r\n".encodeToByteArray(), tls = ServerFixtures.clientTls()))
+                assertEquals("2001:db8::1:1 ::1:443 tcp=127.0.0.1 v1", v6)
+            } finally {
                 server.stopSuspend(0, 1000)
             }
         }
@@ -352,10 +397,12 @@ class ServerProxyProtocolTest {
                 assertTrue(other.startsWith("HTTP/1.1 200"), "a bystander behind the same proxy is served: $other")
                 val offender = viaProxy(port, "PROXY TCP4 192.0.2.66 198.51.100.2 1 443\r\n".encodeToByteArray())
                 assertEquals("<reset>", emptyIfClosed(offender))
+                val mapped = viaProxy(port, "PROXY TCP6 ::ffff:192.0.2.66 ::1 1 443\r\n".encodeToByteArray())
+                assertEquals("<reset>", emptyIfClosed(mapped), "the same client in the IPv4-mapped form")
                 // the engine aborts the connection first and reports the refusal after it, from the connection's coroutine:
                 // the proxy can see the reset before the listener is called
-                withTimeout(10.seconds) { events.reasons.first { it.isNotEmpty() } }
-                assertEquals(listOf(REFUSED_REPEAT_OFFENDER), events.reasons.value)
+                withTimeout(10.seconds) { events.reasons.first { it.size == 2 } }
+                assertEquals(List(2) { REFUSED_REPEAT_OFFENDER }, events.reasons.value)
             } finally {
                 server.stopSuspend(0, 1000)
             }

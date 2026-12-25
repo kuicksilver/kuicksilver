@@ -175,6 +175,7 @@ internal object ProxyProtocolCodec {
             v1Port(fields[3]),
             emptyList(),
             src,
+            dst,
         )
     }
 
@@ -293,6 +294,7 @@ internal object ProxyProtocolCodec {
                     u16(h, V2_FIXED + 2 * len + 2),
                     tlvs,
                     src,
+                    dst,
                 )
             }
 

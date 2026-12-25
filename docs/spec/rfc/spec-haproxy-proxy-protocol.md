@@ -60,7 +60,9 @@ connections were refused, and only version 2 or separate listeners helped); the 
 leading zeros, and a dotted tail in any other address is refused. nghttpx takes them too (`inet_pton`). Ports without leading zeros, as
 nghttpx's `parse_proxy_line_port` (`refs/peers/nghttp2/src/shrpx_client_handler.cc:1228-1253`). Addresses are reported
 in canonical text (RFC 5952; `ipLiteralOf`). `readProxyHeader` takes a header split over any number of reads (the
-recommended tolerance) and never reads past its CRLF. A malformed line closes the connection with a reset.
+recommended tolerance) and never reads past its CRLF. The origin of a call reports an IPv4-mapped address as the IPv4 address
+it maps, in both versions, as the engine reports the IPv4 clients of its own dual-stack listeners; `ProxyHeader` keeps it as
+sent. A malformed line closes the connection with a reset.
 
 **Tests.** `ProxyProtocolCodecTest.v1Tcp4`, `.v1Tcp6IsReportedInCanonicalText`, `.v1Ipv4MappedAddressesAreTakenAsInetNtopWritesThem`, `.v1UnknownIgnoresWhatFollows`,
 `.v1LongestLineIsTaken`, `.negative_v1WithoutCrlfWithin107BytesIsRefused`, `.negative_v1LineEndsOtherThanCrlfAreRefused`,
