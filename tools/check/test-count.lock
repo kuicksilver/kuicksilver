@@ -7652,6 +7652,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ReviewKeyPhaseAttackTes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ReviewKeyPhaseAttackTest.negative_keyUpdateOutOfOrderOffsets
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ReviewKeyPhaseAttackTest.negative_keyUpdateSplitEverywhere
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.SendContinuationTest.quantumLimitedPollArmsTheNextSend
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.SenderWakeModelTest.everyRefusedWriterIsWoken
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.StreamFinalSizeTest.finOnAStoppedHalfIsReported
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.StreamFinalSizeTest.negative_resetAfterEverythingWasAcknowledgedSendsNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.StreamFinalSizeTest.negative_resetAfterResetAtIsReportedOnce
