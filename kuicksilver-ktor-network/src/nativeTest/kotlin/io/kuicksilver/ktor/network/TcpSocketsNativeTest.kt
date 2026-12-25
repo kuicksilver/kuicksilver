@@ -11,6 +11,8 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.cancel
 import io.ktor.utils.io.close
 import io.ktor.utils.io.errors.PosixException
 import io.ktor.utils.io.readAvailable
@@ -261,12 +263,13 @@ class TcpSocketsNativeTest {
         }
 
     /**
-     * A server closes the connection gracefully while its response is still being sent and the client is still sending:
-     * the read loop ends at the close, before the end of the client's stream, and the client's next bytes stay unread.
-     * The client still reads the response. Before, on Windows, the read loop's `shutdown(SD_RECEIVE)` made Winsock reset
-     * the connection when those bytes arrived, destroying the response (only Windows CI runs that path; POSIX shuts the
-     * receiving direction down quietly). Unread input still resets the connection at the descriptor's final close, so the
-     * client reads only a prefix while the server is still sending.
+     * A server stops reading a request (its application cancelled the read channel), closes the connection gracefully while
+     * its response is still being sent, and the client goes on sending. The connection stands: the read loop drops the
+     * client's bytes and meets its end, and the client reads the whole response. A receiving direction shut down at the stop
+     * instead makes Winsock and Apple's kernel reset the connection for such bytes, destroying the response.
+     *
+     * The proof is what the kernel took from the server once the client reads: the connection was full, and the window that
+     * makes room again leaves the client behind its bytes, so a connection they reset takes nothing more.
      */
     @Test fun aClientSendingAfterTheServersCloseStillReadsTheResponse() =
         runBlocking {
@@ -276,29 +279,42 @@ class TcpSocketsNativeTest {
                     val server = bindTcp(selector, "127.0.0.1", 0)
                     val port = (server.localAddress as InetSocketAddress).port
                     val client = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
-                    val accepted = server.accept()
-                    val clientIn = client.openReadChannel()
-                    val clientOut = client.openWriteChannel()
+                    val accepted = server.accept() as NativeTcpSocket
+                    val clientOut = ByteChannel()
+                    val sending = client.attachForWriting(clientOut)
                     val serverOut = accepted.openWriteChannel()
-                    accepted.openReadChannel()
+                    val request = ByteChannel()
+                    val reading = accepted.attachForReading(request)
                     // until the response is stuck on a full connection: every buffer on the way is full
                     val response = fillUntilStuck(serverOut, fill = 7) { kernelBufferBytes(accepted, client) }
                     response.cancelAndJoin()
-                    accepted.close() // ends the read loop; the write loop still sends what the channel holds
-                    delay(300.milliseconds)
+                    request.cancel(IOException("the application stopped reading the request"))
                     clientOut.writeFully(ByteArray(1024))
                     clientOut.flush()
-                    delay(300.milliseconds)
+                    accepted.inputDropped.first { it == 1024L } // the read loop met the cancelled channel with these bytes
+                    accepted.close() // the write loop still sends what the channel holds
+                    clientOut.writeFully(ByteArray(1024))
+                    clientOut.flushAndClose()
+                    sending.job.join() // the kernel has all the client sends
+                    reading.job.join() // and the read loop its end: a selector that misses the event on Windows delays that
+                    assertFalse(accepted.writeLoopEnded, "the response is still being sent when the client's last bytes arrive")
+                    val sentBefore = accepted.bytesWritten.load()
+
+                    val clientIn = client.openDeliveringReadChannel()
                     val got = ByteArray(64 shl 10)
-                    var at = 0
-                    while (at < got.size) {
-                        val n = clientIn.readAvailable(got, at, got.size - at)
-                        assertTrue(n > 0, "the response ended after $at bytes")
-                        at += n
+                    var read = 0L
+                    while (true) {
+                        val n = clientIn.readAvailable(got, 0, got.size)
+                        if (n < 0) break
+                        for (i in 0 until n) if (got[i] != 7.toByte()) fail("byte ${read + i} of the response is ${got[i]}")
+                        read += n
                     }
-                    assertTrue(got.all { it == 7.toByte() }, "the response arrived intact")
+                    accepted.socketContext.join()
+                    // the channel held about 1 MiB when its writer had to wait; the kernel may have taken some of it since
+                    val sentAfter = accepted.bytesWritten.load() - sentBefore
+                    assertTrue(sentAfter >= 512 shl 10, "the server sent $sentAfter bytes more: ${accepted.stateForTest()}")
+                    assertEquals(accepted.bytesWritten.load(), read, "the client read all of it")
                     client.abort()
-                    accepted.abort()
                     server.close()
                 }
             } finally {

@@ -8,6 +8,7 @@ import io.ktor.network.sockets.ServerSocket
 import io.ktor.network.sockets.Socket
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -146,6 +147,9 @@ internal expect fun Socket.afterAbortChannelEndForTest(hook: (() -> Unit)?)
  * again (tests: a close that lands inside the attach, on each platform's socket).
  */
 internal expect fun Socket.inAttachForTest(hook: (() -> Unit)?)
+
+/** The peer's bytes this platform TCP socket read and dropped ([READ_DROP_LIMIT]), or null for any other socket (tests). */
+internal expect fun Socket.inputDroppedForTest(): StateFlow<Long>?
 
 /** Whether this platform TCP socket's write loop (ktor's reader job) has ended, or null for any other socket (tests). */
 internal expect fun Socket.writeLoopEndedForTest(): Boolean?

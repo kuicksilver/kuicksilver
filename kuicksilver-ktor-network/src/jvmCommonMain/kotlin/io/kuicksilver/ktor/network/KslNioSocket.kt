@@ -36,12 +36,14 @@ import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import java.net.Inet6Address
 import java.net.StandardSocketOptions
+import java.nio.ByteBuffer
 import java.nio.channels.ClosedChannelException
 import java.nio.channels.ClosedSelectorException
 import java.nio.channels.SelectableChannel
@@ -55,6 +57,9 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+
+/** Bytes per read of what [KslNioSocket] drops. */
+private const val DROP_BUFFER = 8192
 
 /**
  * A ktor-network JVM TCP socket whose read and write loops are Kuicksilver's own; ktor's socket connects, binds, holds the
@@ -170,6 +175,9 @@ internal class KslNioSocket(
     /** Still registered with a selector: a close the JDK has not finished, its descriptor still held (tests). */
     internal val isRegisteredForTest: Boolean get() = nio.isRegistered
 
+    /** Bytes of the peer's read and dropped since the application stopped reading ([READ_DROP_LIMIT]). */
+    internal val inputDropped = MutableStateFlow(0L)
+
     /** The writer's send failures, for the read side ([SendFailures]). */
     internal val sendFailures = SendFailures()
 
@@ -201,12 +209,14 @@ internal class KslNioSocket(
 
     /**
      * Kuicksilver's own read loop, as ktor's (`attachForReadingDirectImpl`, CIOReader.kt) reads: into the channel's write
-     * buffer, a select for READ when a read answers 0, `shutdownInput` at the end. What it adds is what an end and a failure
-     * stand for. An end of stream read after a send failed is no end ([SendFailures]): on Linux a receive after a send that
-     * took the peer's reset returns the end. A failure reaches a channel opened with [openDeliveringReadChannel] after the
-     * bytes received before it ([ReadDelivery]). Ended by [close] or [abort], the channel fails with an IOException ("Socket
-     * closed", "The connection was aborted"), or with a send's failure that came first; as on Kotlin/Native. Only the
-     * socket's job cancelled under it cancels it with that cancellation.
+     * buffer, a select for READ when a read answers 0, `shutdownInput` at the peer's end. What it adds is what an end and a
+     * failure stand for, and what follows once the application stopped reading: the peer's further bytes are read and
+     * dropped ([READ_DROP_LIMIT]), and the receiving direction is never shut down before the peer's end. An end of stream
+     * read after a send failed is no end ([SendFailures]): on Linux a receive after a send that took the peer's reset
+     * returns the end. A failure reaches a channel opened with [openDeliveringReadChannel] after the bytes received before
+     * it ([ReadDelivery]). Ended by [close] or [abort], the channel fails with an IOException ("Socket closed", "The
+     * connection was aborted"), or with a send's failure that came first; as on Kotlin/Native. Only the socket's job
+     * cancelled under it cancels it with that cancellation.
      */
     override fun attachForReading(channel: ByteChannel): WriterJob {
         if (closing.get()) {
@@ -234,18 +244,40 @@ internal class KslNioSocket(
 
     private suspend fun readLoop(channel: ByteWriteChannel) {
         selectable.interestOp(SelectInterest.READ, false)
+        var atEnd = false
+        var sink: ByteBuffer? = null
         try {
             withContext(TcpThreads.loops) {
-                while (!channel.isClosedForWrite) {
+                while (true) {
                     var rc = 0
-                    channel.write { buffer -> rc = calls.call { nio.read(buffer) } }
+                    if (channel.isClosedForWrite) {
+                        if (inputDropped.value >= READ_DROP_LIMIT) return@withContext // flow control holds the rest
+                        val into = sink ?: ByteBuffer.allocate(DROP_BUFFER).also { sink = it }
+                        into.clear()
+                        rc = calls.call { nio.read(into) }
+                    } else {
+                        var failure: IOException? = null
+                        channel.unlessStopped {
+                            channel.write { buffer ->
+                                try {
+                                    rc = calls.call { nio.read(buffer) }
+                                } catch (e: IOException) {
+                                    failure = e // the connection's, also when the application stops reading meanwhile
+                                    throw e
+                                }
+                            }
+                        }
+                        failure?.let { throw it }
+                    }
+                    if (rc > 0 && channel.isClosedForWrite) inputDropped.value += rc
                     if (rc < 0) {
+                        atEnd = true
                         atReadEndForTest?.invoke()
                         sendFailures.settled()?.let { throw it }
                         return@withContext // the writer scope closes the channel: the peer's end
                     }
                     if (rc == 0) {
-                        channel.flush()
+                        channel.unlessStopped { channel.flush() }
                         selectable.interestOp(SelectInterest.READ, true)
                         try {
                             selectorClosedAsIo(selector) { selector.select(selectable, SelectInterest.READ) }
@@ -279,10 +311,14 @@ internal class KslNioSocket(
             readDelivery.fail(channel, cause)
             throw cause
         } finally {
-            try {
-                nio.shutdownInput()
-            } catch (_: ClosedChannelException) {
-            } catch (_: IOException) {
+            // never before the peer's end: bytes that arrive after it can make the kernel reset the connection (Apple's, Winsock),
+            // with whatever this side still has to send
+            if (atEnd) {
+                try {
+                    nio.shutdownInput()
+                } catch (_: ClosedChannelException) {
+                } catch (_: IOException) {
+                }
             }
         }
     }

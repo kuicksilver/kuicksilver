@@ -50,6 +50,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -548,6 +550,9 @@ internal class NativeTcpSocket(
      */
     @Volatile internal var atReadEndForTest: (suspend () -> Unit)? = null
 
+    /** Bytes of the peer's read and dropped since the application stopped reading ([READ_DROP_LIMIT]). */
+    internal val inputDropped = MutableStateFlow(0L)
+
     /** Why the connection is gone, as the read loop's receive failed ([connectionLost]): a wait for room fails with it. */
     private val lost = AtomicReference<Throwable?>(null)
 
@@ -564,7 +569,7 @@ internal class NativeTcpSocket(
     @Volatile internal var readRecheck: Duration? = tcpReadRecheck
 
     /** Each wait for data that [ReadWait] gave up, as how long it waited (tests: the idle backoff). */
-    internal val readRechecksForTest = kotlinx.coroutines.flow.MutableStateFlow<List<Duration>>(emptyList())
+    internal val readRechecksForTest = MutableStateFlow<List<Duration>>(emptyList())
 
     /**
      * How long [close] lets the write loop drain what is queued before it drops the rest and closes the socket; null: as
@@ -583,8 +588,8 @@ internal class NativeTcpSocket(
         launch(CoroutineName("socket-close"), start = CoroutineStart.ATOMIC) {
             try {
                 // what was written is still sent: the write loop drains the closed channel, then ends; only then is the read
-                // loop cancelled (its end shuts the read side down): cancelled earlier, a close with unread received data can
-                // make the kernel drop the response's tail (Linux answers it with a reset)
+                // loop cancelled: cancelled earlier, a close with unread received data can make the kernel drop the response's
+                // tail (Linux answers it with a reset)
                 writeChannel.load()?.let { runCatching { it.closeFromSocketClose(writerGuard) } }
                 val drain = readerJob.load()?.job
                 val bound = closeTimeout
@@ -731,7 +736,9 @@ internal class NativeTcpSocket(
             val data = ReadWait(this)
             try {
                 withContext(TcpThreads.loops) {
-                    while (!channel.isClosedForWrite) {
+                    while (true) {
+                        val stopped = channel.isClosedForWrite
+                        if (stopped && inputDropped.value >= READ_DROP_LIMIT) break // flow control holds the rest
                         val n =
                             try {
                                 tcpRecv(descriptor, buffer)
@@ -741,8 +748,13 @@ internal class NativeTcpSocket(
                             }
                         if (n > 0) {
                             data.dataRead()
-                            channel.writeFully(buffer, 0, n)
-                            channel.flush()
+                            if (!stopped) {
+                                channel.unlessStopped {
+                                    channel.writeFully(buffer, 0, n)
+                                    channel.flush()
+                                }
+                            }
+                            if (channel.isClosedForWrite) inputDropped.value += n
                         } else if (n == 0) {
                             atEnd = true
                             // the end a send that took the peer's reset left behind is no end ([SendFailures])
@@ -779,9 +791,9 @@ internal class NativeTcpSocket(
                 throw cause
             } finally {
                 data.cancel()
-                // not on Windows before the end of the stream: input arriving after SD_RECEIVE resets the connection there,
-                // so a server that stopped reading a request could lose the response it is about to write
-                if (atEnd || tcpShutdownReadBeforeEnd) tcpShutdown(descriptor, TCP_SHUT_RD)
+                // never before the peer's end: bytes that arrive after it can make the kernel reset the connection (Apple's, Winsock),
+                // with whatever this side still has to send
+                if (atEnd) tcpShutdown(descriptor, TCP_SHUT_RD)
                 channel.flushAndClose()
             }
         }
@@ -1033,6 +1045,8 @@ internal actual fun Socket.sendFailuresForTest(): SendFailures? = (this as? Nati
 internal actual fun Socket.afterAbortChannelEndForTest(hook: (() -> Unit)?) {
     if (this is NativeTcpSocket) afterAbortChannelEndForTest = hook
 }
+
+internal actual fun Socket.inputDroppedForTest(): StateFlow<Long>? = (this as? NativeTcpSocket)?.inputDropped
 
 internal actual fun Socket.writeLoopEndedForTest(): Boolean? = (this as? NativeTcpSocket)?.writeLoopEnded
 
