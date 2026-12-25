@@ -159,6 +159,7 @@ class H1CloseNotifyRuleTest {
             lateinit var conn: H1Connection
             val stuck =
                 stuckThenClosed({ tls, tcp -> conn = handedOver(tls, tcp) }, serverTakes = true) { _, _, _ ->
+                    conn.endBoundsForTest = EndBounds(word = 5.seconds) // the slow reader has to open the window within it
                     withTimeout(20.seconds) { conn.endCutWebSocket() }
                 }
             assertTrue(stuck.taken > 0, "the kernel took nothing meanwhile: $stuck")
