@@ -1953,6 +1953,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: a `tls { ech { configLists } }` key that no request's host can equal (a port, a URL, a wildcard, a space, an
   empty key, a Unicode name instead of its A-label) fails the engine's creation with an `IllegalArgumentException` that
   names the key and the reason. The keys and lists of `proxies { tls { ech { configLists } } }` are checked the same way.
+- Ktor client: when one endpoint of an origin's HTTPS records has an `ech` parameter this client can use, an endpoint whose
+  `ech` it cannot use is not connected to, unless `tls { ech { configLists } }` has an entry for the host; nor is such an
+  `Alt-Svc` alternative of an origin whose every endpoint has `ech`. Records without any usable `ech` are used as before.
 - HTTP/2, both engines: the memory behind content the application has not read yet follows its size, at most about twice
   the bytes, whatever the size of the DATA frames it came in: small frames are gathered in arrays of up to 4 KiB.
 - HTTP/2, both engines: one SETTINGS frame holds at most 32 parameters, nghttp2's limit, checked on the frame's header

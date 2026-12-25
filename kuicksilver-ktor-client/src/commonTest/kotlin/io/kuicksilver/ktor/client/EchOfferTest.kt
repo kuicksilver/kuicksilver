@@ -31,6 +31,7 @@ import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -278,6 +279,89 @@ class EchOfferTest {
             } finally {
                 server.stopSuspend(0, 0)
             }
+        }
+
+    // ---- record sets of which only some `ech` can be used
+
+    /** [names] of a request that must fail as SVCB-reliant: what the server saw. */
+    private suspend fun reliantFailure(
+        records: List<(String) -> SvcbRecord>,
+        discovery: Http3Discovery = Http3Discovery.Auto,
+        altRecords: List<(String) -> SvcbRecord>? = null,
+        use: suspend (HttpClient, Int) -> Unit = { c, port -> c.get("https://server.test:$port/") },
+    ): List<String?> =
+        names(records, discovery, altRecords) { c, port ->
+            val e = assertFailsWith<Throwable> { use(c, port) }
+            assertTrue("all of them have an ech parameter" in e.message.orEmpty(), "$e")
+        }
+
+    /** Every endpoint has `ech`, the one that can be used is down: the request fails, and the other is not contacted. */
+    @Test fun negative_anUnusableEchBesideAUsableOneIsNotUsedInTheClear() =
+        h3Test {
+            for (alpn in listOf("http/1.1", "h3")) {
+                val records = listOf(rec("gone.test", alpn, ech = listB.bytes), rec("server.test", alpn, ech = otherVersion, priority = 2))
+                assertEquals(emptyList(), reliantFailure(records), alpn)
+                assertEquals(emptyList(), reliantFailure(records.reversed()), alpn)
+            }
+        }
+
+    @Test fun negative_aWebTransportSessionUsesNoUnusableEchBesideAUsableOne() =
+        h3Test {
+            val records = listOf(rec("gone.test", "h3", ech = listB.bytes), rec("server.test", "h3", ech = otherVersion, priority = 2))
+            val seen = reliantFailure(records) { c, port -> c.webTransport("https://server.test:$port/wt") }
+            assertEquals(emptyList(), seen)
+        }
+
+    /** RFC 9848 section 6: an alternative stands beside the origin's records, whose usable `ech` binds it too. */
+    @Test fun negative_anAlternativeWithAnUnusableEchIsNotUsedForAReliantOrigin() =
+        h3Test {
+            val origin = listOf(rec("gone.test", "http/1.1", ech = listB.bytes))
+            assertEquals(emptyList(), reliantFailure(origin, altRecords = listOf(rec("alt.test", "h3", ech = otherVersion))))
+            // the alternative's own set: its usable endpoint is down
+            val seen =
+                names(
+                    emptyList(),
+                    altRecords =
+                        listOf(rec("gone.test", "h3", ech = listB.bytes), rec("alt.test", "h3", ech = otherVersion, priority = 2)),
+                ) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
+            assertEquals(listOf<String?>("server.test"), seen, "the SVCB-optional origin over TCP")
+        }
+
+    /** The endpoint left out changes nothing for one without `ech`, which keeps the set SVCB-optional (RFC 9848 section 8). */
+    @Test fun anEndpointWithoutEchIsStillUsedBesideAnUnusableOne() =
+        clientTest {
+            val asked = Names()
+            val records =
+                listOf(
+                    rec("gone.test", "http/1.1", ech = listB.bytes),
+                    rec("unusable.test", "http/1.1", ech = otherKem, priority = 2),
+                    rec("plain.test", "http/1.1", ech = null, priority = 3),
+                )
+            names(records, engine = {
+                resolverForTest = { h, p ->
+                    asked.add(h)
+                    resolver(h, p)
+                }
+            }) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
+            assertTrue("plain.test" in asked.all(), "${asked.all()}")
+            assertFalse("unusable.test" in asked.all(), "${asked.all()}")
+        }
+
+    /** A set without any usable `ech` is used with GREASE (RFC 9849 section 6.1, SHOULD), and is SVCB-reliant all the same. */
+    @Test fun aSetWithoutAnyUsableEchIsUsed() =
+        clientTest {
+            val seen =
+                names(listOf(rec("server.test", "http/1.1", ech = otherVersion))) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
+            assertEquals(listOf<String?>("server.test"), seen)
+            assertEquals(emptyList(), reliantFailure(listOf(rec("gone.test", "http/1.1", ech = otherVersion))))
+        }
+
+    /** With a configured list the endpoint whose own `ech` cannot be used hides the name like any other: it stays. */
+    @Test fun anUnusableEchBesideAUsableOneIsUsedWithTheConfiguredList() =
+        clientTest {
+            val records =
+                listOf(rec("gone.test", "http/1.1", ech = listB.bytes), rec("server.test", "http/1.1", ech = otherVersion, priority = 2))
+            assertEquals(offered, names(records, engine = { offers(listA) }) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) })
         }
 
     // ---- the keys of configLists

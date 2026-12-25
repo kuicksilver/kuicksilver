@@ -181,6 +181,10 @@ internal class KuicksilverEngine(
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private val echFromRecords: Boolean = config.tls.ech.fromHttpsRecords
 
+    /** The ECH routes of one request to [host] through its HTTPS records' endpoints. */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private fun echRoutesFor(host: String) = EchRoutesOfEndpoints(config.tls.ech.listFor(host))
+
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
     private val selector =
         // a socket closed on it is released at once (EngineSelector.kt); a death of its selection loop fails every TCP
@@ -2181,9 +2185,11 @@ internal class KuicksilverEngine(
         // ECH, neither the endpoint appended after AliasMode records (no SvcParams), nor the origin itself, nor an Alt-Svc
         // alternative whose own records give no `ech` (section 6: consistent with ECH, and the name stays hidden)
         val echReliant = origin is HttpsResolution.Endpoints && origin.echReliant
+        // one ECH route per endpoint with `ech` (RFC 9848), shared by its QUIC and TCP sides: one retry for both
+        val echRoutes = echRoutesFor(url.host)
         val originEndpoints =
             when (origin) {
-                is HttpsResolution.Endpoints -> if (echReliant) origin.endpoints.filter { !it.appended } else origin.endpoints
+                is HttpsResolution.Endpoints -> echRoutes.permitted(origin.candidates)
 
                 // section 3: the AliasMode endpoint is appended "whether successful or not"
                 is HttpsResolution.Failed -> listOfNotNull(origin.aliasEndpoint)
@@ -2195,13 +2201,14 @@ internal class KuicksilverEngine(
             // section 9.3: a connection based on a cached Alt-Svc SHOULD be consistent with the alt-authority's HTTPS
             // records: their TargetName and port are used, and only where their ALPN set has h3 (Alt-Svc offers h3 only)
             val asIs = listOf(HttpsEndpoint(altAuthority.first, altAuthority.second, quic = true, tcp = false))
+            // an SVCB-reliant origin's `ech` binds the alternative too (below), so its records stand beside the origin's
+            val beside = if (echReliant) originEndpoints else emptyList()
             val altQuic =
                 when (altResolution) {
-                    is HttpsResolution.Endpoints -> altResolution.endpoints.filter { it.quic && (!echReliant || it.ech != null) }
+                    is HttpsResolution.Endpoints -> echRoutes.permitted(altResolution.endpoints, beside).filter { it.quic }
 
                     HttpsResolution.None -> asIs
 
-                    // section 3.1: the alternative service is not reached when its protected resolution failed
                     // section 3.1: the alternative service is not reached when its protected resolution failed; after an
                     // AliasMode, the appended endpoint (section 3) is TCP only, so no h3 is consistent with it (section 9.3)
                     is HttpsResolution.Failed -> if (secure) emptyList() else altResolution.aliasEndpoint?.let { emptyList() } ?: asIs
@@ -2220,8 +2227,6 @@ internal class KuicksilverEngine(
         reason?.let(::fallbackOf)?.let { d.fallback = it }
         val triedQuic = HashSet<String>()
         val triedTcp = HashSet<String>()
-        // one ECH route per endpoint with `ech` (RFC 9848), shared by its QUIC and TCP sides: one retry for both
-        val echRoutes = EchRoutesOfEndpoints()
 
         fun echOf(e: HttpsEndpoint?): EchRoute? = echRoutes.of(e)
         var lastFailure: Throwable? = null
@@ -2479,13 +2484,13 @@ internal class KuicksilverEngine(
             )
         }
         val echReliant = origin is HttpsResolution.Endpoints && origin.echReliant
+        val routes = echRoutesFor(url.host)
         val endpoints =
             when (origin) {
-                is HttpsResolution.Endpoints -> if (echReliant) origin.endpoints.filter { !it.appended } else origin.endpoints
+                is HttpsResolution.Endpoints -> routes.permitted(origin.candidates)
                 is HttpsResolution.Failed -> listOfNotNull(origin.aliasEndpoint)
                 HttpsResolution.None -> emptyList()
             }.filter { it.quic }
-        val routes = EchRoutesOfEndpoints()
         var lastFailure: Throwable? = null
 
         var outOfTime = false

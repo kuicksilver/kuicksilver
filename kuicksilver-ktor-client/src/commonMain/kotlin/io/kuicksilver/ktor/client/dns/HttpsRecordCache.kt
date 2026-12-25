@@ -175,6 +175,10 @@ internal sealed interface HttpsResolution {
          */
         val echReliant: Boolean
             get() = endpoints.filter { !it.appended }.let { it.isNotEmpty() && it.all { e -> e.ech != null } }
+
+        /** [endpoints] without the appended one when the client is SVCB-reliant ([echReliant]): it has no `ech`. */
+        val candidates: List<HttpsEndpoint>
+            get() = if (echReliant) endpoints.filter { !it.appended } else endpoints
     }
 
     /**

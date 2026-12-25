@@ -3270,6 +3270,9 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negati
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_ipAddressRefusesWhatIsNoLiteral
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_unusableDestinationsAreDropped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.systemDnsAnswersLiteralsWithoutALookup
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.aSetWithoutAnyUsableEchIsUsed
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.anEndpointWithoutEchIsStillUsedBesideAnUnusableOne
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.anUnusableEchBesideAUsableOneIsUsedWithTheConfiguredList
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.keysThatEqualARequestsHostAreTaken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aConfiguredListIsOfferedBesideAnUnusableAlternativesEch
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchByAWebSocket
@@ -3281,6 +3284,9 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.n
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchOverTcp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aKeyNoRequestsHostEqualsIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aProxysKeyNoProxysHostEqualsIsRefused
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aWebTransportSessionUsesNoUnusableEchBesideAUsableOne
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_anAlternativeWithAnUnusableEchIsNotUsedForAReliantOrigin
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_anUnusableEchBesideAUsableOneIsNotUsedInTheClear
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineSessionCacheTest.engineCloseDropsItsSessions
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.alpnAndServerNameComeFromTheRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.everyOptionOfTheBlockApplies

@@ -525,7 +525,8 @@ val client =
   a host only as its A-label, `xn--...`). `proxies { tls { ech { configLists } } }` is held to the same rules. The engine builds each entry's client
   configuration when it is created, for that check: a `TlsException.Config` from that build becomes the entry's
   `IllegalArgumentException`, whose message names the host. An HTTPS record's `ech` with nothing usable
-  is different: the connection to its endpoint offers the host's `configLists` entry. Without an entry the connection sends
+  is different: the connection to its endpoint offers the host's `configLists` entry. Without an entry the endpoint is left
+  out when another endpoint of the records has an `ech` this client can use, and when none has, the connection sends
   GREASE, as RFC 9849 section 6.1 allows ("If no compatible configuration is found, then the client SHOULD proceed as
   described in Section 6.2"); a record whose `mandatory` names `ech` is skipped then, with an entry or without, since it
   must not be reached without ECH (RFC 9848 section 5).

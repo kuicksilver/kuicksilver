@@ -67,6 +67,8 @@ public class EchClientConfig {
      * no ClientHello goes out before the origin's SVCB resolution completed (section 5.3, MUST; within the connect timeout,
      * a resolution that fails counting as no records), and when every endpoint of the records has an `ech` parameter the
      * request never falls back to a connection without them (section 5.1, SVCB-reliant), so a failure is reported instead.
+     * An endpoint whose `ech` this client cannot use is not connected to beside one whose `ech` it can use, unless
+     * [configLists] has an entry for the host.
      * A connection that offers a record's configuration is TLS 1.3 only, whatever `tls { versions }` says.
      */
     public var fromHttpsRecords: Boolean = true
@@ -141,21 +143,44 @@ internal class EchRoute(
 /**
  * The ECH routes of one request's HTTPS record endpoints ([of]): one per target and `ech` value, so the QUIC and TCP sides
  * of one record share a route (one retry for both), while two records for the same host and port with different `ech`
- * values each offer their own configuration. Used by one request's coroutine only.
+ * values each offer their own configuration. [configured] is the [EchClientConfig.configLists] entry of the request's
+ * host. Used by one request's coroutine only.
  */
-internal class EchRoutesOfEndpoints {
+internal class EchRoutesOfEndpoints(
+    private val configured: EchConfigList? = null,
+) {
     private val routes = HashMap<String, EchRoute>()
 
     /**
      * The route of [e], made on first use; null for an endpoint without an `ech` this client can use, whose connections take
-     * the request's own route: the host's [EchClientConfig.configLists] entry, else none (`RequestDns.echRoute`). This is the
-     * one place that orders the two sources: a record's usable list goes before that entry.
+     * the request's own route: [configured], else none (`RequestDns.echRoute`). This is the one place that orders the two
+     * sources: a record's usable list goes before [configured].
      */
     fun of(e: HttpsEndpoint?): EchRoute? {
-        val list = e?.ech?.let { parsedEch(it) } ?: return null
-        val key = "${e.host}:${e.port}|${kotlin.io.encoding.Base64.encode(list.bytes)}"
+        val list = usable(e) ?: return null
+        val key = "${e?.host}:${e?.port}|${kotlin.io.encoding.Base64.encode(list.bytes)}"
         return routes.getOrPut(key) { EchRoute(list) }
     }
+
+    /**
+     * The endpoints of [set] that connections may go to: all of them, except that beside one with a usable `ech` (in [set],
+     * or in [beside], a set it has to be consistent with) an endpoint whose own `ech` cannot be used is left out while
+     * nothing [configured] would be offered to it. RFC 9849 section 6.1 has such a connection send GREASE; the set's
+     * publisher offers ECH, and a client that can use it at one endpoint does not go to another without it. Without a
+     * usable `ech` in either set nothing is left out.
+     */
+    fun permitted(
+        set: List<HttpsEndpoint>,
+        beside: List<HttpsEndpoint> = emptyList(),
+    ): List<HttpsEndpoint> {
+        if (configured != null || set.none { unusable(it) }) return set
+        if ((set + beside).none { usable(it) != null }) return set
+        return set.filterNot { unusable(it) }
+    }
+
+    private fun usable(e: HttpsEndpoint?): EchConfigList? = e?.ech?.let { parsedEch(it) }
+
+    private fun unusable(e: HttpsEndpoint): Boolean = e.ech != null && usable(e) == null
 }
 
 /**
