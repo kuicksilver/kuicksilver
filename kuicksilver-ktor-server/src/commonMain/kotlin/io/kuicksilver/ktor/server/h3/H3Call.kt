@@ -389,7 +389,12 @@ internal open class H3Response(
         w.finish()
     }
 
+    /**
+     * Ktor (from 3.6.2 on) comes here with other contents too, dropped for a status that has none (204, 205); where a CONNECT's
+     * response turns that status into a 501, the length already said is the dropped content's, and none goes out.
+     */
     override suspend fun respondNoContent(content: OutgoingContent.NoContent) {
+        if (committed !is OutgoingContent.NoContent && !hasNoContent()) headersBuilder[HttpHeaders.ContentLength] = "0"
         start().finish()
     }
 

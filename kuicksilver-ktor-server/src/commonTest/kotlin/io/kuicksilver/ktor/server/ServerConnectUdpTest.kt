@@ -29,6 +29,7 @@ import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.PacketBatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -38,6 +39,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.seconds
 
 /** CONNECT-UDP (RFC 9298) through Ktor routing: `connectUdp(proxy)` on an engine with `connectUdp = true`, over real UDP on loopback. */
@@ -190,6 +192,35 @@ class ServerConnectUdpTest {
             try {
                 h3(port) { c ->
                     assertEquals(501, assertFailsWith<Http3Exception.ConnectRejected> { c.connectUdp(template, "127.0.0.1", 9) }.status)
+                }
+            } finally {
+                server.stopSuspend(100, 1000)
+            }
+        }
+
+    /**
+     * The same for a 204 or a 205 with content. From 3.6.2 on Ktor drops the content of such a status, but the 501 in its
+     * place still said the content's length: the response broke RFC 9114 section 4.1.2 and its stream was reset.
+     */
+    @Test fun negative_anotherRoutesEmptyStatusWithContentIsAWhole501() =
+        h3ServerTest {
+            val responses = Channel<Result<Unit>>(Channel.UNLIMITED)
+            val statuses = listOf(HttpStatusCode.NoContent, HttpStatusCode.ResetContent)
+            val next = statuses.iterator()
+            val (server, port) =
+                tlsServer({ http3 { connectUdp = true } }) {
+                    routing {
+                        route("{...}", HttpMethod("CONNECT")) {
+                            handle { responses.send(runCatching { call.respondText("not a tunnel", status = next.next()) }) }
+                        }
+                    }
+                }
+            try {
+                h3(port) { c ->
+                    for (status in statuses) {
+                        assertEquals(501, assertFailsWith<Http3Exception.ConnectRejected> { c.connectUdp(template, "127.0.0.1", 9) }.status)
+                        assertNull(withTimeout(10.seconds) { responses.receive() }.exceptionOrNull(), "$status")
+                    }
                 }
             } finally {
                 server.stopSuspend(100, 1000)
