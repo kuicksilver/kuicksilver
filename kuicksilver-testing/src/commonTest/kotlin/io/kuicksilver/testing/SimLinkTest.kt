@@ -104,14 +104,30 @@ class SimLinkTest {
         }
     }
 
+    /**
+     * The client moves to another port and its old address lives on as a second path: what the server still sends there (its
+     * PATH_CHALLENGE to the previous path, RFC 9000 section 9.3.3) takes that path's link, with that link's loss alone.
+     */
     @Test fun secondPathIndependentLoss() {
-        Simulator(seed = 12, LinkParams()).use { sim ->
-            val idx = sim.addClientPath(InetSocketAddress("10.0.1.1", 41000), LinkParams(lossRate = 1.0))
-            assertEquals(1, idx)
-            val r = SimScenario.transfer(sim, 256 shl 10)
-            assertTrue(r.finished && r.violations.isEmpty(), "a dead second path does not touch the first: ${r.violations}")
-            assertEquals(0L, sim.pathDelivered(idx), "nothing travels on the unused path yet")
-        }
+        fun deliveredWith(loss: Double): Pair<Long, Long> =
+            Simulator(seed = 12, LinkParams()).use { sim ->
+                val old = InetSocketAddress(sim.clientAddress.ipLiteral(), sim.clientAddress.port)
+                val idx = sim.addClientPath(old, LinkParams(lossRate = loss))
+                assertEquals(1, idx)
+                val r =
+                    SimScenario.transfer(sim, 256 shl 10, atBytes = 64L shl 10, midway = {
+                        assertEquals(0L, sim.pathDelivered(idx), "nothing on the second path before the move")
+                        sim.rebindClient(port = 40001)
+                    })
+                assertTrue(r.finished && r.violations.isEmpty(), "loss $loss of the second path does not touch the first: ${r.violations}")
+                assertEquals(0L, sim.misrouted, "the old address has a link")
+                sim.pathDelivered(0) to sim.pathDelivered(idx)
+            }
+        val (_, alive) = deliveredWith(0.0)
+        val (first, dead) = deliveredWith(1.0)
+        assertTrue(alive > 0, "datagrams to the old address travel on the second path")
+        assertEquals(0L, dead, "the second path's own loss takes them")
+        assertTrue(first > 0, "and nothing of the first path's")
     }
 
     @Test fun seedStillReproducesRun() {
