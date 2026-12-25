@@ -1442,7 +1442,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   the presented certificates and validates it without revocation or AIA fetches), and a custom verifier is told the name is
   hidden.
 
-- **Negative controls by name:** 48 further controls: see [controls §3.31](threat-model-controls.md#s3-31).
+- **Negative controls by name:** 49 further controls: see [controls §3.31](threat-model-controls.md#s3-31).
 
 ## 4. What we do not protect against
 

@@ -113,7 +113,8 @@ internal class EchRoute(
      * (the same section's SHOULD; rv-plat13 m-2). A connection that offered no configuration, ECH off already, gets no
      * retry. A sibling connection rejected first has set the retry's offer: it is taken as is, but for ECH off, which
      * stands for a connection of the first offer only when its own rejection brought no usable retry configurations, or
-     * those ECH was already disabled under. So every connection of the first offer has at most one retry with retry
+     * those ECH was already disabled under. A retry that was securely disabled goes on with ECH off whatever a sibling
+     * set. So every connection of the first offer has at most one retry with retry
      * configurations and one with ECH off, never a chain.
      */
     fun rejected(
@@ -125,7 +126,8 @@ internal class EchRoute(
         if (used.retry && offered != null) return null
         if (used.retry) {
             val off = Offer(null, retry = true, disabled = used.list)
-            return if (state.compareAndSet(used, off)) off else state.load()
+            state.compareAndSet(used, off) // else a sibling's offer stays for the others: this answer is for this one alone
+            return off
         }
         return afterFirstOffer(offered)
     }
@@ -159,7 +161,9 @@ internal class EchRoute(
         }
         if (!current.retry) return null
         if (current.list == null) return current
-        return rejected(current, rejected)?.takeIf { it.list == null }
+        // the request's next connection takes the route's offer, so ECH off has to be that
+        rejected(current, rejected) ?: return null
+        return offer.takeIf { it.list == null }
     }
 }
 

@@ -1821,6 +1821,31 @@ class ClientEchTest {
     }
 
     /**
+     * A retry that was securely disabled goes on with ECH off, whatever its siblings set meanwhile: three connections for
+     * one, never a further offer of a configuration.
+     */
+    @Test fun negative_aRetrySecurelyDisabledTakesNoSiblingsConfigurations() {
+        val b = listOf(EchTestKeys.B)
+        val both =
+            (listA.bytes.drop(2) + b.bytes.drop(2)).toByteArray().let {
+                EchConfigList.parse(byteArrayOf((it.size shr 8).toByte(), it.size.toByte()) + it)
+            }
+        val route = EchRoute(listA)
+        val first = route.offer
+        val one = assertNotNull(route.rejected(first, TlsException.EchRejected(b)))
+        val two = assertNotNull(route.rejected(first, TlsException.EchRejected(b)))
+        assertNull(assertNotNull(route.rejected(one, TlsException.EchRejected(null))).list)
+        // the third connection of the first offer brings other configurations: its own retry
+        val three = assertNotNull(route.rejected(first, TlsException.EchRejected(both)))
+        assertEquals(both, three.list)
+        val off = assertNotNull(route.rejected(two, TlsException.EchRejected(null)))
+        assertNull(off.list)
+        assertNull(route.rejected(off, TlsException.EchRejected(null)), "nothing follows ECH off")
+        assertEquals(both, route.offer.list, "the third connection's offer is still the route's")
+        assertNull(assertNotNull(route.rejected(three, TlsException.EchRejected(null))).list)
+    }
+
+    /**
      * A rejection's own answer decides (RFC 9849 section 6.1.6): a connection rejected with retry configurations is retried
      * with them, also after a sibling was securely disabled; not with those a retry was already securely disabled under.
      */
