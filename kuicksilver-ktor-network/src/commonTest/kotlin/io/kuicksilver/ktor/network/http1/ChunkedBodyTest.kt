@@ -39,11 +39,15 @@ class ChunkedBodyTest {
         acceptObsFold: Boolean = false,
     ) = runTest { assertEquals(body, decode(wire, allowBareLf, acceptObsFold), wire.visible()) }
 
+    /**
+     * [wire] is refused for its grammar. A body that only ended early (a [PeerTruncation]) is another failure: a size the
+     * decoder took, though it should not have, also ends in one.
+     */
     private fun rejected(
         wire: String,
         allowBareLf: Boolean = false,
         acceptObsFold: Boolean = false,
-    ) = runTest { assertFailsWith<IOException>(wire.visible()) { decode(wire, allowBareLf, acceptObsFold) } }
+    ) = runTest { assertFailsWith<MalformedChunkedBodyException>(wire.visible()) { decode(wire, allowBareLf, acceptObsFold) } }
 
     private fun String.visible() = replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
 
@@ -142,6 +146,8 @@ class ChunkedBodyTest {
             "5;a@=b",
         )) {
             rejected("$line\r\nhello\r\n0\r\n\r\n")
+            // where a size read as 0 is a whole, empty body, and nothing after the line fails in its place
+            rejected("$line\r\n\r\n")
         }
     }
 
@@ -154,16 +160,23 @@ class ChunkedBodyTest {
 
     /**
      * A size that does not fit a signed 64-bit length is rejected rather than wrapped. Before, 16 hex digits starting with
-     * 8 or above became a negative size. The line is limited to 128 bytes, so neither leading zeros nor extensions run on.
+     * 8 or above became a negative size. RFC 9112 section 7.1: "recipients MUST anticipate potentially large hexadecimal
+     * numerals and prevent parsing errors due to integer conversion overflows". Each body below is a whole one to a decoder
+     * that wraps: a negative size copies nothing, and the bits past the 64th are lost. The line is limited to 128 bytes, so
+     * neither leading zeros nor extensions run on.
      */
     @Test fun negative_overlongChunkSizeIsRejected() {
-        rejected("8000000000000000\r\nhello\r\n0\r\n\r\n")
-        rejected("FFFFFFFFFFFFFFFF\r\nhello\r\n0\r\n\r\n")
+        for (negative in listOf("8000000000000000", "FFFFFFFFFFFFFFFF")) {
+            rejected("$negative\r\nhello\r\n0\r\n\r\n")
+            rejected("$negative\r\n\r\n0\r\n\r\n")
+        }
         rejected("10000000000000000\r\nhello\r\n0\r\n\r\n")
+        rejected("10000000000000000\r\n\r\n") // wraps to 0
+        rejected("10000000000000005\r\nhello\r\n0\r\n\r\n") // wraps to 5
         rejected("0".repeat(200) + "5\r\nhello\r\n0\r\n\r\n")
         rejected("5;" + "a".repeat(200) + "\r\nhello\r\n0\r\n\r\n")
         // The largest size that fits is a valid line; the body then ends inside that chunk.
-        rejected("7FFFFFFFFFFFFFFF\r\nhello\r\n0\r\n\r\n")
+        runTest { assertFailsWith<PeerTruncation> { decode("7FFFFFFFFFFFFFFF\r\nhello\r\n0\r\n\r\n") } }
     }
 
     /**
