@@ -524,6 +524,83 @@ class PacEngineAppleTest {
         }
 
     /**
+     * A script, or that there was none, counts only on the network it was asked for on, though no engine reports a change:
+     * WPAD's and the settings' PAC URL alike. Back on the first network within its time it counts again, so flapping
+     * between two costs a download for each, not one per lookup.
+     */
+    @Test fun negative_aScriptIsUsedOnlyOnTheNetworkItCameFrom() =
+        runBlocking {
+            for (entry in listOf(auto(wpad = true), auto("http://cfg.test/proxy.pac"))) {
+                PacScripts.clearForTest()
+                PacScripts.downloadForTest = { answering("${network.load()}.test") }
+                repeat(5) {
+                    for (on in listOf("wifi", "cellular")) {
+                        network.store(on)
+                        repeat(3) { assertEquals("$on.test", evaluated(entry)) }
+                    }
+                }
+                assertEquals(2, PacScripts.downloads, "one for each network")
+            }
+        }
+
+    /** No script, a failed download or a page instead of one, on one network says nothing about the next. */
+    @Test fun negative_aFailureCountsOnlyOnItsNetwork() =
+        runBlocking {
+            for ((failure, outcome) in listOf(null to "NoWpad", "<html>sign in</html>" to "Failed")) {
+                PacScripts.clearForTest()
+                PacScripts.downloadForTest = { if (network.load() == "cafe") failure else answering("a.test") }
+                network.store("cafe")
+                repeat(2) { evaluated(auto(wpad = true)) }
+                network.store("office")
+                repeat(2) { assertEquals("a.test", evaluated(auto(wpad = true)), "after $outcome") }
+                network.store("cafe")
+                assertTrue(evaluated(auto(wpad = true)) in listOf("NoWpad", "Failed"), "remembered there")
+                assertEquals(2, PacScripts.downloads)
+            }
+        }
+
+    /** One network, one download, however many lookups, at once or one after another. */
+    @Test fun lookupsOfOneNetworkShareOneDownload() =
+        runBlocking {
+            val go = CompletableDeferred<Unit>()
+            PacScripts.downloadForTest = {
+                go.await()
+                answering("a.test")
+            }
+            val lookups = List(20) { async(Dispatchers.Default) { evaluated(auto(wpad = true), 60_000) } }
+            PacScripts.waitingForTest.first { it == 20 }
+            go.complete(Unit)
+            assertEquals(List(20) { "a.test" }, lookups.awaitAll())
+            repeat(20) { assertEquals("a.test", evaluated(auto(wpad = true))) }
+            assertEquals(1, PacScripts.downloads)
+        }
+
+    /**
+     * A download the network changes under is not joined on the new one, and what it gives is kept for neither: it may
+     * have come from either.
+     */
+    @Test fun negative_aDownloadThatEndsAfterTheChangeIsNotKept() =
+        runBlocking {
+            val go = CompletableDeferred<Unit>()
+            PacScripts.downloadForTest = {
+                go.await()
+                answering("old.test")
+            }
+            val old = async(Dispatchers.Default) { evaluated(auto(wpad = true), 60_000) }
+            PacScripts.waitingForTest.first { it == 1 }
+            network.store("cellular")
+            PacScripts.downloadForTest = { answering("new.test") }
+            assertEquals("new.test", withTimeout(10.seconds) { evaluated(auto(wpad = true), 60_000) }, "not joined")
+            go.complete(Unit)
+            old.await()
+            assertEquals("new.test", evaluated(auto(wpad = true)))
+            assertEquals(2, PacScripts.downloads)
+            network.store("wifi")
+            assertEquals("new.test", evaluated(auto(wpad = true)), "nor kept for the first network")
+            assertEquals(3, PacScripts.downloads)
+        }
+
+    /**
      * Each download has a connection of its own, closed with it, also when the server would keep it open: a connection
      * of the last network leads to that network's server, so a download after a change never goes over one. Nor does the
      * next download when the engine saw no change. Its request says so (RFC 9112 section 9.6: "A sender SHOULD send a

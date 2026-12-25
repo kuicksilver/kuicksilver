@@ -185,7 +185,7 @@ internal object PacRunner {
     var networkForTest: (() -> String)? = null
 
     /** The network of now: equal values are one network. */
-    private fun currentNetwork(): String = networkForTest?.invoke() ?: SystemPacHost.network()
+    fun currentNetwork(): String = networkForTest?.invoke() ?: SystemPacHost.network()
 
     /** Tests: called on the PAC thread once a new script's text is ready for JavaScriptCore, before any of it runs. */
     var preparedForTest: (() -> Unit)? = null
@@ -201,7 +201,8 @@ internal object PacRunner {
     /**
      * `FindProxyForURL([url], [host])` of [script] (cached under [key]), or null when the script throws, answers no string,
      * or runs longer than [limitMillis] once it started; [PacNotAScriptException] when it does not load as a script. The
-     * wait for its turn is bounded by the caller (a cancellation then gives up the queued run). [onRefused] is called
+     * wait for its turn is bounded by the caller (a cancellation then gives up the queued run). [network] is
+     * the lookup's own reading of [currentNetwork], for whether the script may run; the run reads it again as it starts. [onRefused] is called
      * when the null comes at once, as the script may not run now, not after a wait for a run or for DNS.
      */
     suspend fun findProxy(
@@ -210,15 +211,18 @@ internal object PacRunner {
         url: String,
         host: String,
         limitMillis: Long,
+        network: String = currentNetwork(),
         onRefused: () -> Unit = {},
     ): String? {
         val answers = HashMap<Pair<String, Boolean>, List<String>>()
         var left = limitMillis
         var dnsLeft = limitMillis * 3 / 4
         var refused: (() -> Unit)? = onRefused
+        var on: String? = network
         // each interruption adds an answer, and PacDns interrupts for at most PAC_MAX_DNS_LOOKUPS names: the runs end
         while (left > 0) {
-            val run = run(key, script, url, host, answers, left, refused) ?: return null
+            val run = run(key, script, url, host, answers, left, on, refused) ?: return null
+            on = null
             refused = null
             when (run) {
                 is Run.Ended -> {
@@ -238,7 +242,7 @@ internal object PacRunner {
     }
 
     /**
-     * One run of [script] with the DNS [answers] had so far; null when it ran longer than [limitMillis] or none may start
+     * One run of [script] with the DNS [answers] had so far, on [network] when the lookup has just read it; null when it ran longer than [limitMillis] or none may start
      * ([onRefused] when that is known without a wait).
      */
     private suspend fun run(
@@ -248,13 +252,16 @@ internal object PacRunner {
         host: String,
         answers: Map<Pair<String, Boolean>, List<String>>,
         limitMillis: Long,
+        network: String?,
         onRefused: (() -> Unit)?,
     ): Run? {
         var waited = false
+        var read = network
         while (true) {
             // completed as the run starts, cancelled when its lookup leaves the queue first: the one or the other
             val started = CompletableDeferred<Running>()
-            val on = currentNetwork()
+            val on = read ?: currentNetwork()
+            read = null
             // queued under the lock: a worker given up takes no more runs, so none comes after the release of its contexts
             val (w, call) =
                 lock.withLock {

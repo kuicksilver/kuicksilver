@@ -564,8 +564,11 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   file only up to it. Scripts are fetched directly (never through a proxy) with the engine's TLS and the platform trust,
   one download per URL at a time; scripts are cached 30 min, those WPAD found 5 min, failures and timed-out downloads
   1 min (a lookup cancelled for another reason records nothing and does not disturb the others waiting for the
-  download), and so is an answer that does not load as a script (a captive portal's page). A network change the engine
-  sees forgets them all, with the contexts of the scripts and, before them, the name lookups under way (a new download
+  download), and so is an answer that does not load as a script (a captive portal's page). Each counts only on the
+  network (as the engine reads it, above) it was asked for on, and again when that one is back within its time, so a
+  network that flaps costs a download per network and time and not one per lookup; what a download gives that the network
+  changed under is not kept. A network change that `networkId` or `migration` tells an engine forgets them all, also between
+  networks that read alike, with the contexts of the scripts and, before them, the name lookups under way (a new download
   joins none of the last network's), and each download has connections of its own, closed with it
   (one kept open would lead to the last network's server), so one network's script does not route another's requests.
   WPAD runs only when the system settings say "auto discover": a DHCP option 252 URL only if `http` or `https` (never `file`), then
@@ -635,6 +638,9 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
   `.negative_aScriptSlowEachTimeHoldsOneThreadAtATime`,
   `.negative_aRunThatEndsAfterANetworkChangeCountsNoMore`,
   `.negative_aNetworkThatComesBackIsTheSameOne`,
+  `.negative_aScriptIsUsedOnlyOnTheNetworkItCameFrom`,
+  `.negative_aFailureCountsOnlyOnItsNetwork`,
+  `.negative_aDownloadThatEndsAfterTheChangeIsNotKept`,
   `.negative_onlyALookupThatDidNotWaitIsNotNow`,
   `.negative_severalEnginesOnOneNetworkCountItOnce`,
   `.negative_aScriptHoldsOneThreadAcrossNetworks`,

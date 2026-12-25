@@ -30,6 +30,9 @@ internal suspend fun evaluatePac(
 ): PacOutcome {
     val deadline = PacRunner.now() + timeoutMillis
 
+    // one reading for the lookup: whose script it is, and whether one may run
+    val network = PacRunner.currentNetwork()
+
     fun left(): Long = deadline - PacRunner.now()
 
     suspend fun run(
@@ -40,7 +43,7 @@ internal suspend fun evaluatePac(
         // keptWithin: an answer had as the bound fires is the answer, not Failed
         val answer =
             io.kuicksilver.ktor.client.keptWithin(left().milliseconds) {
-                PacRunner.findProxy(key, script, target, host, PAC_EVAL_TIMEOUT_MILLIS) { refused = true }
+                PacRunner.findProxy(key, script, target, host, PAC_EVAL_TIMEOUT_MILLIS, network) { refused = true }
             } ?: return if (refused) PacOutcome.NotNow else PacOutcome.Failed
         val proxies = parsePacResult(answer)
         return if (proxies.isEmpty()) PacOutcome.Failed else PacOutcome.Answer(proxies)
@@ -64,11 +67,11 @@ internal suspend fun evaluatePac(
             for ((i, url) in urls.withIndex()) {
                 val share = left() / (urls.size - i)
                 if (share <= 0) break
-                val found = PacScripts.script(url, share, discovered = true) ?: continue
+                val found = PacScripts.script(url, share, discovered = true, network = network) ?: continue
                 try {
                     return run(url, found)
                 } catch (_: PacNotAScriptException) {
-                    PacScripts.notAScript(url, found)
+                    PacScripts.notAScript(url, found, network)
                     unusable = true
                 }
             }
@@ -76,11 +79,11 @@ internal suspend fun evaluatePac(
         }
 
         pacUrl != null -> {
-            val found = PacScripts.script(pacUrl, left()) ?: return PacOutcome.Failed
+            val found = PacScripts.script(pacUrl, left(), network = network) ?: return PacOutcome.Failed
             try {
                 run(pacUrl, found)
             } catch (_: PacNotAScriptException) {
-                PacScripts.notAScript(pacUrl, found)
+                PacScripts.notAScript(pacUrl, found, network)
                 PacOutcome.Failed
             }
         }

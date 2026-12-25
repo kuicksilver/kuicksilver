@@ -79,8 +79,8 @@ public object ProxyResolvers {
      * in that time means the next setting (on Windows the fixed proxy, if any) or a direct connection, and the engine
      * logs one warning. On Windows a WPAD detection that found no script is remembered for 5 minutes (detection is not
      * run again in that time). On Apple platforms a script is kept for 30 minutes, one WPAD found for 5 and a failed
-     * download for one, all of them only until the engine sees a network change (`network { networkId }`, or
-     * `http3 { migration }`).
+     * download for one, all of them only for the network they were fetched on (told by the host's own addresses) and until
+     * the engine sees a network change (`network { networkId }`, or `http3 { migration }`).
      */
     public val System: ProxyResolver get() = platformSystemProxyResolver
 }
