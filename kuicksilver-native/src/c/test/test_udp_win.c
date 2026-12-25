@@ -47,6 +47,11 @@ static DWORD win_build(void) {
     CHECK(get && get(&v) == 0, "RtlGetVersion");
     return v.dwBuildNumber;
 }
+/* wine answers a Windows build of its choice and need not have what that build has */
+static int on_wine(void) {
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    return nt && GetProcAddress(nt, "wine_get_version") != NULL;
+}
 #define USO_BUILD 19041 /* Windows 10 and Windows Server, version 2004: the first with UDP_SEND_MSG_SIZE */
 /* a plain Winsock socket with SO_REUSEADDR on 127.0.0.1:port: 1 when its bind is refused */
 static int raw_reuseaddr_bind_fails(const uint8_t a[KSL_UDP_ADDR_LEN]) {
@@ -505,13 +510,12 @@ void run_udp_win(void) {
     CHECK(caps & KSL_UDP_DF, "DF granted (IP_DONTFRAGMENT)");
     /* where the system has USO its cases run whatever was granted: a grant lost by ksl is a failure, not a case less */
     const DWORD build = win_build();
-    const int uso = build >= USO_BUILD || (caps & KSL_UDP_GSO);
+    const int uso = (build >= USO_BUILD && !on_wine()) || (caps & KSL_UDP_GSO);
     CHECK(!uso || (caps & KSL_UDP_GSO), "USO granted on a Windows that has UDP_SEND_MSG_SIZE");
     if (!uso)
-        printf(
-            "udp(win): build %lu has no USO: udp_win_uso_transient_error_keeps_uso and udp_win_uso_refused_falls_back "
-            "skipped\n",
-            (unsigned long)build);
+        printf("SKIPPED udp(win): build %lu has no USO: udp_win_uso_transient_error_keeps_uso and "
+               "udp_win_uso_refused_falls_back\n",
+               (unsigned long)build);
     CHECK(!(caps & KSL_UDP_REUSEPORT), "REUSEPORT never granted on Windows (exclusive bind)");
     CHECK((caps & KSL_UDP_GSO) ? gso_max >= 2 : 1, "USO max segments when granted");
     /* udp_win_batch_send_recv: 32 datagrams of distinct lengths, each with the sender's address */

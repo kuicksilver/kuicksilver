@@ -94,7 +94,7 @@ static void test_secret_buffer_growth_wipes_old_block(void) {
     CHECK(keylog_dirty == 0,
           "negative: every block it grew out of was zeroed, all of its capacity, before it was freed");
 #else
-    printf("  keylog growth: freed blocks not seen without a sanitizer runtime\n");
+    printf("SKIPPED keylog growth: freed blocks not seen without a sanitizer runtime\n");
 #endif
     CHECK(cs.done && ss.done, "handshake completes");
     char log[4096];

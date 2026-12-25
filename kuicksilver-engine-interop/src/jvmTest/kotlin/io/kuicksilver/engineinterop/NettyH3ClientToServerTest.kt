@@ -228,7 +228,10 @@ internal class NettyH3ClientToServerTest {
             )
         }
 
-    /** Ten request streams at once on the one connection: all ten handlers run before the first response may end. */
+    /**
+     * Ten request streams at once on the one connection: all ten handlers run before the first response may end, and ten
+     * different responses each reach the stream that asked for them.
+     */
     @Test fun concurrentStreams() =
         interopTest {
             val ids = (0 until 10).map { "netty-h3-$it" }
@@ -248,5 +251,8 @@ internal class NettyH3ClientToServerTest {
             } finally {
                 holds.forEach { it.release.complete(Unit) }
             }
+            val sizes = (0 until 10).map { 2000 + it }
+            val got = coroutineScope { sizes.map { async { exchange("GET", "/bytes/$it").body.size } }.awaitAll() }
+            assertEquals(sizes, got)
         }
 }
