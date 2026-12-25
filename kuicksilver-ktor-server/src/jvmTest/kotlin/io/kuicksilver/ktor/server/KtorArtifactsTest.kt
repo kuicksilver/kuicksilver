@@ -54,11 +54,7 @@ class KtorArtifactsTest {
     /** Each anchor class is loaded from the jar of the artifact it stands for, so the check reads that artifact's version. */
     @Test fun eachAnchorComesFromItsArtifact() {
         for ((artifact, anchor) in KTOR_ARTIFACTS) {
-            val jar =
-                anchor.java.protectionDomain.codeSource.location
-                    .toString()
-                    .substringAfterLast('/')
-            assertTrue(jar.startsWith("$artifact-"), "$artifact is anchored by a class from $jar")
+            assertEquals(artifact, artifactOf(anchor.java), "the artifact of $anchor")
         }
     }
 

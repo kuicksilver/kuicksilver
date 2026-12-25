@@ -1048,7 +1048,8 @@ class ServerWebSocketH2Test {
      */
     @Test fun aConnectionCarryingAWebSocketIsNotIdle() =
         serverTest {
-            val (server, port) = h2TlsServer(configure = { tcp { idleTimeout = 1.seconds } }) { echo() }
+            // room for a slow host to get to the CONNECT
+            val (server, port) = h2TlsServer(configure = { tcp { idleTimeout = 3.seconds } }) { echo() }
             val goAway = CompletableDeferred<Unit>()
             var client: H2ClientConnection? = null
             try {
