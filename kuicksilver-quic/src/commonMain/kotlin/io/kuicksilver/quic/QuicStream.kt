@@ -30,14 +30,16 @@ public interface QuicStream {
      * (a close by either side, an idle timeout, a stateless reset). A lost connection takes nothing the peer sent before it:
      * the bytes already received are still read, up to the FIN when it came too (then the stream ends cleanly, as above),
      * and only then do reads fail with the [QuicException.ConnectionLost]. A reset still fails the reads at once (RFC 9000
-     * section 3.2: the data it abandons may be discarded). IllegalStateException on our own unidirectional stream.
+     * section 3.2: the data it abandons may be discarded). One coroutine reads at a time. IllegalStateException on our own
+     * unidirectional stream.
      */
     public val input: ByteReadChannel
 
     /**
      * The bytes we send: `flushAndClose()` sends FIN, closing with a cause sends RESET_STREAM with `QuicConfig.defaultStreamErrorCode`, and
-     * a peer's STOP_SENDING fails writes with [QuicException.StreamError.Stopped] as the cause. IllegalStateException on the peer's
-     * unidirectional stream.
+     * a peer's STOP_SENDING fails writes with [QuicException.StreamError.Stopped] as the cause. One coroutine writes at a time, and
+     * `flush()` and `flushAndClose()` count as writes; reading [input] in another coroutine meanwhile is fine.
+     * IllegalStateException on the peer's unidirectional stream.
      */
     public val output: ByteWriteChannel
 

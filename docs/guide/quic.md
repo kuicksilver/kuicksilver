@@ -319,6 +319,9 @@ val connection = client.connect(
 `QuicStream` exposes a ktor-io `ByteReadChannel`/`ByteWriteChannel` pair; closing `output` sends a FIN, cancelling
 `input` sends `STOP_SENDING` and the connection survives.
 
+One coroutine at a time reads `input`, and one at a time writes `output`; `flush()` and `flushAndClose()` count as writes.
+Reading and writing in two coroutines is fine, and so is any number of streams side by side.
+
 Only the peer's FIN, with every byte before it read, ends `input`: then `isClosedForRead` is true, `readAvailable`
 returns -1 and `closedCause` is null. Any other end — a `RESET_STREAM`, a connection closed by either side (also
 with code 0), an idle timeout, a stateless reset, our own `stopSending` — fails every read with its cause

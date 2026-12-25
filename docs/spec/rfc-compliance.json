@@ -22,9 +22,9 @@
    "rfc": "RFC 6761",
    "title": "RFC 6761 — Special-Use Domain Names",
    "counts": {
-    "done": 4,
+    "done": 5,
     "partial": 0,
-    "open": 1,
+    "open": 0,
     "n-a": 6
    },
    "sections": [
@@ -52,9 +52,9 @@
     {
      "anchor": "s6-3-connect-udp-proxy",
      "heading": "§6.3 — the CONNECT-UDP proxy's lookups of localhost names",
-     "status": "⬜",
-     "since": "—",
-     "summary": "The CONNECT-UDP proxy's system resolver still hands a localhost target name to the operating system's resolver."
+     "status": "✅",
+     "since": "0.3.0",
+     "summary": "The CONNECT-UDP proxy answers a localhost target name with the loopback addresses and asks no resolver for it."
     },
     {
      "anchor": "s6-3-not-applicable",
@@ -205,17 +205,34 @@
      "clause": "§6.3",
      "level": "SHOULD NOT",
      "req": "The UDP proxy's own lookup of a target name sends no query for a localhost name to the configured DNS servers.",
-     "status": "open",
-     "since": "—",
+     "status": "done",
+     "since": "0.3.0",
      "code": [
+      {
+       "path": "kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/connectudp/UdpProxyImpl.kt",
+       "symbol": "isLocalhostName"
+      },
       {
        "path": "kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/connectudp/SystemResolver.kt",
        "symbol": "SystemResolver"
       }
      ],
-     "tests": [],
+     "tests": [
+      {
+       "name": "ConnectUdpTest.negative_localhostNamesAreLoopbackAndNeverLookedUp",
+       "files": [
+        "kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/ConnectUdpTest.kt"
+       ]
+      },
+      {
+       "name": "ConnectUdpTest.negative_localhostNamesAreTheResolutionsOnes",
+       "files": [
+        "kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/ConnectUdpTest.kt"
+       ]
+      }
+     ],
      "verify": [],
-     "open": "UdpProxyResolver.System (SystemResolver.blockingLookup) passes a localhost target to getaddrinfo one family at a time, as resolveFamily did before 0.3.0; it should answer with the loopback addresses (which the target policy then refuses unless loopback targets are allowed) without a lookup."
+     "open": "none"
     },
     {
      "id": "r-6-3-users",
