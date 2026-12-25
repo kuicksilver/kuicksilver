@@ -215,7 +215,7 @@ class TcpLimitsTest {
         assertEquals(v6, peerIpKey(InetSocketAddress("0:0:0:0:0:0:0:1", 2)))
         assertEquals(peerIpKey(InetSocketAddress("192.0.2.1", 1)), peerIpKey(InetSocketAddress("::ffff:192.0.2.1", 2)))
         assertNotEquals(peerIpKey(InetSocketAddress("2001:db8::1", 1)), peerIpKey(InetSocketAddress("2001:db8::2", 1)))
-        assertEquals("2001:db8:0:0:0:0:0:1", describeIp(parseIpLiteral("2001:db8::1")!!))
+        assertEquals("2001:db8::1", describeIp(parseIpLiteral("2001:db8::1")!!))
         assertEquals("192.0.2.1", describeIp(parseIpLiteral("::ffff:192.0.2.1")!!))
         assertEquals(null, peerIpKey(null))
     }

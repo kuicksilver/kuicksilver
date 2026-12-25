@@ -1,8 +1,11 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+
 package io.kuicksilver.ktor.server
 
 import io.ktor.network.sockets.InetSocketAddress
+import io.kuicksilver.quic.ipLiteralOf
 
 /**
  * The address bytes of an accepted peer (4 or 16), never through a name lookup: on the JVM and Android the address the
@@ -39,18 +42,17 @@ internal fun ipKey(
 }
 
 /**
- * Address bytes (4 or 16) as a log line names them, never a name: a.b.c.d (IPv4-mapped ones included), or the IPv6 groups,
- * all eight, or with [ipv6PrefixBytes] below 16 the prefix as `2001:db8::/56`.
+ * Address bytes (4 or 16) as a log line names them, never a name: a.b.c.d (IPv4-mapped ones included), or the IPv6 address in
+ * RFC 5952 text, as `call.request.origin` spells it, or with [ipv6PrefixBytes] below 16 the prefix as `2001:db8::/56`.
  */
 internal fun describeIp(
     bytes: ByteArray,
     ipv6PrefixBytes: Int = 16,
 ): String {
     val ip = unmappedIp(bytes)
-    if (ip.size != 16) return ip.joinToString(".") { (it.toInt() and 0xff).toString() }
+    if (ip.size != 16 || ipv6PrefixBytes >= 16) return ipLiteralOf(ip)
     val prefix = ip.copyOf(ipv6PrefixBytes) + ByteArray(16 - ipv6PrefixBytes)
     val groups = (0 until 8).map { ((prefix[2 * it].toInt() and 0xff) shl 8) or (prefix[2 * it + 1].toInt() and 0xff) }
-    if (ipv6PrefixBytes >= 16) return groups.joinToString(":") { it.toString(16) }
     return groups.take((ipv6PrefixBytes + 1) / 2).dropLastWhile { it == 0 }.joinToString(":") { it.toString(16) } +
         "::/${ipv6PrefixBytes * 8}"
 }

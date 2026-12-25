@@ -731,7 +731,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor server engine, PROXY protocol: on a host where HTTP/3 is served to one address family only, `Alt-Svc` is left out by
   the family of the client the header names, not by the proxy's.
 - Ktor server engine, PROXY protocol: the debug line of a failed TLS handshake names the client the header names next to the
-  proxy. The KDoc of `KuicksilverServerEventListener` says whose address each event carries: the TCP peer's, the proxy's, for
+  proxy. The engine's log lines spell a TCP peer's or client's IPv6 address as `call.request.origin` does (`2001:db8::1`, not all
+  eight groups). The KDoc of `KuicksilverServerEventListener` says whose address each event carries: the TCP peer's, the proxy's, for
   every connection event; the client is in the calls of `requestStarted` and `requestEnded`.
 - Ktor server engine, PROXY protocol version 2: a CRC32c in a header that names no client (LOCAL, or the family AF_UNSPEC) is
   verified too, and a mismatch closes the connection, as section 2.2.3 of the specification asks for every header that carries

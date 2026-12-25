@@ -5377,6 +5377,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyPro
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.http2CallsReportTheClient
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.ipv4ClientOfADualStackProxyIsSeenAsIpv4
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.localCommandKeepsTheConnectionsOwnAddresses
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.logLinesSpellAddressesAsTheOriginDoes
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.negative_aFloodBehindAHeaderWithoutAClientStrikesNobody
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.negative_aPenaltyOnTheProxysAddressDoesNotRefuseItsClients
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerProxyProtocolTest.negative_connectionWithoutAHeaderIsClosed

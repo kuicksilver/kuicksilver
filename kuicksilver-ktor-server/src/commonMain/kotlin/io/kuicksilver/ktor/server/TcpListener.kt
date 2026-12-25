@@ -1193,7 +1193,7 @@ private suspend fun KuicksilverApplicationEngine.readProxyHeaderOrClose(
             e
         }
     client.abort()
-    log.debug("Closed a connection from ${remote?.let { peerAddressBytes(it) }?.let { describeIp(it) }}: ${failure.message}")
+    log.debug("Closed a connection from ${peerForLog(remote, null)}: ${failure.message}")
     events.emit("connectionRefused") { connectionRefused(HttpProtocolVersion.HTTP_1_1, remote, REFUSED_PROXY_HEADER) }
     return null
 }

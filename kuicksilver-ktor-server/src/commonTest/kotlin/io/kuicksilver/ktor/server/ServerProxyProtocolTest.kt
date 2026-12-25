@@ -84,10 +84,11 @@ class ServerProxyProtocolTest {
 
     private suspend fun plainServer(
         configure: KuicksilverApplicationEngine.Configuration.() -> Unit = {},
+        log: CapturedLog? = null,
         proxy: ProxyProtocolConfig.Builder.() -> Unit = { trust("127.0.0.1") },
     ): Pair<Server, Int> {
         val server =
-            kuicksilverServer(null, configure = {
+            kuicksilverServer(log, configure = {
                 plainConnector {
                     host = "127.0.0.1"
                     port = 0
@@ -367,16 +368,27 @@ class ServerProxyProtocolTest {
             }
         }
 
+    /** An application log whose debug lines go to [lines]. */
+    private fun debugLinesTo(lines: MutableStateFlow<List<String>>): CapturedLog =
+        CapturedLog(
+            object : Logger by KtorSimpleLogger("io.kuicksilver.test") {
+                override fun debug(message: String) = lines.update { it + message }
+            },
+        )
+
+    /** One spelling in the log and in `call.request.origin` (RFC 5952 text), and words for an address that is not known. */
+    @Test fun logLinesSpellAddressesAsTheOriginDoes() {
+        val peer = InetSocketAddress("2001:db8::9", 1)
+        val client = ProxyProtocolCodec.decode("PROXY TCP6 2001:db8::1 ::1 1 443\r\n".encodeToByteArray())
+        assertEquals("2001:db8::9 (for 2001:db8::1, PROXY protocol)", peerForLog(peer, client))
+        assertEquals("2001:db8::9", peerForLog(peer, null))
+        assertEquals("an unknown address", peerForLog(null, null))
+    }
+
     /** The failed handshake's log line names the client next to the proxy; the event's address is the TCP peer's. */
     @Test fun failedHandshakeLogsTheClientTheHeaderNames() =
         serverTest {
             val lines = MutableStateFlow<List<String>>(emptyList())
-            val log =
-                CapturedLog(
-                    object : Logger by KtorSimpleLogger("io.kuicksilver.test") {
-                        override fun debug(message: String) = lines.update { it + message }
-                    },
-                )
             val peers = MutableStateFlow<List<String?>>(emptyList())
             val events =
                 object : KuicksilverServerEventListener() {
@@ -389,7 +401,7 @@ class ServerProxyProtocolTest {
                 tlsServer(
                     configure = { observability { eventListener = events } },
                     connector = { proxyProtocol { trust("127.0.0.1") } },
-                    log = log,
+                    log = debugLinesTo(lines),
                 ) { reportOrigin() }
             try {
                 for (header in mappedHeaders.map { it.second } + "PROXY UNKNOWN\r\n".encodeToByteArray()) viaProxy(port, header)
@@ -483,24 +495,33 @@ class ServerProxyProtocolTest {
     @Test fun repeatOffendersAreTheClientsBehindTheProxy() =
         serverTest {
             val events = Refusals()
+            val lines = MutableStateFlow<List<String>>(emptyList())
             val (server, port) =
                 plainServer({
                     observability { eventListener = events }
                     http2 { repeatOffenderPenalty = 60.seconds }
-                })
+                }, debugLinesTo(lines))
             try {
                 val offenders = server.engine.h2Offenders!!
                 repeat(3) { offenders.strike(parseIpLiteral("192.0.2.66")) }
+                repeat(3) { offenders.strike(parseIpLiteral("2001:db8::66")) }
                 val other = viaProxy(port, "PROXY TCP4 192.0.2.67 198.51.100.2 1 443\r\n".encodeToByteArray())
                 assertTrue(other.startsWith("HTTP/1.1 200"), "a bystander behind the same proxy is served: $other")
                 val offender = viaProxy(port, "PROXY TCP4 192.0.2.66 198.51.100.2 1 443\r\n".encodeToByteArray())
                 assertEquals("<reset>", emptyIfClosed(offender))
                 val mapped = viaProxy(port, "PROXY TCP6 ::ffff:192.0.2.66 ::1 1 443\r\n".encodeToByteArray())
                 assertEquals("<reset>", emptyIfClosed(mapped), "the same client in the IPv4-mapped form")
+                val v6 = viaProxy(port, "PROXY TCP6 2001:db8::66 ::1 1 443\r\n".encodeToByteArray())
+                assertEquals("<reset>", emptyIfClosed(v6))
                 // the engine aborts the connection first and reports the refusal after it, from the connection's coroutine:
                 // the proxy can see the reset before the listener is called
-                withTimeout(10.seconds) { events.reasons.first { it.size == 2 } }
-                assertEquals(List(2) { REFUSED_REPEAT_OFFENDER }, events.reasons.value)
+                withTimeout(10.seconds) { events.reasons.first { it.size == 3 } }
+                assertEquals(List(3) { REFUSED_REPEAT_OFFENDER }, events.reasons.value)
+                // each line is logged before its event, and names the client as the origin of a call would
+                assertEquals(
+                    setOf("192.0.2.66", "2001:db8::66").map { "Refused a connection from $it (PROXY protocol): HTTP/2 penalty" }.toSet(),
+                    lines.value.filter { "HTTP/2 penalty" in it }.toSet(),
+                )
             } finally {
                 server.stopSuspend(0, 1000)
             }
