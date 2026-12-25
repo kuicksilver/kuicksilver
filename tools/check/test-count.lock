@@ -2005,6 +2005,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.AltSvcTest.quo
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.AltSvcTest.removeAlternativeKeepsTheOthers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.AltSvcTest.replacesAllEntriesOfOrigin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.AltSvcTest.status421LeavesEntries
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BackgroundFailuresTest.theLineNamesTheTaskAndTheFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BindOnSamePortTest.aFailingReleaseDoesNotHideTheBindFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BindOnSamePortTest.aFailureThatIsNoTakenPortIsThrownAtOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BindOnSamePortTest.aTakenPortIsRetried

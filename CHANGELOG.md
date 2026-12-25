@@ -229,6 +229,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `kuicksilver-ktor-client`: a logger that throws no longer fails a request at the warning of a proxy resolver or of a failed
   network check, and on Apple platforms a failure inside a native function of a proxy auto-configuration script is the
   script's error; it ended the process.
+- `kuicksilver-ktor-client`: the warning for a failed background task names the task; it said "connection migration failed"
+  whatever had failed.
 - TLS on Apple platforms: a failure while the answer of the platform's trust evaluation is read rejects the certificate chain.
   It ended the process.
 - `kuicksilver-ktor-client`: an error while expired idle connections are closed is logged and the next pass goes on. It ended

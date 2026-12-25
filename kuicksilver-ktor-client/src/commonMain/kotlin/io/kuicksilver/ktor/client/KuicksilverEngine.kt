@@ -283,15 +283,13 @@ internal class KuicksilverEngine(
      */
     internal val migrationJob = SupervisorJob()
 
-    /** Where [migrationJob]'s work runs; a failure that escapes a migrator is logged, never thrown at the application. */
+    /**
+     * Where [migrationJob]'s work runs, and the pool's other work that outlives a call (stall monitors, entries put back,
+     * handshakes watched); a failure that escapes it is logged ([backgroundFailures]), never thrown at the application.
+     */
     private val migrationScope =
         CoroutineScope(
-            dispatcher + migrationJob + CoroutineName("kuicksilver-h3-migration") +
-                CoroutineExceptionHandler { _, e ->
-                    runCatching {
-                        if (events.logger.isEnabled(LogLevel.Warn)) events.logger.log(LogLevel.Warn, "connection migration failed", e)
-                    }
-                },
+            dispatcher + migrationJob + CoroutineName("kuicksilver-h3-background") + backgroundFailures(events.logger),
         )
 
     /** `proxies { resolver }`'s answers per route ([proxyFor]). */
@@ -429,7 +427,10 @@ internal class KuicksilverEngine(
     internal val cleanup: Job
 
     /** Closes expired idle connections of both pools and prunes their bookkeeping; cancelled by [close]. */
-    private val reaper: Job = engineScope.launch(CoroutineName("kuicksilver-pool-reaper")) { reapIdleConnections(h1, h3, config, events.logger) }
+    private val reaper: Job =
+        engineScope.launch(CoroutineName("kuicksilver-pool-reaper")) {
+            reapIdleConnections(h1, h3, config, events.logger)
+        }
 
     /**
      * Serializes [checkNetwork]'s update of the network and its clears; declared before the network follower, which
@@ -3334,3 +3335,17 @@ private fun HttpResponseData.drop(data: HttpRequestData) {
     data.attributes.remove(AbandonResponseKey)
     if (abandon != null) abandon(cause) else (body as? io.ktor.utils.io.ByteReadChannel)?.cancel(cause)
 }
+
+/**
+ * The last resort of the engine's background work: what leaves a coroutine is logged at Warn with that coroutine's name,
+ * since the scope runs unrelated tasks; a logger that throws is ignored.
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal fun backgroundFailures(logger: io.kuicksilver.quic.KuicksilverLogger): CoroutineExceptionHandler =
+    CoroutineExceptionHandler { context, e ->
+        runCatching {
+            if (logger.isEnabled(LogLevel.Warn)) {
+                logger.log(LogLevel.Warn, "a background task of the client failed (${context[CoroutineName]?.name}): $e", e)
+            }
+        }
+    }
