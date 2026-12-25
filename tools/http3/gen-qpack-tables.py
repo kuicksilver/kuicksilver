@@ -3,7 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Generates HuffmanTable.kt (RFC 7541 Appendix B) and StaticTable.kt (RFC 9204 Appendix A) from the RFC texts.
 # Usage: gen-qpack-tables.py [rfc7541.txt rfc9204.txt]   (downloads from rfc-editor.org when omitted). Run once; the output is committed.
-import os, re, sys, urllib.request
+#        gen-qpack-tables.py --check [rfc9204.txt]       compares the committed static table with the digest StaticTableTest
+#                                                        holds and, when the RFC text is given, both with that text. Exits 1
+#                                                        on a difference. Offline (CI lint); gen-tables.py --check compares
+#                                                        the Huffman table.
+import hashlib, os, re, sys, urllib.request
 
 root = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 out_dir = os.path.join(root, "kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/qpack")
@@ -23,7 +27,7 @@ def huffman(t):
     return HEADER + "/** RFC 7541 Appendix B: code (LSB-aligned) and bit length of each symbol; 256 is EOS. */\ninternal object HuffmanTable {\n" \
         f"    val CODES: IntArray = intArrayOf({codes})\n    val LENGTHS: ByteArray = byteArrayOf({lens})\n}}\n"
 
-def static_table(t):
+def static_entries(t):
     sec = t[t.index("Appendix A.  Static Table"):]
     sec = sec[sec.index("| Index"):]
     sec = sec[:sec.index("Appendix B")]
@@ -41,12 +45,42 @@ def static_table(t):
             if value: cur[2] += ("" if cur[2].endswith(("/", "-")) else " ") + value   # the RFC wraps after "/" and "-" without a space
     entries = [e for e in entries if e[0].isdigit()]
     assert [int(e[0]) for e in entries] == list(range(99)), [e[0] for e in entries]
+    return [(e[1], e[2]) for e in entries]
+
+def static_table(entries):
     def q(s): return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"'
-    names = ",\n        ".join(q(e[1]) for e in entries); values = ",\n        ".join(q(e[2]) for e in entries)
+    names = ",\n        ".join(q(e[0]) for e in entries); values = ",\n        ".join(q(e[1]) for e in entries)
     return HEADER + "/** RFC 9204 Appendix A: the 99 static table entries. */\ninternal object StaticTableData {\n" \
         f"    val NAMES: Array<String> = arrayOf(\n        {names},\n    )\n    val VALUES: Array<String> = arrayOf(\n        {values},\n    )\n}}\n"
 
+def static_sha256(entries):
+    """SHA-256 over each entry in order, its name and its value each followed by a zero byte (StaticTableTest)."""
+    return hashlib.sha256(b"".join(x.encode() + b"\0" for e in entries for x in e)).hexdigest()
+
+def committed_entries():
+    """The rows of the committed StaticTableData.kt."""
+    kt = open(os.path.join(out_dir, "StaticTableData.kt"), encoding="utf-8").read()
+    names, values = ([re.sub(r"\\(.)", r"\1", x) for x in re.findall(r'"((?:[^"\\]|\\.)*)"', part)]
+                     for part in kt[kt.index("val NAMES"):].split("val VALUES"))
+    assert len(names) == len(values) == 99, (len(names), len(values))
+    return list(zip(names, values))
+
+def check(rfc):
+    test = open(os.path.join(root, "kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/qpack/PrimitivesTest.kt"), encoding="utf-8").read()
+    held = re.search(r'STATIC_TABLE_SHA256: String = "([0-9a-f]{64})"', test)
+    ours, bad = committed_entries(), []
+    if not held: bad.append("StaticTableTest holds no STATIC_TABLE_SHA256")
+    elif held.group(1) != static_sha256(ours): bad.append("StaticTableData.kt does not have the digest StaticTableTest holds")
+    if rfc:
+        want = static_entries(open(rfc, encoding="utf-8").read())
+        bad += [f"entry {i}: {o} committed, {w} in the RFC" for i, (o, w) in enumerate(zip(ours, want)) if o != w]
+        if held and held.group(1) != static_sha256(want): bad.append(f"StaticTableTest holds another digest than the RFC gives: {static_sha256(want)}")
+    if bad: print("gen-qpack-tables: " + "\n  ".join(bad)); sys.exit(1)
+    print(f"checked StaticTableData.kt (99 entries, sha256 {static_sha256(ours)[:16]}…)" + (" against the RFC text" if rfc else ""))
+
+if sys.argv[1:2] == ["--check"]:
+    check(sys.argv[2] if len(sys.argv) > 2 else None); sys.exit(0)
 a = sys.argv[1:3] + [None, None]
 open(os.path.join(out_dir, "HuffmanTable.kt"), "w").write(huffman(text(a[0], 7541)))
-open(os.path.join(out_dir, "StaticTableData.kt"), "w").write(static_table(text(a[1], 9204)))
+open(os.path.join(out_dir, "StaticTableData.kt"), "w").write(static_table(static_entries(text(a[1], 9204))))
 print("generated HuffmanTable.kt (257 symbols) and StaticTableData.kt (99 entries)")

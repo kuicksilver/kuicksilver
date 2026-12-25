@@ -152,6 +152,16 @@ class StaticTableTest {
             StaticTable.name(85) to StaticTable.value(85),
         )
         assertEquals("x-frame-options" to "sameorigin", StaticTable.name(98) to StaticTable.value(98))
+        // every entry: tools/http3/gen-qpack-tables.py computes the digest from the RFC's text, and its --check compares it
+        val table =
+            buildString {
+                for (i in 0 until StaticTable.SIZE) {
+                    append(
+                        StaticTable.name(i),
+                    ).append('\u0000').append(StaticTable.value(i)).append('\u0000')
+                }
+            }
+        assertEquals(STATIC_TABLE_SHA256, sha256Hex(table.encodeToByteArray()))
     }
 
     @Test fun findExactAndName() {
@@ -159,5 +169,10 @@ class StaticTableTest {
         assertEquals(-1, StaticTable.find(":method", "PATCH"))
         assertEquals(15, StaticTable.findName(":method"))
         assertEquals(-1, StaticTable.findName("x-unknown"))
+    }
+
+    private companion object {
+        /** SHA-256 of RFC 9204 Appendix A: each entry in order, its name and its value each followed by a zero byte. */
+        const val STATIC_TABLE_SHA256: String = "2f5757c37cec2bf46c4d9d8569fc52a3894142fe311d07dcf6bd20cd17f04d3e"
     }
 }
