@@ -18,6 +18,7 @@ import io.kuicksilver.ktor.client.ClientFixtures
 import io.kuicksilver.ktor.client.KuicksilverEngineConfig
 import io.kuicksilver.ktor.client.clientTest
 import io.kuicksilver.ktor.network.bindTcp
+import io.kuicksilver.ktor.network.bytesSent
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.tls.TlsConnection
@@ -37,6 +38,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -65,8 +67,7 @@ class H1CloseNotifyRuleTest {
             pool.orderlyCloseTimeoutForTest = 500.milliseconds
             val closed = CompletableDeferred<Unit>()
             pool.orderlyCloseTookForTest = { closed.complete(Unit) }
-            assertEquals(
-                "reset",
+            assertResetUnlessTaken(
                 stuckThenClosed { tls, rawOut, tcp ->
                     pool.closeOrderly(tls, rawOut, tcp)
                     withTimeout(20.seconds) { closed.await() }
@@ -76,8 +77,7 @@ class H1CloseNotifyRuleTest {
 
     @Test fun negative_aWebSocketCloseThatCannotSendCloseNotifyResetsTheConnection() =
         clientTest {
-            assertEquals(
-                "reset",
+            assertResetUnlessTaken(
                 stuckThenClosed { tls, _, tcp ->
                     val conn = H1Connection(tcp, tls, tls.input, tls.output, "k", tcpIn = null)
                     // the server never closes: T2 (100 ms) passes, then this side's close_notify cannot leave within its bound
@@ -92,8 +92,7 @@ class H1CloseNotifyRuleTest {
      */
     @Test fun negative_aCutRequestThatCannotSayItsEndResetsTheConnection() =
         clientTest {
-            assertEquals(
-                "reset",
+            assertResetUnlessTaken(
                 stuckThenClosed { tls, _, tcp ->
                     val pool = H1Pool(KuicksilverEngineConfig(), selector)
                     pool.connectionForTest(tcp, tls, "k").close()
@@ -107,23 +106,23 @@ class H1CloseNotifyRuleTest {
     /** The same for a WebSocket session cut inside a frame ([H1Connection.endCutWebSocket]): the call returns once it was reset. */
     @Test fun negative_aCutWebSocketThatCannotSayItsEndResetsTheConnection() =
         clientTest {
+            lateinit var conn: H1Connection
             assertEquals(
                 "reset",
-                stuckThenClosed { tls, _, tcp ->
-                    val conn = H1Connection(tcp, tls, tls.input, tls.output, "k")
+                stuckThenClosed({ tls, tcp -> conn = handedOver(tls, tcp) }) { tls, _, _ ->
                     withTimeout(20.seconds) { conn.endCutWebSocket() }
                     assertTrue(tls.output.isClosedForWrite, "a writer of the cut session goes on")
-                },
+                }.how,
             )
         }
 
     /** A close of the connection (the pool's, the engine's) while its last word waits for the server resets it now, not at the bound. */
     @Test fun negative_aCloseMeanwhileCutsTheLastWordOfACutWebSocket() =
         clientTest {
+            lateinit var conn: H1Connection
             assertEquals(
                 "reset",
-                stuckThenClosed { tls, _, tcp ->
-                    val conn = H1Connection(tcp, tls, tls.input, tls.output, "k")
+                stuckThenClosed({ tls, tcp -> conn = handedOver(tls, tcp) }) { tls, _, _ ->
                     conn.endBoundsForTest = EndBounds(word = 60.seconds)
                     coroutineScope {
                         val ending = launch(start = CoroutineStart.UNDISPATCHED) { conn.endCutWebSocket() }
@@ -131,25 +130,54 @@ class H1CloseNotifyRuleTest {
                         conn.close()
                         withTimeout(20.seconds) { ending.join() }
                     }
-                },
+                }.how,
             )
         }
 
     /** The same when the end handler that runs the end is cancelled at its own bound: it leaves once the connection was reset. */
     @Test fun negative_aCancelledEndOfACutWebSocketResetsTheConnection() =
         clientTest {
+            lateinit var conn: H1Connection
             assertEquals(
                 "reset",
-                stuckThenClosed { tls, _, tcp ->
-                    val conn = H1Connection(tcp, tls, tls.input, tls.output, "k")
+                stuckThenClosed({ tls, tcp -> conn = handedOver(tls, tcp) }) { tls, _, _ ->
                     conn.endBoundsForTest = EndBounds(word = 60.seconds)
                     coroutineScope {
                         val ending = launch(start = CoroutineStart.UNDISPATCHED) { conn.endCutWebSocket() }
                         withTimeout(20.seconds) { ending.cancelAndJoin() }
                     }
-                },
+                }.how,
             )
         }
+
+    /**
+     * The same when the kernel takes a little more meanwhile, so the last word gets into the socket's channel but not to the
+     * kernel: still a reset, as a FIN behind it would wait for the server without a bound of the session's.
+     */
+    @Test fun negative_aCutWebSocketWhoseLastWordStaysInTheChannelIsReset() =
+        clientTest {
+            lateinit var conn: H1Connection
+            val stuck =
+                stuckThenClosed({ tls, tcp -> conn = handedOver(tls, tcp) }, serverTakes = true) { _, _, _ ->
+                    withTimeout(20.seconds) { conn.endCutWebSocket() }
+                }
+            assertTrue(stuck.taken > 0, "the kernel took nothing meanwhile: $stuck")
+            // close_notify only when the kernel had it: a host whose kernel took everything at once
+            assertTrue(stuck.how == "reset" || (stuck.how == "close_notify" && stuck.left <= 0), "$stuck")
+        }
+
+    /** A connection as the engine hands it to a WebSocket session, before the session writes: the counts start here. */
+    private fun handedOver(
+        tls: TlsConnection,
+        tcp: Socket,
+    ) = H1Connection(tcp, tls, tls.input, tls.output, "k").also { it.outputTakenFromNow() }
+
+    /**
+     * A reset, or close_notify when the kernel took more of the stream while the connection ended: room for the last word
+     * after all (Windows can take a little more long after it had stopped). Never a FIN alone.
+     */
+    private fun assertResetUnlessTaken(stuck: Stuck) =
+        assertTrue(stuck.how == "reset" || (stuck.how == "close_notify" && stuck.taken > 0), "$stuck")
 
     /**
      * A request cut while the server is still answering it: behind close_notify and the FIN what the server sends is read and
@@ -359,13 +387,21 @@ class H1CloseNotifyRuleTest {
      * shows in the kernel's ends read as the byte goes, and a reset after the byte is then returned as "fin: ..."
      * ([finShownBy]). The ends are read on macOS's JVM only: elsewhere that waiting FIN leaves only the timing (ktor-network's
      * TlsCloseNotifyRuleTest checks both sides of the byte, and the native server's end).
+     *
+     * [opened] runs before the first write. With [serverTakes] the server reads while [close] runs, until the client's
+     * kernel took more.
      */
-    private suspend fun stuckThenClosed(close: suspend (TlsConnection, io.ktor.utils.io.ByteWriteChannel, Socket) -> Unit): String =
+    private suspend fun stuckThenClosed(
+        opened: (TlsConnection, Socket) -> Unit = { _, _ -> },
+        serverTakes: Boolean = false,
+        close: suspend (TlsConnection, io.ktor.utils.io.ByteWriteChannel, Socket) -> Unit,
+    ): Stuck =
         coroutineScope {
             val listener = bindTcp(selector, "127.0.0.1", 0)
             try {
                 val port = (listener.localAddress as InetSocketAddress).port
                 val readOn = CompletableDeferred<Unit>()
+                val takeSome = CompletableDeferred<() -> Boolean>() // completed with: whether the client's kernel took more
                 val sendNow = CompletableDeferred<Unit>()
                 val byteSent = CompletableDeferred<String>()
                 val probes = Channel<Unit>(Channel.CONFLATED)
@@ -379,6 +415,12 @@ class H1CloseNotifyRuleTest {
                         val tls =
                             TlsConnection.server(s.openReadChannel(), s.openWriteChannel(autoFlush = true), serverConfig())
                         try {
+                            if (serverTakes) {
+                                val took = takeSome.await()
+                                val piece = ByteArray(16 shl 10)
+                                // slowly: what is read opens the window a moment later, and a kernel that takes everything has no last word left
+                                while (!took() && tls.input.readAvailable(piece, 0, piece.size) >= 0) delay(10.milliseconds)
+                            }
                             readOn.await()
                             coroutineScope {
                                 launch {
@@ -426,16 +468,22 @@ class H1CloseNotifyRuleTest {
                 val rawOut = tcp.openWriteChannel(autoFlush = true)
                 val tls = TlsConnection.client(tcp.openReadChannel(), rawOut, clientConfig())
                 try {
-                    // until a chunk has not gone through for a second: the server's buffers and the kernel's are full
+                    opened(tls, tcp)
+                    // until for a second no chunk went through and the kernel took nothing: the buffers are full. A kernel
+                    // that still takes a little would leave room for the last word
                     val chunk = ByteArray(64 shl 10)
-                    while (withTimeoutOrNull(1.seconds) {
-                            tls.output.writeFully(chunk, 0, chunk.size)
-                            tls.output.flush()
-                        } != null
-                    ) {
-                        continue
-                    }
+                    var full: Long
+                    do {
+                        full = kernelTook(tcp)
+                        val written =
+                            withTimeoutOrNull(1.seconds) {
+                                tls.output.writeFully(chunk, 0, chunk.size)
+                                tls.output.flush()
+                            }
+                    } while (written != null || kernelTook(tcp) != full)
+                    takeSome.complete { kernelTook(tcp) != full }
                     close(tls, rawOut, tcp)
+                    val taken = kernelTook(tcp)
                     readOn.complete(Unit)
                     val end = withTimeoutOrNull(30.seconds) { server.await() }
                     // the server's kernel lost the client's reset: the byte drew another (the evidence, in CI's log)
@@ -445,22 +493,25 @@ class H1CloseNotifyRuleTest {
                     }
                     // a reset after the byte while the kernel showed a FIN is that FIN
                     val finShown = probedEnds.value?.takeIf { end == "reset" }?.let { ends -> finShownBy(ends)?.let { "$it ($ends)" } }
-                    finShown?.let { "fin: the server's byte drew the reset, but $it" } ?: end ?: run {
-                        // the failure says what each side shows, then what one byte from the server brings
-                        val before = "client tcp ${tcp.socketContext} kernel[${kernelTcpStateForTest(
-                            tcp,
-                        )}]; server read ${serverRead.value} bytes; the first byte allowed after ${probed.value}"
-                        sendNow.complete(Unit)
-                        val wrote = withTimeoutOrNull(5.seconds) { byteSent.await() } ?: "no answer from the write in 5 s"
-                        val after =
-                            runCatching { withTimeoutOrNull(5.seconds) { server.await() } ?: "none in 5 s" }
-                                .getOrElse { "the server failed: $it" }
-                        fail(
-                            "no end of the client's stream in 30 s: $before. Then the server's byte: $wrote; the end after " +
-                                "it: $after; client tcp ${tcp.socketContext} kernel[${kernelTcpStateForTest(tcp)}]",
-                        )
-                    }
+                    val how =
+                        finShown?.let { "fin: the server's byte drew the reset, but $it" } ?: end ?: run {
+                            // the failure says what each side shows, then what one byte from the server brings
+                            val before = "client tcp ${tcp.socketContext} kernel[${kernelTcpStateForTest(
+                                tcp,
+                            )}]; server read ${serverRead.value} bytes; the first byte allowed after ${probed.value}"
+                            sendNow.complete(Unit)
+                            val wrote = withTimeoutOrNull(5.seconds) { byteSent.await() } ?: "no answer from the write in 5 s"
+                            val after =
+                                runCatching { withTimeoutOrNull(5.seconds) { server.await() } ?: "none in 5 s" }
+                                    .getOrElse { "the server failed: $it" }
+                            fail(
+                                "no end of the client's stream in 30 s: $before. Then the server's byte: $wrote; the end after " +
+                                    "it: $after; client tcp ${tcp.socketContext} kernel[${kernelTcpStateForTest(tcp)}]",
+                            )
+                        }
+                    Stuck(how, taken - full, tls.ciphertextSent - taken)
                 } finally {
+                    takeSome.complete { true }
                     readOn.complete(Unit)
                     tls.close()
                     tcp.close()
@@ -470,6 +521,18 @@ class H1CloseNotifyRuleTest {
                 selector.close()
             }
         }
+
+    private fun kernelTook(tcp: Socket): Long = tcp.bytesSent ?: fail("the socket does not count what its kernel took")
+
+    /**
+     * How a stuck connection ended for the server ([endOf]), what the client's kernel took while it ended ([taken]), and
+     * what the session had written by then that the kernel had not taken ([left]; without the handshake's records).
+     */
+    private data class Stuck(
+        val how: String,
+        val taken: Long,
+        val left: Long,
+    )
 
     /**
      * Reads [r] to its end: "close_notify" (a clean end), "reset" (the transport failed), or "fin: <failure>" (a truncation).
