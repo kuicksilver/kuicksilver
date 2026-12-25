@@ -153,7 +153,7 @@ struct ksl_ssl {
     /* server, QUIC: digest of the ClientHello's transport parameters and session ID; hello_tagged: both digests were taken, and a second ClientHello
        (after a HelloRetryRequest) must have the same (ksl_verify.c take_hello_tags) */
     uint8_t quic_tag[32];
-    int hello_tagged;
+    int hello_tagged, hello_has_tp; /* hello_has_tp: that ClientHello had quic_transport_parameters (1 over TCP) */
     int tp_reported; /* the peer's transport parameters were reported (KSL_EV_TRANSPORT_PARAMS), and the version chosen from them */
     /* server: when the session being resumed was authenticated (its full handshake, epoch seconds), carried into renewed tickets */
     int64_t auth_time;

@@ -15,6 +15,7 @@ import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.KeyExchangeGroups
 import io.kuicksilver.tls.QuicCrypto
 import io.kuicksilver.tls.QuicTlsSession
+import io.kuicksilver.tls.ServerTlsOverride
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsEvent
 import io.kuicksilver.tls.TlsRole
@@ -41,7 +42,7 @@ class SecondClientHelloTest {
 
     private val illegalParameter = 0x100L + 47
 
-    /** [QuicCrypto] whose sessions of [role] hand their events through [change], which may alter one or add some after it. */
+    /** [QuicCrypto] whose sessions of [role] hand their events through [change], which may alter one, add some after it or keep it back. */
     private class ChangedEvents(
         private val inner: QuicCrypto,
         private val role: TlsRole,
@@ -62,7 +63,7 @@ class SecondClientHelloTest {
             val queued = ArrayDeque<TlsEvent>()
             return object : QuicTlsSession by s {
                 override fun nextEvent(): TlsEvent? {
-                    if (queued.isEmpty()) queued += change(s.nextEvent() ?: return null)
+                    while (queued.isEmpty()) queued += change(s.nextEvent() ?: return null)
                     return queued.removeFirst()
                 }
             }
@@ -141,6 +142,127 @@ class SecondClientHelloTest {
             assertEquals(1, changed)
             assertRefused(p, p.serverEvents)
             assertTrue(p.runUntil { p.closedReason(p.clientEvents) != null }, "the client reads the close")
+        }
+    }
+
+    /** Where the extension [type] of the ClientHello [d] starts (its type field; RFC 9846 section 4.2.2 for the fields before it). */
+    private fun extensionAt(
+        d: ByteArray,
+        type: Int,
+    ): Int {
+        fun u8(i: Int) = d[i].toInt() and 0xff
+
+        fun u16(i: Int) = (u8(i) shl 8) or u8(i + 1)
+        var i = 38
+        i += 1 + u8(i) // legacy_session_id
+        i += 2 + u16(i) // cipher_suites
+        i += 1 + u8(i) // legacy_compression_methods
+        i += 2 // the length of the extensions
+        while (u16(i) != type) i += 4 + u16(i + 2)
+        return i
+    }
+
+    /** The ClientHello [d] whose quic_transport_parameters (0x39) are an extension of an unknown type. */
+    private fun withoutTransportParameters(d: ByteArray) = d.copyOf().also { it[extensionAt(it, 0x39)] = 0xff.toByte() }
+
+    /** The ClientHello [d] with a legacy_session_id of 32 bytes in place of the empty one. */
+    private fun withSessionId(d: ByteArray): ByteArray {
+        assertEquals(0, d[38].toInt())
+        val out = d.copyOfRange(0, 38) + byteArrayOf(32) + ByteArray(32) { 0x5a } + d.copyOfRange(39, d.size)
+        val n = out.size - 4
+        for (i in 1..3) out[i] = (n ushr (8 * (3 - i))).toByte()
+        return out
+    }
+
+    /** ksl whose client hands its [which]th ClientHello through [change]; null keeps it back. */
+    private fun clientHello(
+        which: Int,
+        change: (ByteArray) -> ByteArray?,
+    ): QuicCrypto {
+        var hellos = 0
+        return ChangedEvents(ksl, TlsRole.Client) { e ->
+            if (e is TlsEvent.CryptoData && e.data[0].toInt() == 1 && ++hellos == which) {
+                listOfNotNull(change(e.data)?.let { TlsEvent.CryptoData(e.level, it) })
+            } else {
+                listOf(e)
+            }
+        }
+    }
+
+    /** The code of the CONNECTION_CLOSE the client reads, which is the one the server closed with. */
+    private fun assertClientReads(
+        code: Long,
+        p: CorePair,
+        what: String,
+    ) {
+        assertTrue(p.runUntil { p.closedReason(p.clientEvents) != null }, "$what: the client reads the close")
+        for (events in listOf(p.serverEvents, p.clientEvents)) {
+            val r = p.closedReason(events)
+            assertIs<QuicException.ConnectionLost.TransportClosed>(r, "$what: $r")
+            assertEquals(code, r.code, "$what: ${r.reason}")
+        }
+        assertTrue(p.serverEvents.none { it is ConnectionEvent.HandshakeCompleted }, what)
+    }
+
+    /** RFC 9001 section 8.2: missing_extension (0x016d), whichever ClientHello lacks the transport parameters. */
+    @Test fun negative_aClientHelloWithoutTransportParametersIsMissingExtension() {
+        for (which in 1..2) {
+            retried(clientHello(which, ::withoutTransportParameters)).use { assertClientReads(0x16d, it, "ClientHello $which of 2") }
+        }
+        CorePair(crypto = clientHello(1, ::withoutTransportParameters)).use { assertClientReads(0x16d, it, "the only ClientHello") }
+        // the ClientHello is looked at a second time after the pause for the identity, which makes it no second one
+        val identity = ServerTlsOverride(CoreFixtures.server().identity!!)
+        val paused = CoreFixtures.server { sniSelector = { identity } }
+        CorePair(crypto = clientHello(1, ::withoutTransportParameters), serverTls = paused).use {
+            assertClientReads(0x16d, it, "the only ClientHello, after a pause")
+        }
+    }
+
+    /** RFC 9001 section 8.4: PROTOCOL_VIOLATION, for a second ClientHello as for the first. */
+    @Test fun negative_aSessionIdInEitherClientHelloIsAProtocolViolation() {
+        for (which in 1..2) {
+            retried(clientHello(which, ::withSessionId)).use { assertClientReads(0x0a, it, "ClientHello $which") }
+        }
+    }
+
+    /**
+     * The second ClientHello in CRYPTO frames of a few cuts, in order and in reverse: with a session ID it is refused all the same,
+     * and unchanged it completes the handshake.
+     */
+    @Test fun aSecondClientHelloInAnyFramesIsReadToItsSessionId() {
+        fun v4(x: Int) = byteArrayOf((0x80 or (x ushr 24)).toByte(), (x ushr 16).toByte(), (x ushr 8).toByte(), x.toByte())
+        for (cuts in listOf(listOf(1), listOf(3, 38), listOf(38, 39), listOf(2, 4, 5, 6, 37, 100))) {
+            for (reversed in listOf(false, true)) {
+                for (sessionId in listOf(false, true)) {
+                    val what = "cuts $cuts reversed $reversed session ID $sessionId"
+                    var hello: ByteArray? = null
+                    val crypto =
+                        clientHello(2) {
+                            hello = if (sessionId) withSessionId(it) else it
+                            null
+                        }
+                    retried(crypto).use { p ->
+                        assertTrue(p.runUntil { hello != null }, what)
+                        val h = hello!!
+                        val start =
+                            p.client.cryptoStreams.send[0]
+                                .written
+                                .toInt()
+                        val ends = cuts + h.size
+                        val frames =
+                            ends.mapIndexed { i, end ->
+                                val from = if (i == 0) 0 else ends[i - 1]
+                                0 to byteArrayOf(0x06) + v4(start + from) + v4(end - from) + h.copyOfRange(from, end)
+                            }
+                        p.client.testInjectFrames.addAll(if (reversed) frames.reversed() else frames)
+                        if (sessionId) {
+                            assertClientReads(0x0a, p, what)
+                        } else {
+                            assertTrue(p.handshake(), "$what: ${p.closedReason(p.serverEvents)}")
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -391,13 +391,14 @@ static int sni_tag(SSL *ssl, uint8_t out[32]) {
     return ok;
 }
 /* The digest of what else a QUIC client may not change in a second ClientHello: its quic_transport_parameters (RFC 9001 section 8.2)
-   with a presence byte, so that none and an empty extension differ, and its legacy_session_id, which the transport sees empty in
-   the first one only (RFC 9001 section 8.4). */
-static int quic_tag(SSL *ssl, uint8_t out[32]) {
+   with a presence byte, so that none and an empty extension differ, and its legacy_session_id, which the transport refuses itself
+   when it is not empty (RFC 9001 section 8.4, PROTOCOL_VIOLATION, for which TLS has no alert). *has_tp: the extension is there. */
+static int quic_tag(SSL *ssl, uint8_t out[32], int *has_tp) {
     const unsigned char *tp = NULL, *sid = NULL;
     size_t len = 0, sid_len = SSL_client_hello_get0_session_id(ssl, &sid);
     uint8_t head[2] = {SSL_client_hello_get0_ext(ssl, TLSEXT_TYPE_quic_transport_parameters, &tp, &len) == 1,
                        (uint8_t)sid_len}; /* at most 32 bytes */
+    *has_tp = head[0];
     unsigned int ol = 0;
     EVP_MD_CTX *m = EVP_MD_CTX_new();
     int ok = m && EVP_DigestInit_ex(m, EVP_sha256(), NULL) == 1 && EVP_DigestUpdate(m, head, sizeof head) == 1 &&
@@ -410,16 +411,24 @@ static int quic_tag(SSL *ssl, uint8_t out[32]) {
    section 4.2.2 (RFC 8446 section 4.1.2): after a HelloRetryRequest "the client MUST send the same ClientHello without modification,
    except" for a few listed changes, and these are not among them. OpenSSL compares none of it, and what the first ClientHello
    settled stays: the identity chosen for its name, the QUIC version chosen from its transport parameters (RFC 9368 section 2.3), the
-   transport's limits. This callback runs again for the same ClientHello after a pause; its digests are then the same. */
-static int take_hello_tags(SSL *ssl, ksl_ssl *s) {
+   transport's limits. This callback runs again for the same ClientHello after a pause (`second` is 0); its digests are then the same.
+   RFC 9001 section 8.2: "endpoints that receive ClientHello or EncryptedExtensions messages without the quic_transport_parameters
+   extension MUST close the connection with an error of type 0x016d" (missing_extension). A HelloRetryRequest goes out before OpenSSL
+   looks for the extension, so the second ClientHello is refused when it or the first lacks it; not the first one, whose TLS
+   version is not chosen yet here: OpenSSL would send the alert as handshake_failure. */
+static int take_hello_tags(SSL *ssl, ksl_ssl *s, int second) {
     uint8_t name[32], quic[32] = {0};
-    if (!sni_tag(ssl, name) || (s->mode == KSL_MODE_QUIC && !quic_tag(ssl, quic)))
+    int has_tp = 1;
+    if (!sni_tag(ssl, name) || (s->mode == KSL_MODE_QUIC && !quic_tag(ssl, quic, &has_tp)))
         return SSL_AD_INTERNAL_ERROR;
+    if (second && !(has_tp && s->hello_has_tp))
+        return SSL_AD_MISSING_EXTENSION;
     if (s->hello_tagged && (memcmp(name, s->sni_tag, sizeof name) != 0 || memcmp(quic, s->quic_tag, sizeof quic) != 0))
         return SSL_AD_ILLEGAL_PARAMETER;
     memcpy(s->sni_tag, name, sizeof name);
     memcpy(s->quic_tag, quic, sizeof quic);
     s->hello_tagged = 1;
+    s->hello_has_tp = has_tp;
     return 0;
 }
 /* RFC 7301 section 3.1: ProtocolName protocol_name_list<2..2^16-1>, each ProtocolName <1..2^8-1>; the list length is exact (OpenSSL's
@@ -492,13 +501,14 @@ int ksl_client_hello_cb(SSL *ssl, int *al, void *arg) {
        same trust, hence the same session context, and the process-wide ticket keys) would accept each other's tickets: every
        ticket carries this tag (ticket_gen_cb), and a ticket of another name runs a full handshake (ticket_dec_cb). Taken from the
        ClientHello itself: OpenSSL decrypts the ticket before it parses server_name, so SSL_get_servername is not yet set then. */
-    int refused = take_hello_tags(ssl, s);
+    int first_done = !s->owner->sni_pause || s->sni_pending == 3; /* no pause (left) for the ClientHello at hand */
+    int refused = take_hello_tags(ssl, s, s->hello_tagged && first_done);
     if (refused) {
         *al = refused;
         return SSL_CLIENT_HELLO_ERROR;
     }
     /* without a pause, or a second ClientHello after HelloRetryRequest (under the override chosen for the first) */
-    if (!s->owner->sni_pause || s->sni_pending == 3) {
+    if (first_done) {
         if (!prefer_groups(ssl, s)) {
             *al = SSL_AD_INTERNAL_ERROR;
             return SSL_CLIENT_HELLO_ERROR;

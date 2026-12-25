@@ -226,8 +226,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC server, `versions` with both QUIC versions: after a HelloRetryRequest the version and the client's transport
   parameters stay those of the first ClientHello. They were taken again from the second one; when that one led to another
   version, a packet protection key stayed allocated after the connection. A second ClientHello that differs from the first in
-  its transport parameters, its server name (over TCP too) or its session ID now ends the handshake with
-  `illegal_parameter` (RFC 9846 section 4.2.2).
+  its transport parameters or its server name (over TCP too) now ends the handshake with `illegal_parameter` (RFC 9846
+  section 4.2.2). After a HelloRetryRequest the server also closes with `missing_extension` when either ClientHello has no
+  transport parameters, and with PROTOCOL_VIOLATION when the second one has a session ID (RFC 9001 sections 8.2, 8.4).
 - QUIC client, `versions` with both QUIC versions: after a Version Negotiation packet the server's version list is checked
   against the version the client then started in (RFC 9368 section 4), not the one the connection ended in. A server that
   upgraded the connection back to the first version, which it would not have refused, passed the check; the connection now

@@ -851,24 +851,26 @@ static void test_second_client_hello(void) {
         int hello;
         const uint8_t *from, *to;
         size_t len;
-        int refused;
+        int alert; /* 0: accepted */
     } cases[] = {
         {"the same ClientHello again", 0, list, list, sizeof list, 0},
-        {"another version list", 2, list, other_list, sizeof list, 1},
-        {"another idle timeout", 2, idle, other_idle, sizeof idle, 1},
-        {"no transport parameters in the second", 2, ext, other_ext, sizeof ext, 1},
-        {"no transport parameters in the first", 1, ext, other_ext, sizeof ext, 1},
-        {"a legacy_session_id", 2, NULL, NULL, 0, 1},
-        {"another server name", 2, name, other_name, sizeof name - 1, 1},
+        {"another version list", 2, list, other_list, sizeof list, SSL_AD_ILLEGAL_PARAMETER},
+        {"another idle timeout", 2, idle, other_idle, sizeof idle, SSL_AD_ILLEGAL_PARAMETER},
+        /* RFC 9001 section 8.2: missing_extension */
+        {"no transport parameters in the second", 2, ext, other_ext, sizeof ext, SSL_AD_MISSING_EXTENSION},
+        {"no transport parameters in the first", 1, ext, other_ext, sizeof ext, SSL_AD_MISSING_EXTENSION},
+        /* the transport refuses it before ksl reads it, with PROTOCOL_VIOLATION (RFC 9001 section 8.4), which is no alert */
+        {"a legacy_session_id", 2, NULL, NULL, 0, SSL_AD_ILLEGAL_PARAMETER},
+        {"another server name", 2, name, other_name, sizeof name - 1, SSL_AD_ILLEGAL_PARAMETER},
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
-        SECTION(cases[i].refused ? "negative_quic_second_client_hello_changed" : "quic_second_client_hello_unchanged");
+        SECTION(cases[i].alert ? "negative_quic_second_client_hello_changed" : "quic_second_client_hello_unchanged");
         hello_edit e = {cases[i].hello, cases[i].from, cases[i].to, cases[i].len, 0, 0, 0, 0, 0};
         int done, alert;
         hrr_handshake(&e, &done, &alert);
         CHECK(e.hellos == 2 && e.changed == (cases[i].hello ? 1 : 0), cases[i].what);
-        if (cases[i].refused)
-            CHECK(!done && alert == SSL_AD_ILLEGAL_PARAMETER, "refused with illegal_parameter");
+        if (cases[i].alert)
+            CHECK(!done && alert == cases[i].alert, "refused with the alert of its case");
         else
             CHECK(done && alert == 0, "the handshake completes");
         int first_missing = cases[i].hello == 1;
