@@ -135,6 +135,13 @@ class PacEngineAppleTest {
         "function FindProxyForURL(url, host) { return 'PROXY ' + url.replace(/[^a-z0-9]/g, '-') + '.' + host + ':3128; DIRECT'; }"
 
     private val blocking = "function FindProxyForURL(url, host) { myIpAddress(); return 'DIRECT'; }"
+
+    /** Waits in `myIpAddressEx()` ([gateMyAddressEx]), then answers with the host it was asked for. */
+    private val slow = "function FindProxyForURL(url, host) { myIpAddressEx(); return 'PROXY ' + host + ':1'; }"
+
+    /** Keeps [slow]'s runs waiting until the gate completes. */
+    private fun gateMyAddressEx() = CompletableDeferred<Unit>().also { gate -> host.onMyAddressEx = { runBlocking { gate.await() } } }
+
     private val ok = "function FindProxyForURL(url, host) { return 'PROXY ok.test:1'; }"
 
     /**
@@ -1051,18 +1058,84 @@ class PacEngineAppleTest {
             }
         }
 
-    /** A script that overran is not run again on its network, under any key; other scripts are, and it is on the next one. */
-    @Test fun negative_aScriptThatOverranIsNotRunAgainOnItsNetwork() =
+    /** While a script's overrunning run goes on the script is not run again on that network, under any key; other scripts are. */
+    @Test fun negative_aScriptIsNotRunAgainWhileItsOverrunGoesOn() =
         runBlocking {
             assertNull(PacRunner.findProxy("a", blocking, "https://x.test/", "x.test", 200))
             repeat(3) { assertNull(PacRunner.findProxy("b$it", blocking, "https://y.test/", "y.test", 200)) }
             assertEquals(1, PacRunner.abandonedThreads, "one thread for the script, however often it is asked")
             assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 2_000))
-            host.release.complete(Unit) // it would answer now
-            withTimeout(10.seconds) { PacRunner.awaitNoneAbandoned() }
-            assertNull(PacRunner.findProxy("a", blocking, "https://x.test/", "x.test", 2_000))
-            PacRunner.onNetworkChanged()
-            assertEquals("DIRECT", PacRunner.findProxy("a", blocking, "https://x.test/", "x.test", 2_000))
+        }
+
+    /**
+     * A script that was slow once is used again on the same network when its run has ended, and one that still runs stays
+     * off. The answer of the late run goes to nobody, and its thread's contexts are released once.
+     */
+    @Test fun negative_aScriptSlowOnceAnswersAgainWhenItsRunEnded() =
+        runBlocking {
+            val gate = gateMyAddressEx()
+            try {
+                assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 60_000))
+                assertEquals(1, PacContext.liveForTest, "the first run on a network releases the last one's contexts")
+                assertNull(PacRunner.findProxy("slow", slow, "https://a.test/", "a.test", 200))
+                assertNull(PacRunner.findProxy("endless", blocking, "https://a.test/", "a.test", 200))
+                assertEquals(2, PacRunner.abandonedThreads)
+                assertNull(PacRunner.findProxy("slow", slow, "https://b.test/", "b.test", 60_000), "its run goes on")
+                gate.complete(Unit)
+                withTimeout(10.seconds) { PacRunner.awaitAbandonedAtMost(1) }
+                assertEquals(1, PacContext.liveForTest, "only the endless script's context is left")
+                assertEquals("PROXY b.test:1", PacRunner.findProxy("slow", slow, "https://b.test/", "b.test", 60_000))
+                assertNull(PacRunner.findProxy("endless", blocking, "https://b.test/", "b.test", 60_000), "it still runs")
+                assertEquals(1, PacRunner.abandonedThreads)
+                host.release.complete(Unit)
+                withTimeout(10.seconds) { PacRunner.awaitNoneAbandoned() }
+                assertEquals(1, PacContext.liveForTest, "the slow script's second context")
+            } finally {
+                gate.complete(Unit)
+            }
+        }
+
+    /** A script may be slow again and again: each time one thread, freed when the run ends, and then it is run once more. */
+    @Test fun negative_aScriptSlowEachTimeHoldsOneThreadAtATime() =
+        runBlocking {
+            repeat(6) {
+                val gate = gateMyAddressEx()
+                try {
+                    assertNull(PacRunner.findProxy("slow", slow, "https://a.test/", "a.test", 100))
+                    assertEquals(1, PacRunner.abandonedThreads, "round $it ran the script")
+                } finally {
+                    gate.complete(Unit)
+                }
+                withTimeout(10.seconds) { PacRunner.awaitNoneAbandoned() }
+            }
+            assertEquals("PROXY a.test:1", PacRunner.findProxy("slow", slow, "https://a.test/", "a.test", 60_000))
+        }
+
+    /**
+     * Only runs still going count, also when the network changed after they were given up: with two on the
+     * network of now no script runs, and when the slow runs of both networks end scripts do, the slow one too.
+     */
+    @Test fun negative_aRunThatEndsAfterANetworkChangeCountsNoMore() =
+        runBlocking {
+            val gate = gateMyAddressEx()
+            try {
+                for (network in 1..2) {
+                    assertNull(PacRunner.findProxy("slow", slow, "https://x.test/", "x.test", 200))
+                    assertNull(PacRunner.findProxy("endless", blocking, "https://x.test/", "x.test", 200))
+                    assertEquals(2 * network, PacRunner.abandonedThreads)
+                    if (network == 1) PacRunner.onNetworkChanged()
+                }
+                assertNull(PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 60_000), "the second network has two")
+                gate.complete(Unit)
+                withTimeout(10.seconds) { PacRunner.awaitAbandonedAtMost(2) }
+                assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 60_000))
+                assertEquals("PROXY x.test:1", PacRunner.findProxy("slow", slow, "https://x.test/", "x.test", 60_000))
+                PacRunner.onNetworkChanged()
+                assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://x.test/", "x.test", 60_000))
+                assertEquals(2, PacRunner.abandonedThreads, "the endless runs of both networks")
+            } finally {
+                gate.complete(Unit)
+            }
         }
 
     /** Threads given up on one network do not keep the next one's scripts from running; the total stays bounded. */

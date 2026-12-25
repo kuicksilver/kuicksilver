@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
 
 package io.kuicksilver.ktor.client.pac
 
@@ -49,6 +49,9 @@ import platform.JavaScriptCore.JSValueToObject
 import platform.JavaScriptCore.JSValueToStringCopy
 import platform.JavaScriptCore.JSValueUnprotect
 import platform.JavaScriptCore.kJSPropertyAttributeNone
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.decrementAndFetch
+import kotlin.concurrent.atomics.incrementAndFetch
 
 /** The longest answer `FindProxyForURL` may give (64 KiB of characters); a longer one fails the run. */
 internal const val PAC_MAX_ANSWER_CHARS: Int = 64 * 1024
@@ -127,6 +130,14 @@ internal class PacContext(
             JSGlobalContextRelease(ctx)
             throw e
         }
+        live.incrementAndFetch()
+    }
+
+    companion object {
+        private val live = AtomicInt(0)
+
+        /** Tests: the contexts whose script loaded and that are not released yet. */
+        val liveForTest: Int get() = live.load()
     }
 
     /**
@@ -208,6 +219,7 @@ internal class PacContext(
 
     fun close() {
         JSGlobalContextRelease(ctx)
+        live.decrementAndFetch()
     }
 
     private fun evaluate(
