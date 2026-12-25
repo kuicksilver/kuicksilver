@@ -1983,6 +1983,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC server with a preferred address: after a client's move there, `PathInfo.localAddress` and `QuicPath.localAddress` of that path
   name the preferred address, and a CONNECT-UDP proxy (`refuseOwnAddresses`, RFC 9298 section 7) refuses it as a target together
   with the address the connection was opened on. They named the original address, and the proxy let the preferred one through.
+- QUIC server on macOS and iOS: a wildcard socket knows every IPv4 address of the host as one to answer from. It kept the
+  first 16, and a datagram to a later one was answered from the route's choice of source.
 
 ### Security
 

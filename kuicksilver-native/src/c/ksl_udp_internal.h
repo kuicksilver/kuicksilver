@@ -84,10 +84,10 @@ struct ksl_udp {
     /* receiver thread only, telling an IPv4 destination that is an address of this host from a subnet-directed broadcast one: Linux
        reads ipi_spec_dst next to ipi_addr (the IP_PKTINFO cmsg arrives on a dual-stack socket too, v4_spec); Darwin, whose
        ipi_spec_dst is not filled on receive, checks against the interfaces' IPv4 addresses and broadcast addresses, read at most once a
-       second and kept for 10 s (16 of each) */
+       second and kept for 10 s (tables that grow with the host's addresses; the receiver's) */
     int v4_spec;
-    uint8_t if_addr[16][4], if_bcast[16][4];
-    int if_n_addr, if_n_bcast;
+    uint8_t (*if_addr)[4], (*if_bcast)[4];
+    int if_n_addr, if_n_bcast, if_cap_addr, if_cap_bcast;
     int64_t ifs_at;
     uint32_t last_errno;
     char last_msg[KSL_MSG];

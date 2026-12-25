@@ -1524,6 +1524,39 @@ static void udp_pktinfo_interface_cases(void) {
         if (c)
             ksl_udp_close(c);
     }
+    /* udp_pktinfo_many_interface_addresses: the address the datagram reached stands behind 40 others, on the first read and on a
+       reread of a longer list; a broadcast address behind as many is still none to answer from */
+    enum { MANY = 200 };
+    struct fake_if *m = calloc(MANY + 1, sizeof *m);
+    uint8_t any4[KSL_UDP_ADDR_LEN] = {4}, lw[KSL_UDP_ADDR_LEN], lc[KSL_UDP_ADDR_LEN], to[KSL_UDP_ADDR_LEN];
+    uint8_t from[KSL_UDP_ADDR_LEN], dst[KSL_UDP_ADDR_LEN];
+    size_t n = 0;
+    ksl_udp *w = ksl_udp_open(any4, KSL_UDP_PKTINFO, NULL, NULL, 0), *c = open_lo(0, lc);
+    CHECK(m && w && c, "sockets for many interface addresses");
+    if (m && w && c) {
+        ksl_udp_get(w, KSL_UDP_GET_LOCAL, lw, KSL_UDP_ADDR_LEN, &n);
+        v4(to, port_of(lw));
+        static const int counts[] = {40, MANY, 17, 16};
+        for (int k = 0; k < 4; k++) {
+            int others = counts[k];
+            fake_if(&m[others], lo, lo, NULL);
+            for (int j = others - 1; j >= 0; j--)
+                fake_if(&m[j], 0xc6330000u + (uint32_t)j, 0xc633ff00u, &m[j + 1]); /* 198.51.0.0 and up */
+            ksl_test_udp_ifs = &m[0].i;
+            ksl_udp_age_ifs_for_test(w, 11000);
+            CHECK(recv_dst(c, w, to, from, dst) && same_ip(dst, to), "udp_pktinfo_many_interface_addresses");
+            fake_if(&m[others], other, lo, NULL);
+            ksl_udp_age_ifs_for_test(w, 11000);
+            CHECK(recv_dst(c, w, to, from, dst) && !memcmp(dst, zero, sizeof zero),
+                  "negative_udp_pktinfo_broadcast_address_unknown: behind many others");
+        }
+        ksl_test_udp_ifs = NULL;
+    }
+    if (w)
+        ksl_udp_close(w);
+    if (c)
+        ksl_udp_close(c);
+    free(m);
 }
 #endif
 #endif

@@ -858,6 +858,8 @@ static void udp_release(ksl_udp *u) {
     pthread_mutex_destroy(&u->ptb_mu);
     free(u->scratch);
     free(u->tx);
+    free(u->if_addr);
+    free(u->if_bcast);
     /* no stale descriptors or pointers left in the freed block: OPENSSL_cleanse, which the compiler keeps */
     OPENSSL_cleanse(u, sizeof *u);
     free(u);

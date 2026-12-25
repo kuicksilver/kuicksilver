@@ -172,6 +172,18 @@ static int find4(uint8_t (*t)[4], int n, const uint8_t a[4]) {
             return 1;
     return 0;
 }
+/* appends an address to a table, which doubles when full; without memory it is left out, so a datagram to it has an unknown destination */
+static void add4(uint8_t (**t)[4], int *n, int *cap, const void *a) {
+    if (*n == *cap) {
+        int more = *cap ? *cap * 2 : 16;
+        void *p = realloc(*t, (size_t)more * sizeof **t);
+        if (!p)
+            return;
+        *t = p;
+        *cap = more;
+    }
+    memcpy((*t)[(*n)++], a, 4);
+}
 static void read_ifs(ksl_udp *u, int64_t now) {
     u->ifs_at = now;
     u->if_n_addr = u->if_n_bcast = 0;
@@ -186,11 +198,9 @@ static void read_ifs(ksl_udp *u, int64_t now) {
     for (i = ifs; i; i = i->ifa_next) {
         if (!(i->ifa_flags & IFF_UP) || !i->ifa_addr || i->ifa_addr->sa_family != AF_INET)
             continue;
-        if (u->if_n_addr < 16)
-            memcpy(u->if_addr[u->if_n_addr++], &((struct sockaddr_in *)i->ifa_addr)->sin_addr, 4);
-        if ((i->ifa_flags & IFF_BROADCAST) && i->ifa_broadaddr && i->ifa_broadaddr->sa_family == AF_INET &&
-            u->if_n_bcast < 16)
-            memcpy(u->if_bcast[u->if_n_bcast++], &((struct sockaddr_in *)i->ifa_broadaddr)->sin_addr, 4);
+        add4(&u->if_addr, &u->if_n_addr, &u->if_cap_addr, &((struct sockaddr_in *)i->ifa_addr)->sin_addr);
+        if ((i->ifa_flags & IFF_BROADCAST) && i->ifa_broadaddr && i->ifa_broadaddr->sa_family == AF_INET)
+            add4(&u->if_bcast, &u->if_n_bcast, &u->if_cap_bcast, &((struct sockaddr_in *)i->ifa_broadaddr)->sin_addr);
     }
 #ifdef KSL_TEST
     if (ifs == ksl_test_udp_ifs)
