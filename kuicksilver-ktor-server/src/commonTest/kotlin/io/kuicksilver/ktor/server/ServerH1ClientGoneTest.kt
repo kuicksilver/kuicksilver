@@ -423,6 +423,43 @@ class ServerH1ClientGoneTest {
             }
         }
 
+    /**
+     * The same when the handler keeps the refusal to itself, and returns or ends with a cancellation of its own only after its
+     * call was cancelled for the client's leaving.
+     */
+    @Test fun negative_aRefusedResponseTheHandlerKeptToItselfEndsAsAFailedCall() =
+        serverTest {
+            for (cancels in listOf(false, true)) {
+                val ended = Ended()
+                val refused = CompletableDeferred<Unit>()
+                server(tls = false, ended, {
+                    routing {
+                        get("/refused") {
+                            val callsEnd = Job(call.coroutineContext.job)
+                            call.response.header(HttpHeaders.ContentLength, "5")
+                            runCatching { call.respond(ByteArrayContent(ByteArray(3))) }
+                            refused.complete(Unit)
+                            withContext(NonCancellable) { callsEnd.join() }
+                            if (cancels) throw CancellationException("the application's own")
+                        }
+                    }
+                }) { port ->
+                    val c = Conn.open(port, tls = false)
+                    try {
+                        c.send("GET /refused HTTP/1.1\r\nHost: server.test\r\n\r\n")
+                        withTimeout(10.seconds) { refused.await() }
+                        c.reset()
+                        val cause = assertNotNull(withTimeout(10.seconds) { ended.cause.await() }, "no cause, cancels=$cancels")
+                        val causes = generateSequence(cause) { it.cause }.toList()
+                        assertTrue(causes.none { it is CancellationException }, "cancels=$cancels: $causes")
+                        assertEquals(500, ended.status, "cancels=$cancels: $causes")
+                    } finally {
+                        c.close()
+                    }
+                }
+            }
+        }
+
     /** The same when the cancellation meets the application as it cleans up after the failed response. */
     @Test fun negative_aCleanupCancelledAfterAFailedResponseKeepsTheResponsesFailure() =
         serverTest {

@@ -3,16 +3,26 @@
 package io.kuicksilver.ktor.server
 
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.PipelineCall
 import io.ktor.server.application.call
 import io.ktor.server.engine.EnginePipeline
 import io.ktor.server.http.content.HttpStatusCodeContent
 import io.ktor.server.response.ApplicationSendPipeline
 import io.ktor.server.routing.RoutingCall
+import io.ktor.util.AttributeKey
+import io.ktor.util.cio.ChannelIOException
+import io.ktor.utils.io.ConnectionClosedException
+import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
+import io.kuicksilver.ktor.server.h1.RequestBodyTimeout
 import io.kuicksilver.ktor.server.h1.routingCallOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
@@ -62,10 +72,51 @@ private fun engineResponseOf(call: PipelineCall) =
     call.attributes.getOrNull(io.ktor.server.engine.BaseApplicationResponse.EngineResponseAttributeKey)
 
 /**
- * Whether a call that ends with [failure] has nobody left to answer: it was cancelled (this coroutine is the call's), or its
- * connection failed. Asked before the engine resets the call's stream: over HTTP/2 the reset itself cancels the call.
+ * Whether [call], whose coroutine this is, has nobody left to answer as it ends with [failure]: it was cancelled, and not by
+ * a failure of its own ([ownFailure]), or its connection failed. Asked before the engine resets the call's stream: over
+ * HTTP/2 the reset itself cancels the call.
  */
-internal suspend fun callIsGone(failure: Throwable?): Boolean = !currentCoroutineContext().isActive || failure is IOException
+internal suspend fun callIsGone(
+    call: ApplicationCall,
+    failure: Throwable?,
+): Boolean = call.ownFailure() == null && (!currentCoroutineContext().isActive || failure is IOException)
+
+/** The job of the engine's handler of a call, the parent of the call's own: see [ownFailure]. */
+private val HandlerJobKey = AttributeKey<Job>("KuicksilverHandlerJob")
+
+/** Notes the engine's [handler] of this call, for [ownFailure]. */
+internal fun ApplicationCall.handledBy(handler: Job) = attributes.put(HandlerJobKey, handler)
+
+/**
+ * The failure that cancelled this call from the inside, asked in the call's coroutine: of a coroutine the application launched
+ * in the call (`call.launch`), or the one it cancelled the call with. Null for a call that goes on, or that was cancelled by
+ * anything else. The engine cancels a call (its client gone, its stream reset, the server stopping) through the job of its
+ * handler, so the cause of such a cancellation is the handler's too, while a failure inside the call cancels the call alone
+ * until that is over. The connection's own failure is not the call's, though a coroutine of the call may meet it before the
+ * engine cancels the handler: what failed the request's body (the client's reset, a body that stopped arriving,
+ * [RequestBodyTimeout]), a `ChannelIOException`, or the `ConnectionClosedException` with which Ktor's `HttpRequestLifecycle`
+ * cancels a call whose client closed.
+ */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+internal suspend fun ApplicationCall.ownFailure(): Throwable? {
+    val causes = currentCoroutineContext().job.cancellationCauses()
+    val own = causes.firstOrNull { it !is CancellationException } ?: return null
+    if (causes.any { it is ChannelIOException || it is ConnectionClosedException || it is RequestBodyTimeout }) return null
+    // the deepest cause: each hop of the body on its way to the reader wraps or copies the failure. Of any type: on
+    // Kotlin/Native a socket's failure (Ktor's PosixException) is no IOException
+    val body = (this as? PipelineCall)?.request?.receiveChannel()?.closedCause
+    val bodyFailure = generateSequence(body) { it.cause }.take(MAX_CAUSE_DEPTH).lastOrNull()
+    if (bodyFailure != null && causes.any { it === bodyFailure }) return null
+    val handler = attributes.getOrNull(HandlerJobKey) ?: return null
+    return own.takeIf { handler.cancellationCauses().none { it === own } }
+}
+
+/** What this job was cancelled with, and the causes of that; empty while it is active. */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+private fun Job.cancellationCauses(): List<Throwable> {
+    val cancellation = runCatching { ensureActive() }.exceptionOrNull() ?: return emptyList()
+    return generateSequence(cancellation) { it.cause }.take(MAX_CAUSE_DEPTH).toList()
+}
 
 /**
  * Tells the plugins of the call that it is over, when Ktor did not. A plugin hears of it after the engine's send, in the
