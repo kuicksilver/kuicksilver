@@ -1,13 +1,24 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
+@file:OptIn(ExperimentalForeignApi::class)
+
 package io.kuicksilver.tls
 
 import io.kuicksilver.native.KslLoader
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.pointed
+import kotlinx.cinterop.readBytes
 import kotlinx.coroutines.runBlocking
+import platform.windows.CERT_CONTEXT
+import platform.windows.CertCloseStore
+import platform.windows.CertEnumCertificatesInStore
+import platform.windows.CertOpenSystemStoreW
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -34,6 +45,43 @@ class WindowsTrustTest {
         val r = runBlocking { PlatformVerifier.verify(listOf(server, testCa), serverName, TlsRole.Client) }
         assertIs<VerifyReason.UnknownIssuer>(reasonOf(r))
     }
+
+    /**
+     * The system's own root store is what decides without [anchored]'s exclusive root: a root of that store, presented by a
+     * client (no name to match), is accepted as its own chain, where the test CA, a self-signed certificate too, is an
+     * unknown issuer. Some roots of the store may be expired or limited to other purposes, so one accepted root is enough.
+     * Nothing is fetched.
+     */
+    @Test fun aRootOfTheWindowsStoreIsAcceptedAndTheTestCaIsNot() {
+        fun judged(root: Certificate) = WindowsTrust.evaluate(listOf(root), serverName, TlsRole.Server, offline = true).result
+        assertIs<VerifyReason.UnknownIssuer>(reasonOf(judged(testCa)))
+        val roots = windowsRoots()
+        assertTrue(roots.isNotEmpty(), "the Windows root store is empty")
+        val results = roots.map { it to judged(it) }
+        val (root, accepted) =
+            assertNotNull(
+                results.firstOrNull { it.second is VerifyResult.Accepted },
+                "none of the ${roots.size} roots of the Windows store is accepted: ${results.map { reasonOf(it.second) }.toSet()}",
+            )
+        assertEquals(listOf(root.spkiSha256), (accepted as VerifyResult.Accepted).validatedChain.map { it.spkiSha256 })
+    }
+
+    /** The certificates of the system store `ROOT`, as this user sees it. */
+    private fun windowsRoots(): List<Certificate> {
+        val store = assertNotNull(CertOpenSystemStoreW(0u, "ROOT"), "CertOpenSystemStoreW failed")
+        try {
+            // each call frees the context it is given, and the last one returns null
+            val contexts = generateSequence(next(store, null)) { next(store, it) }
+            return contexts.map { c -> Certificate(c.pointed.pbCertEncoded!!.readBytes(c.pointed.cbCertEncoded.toInt())) }.toList()
+        } finally {
+            CertCloseStore(store, 0u)
+        }
+    }
+
+    private fun next(
+        store: CPointer<*>,
+        previous: CPointer<CERT_CONTEXT>?,
+    ): CPointer<CERT_CONTEXT>? = CertEnumCertificatesInStore(store, previous)
 
     @Test fun anchoredTestRootAcceptsAndReturnsTheValidatedChain() {
         val r = assertIs<VerifyResult.Accepted>(anchored(TestCerts.server))
