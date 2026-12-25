@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -58,6 +59,9 @@ class GoAwayBlockedResponseTest {
     /** Held back: everything the server sends on its unidirectional streams (the encoder stream's inserts among it). */
     private var holdServerUni = false
 
+    /** Held back: everything the client sends on its unidirectional streams (its decoder's instructions among it). */
+    private var holdClientUni = false
+
     @BeforeTest fun setUp() {
         KslLoader.ensureLoaded()
         H3Session.dispatcherForTest = dispatcher
@@ -77,9 +81,11 @@ class GoAwayBlockedResponseTest {
 
     @AfterTest fun tearDown() {
         try {
+            H3Session.beforeIdleCloseForTest = null
             net.client.closeNow(0, "")
             // the sessions end on this test's dispatcher, which only runs when the test drives it
             holdServerUni = false
+            holdClientUni = false
             settle()
         } finally {
             H3Session.dispatcherForTest = null
@@ -87,7 +93,12 @@ class GoAwayBlockedResponseTest {
         }
     }
 
-    private fun held(p: MemNet.Piece) = holdServerUni && p.to.conn.isClient && !p.to.bidi
+    private fun held(p: MemNet.Piece) = !p.to.bidi && if (p.to.conn.isClient) holdServerUni else holdClientUni
+
+    /** The client never closes the idle connection itself after the GOAWAY (it "MAY", RFC 9114 section 5.2): the server must. */
+    private fun clientLeavesTheCloseToTheServer() {
+        H3Session.beforeIdleCloseForTest = { if (!it.isServer) awaitCancellation() }
+    }
 
     private fun deliverAllowed() {
         while (true) {
@@ -190,22 +201,19 @@ class GoAwayBlockedResponseTest {
 
     /**
      * The client gives up on a request whose head it cannot decode: its Stream Cancellation (RFC 9204 section 4.4.2)
-     * releases the server's wait, and the connection ends with H3_NO_ERROR, not by the idle timeout. It guards against
-     * the wait going on too long (it passes without the wait as well, by design: the client then closes the idle
-     * connection itself).
+     * releases the server's wait, and the server closes the connection with H3_NO_ERROR after the close fallback (3 s), not
+     * only once the bound on that wait (10 s) is over. The client's own close of the idle connection is held back.
      */
     @Test fun negative_a_cancelled_blocked_request_does_not_hold_the_close() {
+        clientLeavesTheCloseToTheServer()
         val o = request("/a")
         goAwayWith(1)
         holdServerUni = true
         answer(seen[0])
         settle()
         o.job!!.cancel()
-        settle(rounds = 100, stepMs = 100)
-        assertTrue(server.closed.isCompleted, "the close waited for a request the client abandoned")
-        val end = server.closed.getCompleted()
-        val code = (end as? Http3Exception.Protocol)?.h3Code ?: (end as? QuicException.ConnectionLost.ApplicationClosed)?.code
-        assertEquals(Http3ErrorCode.NO_ERROR, code, "$end")
+        settle(rounds = 50, stepMs = 100) // 5 s: past the 3 s fallback, well within the 10 s bound
+        assertServerClosedByItself("the close waited for a request the client abandoned")
     }
 
     /**
@@ -241,6 +249,14 @@ class GoAwayBlockedResponseTest {
         assertEquals(Http3ErrorCode.NO_ERROR, code, "$end")
     }
 
+    /** The server ended the connection itself, with H3_NO_ERROR. */
+    private fun assertServerClosedByItself(otherwise: String) {
+        assertTrue(server.closed.isCompleted, otherwise)
+        assertClosedWithNoError(server)
+        val end = server.closed.getCompleted()
+        assertTrue(end is Http3Exception.Protocol && end.initiator == Initiator.Local, "the server's own close: $end")
+    }
+
     /**
      * A client whose decoder never acknowledges the inserts (here: they never arrive) holds the close for at most the
      * bound (`headerDeadlineAfterGoAway`, 10 s), then the close fallback (3 s) runs as for any idle connection.
@@ -262,14 +278,16 @@ class GoAwayBlockedResponseTest {
 
     /**
      * A response the server reset after its head (which used a fresh insert) went out is not one the client reads: the
-     * close does not wait for the client's decoder to acknowledge that insert (only responses sent in full do). With a
-     * Kuicksilver client this passes without that gate as well: the client's Stream Cancellation (RFC 9204 section 4.4.2)
-     * or its own idle close after the GOAWAY ends the wait first; the gate is for peers that send neither.
+     * close does not wait for the client's decoder to acknowledge that insert (only responses sent in full do). The gate is
+     * for peers that send neither a Stream Cancellation (RFC 9204 section 4.4.2) nor their own close after the GOAWAY, either
+     * of which would end the wait first: both are held back here.
      */
     @Test fun negative_a_reset_response_does_not_wait_for_its_inserts() {
+        clientLeavesTheCloseToTheServer()
         val o = request("/a")
         goAwayWith(1)
         holdServerUni = true
+        holdClientUni = true
         val r = seen[0]
         scope.launch {
             r.respond(200, Http3Headers.of("x-fresh" to "reset"))
@@ -277,8 +295,7 @@ class GoAwayBlockedResponseTest {
         }
         settle(rounds = 50, stepMs = 100) // 5 s: past the 3 s fallback, well within the 10 s bound
         assertTrue(o.job!!.isCompleted, "the reset request ended")
-        assertTrue(server.closed.isCompleted, "the close waited for the inserts of a reset response: ${o.failure}")
-        assertClosedWithNoError(server)
+        assertServerClosedByItself("the close waited for the inserts of a reset response: ${o.failure}")
     }
 
     /** What [respond]'s (or an encode's) caller got: the failure, or null once it was done. */
