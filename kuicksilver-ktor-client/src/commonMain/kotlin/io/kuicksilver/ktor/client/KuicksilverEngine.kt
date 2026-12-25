@@ -158,21 +158,19 @@ internal class KuicksilverEngine(
         // a list given for a host is offered or refused now: one without a usable ECHConfig, or any in a build without ECH,
         // would otherwise send the host's name in the clear (with GREASE) on every connection
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-        config.tls.ech.configLists.keys.groupBy(::echHostKey).values.firstOrNull { it.size > 1 }?.let {
-            throw IllegalArgumentException("tls { ech { configLists } }: ${it.joinToString()} name one host (${echHostKey(it.first())})")
+        config.tls.ech.checkConfigLists { _, list ->
+            // a connection that offers it is TLS 1.3 only, whatever tls { versions } says (RFC 9849 section 6.1)
+            io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Client) {
+                config.tls.applyTo(this, host = null, tls13Only = true)
+                ech { configList = list }
+            }
         }
 
+        // the proxies' own entries, as a connection to that proxy takes them; its server name is the host as it is
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-        for ((host, list) in config.tls.ech.configLists) {
-            try {
-                // a connection that offers it is TLS 1.3 only, whatever tls { versions } says (RFC 9849 section 6.1)
-                io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Client) {
-                    config.tls.applyTo(this, host = null, tls13Only = true)
-                    ech { configList = list }
-                }
-            } catch (e: io.kuicksilver.tls.TlsException.Config) {
-                throw IllegalArgumentException("tls { ech { configLists } }[\"$host\"]: ${e.message}", e)
-            }
+        config.proxies.tlsBlock?.let { block ->
+            val ech = ClientTlsConfig().apply { trust = proxyTrustOf(config.tls.trust) }.apply(block).ech
+            ech.checkConfigLists("proxies", serverName = { it }) { host, _ -> config.proxyTlsConfigFor(host) }
         }
     }
 

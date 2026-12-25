@@ -6,6 +6,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.KuicksilverDsl
 import io.kuicksilver.ktor.client.dns.HttpsEndpoint
 import io.kuicksilver.tls.EchConfigList
+import io.kuicksilver.tls.HostName
 import io.kuicksilver.tls.TlsException
 import kotlinx.coroutines.CancellationException
 import kotlin.concurrent.atomics.AtomicReference
@@ -29,10 +30,12 @@ public class EchClientConfig {
      * an HTTPS record's endpoint brings its own that this client can use; those connections are TLS 1.3 only (ECH is TLS 1.3,
      * RFC 9849 section 6.1), also under the default `tls { versions = Tls12And13 }`, so a server of the host that has TLS 1.2 alone fails
      * the request instead of getting the name in the clear. Empty by default. The engine refuses an entry when the list
-     * holds no usable ECHConfig and in a build without ECH, with IllegalArgumentException when it is created (each with its
-     * own message): a list given here never turns into GREASE with the host's name in the clear. An HTTPS record's `ech`
-     * without a usable ECHConfig is different: the connection offers the entry given here, and only without one sends
-     * GREASE, as RFC 9849 section 6.1 allows.
+     * holds no usable ECHConfig, in a build without ECH, and when no request's host can equal its key (a port, a scheme, a
+     * wildcard, a space, a name that is not in its A-label form `xn--...`: the engine takes no such host), with
+     * IllegalArgumentException when it is created (each with its own message): a list given here never turns into GREASE
+     * with the host's name in the clear. An HTTPS record's `ech` without a usable ECHConfig is different: the connection
+     * offers the entry given here, and only without one sends GREASE, as RFC 9849 section 6.1 allows. The same rules hold
+     * for the entries of `proxies { tls { ech { configLists } } }` and the proxies' hosts.
      *
      * The engine builds each entry's client configuration when it is created, for the check: a `TlsException.Config` from
      * that build becomes the entry's IllegalArgumentException (its message names the host).
@@ -195,6 +198,60 @@ internal suspend fun <T> withEchRetry(
             offer = route.rejected(offer, rejected) ?: throw e
         }
     }
+}
+
+/**
+ * The refusals of [EchClientConfig.configLists] when the engine is created, IllegalArgumentException each: a key no host
+ * equals ([hostOfEchKey]), two keys for one host, and an entry [build] does not take (a list without a usable ECHConfig, a
+ * build without ECH), which makes the TLS configuration that would offer it to the host. [outer]: the block around `tls`.
+ */
+@OptIn(ExperimentalKuicksilverApi::class)
+internal fun EchClientConfig.checkConfigLists(
+    outer: String? = null,
+    // the server name a connection to the host verifies
+    serverName: (String) -> String = ::wireHost,
+    build: (host: String, list: EchConfigList) -> Unit,
+) {
+    val path = "tls { ech { configLists } }".let { if (outer == null) it else "$outer { $it }" }
+    val hosts =
+        configLists.entries.map { (key, list) ->
+            try {
+                Triple(key, hostOfEchKey(key, serverName), list)
+            } catch (e: Exception) {
+                throw IllegalArgumentException("$path[\"$key\"]: no host can equal this key: ${e.message}", e)
+            }
+        }
+    hosts.groupBy { it.second }.values.firstOrNull { it.size > 1 }?.let { same ->
+        throw IllegalArgumentException("$path: ${same.joinToString { it.first }} name one host (${same.first().second})")
+    }
+    for ((key, host, list) in hosts) {
+        try {
+            build(host, list)
+        } catch (e: TlsException.Config) {
+            throw IllegalArgumentException("$path[\"$key\"]: ${e.message}", e)
+        }
+    }
+}
+
+/**
+ * The host [key] stands for, as [echHostKey] compares it, when a connection can go to such a host: one the engine takes in
+ * a URL ([requireOneReading]) and the TLS layer as a [serverName]. Fails, saying why, for any other.
+ */
+@OptIn(ExperimentalKuicksilverApi::class)
+private fun hostOfEchKey(
+    key: String,
+    serverName: (String) -> String,
+): String {
+    require("://" !in key && '/' !in key) { "it is a URL; give the host alone" }
+    require('*' !in key) { "an entry is for one host, not for a wildcard" }
+    val host = echHostKey(key)
+    require(host.isNotEmpty()) { "it is empty" }
+    // one colon is no IPv6 literal; a bracketed one is followed by its port
+    require(host.count { it == ':' } != 1 && "]:" !in host) { "it names a port; an entry is for the host on every port" }
+    require(echHostKey(host) == host) { "it is not a host name" }
+    requireOneReading(host)
+    HostName.normalize(serverName(host))
+    return host
 }
 
 /** [host] as [EchClientConfig.configLists] compares it. */

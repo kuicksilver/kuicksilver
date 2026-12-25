@@ -468,7 +468,7 @@ configuration comes from, for each connection:
    looks records up (in every discovery mode, and for WebTransport sessions) and `tls { ech { fromHttpsRecords } }` is on (the default; it does nothing
    while `httpsRecords` is `Off`, the default);
 2. else `tls { ech { configLists } }` for the request's host, given out of band (keys compared as host names: case, a trailing dot
-   and IPv6 brackets do not matter, and two keys for one host fail the engine's creation);
+   and IPv6 brackets do not matter; two keys for one host, and a key no request's host can equal, fail the engine's creation);
 3. else none, and the connection sends GREASE ECH (`tls { ech { grease } }`, on by default, RFC 9849 section 6.2.1), so that it
    looks like one with ECH.
 
@@ -520,7 +520,9 @@ val client =
   after the server securely disabled ECH included; other hosts keep TLS 1.2.
 - **Unusable configurations.** A `configLists` entry with no ECHConfig this build can use, or any entry in a build without
   ECH (a system OpenSSL), fails the engine's creation with `IllegalArgumentException` (two different messages): a list
-  given for a host never turns into GREASE with the host's name in the clear. The engine builds each entry's client
+  given for a host never turns into GREASE with the host's name in the clear. So does a key no request's host can equal,
+  with the reason: one with a port, a scheme, a path, a wildcard or a space, an empty one, a Unicode name (the engine takes
+  a host only as its A-label, `xn--...`). `proxies { tls { ech { configLists } } }` is held to the same rules. The engine builds each entry's client
   configuration when it is created, for that check: a `TlsException.Config` from that build becomes the entry's
   `IllegalArgumentException`, whose message names the host. An HTTPS record's `ech` with nothing usable
   is different: the connection to its endpoint offers the host's `configLists` entry. Without an entry the connection sends

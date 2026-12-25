@@ -279,4 +279,79 @@ class EchOfferTest {
                 server.stopSuspend(0, 0)
             }
         }
+
+    // ---- the keys of configLists
+
+    private fun taken(engine: KuicksilverEngineConfig.() -> Unit) = runCatching { testClient(engine = engine).close() }
+
+    private val impossible =
+        listOf(
+            "server.test:443",
+            " server.test",
+            "server.test ",
+            "*.server.test",
+            "https://server.test",
+            "server.test/",
+            "b\u00fccher.test",
+            "",
+            ".",
+            "a..test",
+            ".server.test",
+            "server.test..",
+            "se%72ver.test",
+            "[server.test]:443",
+            "[::1]:443",
+            "127.1",
+            "010.0.0.1",
+            "under_score.test",
+            "user@server.test",
+            "-a.test",
+        )
+
+    @Test fun negative_aKeyNoRequestsHostEqualsIsRefused() {
+        for (key in impossible) {
+            val e = taken { tls { ech { configLists = mapOf(key to listA) } } }.exceptionOrNull()
+            assertTrue(e is IllegalArgumentException, "$key: $e")
+            assertTrue("tls { ech { configLists } }[\"$key\"]" in e.message.orEmpty(), "$key: ${e.message}")
+            assertFalse("proxies" in e.message.orEmpty(), "$key: ${e.message}")
+        }
+    }
+
+    @Test fun negative_aProxysKeyNoProxysHostEqualsIsRefused() {
+        for (key in impossible) {
+            val e = taken { proxies { tls { ech { configLists = mapOf(key to listA) } } } }.exceptionOrNull()
+            assertTrue(e is IllegalArgumentException, "$key: $e")
+            assertTrue("proxies { tls { ech { configLists } } }[\"$key\"]" in e.message.orEmpty(), "$key: ${e.message}")
+        }
+        val twice = taken { proxies { tls { ech { configLists = mapOf("proxy.test" to listA, "PROXY.test." to listB) } } } }
+        assertTrue("name one host (proxy.test)" in twice.exceptionOrNull()?.message.orEmpty(), "$twice")
+        val unusable =
+            taken { proxies { tls { ech { configLists = mapOf("proxy.test" to EchConfigList.parse(otherVersion)) } } } }.exceptionOrNull()
+        assertTrue(unusable is IllegalArgumentException && "proxy.test" in unusable.message.orEmpty(), "$unusable")
+    }
+
+    /** What compares equal to a host the engine takes stays a key, however it is written. */
+    @Test fun keysThatEqualARequestsHostAreTaken() {
+        for (key in listOf(
+            "server.test",
+            "SERVER.Test",
+            "server.test.",
+            "[server.test]",
+            "xn--bcher-kva.test",
+            "XN--BCHER-KVA.test",
+            "localhost",
+            "127.0.0.1",
+            "::1",
+            "[::1]",
+            "[2001:DB8::1]",
+            "0:0:0:0:0:0:0:1",
+            "[fe80::1%25en0]",
+            "fe80::1%en0",
+            "::ffff:192.0.2.1",
+            "1.a",
+        )) {
+            taken { tls { ech { configLists = mapOf(key to listA) } } }.getOrThrow()
+            if ('%' !in key) taken { proxies { tls { ech { configLists = mapOf(key to listA) } } } }.getOrThrow()
+        }
+    }
 }
