@@ -15,6 +15,12 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
  * the engine is done with it; each request reports [requestStarted] before the application's pipeline and [requestEnded]
  * after it.
  *
+ * The address of a connection's event is its transport peer's: on a connector with the PROXY protocol
+ * ([ProxyProtocolConfig]) the proxy's, in [connectionOpened], [connectionClosed], [tlsHandshakeFailed] and [connectionRefused]
+ * alike, so the events of one connection carry one address. The client the PROXY header names is in [requestStarted] and
+ * [requestEnded]: `call.request.origin`, and the whole header as `call.request.proxyHeader`. For a handshake that failed it is in the
+ * application log's debug line.
+ *
  * Callbacks run on the engine's coroutines and must return quickly; an exception out of one (a CancellationException
  * included) is logged as a warning on the application's log and otherwise ignored.
  */
@@ -23,20 +29,24 @@ public abstract class KuicksilverServerEventListener {
     /**
      * A client connected over [protocol] (`HTTP_1_1`, `HTTP_1_0` for plain connectors alike, `HTTP_2_0`, or `HTTP_3_0`) from
      * [remote]: after the TLS handshake for HTTP/1.1 and HTTP/2 (ALPN `h2`), at `accept` for HTTP/3, which with `http3 { earlyData { enabled } }` is when 0-RTT was accepted,
-     * before the handshake completes (the client is not authenticated yet).
+     * before the handshake completes (the client is not authenticated yet). On a PROXY protocol connector [remote] is the TCP
+     * peer, the proxy.
      */
     public open fun connectionOpened(
         protocol: HttpProtocolVersion,
         remote: InetSocketAddress?,
     ) {}
 
-    /** The connection from [remote] over [protocol] is over. */
+    /** The connection from [remote] (as in [connectionOpened]) over [protocol] is over. */
     public open fun connectionClosed(
         protocol: HttpProtocolVersion,
         remote: InetSocketAddress?,
     ) {}
 
-    /** A TCP client from [remote] failed its TLS handshake with [cause]; it never became a connection. */
+    /**
+     * A TCP client from [remote] (the TCP peer: the proxy on a PROXY protocol connector) failed its TLS handshake with [cause];
+     * it never became a connection.
+     */
     public open fun tlsHandshakeFailed(
         remote: InetSocketAddress?,
         cause: Throwable,

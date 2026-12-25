@@ -15,6 +15,8 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.util.logging.KtorSimpleLogger
+import io.ktor.util.logging.Logger
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
@@ -360,6 +362,48 @@ class ServerProxyProtocolTest {
                 assertTrue(offered(v1), "an IPv4 client")
                 for ((_, header) in mappedHeaders) assertTrue(offered(header), "an IPv4 client in the mapped form")
                 assertTrue(offered("PROXY UNKNOWN\r\n".encodeToByteArray()), "no client named: the connection's peer")
+            } finally {
+                server.stopSuspend(0, 1000)
+            }
+        }
+
+    /** The failed handshake's log line names the client next to the proxy; the event's address is the TCP peer's. */
+    @Test fun failedHandshakeLogsTheClientTheHeaderNames() =
+        serverTest {
+            val lines = MutableStateFlow<List<String>>(emptyList())
+            val log =
+                CapturedLog(
+                    object : Logger by KtorSimpleLogger("io.kuicksilver.test") {
+                        override fun debug(message: String) = lines.update { it + message }
+                    },
+                )
+            val peers = MutableStateFlow<List<String?>>(emptyList())
+            val events =
+                object : KuicksilverServerEventListener() {
+                    override fun tlsHandshakeFailed(
+                        remote: InetSocketAddress?,
+                        cause: Throwable,
+                    ) = peers.update { it + remote?.let { r -> peerAddressBytes(r) }?.let { b -> ipLiteralOf(b) } }
+                }
+            val (server, port) =
+                tlsServer(
+                    configure = { observability { eventListener = events } },
+                    connector = { proxyProtocol { trust("127.0.0.1") } },
+                    log = log,
+                ) { reportOrigin() }
+            try {
+                for (header in mappedHeaders.map { it.second } + "PROXY UNKNOWN\r\n".encodeToByteArray()) viaProxy(port, header)
+                val failed =
+                    withTimeout(10.seconds) { lines.first { l -> l.count { it.startsWith("TLS handshake with ") } == 3 } }
+                        .filter { it.startsWith("TLS handshake with ") }
+                assertEquals(
+                    List(2) { "TLS handshake with 127.0.0.1 (for 192.0.2.1, PROXY protocol)" } + "TLS handshake with 127.0.0.1",
+                    failed.map { it.substringBefore(" on port ") },
+                )
+                assertEquals(
+                    List(3) { "127.0.0.1" },
+                    withTimeout(10.seconds) { peers.first { it.size == 3 } },
+                )
             } finally {
                 server.stopSuspend(0, 1000)
             }

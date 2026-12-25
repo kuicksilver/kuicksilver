@@ -3928,7 +3928,9 @@ with `HTTP/3.0` and a reason such as `per-IP limit`, `admission policy` or `QUIC
 per endpoint loop; see [Observability](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md#observability)), and `requestStarted` / `requestEnded`
 around the application's pipeline with the `ApplicationCall` (its response status) and the pipeline's failure, if any:
 also that of a response whose head went out and whose content did not (the client cut it or stopped taking it, or it did
-not match its `Content-Length`, which is logged as a warning over HTTP/2 and HTTP/3).
+not match its `Content-Length`, which is logged as a warning over HTTP/2 and HTTP/3). On a connector with the [PROXY
+protocol](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server-proxies.md#proxy-protocol) the address of every connection event is the TCP peer's, the proxy's; the client
+the header names is in the call (`call.request.origin`), and for a failed TLS handshake in the log's debug line.
 A call cancelled before a response was written for it (its client left, the server stopped) ends with the status 499, the one
 nginx logs for such a request; it is only reported, never sent. A response the application writes for the cancellation itself
 (`StatusPages` with a handler for every exception) counts, and the call ends with its status, unless the client reset the

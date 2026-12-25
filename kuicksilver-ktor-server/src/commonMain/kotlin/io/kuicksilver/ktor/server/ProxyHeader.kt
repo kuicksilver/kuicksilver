@@ -257,3 +257,13 @@ internal fun clientAddress(
     val ip = proxy?.sourceIp ?: return peer
     return InetSocketAddress(ipLiteralOf(unmappedIp(ip)), proxy.sourcePort ?: 0)
 }
+
+/** [peer] for a log line, never a name; with the client a PROXY protocol header names, when [proxy] names one. */
+internal fun peerForLog(
+    peer: InetSocketAddress?,
+    proxy: ProxyHeader?,
+): String {
+    val who = peer?.let { peerAddressBytes(it) }?.let { describeIp(it) } ?: "an unknown address"
+    val client = proxy?.sourceIp ?: return who
+    return "$who (for ${describeIp(client)}, PROXY protocol)"
+}
