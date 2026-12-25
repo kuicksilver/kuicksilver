@@ -33,6 +33,7 @@ public interface QuicEndpoint : AutoCloseable {
      * call and the endpoint's close end the wait, and `handshakeTimeout` starts once the name is resolved (on the JVM and
      * Android the name is looked up earlier, by the `InetSocketAddress` constructor, on the thread that builds the address). A tunnel's endpoint therefore connects to an IP literal or
      * to the placeholder its `UdpTunnel.remoteAddress` documents (192.0.2.0/24), never to the target's name.
+     * An IPv6 link-local [remote] (fe80::/10) fails at once the same way on the accelerated socket, whose addresses carry no zone.
      * [QuicException.EndpointClosing] once the endpoint is closing, whatever [remote] is.
      */
     public suspend fun connect(

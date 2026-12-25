@@ -142,6 +142,10 @@ Every send error falls into one of four classes, on every platform (POSIX codes 
    and keeps USO for the next run.
 4. **Socket error** — anything else is `KSL_ERROR` and fails the endpoint's send, not the process.
 
+IPv6 link-local peers: the 20-byte address has no scope id, so none can be named. A datagram to one is a lost slot, one from
+one is dropped and counted (`KSL_UDP_GET_LINK_LOCAL`, in `EndpointStats.datagramsDroppedStateless`), and since 0.3.0 `connect`
+to one fails at once with `NoViablePath` on this socket (`EndpointLoop.reachable`) instead of at the handshake timeout.
+
 Queued ICMP errors (Linux and Android, `IP_RECVERR`): the kernel sets the errno of an ICMP message on the socket and the
 next receive or send reports it once. One table (`icmp_errno`, `ksl_udp_internal.h`) holds every errno the kernel's ICMP
 and ICMPv6 conversions give: `ECONNREFUSED`, `EHOSTUNREACH`, `ENETUNREACH`, `EMSGSIZE`, `EHOSTDOWN`, `EACCES` (ICMPv6

@@ -467,6 +467,9 @@ the source from the route to the client: on such hosts the answers leave from th
 connects while TCP works. There, bind the connector's `host` to the address clients send to (one connector per address
 when there are several).
 
+A client that sends to the host's IPv6 link-local address (`fe80::...`), from its own, gets no answer over QUIC: the accelerated socket
+drops such datagrams (`EndpointStats.datagramsDroppedStateless` counts them). Give the host a global or unique local address.
+
 ### Connection IDs and several instances
 
 A QUIC connection is identified by connection IDs, not by the 4-tuple, so it survives a client's change of address (NAT

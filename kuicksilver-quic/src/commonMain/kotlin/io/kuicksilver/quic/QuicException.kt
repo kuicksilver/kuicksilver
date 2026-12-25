@@ -177,7 +177,8 @@ public sealed class QuicException(
          * The active path failed validation and no other validated path remains (RFC 9000 section 9.3.2);
          * [cause][QuicException.ConnectionLost.NoViablePath.cause], when set, says why the path could not carry QUIC (a
          * custom `DatagramIo` may report one). Also what `connect` throws at once for a target whose name does not resolve
-         * (the cause a `kotlinx.io.IOException` naming it): no path to it at all.
+         * (the cause a `kotlinx.io.IOException` naming it), and for an IPv6 link-local target on the accelerated socket, which
+         * cannot name its zone: no path to it at all.
          */
         public class NoViablePath(
             cause: Throwable? = null,

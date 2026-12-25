@@ -3455,6 +3455,61 @@ void run_udp(void) {
                 ksl_udp_close(v6);
             }
         }
+#ifdef __APPLE__
+        /* udp_link_local_source_is_counted: a datagram from fe80::1 of lo0 to itself is dropped, as nothing could answer it, and counted;
+           one from ::1 behind it arrives and is not (only Darwin gives its loopback a link-local address) */
+        {
+            uint8_t any6[KSL_UDP_ADDR_LEN] = {6}, lw[KSL_UDP_ADDR_LEN] = {0}, raw[8] = {0};
+            size_t n = 0;
+            ksl_udp *w = ksl_udp_open(any6, 0, NULL, NULL, 0);
+            int s = socket(AF_INET6, SOCK_DGRAM, 0);
+            struct sockaddr_in6 ll;
+            memset(&ll, 0, sizeof ll);
+            ll.sin6_family = AF_INET6;
+            ll.sin6_addr.s6_addr[0] = 0xfe;
+            ll.sin6_addr.s6_addr[1] = 0x80;
+            ll.sin6_addr.s6_addr[15] = 1;
+            ll.sin6_scope_id = if_nametoindex("lo0");
+            if (!w || s < 0 || bind(s, (struct sockaddr *)&ll, sizeof ll) != 0)
+                printf("udp_link_local_source_is_counted: SKIP (no fe80::1 on lo0)\n");
+            else {
+                ksl_udp_get(w, KSL_UDP_GET_LOCAL, lw, KSL_UDP_ADDR_LEN, &n);
+                memcpy(&ll.sin6_port, lw + 1, 2);
+                uint8_t rbuf[64], ra[KSL_UDP_ADDR_LEN], re[1];
+                uint8_t *rb[1] = {rbuf};
+                uint32_t rc[1] = {64}, rl[1] = {0}, got = 0;
+                CHECK(sendto(s, "abc", 3, 0, (struct sockaddr *)&ll, sizeof ll) == 3 &&
+                          sendto(s, "def", 3, 0, (struct sockaddr *)&ll, sizeof ll) == 3,
+                      "two datagrams from fe80::1");
+                ksl_udp_recv(w, rb, rc, rl, ra, re, 1, &got, 200);
+                CHECK(got == 0 && ksl_udp_get(w, KSL_UDP_GET_LINK_LOCAL, raw, 8, &n) == KSL_OK && n == 8,
+                      "none handed out");
+                const uint8_t counted = raw[7];
+                if (!counted)
+                    printf(
+                        "udp_link_local_source_is_counted: SKIP (the datagrams did not arrive: the application firewall may hold them from an unsigned test binary; KslDatagramIoTest.datagramsOfLinkLocalPeersAreCounted runs it on the JVM)\n");
+                else
+                    CHECK(counted == 2, "udp_link_local_source_is_counted");
+                CHECK(ksl_udp_get(w, KSL_UDP_GET_LINK_LOCAL, raw, 7, &n) == KSL_ERROR, "a short buffer is refused");
+                int t = socket(AF_INET6, SOCK_DGRAM, 0);
+                memset(&ll.sin6_addr, 0, sizeof ll.sin6_addr);
+                ll.sin6_addr.s6_addr[15] = 1;
+                ll.sin6_scope_id = 0;
+                CHECK(t >= 0 && sendto(t, "ghi", 3, 0, (struct sockaddr *)&ll, sizeof ll) == 3, "one from ::1");
+                for (int tries = 0; tries < 10 && !got; tries++)
+                    ksl_udp_recv(w, rb, rc, rl, ra, re, 1, &got, 100);
+                CHECK(got == 1 && !memcmp(rbuf, "ghi", 3) &&
+                          ksl_udp_get(w, KSL_UDP_GET_LINK_LOCAL, raw, 8, &n) == KSL_OK && raw[7] == counted,
+                      "negative_udp_link_local_count_ignores_other_peers");
+                if (t >= 0)
+                    close(t);
+            }
+            if (s >= 0)
+                close(s);
+            if (w)
+                ksl_udp_close(w);
+        }
+#endif
         /* udp_wildcard_is_dual_stack: 0.0.0.0 (and ::) open one AF_INET6 socket with IPV6_V6ONLY off, as NIO: it receives from and sends to
            an IPv4 and an IPv6 peer, IPv4 peers come back as family 4 (not v4-mapped), ECN marks and DF hold for both families
            (skipped where the host has no IPv6 loopback, e.g. a default Docker network) */

@@ -6565,6 +6565,9 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LargeAwaitContentTest.ne
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LargeAwaitContentTest.peekOfMoreThanOneTurnReturnsWhatArrived
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LateVerdictApiTest.aRefusedServerNamesClosingPeriodRunsFromTheVerdict
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LateVerdictApiTest.aRejectedChainsClosingPeriodRunsFromTheVerdict
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LinkLocalTargetTest.aLinkLocalTargetFailsAtOnceOnTheAcceleratedSocket
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LinkLocalTargetTest.negative_aSocketOfTheApplicationMayReachALinkLocalPeer
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LinkLocalTargetTest.negative_otherTargetsAreTried
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LocalAddressTest.aPathOnThePreferredAddressDoesNotInheritTheReportedAddress
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LocalAddressTest.aPathOnThePreferredAddressShowsThatAddress
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LocalAddressTest.anAddressLearnedLaterShowsInThePathList
@@ -8858,6 +8861,7 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.aSplitWildcar
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.anAfInetSocketOpenedForDfReportsIpv6WithoutDf
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.capabilitiesReportAccelerated
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.closeUnblocksReceive
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.datagramsOfLinkLocalPeersAreCounted
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.ecnSurvivesLoopback
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.eightyIdleEndpointsDoNotStarveTheEightyFirst
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.KslDatagramIoTest.failedProbeIsReportedOnce

@@ -50,6 +50,7 @@ internal class KslDatagramIo private constructor(
     DirectReceive,
     GroupReceive,
     NonSuspendingSend,
+    ZonelessAddresses,
     EmsgsizeReports,
     PacketTooBigSource,
     DfFamilyRestricted {
@@ -465,7 +466,10 @@ internal class KslDatagramIo private constructor(
     /** Marks are per datagram: the core stops marking the failed path itself, so one peer that bleaches ECN does not turn it off for every connection on this socket. */
     override fun disableEcnMarking() {}
 
+    override val linkLocalDropped: Long get() = socket.linkLocalDropped
+
     override fun close() {
+        socket.linkLocalDropped // read once more: the endpoint's stats outlive the socket
         socket.close()
     }
 

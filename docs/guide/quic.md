@@ -300,7 +300,10 @@ USO/URO and ECN where the Windows version grants them (`io.capabilities` tells),
 on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
 ([Ktor server engine](server.md)). A server on a wildcard address answers each client from the address the client sent to,
 with the `ksl` socket only: with the portable socket, on a host with several addresses, bind an endpoint to each address
-clients use ([Reply addresses](deployment.md#reply-addresses)).
+clients use ([Reply addresses](deployment.md#reply-addresses)). The `ksl` socket does not reach IPv6 link-local peers
+(`fe80::/10`), whose addresses mean nothing without an interface: `connect` to one fails at once with
+`QuicException.ConnectionLost.NoViablePath`, and a server drops their datagrams and counts them in
+`EndpointStats.datagramsDroppedStateless`. Use a global, unique local (`fd00::/8`) or IPv4 address on a local network.
 With `IoPreference.Portable`, or where `ksl` cannot open its socket, the JVM and Android use the portable NIO socket;
 `io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per path. Kotlin/Native needs the
 accelerated socket (Linux, Apple, Windows): without it `bind` throws `QuicException.DontFragmentUnavailable`, and with a

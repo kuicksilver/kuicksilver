@@ -94,7 +94,8 @@ public class EndpointStats internal constructor(
     public val datagramsDroppedUndecryptable: Long = 0,
     /**
      * Datagrams no connection took that got no answer: unknown connection IDs without a Stateless Reset, packets the cheap Initial checks
-     * discard, answers withheld by the rate limit, and datagrams for a preferred address that went down ([preferredAddressFailures][EndpointStats.preferredAddressFailures]).
+     * discard, answers withheld by the rate limit, datagrams for a preferred address that went down ([preferredAddressFailures][EndpointStats.preferredAddressFailures]),
+     * and those the accelerated socket dropped because they came from an IPv6 link-local address, which it cannot answer.
      */
     @property:ExperimentalKuicksilverApi
     public val datagramsDroppedStateless: Long = 0,

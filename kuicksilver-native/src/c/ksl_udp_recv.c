@@ -444,6 +444,7 @@ int ksl_udp_recv_dst(ksl_udp *u, uint8_t *const *bufs, const uint32_t *caps, uin
             continue;
         } /* an empty datagram carries nothing for QUIC */
         if (ss.ss_family == AF_INET6 && IN6_IS_ADDR_LINKLOCAL(&((struct sockaddr_in6 *)&ss)->sin6_addr)) {
+            __atomic_add_fetch(&u->link_local, gso ? ((uint32_t)r + gso - 1) / gso : 1, __ATOMIC_RELAXED);
             u->pend_len = 0;
             dropped++;
             continue;

@@ -53,7 +53,8 @@ extern "C" {
    KSL_GET_RECORD_LIMIT_NEAR (19); KSL_GET_HANDSHAKE_PLAINTEXT (20: a handshake given up while its caller may still write the
    alerts itself, RFC 9846 section 6.1); ksl_ctx_set_pins with KSL_E_PIN_MISMATCH and ksl_ssl_set_client_ca (pins, and a client
    CA replaced during the handshake, judged with the certificate, so that a refusal is an alert; RFC 9846 section 6.2);
-   ksl_udp_refused (the datagrams the system refused, with the latest errno) */
+   ksl_udp_refused (the datagrams the system refused, with the latest errno);
+   KSL_UDP_GET_LINK_LOCAL (datagrams of peers the address format cannot name) */
 
 /* return codes */
 #define KSL_OK 0
@@ -670,6 +671,9 @@ int ksl_key_ecb16(
                                 the same on every platform. Additive in ABI 7 */
 #define KSL_UDP_GET_FD2                                                                                                \
     7 /* 4 bytes BE: the AF_INET descriptor of a KSL_UDP_SPLIT socket, 0xffffffff when it has none. Additive in ABI 7 */
+#define KSL_UDP_GET_LINK_LOCAL                                                                                         \
+    8 /* 8 bytes BE: datagrams received from an IPv6 link-local source and dropped: the address has no scope id, so none could be
+                                answered. Additive in ABI 7 */
 #define KSL_UDP_MAX_BATCH 64 /* slots per ksl_udp_send / ksl_udp_recv call */
 typedef struct ksl_udp ksl_udp;
 ksl_udp *ksl_udp_open(

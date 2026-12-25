@@ -125,6 +125,45 @@ class KslDatagramIoTest {
         return KslUdpSocket.supported
     }
 
+    /** Datagrams from fe80::1 of the loopback (Darwin gives it one) cannot be answered: dropped, and counted once in the stats, after close too. */
+    @Test fun datagramsOfLinkLocalPeersAreCounted() {
+        assumeTrue(ready())
+        val from =
+            java.net.NetworkInterface
+                .getNetworkInterfaces()
+                .asSequence()
+                .filter { it.isLoopback }
+                .flatMap { it.inetAddresses.asSequence() }
+                .firstOrNull { it.isLinkLocalAddress }
+        assumeTrue(from != null, "needs a link-local address on the loopback interface (macOS)")
+        for (loops in 1..2) {
+            val config =
+                QuicEndpointConfig
+                    .Builder()
+                    .apply {
+                        this.server = QuicServerConfig.Builder(CoreFixtures.server()).build()
+                        this.loops = loops
+                        runtime { crypto = KslQuicCrypto }
+                    }.build()
+            runBlocking {
+                val server =
+                    onUnshadowedWildcard {
+                        runBlocking { QuicEndpoint.bind(InetSocketAddress("::", it.port), config) }
+                    }
+                try {
+                    java.net.DatagramSocket(java.net.InetSocketAddress(from, 0)).use { s ->
+                        repeat(3) { s.send(java.net.DatagramPacket(ByteArray(1200), 1200, from, server.localAddress.port)) }
+                    }
+                    withTimeout(10.seconds) { while (server.stats.datagramsDroppedStateless < 3) yield() }
+                } finally {
+                    server.close()
+                }
+                assertEquals(3, server.stats.datagramsDroppedStateless, "loops=$loops")
+                assertEquals(0, server.stats.datagramsReceived, "none reached a loop")
+            }
+        }
+    }
+
     @Test fun negative_icmpPortUnreachableDoesNotKillTheSocket() =
         runBlocking {
             // a datagram to a closed port draws an ICMP port unreachable; on Linux the error queue (IP_RECVERR with DF) sets sk_err, which

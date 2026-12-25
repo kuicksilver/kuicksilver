@@ -65,6 +65,23 @@ public class KslUdpSocket private constructor(
         public val gsoFallbacks: Long,
     )
 
+    @kotlin.concurrent.Volatile
+    private var lastLinkLocalDropped = 0L
+
+    /**
+     * Datagrams [receive] dropped so far because they came from an IPv6 link-local address: the address format has no scope id, so none
+     * of them could be answered. Any thread; after [close] the last value read.
+     */
+    public val linkLocalDropped: Long get() {
+        if (!enter()) return lastLinkLocalDropped
+        try {
+            val b = Ksl.udpGet(handle, KslConst.UDP_GET_LINK_LOCAL)
+            return ((be32(b, 0).toLong() shl 32) or (be32(b, 4).toLong() and 0xffffffffL)).also { lastLinkLocalDropped = it }
+        } finally {
+            leave()
+        }
+    }
+
     private var lastStats: Stats = Stats(0, 0, 0)
     public val stats: Stats get() {
         if (!enter()) return lastStats

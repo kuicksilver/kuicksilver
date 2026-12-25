@@ -39,6 +39,15 @@ internal interface NonSuspendingSend {
 }
 
 /**
+ * The accelerated socket itself, not a loop's view of it: its addresses carry no zone (scope id), so it can neither reach nor answer
+ * an IPv6 link-local peer.
+ */
+internal interface ZonelessAddresses {
+    /** Datagrams dropped so far because their source is link-local; any thread, the last value once the socket closed. */
+    val linkLocalDropped: Long
+}
+
+/**
  * A socket the endpoint loop can empty without waiting before an idle timer closes a connection (RFC 9000 section 10.1: the
  * idle timer restarts "when a packet from its peer is received and processed successfully"): every socket of the library,
  * accelerated and portable, and a loop's view of a shared one. A caller's own [DatagramIo] without it is not emptied first.

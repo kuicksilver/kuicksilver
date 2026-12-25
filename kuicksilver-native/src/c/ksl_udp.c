@@ -803,6 +803,15 @@ int ksl_udp_get(ksl_udp *u, int what, uint8_t *out, size_t cap, size_t *len) {
         be32(out, KSL_RELAXED(u->waits));
         *len = 4;
         return KSL_OK;
+    case KSL_UDP_GET_LINK_LOCAL: {
+        if (cap < 8)
+            return KSL_ERROR;
+        uint64_t n = KSL_RELAXED(u->link_local);
+        be32(out, (uint32_t)(n >> 32));
+        be32(out + 4, (uint32_t)n);
+        *len = 8;
+        return KSL_OK;
+    }
     case KSL_UDP_GET_ERROR: {
         if (cap < 4)
             return KSL_ERROR;

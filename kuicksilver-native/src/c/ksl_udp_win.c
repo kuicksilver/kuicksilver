@@ -104,6 +104,7 @@ struct ksl_udp {
     int closed,
         in_recv; /* atomics: closed with KSL_ALOAD and the exchange in ksl_udp_shutdown, in_recv with __atomic_* */
     uint32_t sends, recvs, gso_fallbacks, waits; /* waits: before each WSAPoll (KSL_UDP_GET_WAITS) */
+    uint64_t link_local; /* datagrams dropped for their link-local source (KSL_UDP_GET_LINK_LOCAL), an atomic */
     volatile LONG64 emsgsize;
     volatile LONG emsgsize_last; /* sends lost to WSAEMSGSIZE (ksl_udp_emsgsize) */
     volatile LONG64 refused;     /* sends lost because Winsock refused them (ksl_udp_refused) */
@@ -814,6 +815,15 @@ int ksl_udp_get(ksl_udp *u, int what, uint8_t *out, size_t cap, size_t *len) {
         be32(out, KSL_RELAXED(u->waits));
         *len = 4;
         return KSL_OK;
+    case KSL_UDP_GET_LINK_LOCAL: {
+        if (cap < 8)
+            return KSL_ERROR;
+        uint64_t n = KSL_RELAXED(u->link_local);
+        be32(out, (uint32_t)(n >> 32));
+        be32(out + 4, (uint32_t)n);
+        *len = 8;
+        return KSL_OK;
+    }
     case KSL_UDP_GET_ERROR: {
         if (cap < 4)
             return KSL_ERROR;
@@ -1136,8 +1146,10 @@ static int take_datagram(ksl_udp *u, WSAMSG *m, uint32_t r, const struct sockadd
         return 0;
     if (ss->ss_family == AF_INET6) {
         const uint8_t *p = (const uint8_t *)&((const struct sockaddr_in6 *)ss)->sin6_addr;
-        if (p[0] == 0xfe && (p[1] & 0xc0) == 0x80)
+        if (p[0] == 0xfe && (p[1] & 0xc0) == 0x80) {
+            __atomic_add_fetch(&u->link_local, seg ? ((uint32_t)r + seg - 1) / seg : 1, __ATOMIC_RELAXED);
             return 0;
+        }
     }
     if (dst[0]) { /* a multicast, broadcast (limited or subnet-directed: WSARecvMsg flags it MSG_BCAST) or IPv6 link-local destination is no
                        address to answer from: unknown, the route picks the source */

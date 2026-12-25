@@ -1985,6 +1985,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   with the address the connection was opened on. They named the original address, and the proxy let the preferred one through.
 - QUIC server on macOS and iOS: a wildcard socket knows every IPv4 address of the host as one to answer from. It kept the
   first 16, and a datagram to a later one was answered from the route's choice of source.
+- QUIC client: `connect` to an IPv6 link-local address (`fe80::/10`) on the accelerated socket, whose addresses carry no zone,
+  fails at once with `QuicException.ConnectionLost.NoViablePath` that says why, not at the handshake timeout. A server counts
+  the datagrams it drops from such addresses in `EndpointStats.datagramsDroppedStateless`.
 
 ### Security
 

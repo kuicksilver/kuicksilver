@@ -140,6 +140,7 @@ import io.kuicksilver.native.cinterop.KSL_UDP_GET_CAPS
 import io.kuicksilver.native.cinterop.KSL_UDP_GET_ERROR
 import io.kuicksilver.native.cinterop.KSL_UDP_GET_FD
 import io.kuicksilver.native.cinterop.KSL_UDP_GET_FD2
+import io.kuicksilver.native.cinterop.KSL_UDP_GET_LINK_LOCAL
 import io.kuicksilver.native.cinterop.KSL_UDP_GET_LOCAL
 import io.kuicksilver.native.cinterop.KSL_UDP_GET_STATS
 import io.kuicksilver.native.cinterop.KSL_UDP_GET_WAITS
@@ -337,6 +338,7 @@ class KslConstNativeTest {
         pin("UDP_GET_STATS", KslConst.UDP_GET_STATS, KSL_UDP_GET_STATS)
         pin("UDP_GET_WAITS", KslConst.UDP_GET_WAITS, KSL_UDP_GET_WAITS)
         pin("UDP_GET_FD2", KslConst.UDP_GET_FD2, KSL_UDP_GET_FD2)
+        pin("UDP_GET_LINK_LOCAL", KslConst.UDP_GET_LINK_LOCAL, KSL_UDP_GET_LINK_LOCAL)
         pin("UDP_MAX_BATCH", KslConst.UDP_MAX_BATCH, KSL_UDP_MAX_BATCH)
         pin("UDP_WAIT_MAX", KslConst.UDP_WAIT_MAX, KSL_UDP_WAIT_MAX)
         pin("ICMP_PTB_MAX", KslConst.ICMP_PTB_MAX, KSL_ICMP_PTB_MAX)
