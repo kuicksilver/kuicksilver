@@ -25,6 +25,7 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.inputTakenForTest
+import io.kuicksilver.quic.receiveAborted
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -38,6 +39,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.milliseconds
@@ -358,20 +361,36 @@ class HeaderLimitsTest {
             }
         }
 
-    /** Control: a WebTransport stream whose header arrives in time is never cut by the deadline later. */
+    /**
+     * Control: a WebTransport stream whose header arrives in time is never cut by the deadline later, while it waits for its
+     * session (for longer than `maxHeaderBlockTime` allows a header, less than `WtStreamRouter.BUFFER_TIMEOUT`).
+     */
     @Test fun aWebTransportStreamWithItsHeaderInTimeOutlivesTheDeadline() =
-        h3Test {
-            QuicPair.open().useScoped { q ->
-                val (c, s) = q.connect()
-                val server = Http3Connection.server(s, webTransportFast)
-                val raw = RawPeer(c)
-                raw.openControl()
-                val st = c.openBidi()
-                st.output.writeFully(byteArrayOf(0x40, 0x41, 0x00)) // WT_STREAM, session 0 (not established: it waits)
+        virtualTest {
+            val (c, s) = connect(quicPair())
+            val server = now { Http3Connection.server(s, webTransportFast) }
+            val session = server.session
+            now { RawPeer(c).openControl() }
+            val st =
+                now {
+                    c.openBidi().also {
+                        it.output.writeFully(byteArrayOf(0x40, 0x41)) // WT_STREAM
+                        it.output.flush()
+                    }
+                }
+            assertEquals(1, session.headDeadlinesArmedForTest.load(), "the header is still to come")
+            pass(webTransportFast.maxHeaderBlockTime - 1.milliseconds)
+            now {
+                st.output.writeFully(byteArrayOf(0x00)) // session 0, not established: the stream waits for it
                 st.output.flush()
-                awaitCondition("the deadline to stand down") { server.session.headDeadlinesArmedForTest.load() == 0 }
-                assertEquals(0, withContext(server.session.dispatcher) { server.session.headDeadlinesPassedForTest })
             }
+            assertEquals(1, session.wt.bufferedCount.value, "the server routed the stream")
+            assertEquals(0, session.headDeadlinesArmedForTest.load(), "the deadline stood down")
+            pass(webTransportFast.maxHeaderBlockTime * 5)
+            assertEquals(0, session.headDeadlinesPassedForTest, "a deadline passed for a stream whose header came in time")
+            assertEquals(1, session.wt.bufferedCount.value, "the stream still waits for its session")
+            assertFalse(assertNotNull(st.receiveAborted).isCompleted, "the stream was reset")
+            assertNull(st.output.closedCause, "the stream was stopped")
         }
 
     /**
