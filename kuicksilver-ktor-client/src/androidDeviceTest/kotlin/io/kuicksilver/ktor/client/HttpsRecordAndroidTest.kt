@@ -24,11 +24,14 @@ class HttpsRecordAndroidTest {
     @Test fun rawQueryOnApi29(): Unit =
         runBlocking {
             assumeTrue(Build.VERSION.SDK_INT >= 29)
-            // what the device's resolver says when asked directly: without a usable answer (no network, a server that
-            // refuses) nothing tells a lookup that failed from one that never asked
+            // what the device's resolver says when asked directly: without an answer (no network) or with a refusal (an RCODE
+            // but NOERROR and NXDOMAIN) nothing tells a lookup that failed from one that never asked
             val direct = withTimeoutOrNull(30.seconds) { askTheResolver("localhost") }
-            val usable = direct?.let { httpsRecordsOf(KslDnsAnswer.Message(it), "localhost") }
-            if (usable == null) return@runBlocking skipTest("the device's resolver gives no usable answer for localhost")
+            val rcode = direct?.takeIf { it.size >= 12 }?.let { it[3].toInt() and 0x0f }
+            if (direct == null || (rcode != 0 && rcode != 3)) {
+                return@runBlocking skipTest("the device's resolver gives no answer for localhost (RCODE $rcode)")
+            }
+            assertNotNull(httpsRecordsOf(KslDnsAnswer.Message(direct), "localhost"), "the resolver's answer was not understood")
             // localhost has no HTTPS records: the same answer, with none
             val answer = platformHttpsQuery("localhost", 30.seconds)
             assertNotNull(answer, "the resolver answered the test, and the engine's lookup got nothing")

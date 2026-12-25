@@ -372,7 +372,7 @@ class ClientEarlyDataTest {
                 assertEquals(FallbackReason.H3NotReady, r.kuicksilverDiagnostics?.fallback)
                 assertEquals(HttpProtocolVersion.HTTP_1_1, r.version)
                 assertEquals("h1", r.bodyAsText())
-                assertTrue(t0.elapsedNow() < 10.seconds, "HTTP/1.1 waited ${t0.elapsedNow()}")
+                assertTrue(t0.elapsedNow() < 5.seconds, "HTTP/1.1 waited ${t0.elapsedNow()}")
                 assertFalse(engine.brokenAltSvc.quicConfirmedOn("B"), "QUIC confirmed on B without a handshake")
             }
         }

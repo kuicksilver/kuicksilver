@@ -1155,7 +1155,8 @@ class ClientWebSocketCloseOrderTest {
                     assertTrue(bound >= e.webSockets.hurryGraceMillis, "the held end's in-order end got $bound ms, less than the grace")
                     if (cut) {
                         assertFalse(slowEnded.isCompleted, "an end that never ends was cut")
-                        assertTrue(bound <= 2 * e.webSockets.hurryGraceMillis, "the held end's in-order end got $bound ms")
+                        val most = 2 * e.webSockets.hurryGraceMillis
+                        assertTrue(bound <= most, "the held end's in-order end got $bound ms")
                     }
                     if (!slowEnded.isCompleted) {
                         // the end was cut: by its bound (a stalled host) or by something else

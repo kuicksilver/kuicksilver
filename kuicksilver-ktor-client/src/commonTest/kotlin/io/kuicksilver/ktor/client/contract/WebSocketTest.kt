@@ -379,8 +379,8 @@ class WebSocketTest : ClientLoader(except(ENGINES_WITHOUT_WS)) {
         }
 
     /**
-     * Ktor's test sends 1000 frames, reads nothing and checks nothing. Here the incoming channel is bounded, the frames are
-     * read once it has overflowed, and each echo is compared.
+     * Ktor's test sends 1000 frames, reads nothing and checks nothing. Here the session's incoming channel (Ktor's, above the
+     * engine's own) is bounded, the frames are read once it has overflowed, and each echo is compared: none is lost.
      */
     @Test
     fun testIncomingOverflow() =
@@ -402,7 +402,7 @@ class WebSocketTest : ClientLoader(except(ENGINES_WITHOUT_WS)) {
                     }
                     // the frame after the ones the channel holds was taken from the wire: it waits for room
                     withTimeout(20.seconds) { taken.first { it > capacity } }
-                    assertTrue(taken.value < 1000, "the incoming channel is not bounded")
+                    assertTrue(taken.value < 1000, "the session took every frame before one was read")
                     repeat(1000) {
                         assertEquals("test $it", (incoming.receive() as Frame.Text).readText())
                     }
