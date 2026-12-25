@@ -15,17 +15,20 @@ adb_() { timeout -k 5 60 adb "$@"; }   # adb itself may be what hangs
 
 threads() {
   mkdir -p "$out"
-  # needs root, which the emulator images without Google Play give. SIGQUIT makes ART dump the threads to /data/anr; before
-  # API 26 the process itself writes them, to a file it may not create there
+  # SIGQUIT makes ART dump the threads to /data/anr; before API 26 the process itself writes them, to a file it may not
+  # create there. Through su, which the emulator images without Google Play have: `adb root` restarts adbd, which ends the
+  # run and may take the process with it, so it comes only before the pull
+  adb_ shell su 0 sh <<'DEVICE'
+if [ "$(getprop ro.build.version.sdk)" -lt 26 ]; then
+  t=/data/anr/traces.txt; touch $t; chmod 666 $t; restorecon $t
+fi
+for d in /proc/[0-9]*; do
+  if grep -q "^io\.kuicksilver" $d/cmdline 2>/dev/null; then kill -3 ${d#/proc/}; fi
+done
+sleep 5
+DEVICE
   adb_ root > /dev/null 2>&1
   adb_ wait-for-device
-  # shellcheck disable=SC2016 # expanded on the device
-  adb_ shell 'if [ "$(getprop ro.build.version.sdk)" -lt 26 ]; then
-    t=/data/anr/traces.txt; touch $t; chmod 666 $t; restorecon $t
-  fi
-  for d in /proc/[0-9]*; do
-    if grep -q "^io\.kuicksilver" $d/cmdline 2>/dev/null; then kill -3 ${d#/proc/}; fi
-  done; sleep 5'
   adb_ pull /data/anr "$out/anr" > /dev/null 2>&1
 }
 
