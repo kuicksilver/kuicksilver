@@ -153,8 +153,14 @@ internal class HttpsRecordCache(
     }
 }
 
-/** How far a running resolution got: the endpoint RFC 9460 section 3 appends after an AliasMode record, if any. */
+/**
+ * How far a running resolution got: the endpoint RFC 9460 section 3 appends after an AliasMode record, if any, and
+ * [outcome] once it completed, which stays when the wait it was part of is cut short for another resolution.
+ */
 internal class AliasProgress {
+    @kotlin.concurrent.Volatile
+    var outcome: HttpsResolution? = null
+
     @kotlin.concurrent.Volatile
     var endpoint: HttpsEndpoint? = null
 }
@@ -166,6 +172,11 @@ internal sealed interface HttpsResolution {
         val endpoints: List<HttpsEndpoint>,
         /** A/AAAA addresses of endpoint names that came with the answers (RFC 9460 section 5), 4 or 16 bytes each. */
         val addresses: Map<String, List<ByteArray>> = emptyMap(),
+        /**
+         * Whether a ServiceMode record of the RRset has an `ech` this client can use ([hasUsableEch]), also one that is no
+         * endpoint of this call (its protocols are not the call's, or the RRset is longer than [MAX_ENDPOINTS]).
+         */
+        val echUsable: Boolean = false,
     ) : HttpsResolution {
         /**
          * RFC 9848 section 5.1: "ECH-capable, SVCB-optional clients MUST switch to SVCB-reliant connection establishment if
@@ -175,6 +186,10 @@ internal sealed interface HttpsResolution {
          */
         val echReliant: Boolean
             get() = endpoints.filter { !it.appended }.let { it.isNotEmpty() && it.all { e -> e.ech != null } }
+
+        /** [endpoints] without the appended one when the client is SVCB-reliant ([echReliant]): it has no `ech`. */
+        val candidates: List<HttpsEndpoint>
+            get() = if (echReliant) endpoints.filter { !it.appended } else endpoints
     }
 
     /**
@@ -383,7 +398,7 @@ internal class HttpsRecords(
                         .mapNotNull { h ->
                             (addresses[h] ?: cachedAddresses(h))?.let { h to it }
                         }.toMap()
-                return HttpsResolution.Endpoints(usable, known)
+                return HttpsResolution.Endpoints(usable, known, ech && alias == null && hasUsableEch(rs))
             }
             if (++aliases > MAX_ALIASES || !seen.add(alias)) {
                 progress.endpoint = null // section 3.1: the chain limit falls back to the authority, as if there were no record

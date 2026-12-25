@@ -1024,6 +1024,9 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
      */
     internal var systemHttpsQueriesForTest: Boolean? = null
 
+    /** Whether the TLS library has ECH, instead of [echInBuild] (tests: a build with a system OpenSSL); null: what it has. */
+    internal var echInBuildForTest: Boolean? = null
+
     /** The NAT64 state for tests with a resolver of their own (default: never an IPv6-only network). */
     internal var nat64ForTest: Nat64? = null
 

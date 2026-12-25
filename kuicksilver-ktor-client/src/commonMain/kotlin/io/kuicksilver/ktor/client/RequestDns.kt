@@ -63,7 +63,7 @@ internal class RequestDns private constructor(
      * port ([tunnelTo]); null: the origin's. Lookups are not redirected: through such a proxy only its own name is looked up.
      */
     val tunnelTarget: Pair<String, Int>?,
-    /** The ECH routes of the request's origins (by host), shared by every view. */
+    /** The ECH routes of the request's origins (by host and the endpoint connected to), shared by every view. */
     private val echRoutes: io.kuicksilver.native.SharedMap<String, EchRoute>,
 ) {
     constructor(
@@ -128,21 +128,27 @@ internal class RequestDns private constructor(
     }
 
     /**
-     * The ECH route of a connection through this view for [originHost]: the endpoint's ([connectTo]), else the one of the
-     * request for that origin, made once from [initial] (the configured list of the host) and shared by the request's
-     * connections, so the request retries after a rejection once (RFC 9849 section 6.1.6, [EchRoute]).
+     * The ECH route of a connection for [originHost] through this view: the endpoint's ([connectTo]), else the one of the
+     * request for that origin at the endpoint the connection goes to, this view's or [host] and [port]. It is made once from
+     * [initial] (the configured list of the origin's host) and shared by the request's connections to that endpoint, so the
+     * request retries after a rejection once (RFC 9849 section 6.1.6, [EchRoute]). Another endpoint, the next record's or an
+     * alternative service, is another server: what the first one answered, ECH disabled say, does not hold for it.
      */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class, io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     fun echRoute(
         originHost: String,
+        host: String,
+        port: Int,
         initial: (String) -> io.kuicksilver.tls.EchConfigList?,
     ): EchRoute {
         echOfEndpoint?.let { return it }
+        val (h, p) = endpoint ?: tunnelTarget ?: (host to port)
+        val key = "${echHostKey(originHost)}|${echHostKey(h)}:$p"
         while (true) {
             val m = echRoutes.load()
-            m[originHost]?.let { return it }
+            m[key]?.let { return it }
             val r = EchRoute(initial(originHost))
-            if (echRoutes.compareAndSet(m, m + (originHost to r))) return r
+            if (echRoutes.compareAndSet(m, m + (key to r))) return r
         }
     }
 

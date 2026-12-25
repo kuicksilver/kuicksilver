@@ -1821,6 +1821,96 @@ class ClientEchTest {
     }
 
     /**
+     * A retry that was securely disabled goes on with ECH off, whatever its siblings set meanwhile: three connections for
+     * one, never a further offer of a configuration.
+     */
+    @Test fun negative_aRetrySecurelyDisabledTakesNoSiblingsConfigurations() {
+        val b = listOf(EchTestKeys.B)
+        val both =
+            (listA.bytes.drop(2) + b.bytes.drop(2)).toByteArray().let {
+                EchConfigList.parse(byteArrayOf((it.size shr 8).toByte(), it.size.toByte()) + it)
+            }
+        val route = EchRoute(listA)
+        val first = route.offer
+        val one = assertNotNull(route.rejected(first, TlsException.EchRejected(b)))
+        val two = assertNotNull(route.rejected(first, TlsException.EchRejected(b)))
+        assertNull(assertNotNull(route.rejected(one, TlsException.EchRejected(null))).list)
+        // the third connection of the first offer brings other configurations: its own retry
+        val three = assertNotNull(route.rejected(first, TlsException.EchRejected(both)))
+        assertEquals(both, three.list)
+        val off = assertNotNull(route.rejected(two, TlsException.EchRejected(null)))
+        assertNull(off.list)
+        assertNull(route.rejected(off, TlsException.EchRejected(null)), "nothing follows ECH off")
+        assertEquals(both, route.offer.list, "the third connection's offer is still the route's")
+        assertNull(assertNotNull(route.rejected(three, TlsException.EchRejected(null))).list)
+    }
+
+    /**
+     * A rejection's own answer decides (RFC 9849 section 6.1.6): a connection rejected with retry configurations is retried
+     * with them, also after a sibling was securely disabled; not with those a retry was already securely disabled under.
+     */
+    @Test fun negative_retryConfigurationsAreUsedAfterASiblingWasDisabled() {
+        val b = listOf(EchTestKeys.B)
+        val route = EchRoute(listA)
+        val first = route.offer
+        assertNull(assertNotNull(route.rejected(first, TlsException.EchRejected(null))).list)
+        val retry = assertNotNull(route.rejected(first, TlsException.EchRejected(b)))
+        assertEquals(b, retry.list)
+        assertTrue(retry.retry)
+        assertTrue(route.offer === retry, "the next connection of the request has it too")
+        // a third first offer, rejected without: a sibling's configurations are preferred to ECH off
+        assertTrue(route.rejected(first, TlsException.EchRejected(null)) === retry)
+        // it stays the last offer of a configuration, whoever is rejected afterwards
+        assertNull(route.rejected(retry, TlsException.EchRejected(b)))
+        val off = assertNotNull(route.rejected(retry, TlsException.EchRejected(null)))
+        assertNull(off.list)
+        assertNull(assertNotNull(route.rejected(first, TlsException.EchRejected(b))).list, "the same configurations were disabled")
+        assertNull(route.rejected(off, TlsException.EchRejected(b)))
+    }
+
+    /** The same for an early request, which learns of its connection's rejection itself. */
+    @Test fun negative_anEarlyRequestsRetryConfigurationsAreUsedAfterASiblingWasDisabled() {
+        val b = listOf(EchTestKeys.B)
+        val route = EchRoute(listA)
+        val first = route.offer
+        assertNotNull(route.rejected(first, TlsException.EchRejected(null)))
+        val retry = assertNotNull(route.earlyRejected(offeredRetry = false, TlsException.EchRejected(b)))
+        assertEquals(b, retry.list)
+        // rejected without configurations as the sibling was: ECH off, as before
+        val off = EchRoute(listA)
+        assertNotNull(off.rejected(off.offer, TlsException.EchRejected(null)))
+        assertNull(assertNotNull(off.earlyRejected(offeredRetry = false, TlsException.EchRejected(null))).list)
+    }
+
+    /** The connections of a request whose sibling is securely disabled while they are set up: bounded, and with ECH. */
+    @Test fun negative_aSetupRejectedAfterASiblingWasDisabledIsRetriedWithItsConfigurations() =
+        clientTest {
+            val b = listOf(EchTestKeys.B)
+            val route = EchRoute(listA)
+            val offers = ArrayList<EchConfigList?>()
+            val r =
+                withEchRetry(route) { offer ->
+                    offers += offer.list
+                    if (offers.size == 1) {
+                        assertNotNull(route.rejected(offer, TlsException.EchRejected(null))) // the sibling
+                        throw TlsException.EchRejected(b)
+                    }
+                    "connected"
+                }
+            assertEquals("connected", r)
+            assertEquals(kotlin.collections.listOf<EchConfigList?>(listA, b), offers)
+            // every setup rejected without end: three connections, the last with ECH off
+            offers.clear()
+            assertFailsWith<TlsException.EchRejected> {
+                withEchRetry(EchRoute(listA)) { offer ->
+                    offers += offer.list
+                    throw TlsException.EchRejected(b.takeIf { offers.size == 1 })
+                }
+            }
+            assertEquals(kotlin.collections.listOf<EchConfigList?>(listA, b, null), offers)
+        }
+
+    /**
      * The hop to an `https://` proxy has its own ClientHello: it never offers the origins' configurations of the `tls` block,
      * not even one for the proxy's own name, and it sends GREASE as [EchClientConfig.grease] says.
      */

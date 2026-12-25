@@ -1667,7 +1667,7 @@ internal class H3Pool(
         val left = -deadline.elapsedNow()
         if (!left.isPositive()) throw data.connectTimeoutException(config, null)
         ensureOpen()
-        val route = dns.echRoute(originHost) { config.tls.ech.listFor(it) }
+        val route = dns.echRoute(originHost, originHost, port) { config.tls.ech.listFor(it) }
         val q = quicWithin(connectTimeoutMillis)
         // set inside the timeout: a handshake that completes as the timeout fires still lands here, never orphaned
         var made: Http3Connection? = null
@@ -2556,7 +2556,7 @@ internal class H3Pool(
         if (rejected == null) return false
         val offeredRetry = e.echOfferedRetry
         if (!resendsAfterEarlyEchRejection(withRetryOffer, c.quic.isHandshakeComplete, offeredRetry, withEchOff)) return false
-        val route = t.ech ?: dns.echRoute(t.originHost) { config.tls.ech.listFor(it) }
+        val route = t.ech ?: dns.echRoute(t.originHost, t.host, t.port) { config.tls.ech.listFor(it) }
         if (route.earlyRejected(offeredRetry, rejected) == null) return false
         if (offeredRetry) withEchOff = true else withRetryOffer = true
         return true
@@ -2648,7 +2648,7 @@ internal class H3Pool(
                 .markNow() + data.connectTimeoutMillis(config).milliseconds
         // the entry this setup replaces while it stays in use ([tunnelLeaving])
         var replaces: H3Entry? = null
-        val route = t.ech ?: dns.echRoute(t.originHost) { config.tls.ech.listFor(it) }
+        val route = t.ech ?: dns.echRoute(t.originHost, t.host, t.port) { config.tls.ech.listFor(it) }
         val openOnly = data.attributes.contains(io.kuicksilver.ktor.client.OpenConnectionOnlyKey)
         // another origin's connection only for a request that may coalesce (ADR-0018); never a WebTransport session
         val coalesce = !wt && !openOnly && config.mayCoalesce(data, viaProxy = t.udpProxy != null)

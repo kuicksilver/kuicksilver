@@ -218,6 +218,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: in a build without ECH (a system OpenSSL) the `ech` parameter of HTTPS records is ignored: a request whose
+  endpoints all have one falls back to the origin, and does not wait for the records longer than
+  `network { httpsRecordWait }` (RFC 9848 section 5.1 is for ECH-capable clients).
 - `kuicksilver-ktor-server`: the version check at startup covers `ktor-http` too, whose internals the engine uses; another
   minor version of it was not reported at startup and could fail while a request was served.
 - TLS, Apple platforms: the platform verifier could crash the process (a segmentation fault inside Security.framework)
@@ -1956,6 +1959,24 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- Ktor client: a host's `tls { ech { configLists } }` entry is offered also when the HTTPS record its connection goes to has
+  an `ech` parameter without an ECHConfig this client can use, over TCP and QUIC, for WebSockets and WebTransport sessions,
+  through proxies and in 0-RTT. Such a record's `ech` counts as none; a usable one still goes before the entry.
+- Ktor client: a `tls { ech { configLists } }` key that no request's host can equal (a port, a URL, a wildcard, a space, an
+  empty key, a Unicode name instead of its A-label) fails the engine's creation with an `IllegalArgumentException` that
+  names the key and the reason. The keys and lists of `proxies { tls { ech { configLists } } }` are checked the same way.
+- Ktor client: when one of an origin's HTTPS records has an `ech` parameter this client can use, an endpoint whose `ech` it
+  cannot use is not connected to, unless `tls { ech { configLists } }` has an entry for the host; nor is such an `Alt-Svc`
+  alternative of an origin whose every endpoint has `ech`. The usable one counts also when its record is for a protocol the
+  request does not use, `h2` for `H3Only` or a WebTransport session. Records without any usable `ech` are used as before,
+  and records of which none fits the request's protocols are as none, whatever `ech` they have (RFC 9460 section 8).
+- Ktor client: the HTTPS records of an origin and those of its cached `Alt-Svc` alternative are used each as they are
+  answered: when the connect timeout ends the wait for one of them, the other's stay in use, with their `ech` parameters,
+  and a request over a secure source (`Exchange(secure = true)`) goes on when the origin's records resolved.
+- Ktor client: a connection whose ECH was rejected with retry configurations is retried with them also when the other side
+  of the race was told that ECH is off (RFC 9849 section 6.1.6).
+- Ktor client: a server that turns ECH off does so for its own endpoint only. The request's connections to another one (the
+  next HTTPS record's, or the origin after an `Alt-Svc` alternative) offer the host's ECH configuration again.
 - HTTP/2, both engines: the memory behind content the application has not read yet follows its size, at most about twice
   the bytes, whatever the size of the DATA frames it came in: small frames are gathered in arrays of up to 4 KiB.
 - HTTP/2, both engines: one SETTINGS frame holds at most 32 parameters, nghttp2's limit, checked on the frame's header

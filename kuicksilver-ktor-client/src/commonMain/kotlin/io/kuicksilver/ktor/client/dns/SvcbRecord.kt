@@ -504,6 +504,18 @@ internal fun serviceEndpoints(
 }
 
 /**
+ * Whether one of [records], also one for a protocol the call does not use, has an `ech` with an ECHConfig this client can
+ * use. Records the codec does not return (an unsupported `mandatory` key, RFC 9460 section 8) do not count.
+ */
+internal fun hasUsableEch(records: List<SvcbRecord>): Boolean =
+    records.any { r ->
+        r.ech?.let {
+            io.kuicksilver.ktor.client
+                .parsedEch(it)
+        } != null
+    }
+
+/**
  * The TargetName of the RRSet's AliasMode record, one picked at random when there are several (RFC 9460 section
  * 2.4.2); "." means the service does not exist (section 2.5.1); null when the RRSet has none.
  */

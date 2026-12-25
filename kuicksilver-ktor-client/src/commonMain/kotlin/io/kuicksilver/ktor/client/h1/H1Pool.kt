@@ -2581,7 +2581,7 @@ internal class H1Pool(
         // (proxyTlsConfigFor), and a rejection there is the proxy's (echRejectionIn stops at a ProxyTlsException).
         // A rejection is retried on a new connection with the server's retry configurations, or without ECH when it sent
         // none (section 6.1.6), and a retry securely disabled once more without ECH, within the same connect timeout
-        val route = dns.echRoute(url.host) { config.tls.ech.listFor(it) }
+        val route = dns.echRoute(url.host, url.host, url.port) { config.tls.ech.listFor(it) }
         return withEchRetry(route) { offer ->
             if (offer.retry) echRetryForTest?.invoke()
             connectOnce(data, url, true, proxy, key, dns, h2Ok, connectStarted, progress, offer)

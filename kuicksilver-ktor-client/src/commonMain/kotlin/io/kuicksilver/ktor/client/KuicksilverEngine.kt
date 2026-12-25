@@ -158,30 +158,33 @@ internal class KuicksilverEngine(
         // a list given for a host is offered or refused now: one without a usable ECHConfig, or any in a build without ECH,
         // would otherwise send the host's name in the clear (with GREASE) on every connection
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-        config.tls.ech.configLists.keys.groupBy(::echHostKey).values.firstOrNull { it.size > 1 }?.let {
-            throw IllegalArgumentException("tls { ech { configLists } }: ${it.joinToString()} name one host (${echHostKey(it.first())})")
+        config.tls.ech.checkConfigLists { _, list ->
+            // a connection that offers it is TLS 1.3 only, whatever tls { versions } says (RFC 9849 section 6.1)
+            io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Client) {
+                config.tls.applyTo(this, host = null, tls13Only = true)
+                ech { configList = list }
+            }
         }
 
+        // the proxies' own entries, as a connection to that proxy takes them; its server name is the host as it is
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-        for ((host, list) in config.tls.ech.configLists) {
-            try {
-                // a connection that offers it is TLS 1.3 only, whatever tls { versions } says (RFC 9849 section 6.1)
-                io.kuicksilver.tls.tlsConfig(io.kuicksilver.tls.TlsRole.Client) {
-                    config.tls.applyTo(this, host = null, tls13Only = true)
-                    ech { configList = list }
-                }
-            } catch (e: io.kuicksilver.tls.TlsException.Config) {
-                throw IllegalArgumentException("tls { ech { configLists } }[\"$host\"]: ${e.message}", e)
-            }
+        config.proxies.tlsBlock?.let { block ->
+            val ech = ClientTlsConfig().apply { trust = proxyTrustOf(config.tls.trust) }.apply(block).ech
+            ech.checkConfigLists("proxies", serverName = { it }) { host, _ -> config.proxyTlsConfigFor(host) }
         }
     }
 
     /**
      * Whether connections offer the `ech` of the HTTPS records (RFC 9848; `ech.fromHttpsRecords`); such a connection is TLS
-     * 1.3 only ([ClientTlsConfig.applyTo]).
+     * 1.3 only ([ClientTlsConfig.applyTo]). Never in a build without ECH: RFC 9848's rules are for ECH-capable clients, so
+     * the records' `ech` is dropped there, one with `mandatory=ech` is incompatible, and nothing waits or relies on it.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-    private val echFromRecords: Boolean = config.tls.ech.fromHttpsRecords
+    private val echFromRecords: Boolean = config.tls.ech.fromHttpsRecords && (config.echInBuildForTest ?: echInBuild)
+
+    /** The ECH routes of one request to [host] through its HTTPS records' endpoints. */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private fun echRoutesFor(host: String) = EchRoutesOfEndpoints(config.tls.ech.listFor(host))
 
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
     private val selector =
@@ -2183,9 +2186,11 @@ internal class KuicksilverEngine(
         // ECH, neither the endpoint appended after AliasMode records (no SvcParams), nor the origin itself, nor an Alt-Svc
         // alternative whose own records give no `ech` (section 6: consistent with ECH, and the name stays hidden)
         val echReliant = origin is HttpsResolution.Endpoints && origin.echReliant
+        // one ECH route per endpoint with `ech` (RFC 9848), shared by its QUIC and TCP sides: one retry for both
+        val echRoutes = echRoutesFor(url.host)
         val originEndpoints =
             when (origin) {
-                is HttpsResolution.Endpoints -> if (echReliant) origin.endpoints.filter { !it.appended } else origin.endpoints
+                is HttpsResolution.Endpoints -> echRoutes.permitted(origin)
 
                 // section 3: the AliasMode endpoint is appended "whether successful or not"
                 is HttpsResolution.Failed -> listOfNotNull(origin.aliasEndpoint)
@@ -2197,13 +2202,14 @@ internal class KuicksilverEngine(
             // section 9.3: a connection based on a cached Alt-Svc SHOULD be consistent with the alt-authority's HTTPS
             // records: their TargetName and port are used, and only where their ALPN set has h3 (Alt-Svc offers h3 only)
             val asIs = listOf(HttpsEndpoint(altAuthority.first, altAuthority.second, quic = true, tcp = false))
+            // an SVCB-reliant origin's `ech` binds the alternative too (below), so its records stand beside the origin's
+            val beside = (origin as? HttpsResolution.Endpoints)?.takeIf { it.echReliant }
             val altQuic =
                 when (altResolution) {
-                    is HttpsResolution.Endpoints -> altResolution.endpoints.filter { it.quic && (!echReliant || it.ech != null) }
+                    is HttpsResolution.Endpoints -> echRoutes.permitted(altResolution, beside).filter { it.quic }
 
                     HttpsResolution.None -> asIs
 
-                    // section 3.1: the alternative service is not reached when its protected resolution failed
                     // section 3.1: the alternative service is not reached when its protected resolution failed; after an
                     // AliasMode, the appended endpoint (section 3) is TCP only, so no h3 is consistent with it (section 9.3)
                     is HttpsResolution.Failed -> if (secure) emptyList() else altResolution.aliasEndpoint?.let { emptyList() } ?: asIs
@@ -2222,8 +2228,6 @@ internal class KuicksilverEngine(
         reason?.let(::fallbackOf)?.let { d.fallback = it }
         val triedQuic = HashSet<String>()
         val triedTcp = HashSet<String>()
-        // one ECH route per endpoint with `ech` (RFC 9848), shared by its QUIC and TCP sides: one retry for both
-        val echRoutes = EchRoutesOfEndpoints()
 
         fun echOf(e: HttpsEndpoint?): EchRoute? = echRoutes.of(e)
         var lastFailure: Throwable? = null
@@ -2481,13 +2485,13 @@ internal class KuicksilverEngine(
             )
         }
         val echReliant = origin is HttpsResolution.Endpoints && origin.echReliant
+        val routes = echRoutesFor(url.host)
         val endpoints =
             when (origin) {
-                is HttpsResolution.Endpoints -> if (echReliant) origin.endpoints.filter { !it.appended } else origin.endpoints
+                is HttpsResolution.Endpoints -> routes.permitted(origin)
                 is HttpsResolution.Failed -> listOfNotNull(origin.aliasEndpoint)
                 HttpsResolution.None -> emptyList()
             }.filter { it.quic }
-        val routes = EchRoutesOfEndpoints()
         var lastFailure: Throwable? = null
 
         var outOfTime = false
@@ -2865,7 +2869,8 @@ internal class KuicksilverEngine(
      * "SVCB-optional clients SHOULD issue in parallel any other DNS queries that might be needed") and at most
      * `network { httpsRecordWait }` longer (section 5.1: an address answer first lets the client connect as if the HTTPS query
      * returned NODATA), all within the connect timeout. A resolution still running goes on, and its records are cached
-     * for the next request; this one counts it as [HttpsResolution.None].
+     * for the next request; this one counts it as [HttpsResolution.None], or as failed when [secure]. The two do not
+     * depend on each other: one that completed is used, whatever ended the wait for the other.
      *
      * With [besideOpen], a connection that needs neither is open: the records are waited for `network { httpsRecordWait }`
      * at most, whatever the addresses do, and null says that they are not in and a new connection has to wait for them.
@@ -2902,6 +2907,9 @@ internal class KuicksilverEngine(
             if (ownLookups) resolving(records, dns, url.host, phase.forWait()) else kotlinx.coroutines.Job()
         val originProgress = AliasProgress()
         val altProgress = AliasProgress()
+        // an alternative on the origin's own name and port is the same service: one resolution
+        val oneService =
+            altAuthority != null && httpsQueryName(altAuthority.first, altAuthority.second) == httpsQueryName(url.host, url.port)
 
         // a resolution this request stops waiting for: what it got so far (section 3: the AliasMode endpoint)
         fun cut(progress: AliasProgress): HttpsResolution =
@@ -2911,20 +2919,26 @@ internal class KuicksilverEngine(
                 progress.endpoint?.let { HttpsResolution.Endpoints(listOf(it)) }
                     ?: HttpsResolution.None
             }
-        // set inside the scope, as they are read: resolutions read as the connect timeout fires are the resolutions, not a
-        // cut (the timeout dropped them, also when it landed while the scope completed)
+
+        fun outcomes(): Pair<HttpsResolution, HttpsResolution> {
+            val origin = originProgress.outcome
+            val alternative = if (oneService) origin else altProgress.outcome
+            return (origin ?: cut(originProgress)) to
+                (alternative ?: if (altAuthority == null) HttpsResolution.None else cut(altProgress))
+        }
+        // set inside the scope, for the caller with an open connection: whether the records came in time. The outcomes are
+        // kept by the resolutions themselves, so the connect timeout drops none that completed
         var resolved: Pair<HttpsResolution, HttpsResolution>? = null
         withTimeoutOrNull(phase.forWait()) {
             coroutineScope {
-                val originJob = async { records.resolve(url.host, url.port, supported, originProgress, ech, prefetch) }
+                val originJob =
+                    async {
+                        originProgress.outcome =
+                            records.resolve(url.host, url.port, supported, originProgress, ech, prefetch)
+                    }
                 val altJob =
-                    altAuthority?.let { (h, p) ->
-                        // an alternative on the origin's own name and port is the same service: one resolution
-                        if (httpsQueryName(h, p) == httpsQueryName(url.host, url.port)) {
-                            originJob
-                        } else {
-                            async { records.resolve(h, p, supported, altProgress, ech, prefetch) }
-                        }
+                    altAuthority?.takeUnless { oneService }?.let { (h, p) ->
+                        async { altProgress.outcome = records.resolve(h, p, supported, altProgress, ech, prefetch) }
                     }
                 val https =
                     launch {
@@ -2942,14 +2956,9 @@ internal class KuicksilverEngine(
                 } else if (!https.isCompleted) {
                     withTimeoutOrNull(config.network.httpsRecordWait) { https.join() }
                 }
-
-                fun outcome(
-                    j: kotlinx.coroutines.Deferred<HttpsResolution>,
-                    progress: AliasProgress,
-                ): HttpsResolution = if (j.isCompleted && !j.isCancelled) j.getCompleted() else cut(progress)
                 // (read before the outcomes: a resolution that ends right after it is in them)
                 val pending = besideOpen && (secure || ech) && !https.isCompleted
-                val result = outcome(originJob, originProgress) to (altJob?.let { outcome(it, altProgress) } ?: HttpsResolution.None)
+                val result = outcomes()
                 originJob.cancel()
                 altJob?.cancel()
                 if (!pending) resolved = result
@@ -2957,7 +2966,7 @@ internal class KuicksilverEngine(
             }
         }
         if (besideOpen && (secure || ech)) return resolved
-        return resolved ?: (cut(originProgress) to (if (altAuthority == null) HttpsResolution.None else cut(altProgress)))
+        return resolved ?: outcomes()
     }
 
     /**
@@ -3193,8 +3202,9 @@ internal fun isTransientRefusal(e: Throwable): Boolean {
 
 /**
  * The ECHConfigList of an HTTPS record's `ech` value (RFC 9848; framing checked by the codec), or null when none of its
- * configurations is usable or this build has no ECH: the connection then sends GREASE (RFC 9849 section 6.1: "If no
- * compatible configuration is found, then the client SHOULD proceed as described in Section 6.2").
+ * configurations is usable or this build has no ECH: the connection then offers the host's `configLists` entry, else it sends
+ * GREASE (RFC 9849 section 6.1: "If no compatible configuration is found, then the client SHOULD proceed as described in
+ * Section 6.2").
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal fun parsedEch(bytes: ByteArray): io.kuicksilver.tls.EchConfigList? =
