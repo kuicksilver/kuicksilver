@@ -19,6 +19,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import platform.CoreFoundation.CFErrorRef
+import platform.CoreFoundation.CFGetRetainCount
+import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFRetain
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_queue_t
 import kotlin.concurrent.atomics.AtomicInt
@@ -125,8 +128,35 @@ class AppleTrustAsyncTest {
             assertTrue(slow.none { it.isCompleted }, "the stalled evaluations are still waiting")
             // the responder answers: each completes on its queue
             val release = stalled.load()
-            for (s in release) dispatch_async(s.queue) { defaultEvaluator(s.trust, s.queue, "slow.test", s.done) }
+            for (s in release) {
+                dispatch_async(s.queue) {
+                    CFRetain(s.trust) // as evaluate does: the answer may come before the evaluator returns
+                    defaultEvaluator(s.trust, s.queue, "slow.test", s.done)
+                    CFRelease(s.trust)
+                }
+            }
             withTimeout(30.seconds) { slow.awaitAll() }.forEach { assertIs<VerifyResult.Rejected>(it) }
+        }
+
+    /**
+     * The answer may come before `SecTrustEvaluateAsyncWithError` returns, and that call still uses the trust then: the
+     * answer's release must not be the last one while the evaluator runs.
+     */
+    @Test fun negative_anAnswerInsideTheEvaluatorDoesNotFreeTheTrust() =
+        runBlocking<Unit> {
+            val holds = AtomicReference<Pair<Long, Long>?>(null)
+            PlatformVerifier.evaluator = { trust, _, _, done ->
+                CFRetain(trust) // the test's own hold, so that it can read the count in any case
+                val before = CFGetRetainCount(trust)
+                done(false, null)
+                holds.store(before to CFGetRetainCount(trust))
+                CFRelease(trust)
+            }
+            assertIs<VerifyResult.Rejected>(PlatformVerifier.verify(chain, HostName.normalize("server.test"), TlsRole.Client))
+            withTimeout(20.seconds) { while (holds.load() == null) yield() }
+            val (before, after) = holds.load()!!
+            assertEquals(before - 1, after, "the answer releases the evaluation's hold once")
+            assertTrue(after >= 2, "beside the test's hold one is left for the running evaluator, count $after")
         }
 
     /**

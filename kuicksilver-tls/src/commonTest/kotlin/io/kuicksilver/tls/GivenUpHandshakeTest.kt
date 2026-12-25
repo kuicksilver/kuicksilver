@@ -88,7 +88,8 @@ class GivenUpHandshakeTest {
             val n = Ksl.tcpDrain(ssl, buf, 0, buf.size)
             check(n in 1 until buf.size) { "the peer has a flight to send" }
             var end = 0
-            repeat(records) { if (end < n) end += 5 + u16(buf, end + 3) }
+            var left = records
+            while (left-- > 0 && end < n) end += 5 + u16(buf, end + 3)
             output.writeFully(buf.copyOf(minOf(end, n)) + then)
             output.flush()
         }

@@ -30,6 +30,7 @@ import platform.CoreFoundation.CFDateCreate
 import platform.CoreFoundation.CFErrorGetCode
 import platform.CoreFoundation.CFErrorRef
 import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFRetain
 import platform.CoreFoundation.CFStringCreateWithCString
 import platform.CoreFoundation.CFTypeRef
 import platform.CoreFoundation.kCFAllocatorDefault
@@ -76,6 +77,8 @@ internal actual object PlatformVerifier {
     /**
      * Starts the evaluation of `trust` on [queue] and calls `done(ok, error)` there; `host` is what the trust was made for.
      * Tests replace it with a slow or stalled evaluator; the default is `SecTrustEvaluateAsyncWithError`. Called on [queue].
+     * `done` may run before the evaluator returns, on another thread, and releases the evaluation's own hold on `trust`:
+     * the caller holds `trust` until the evaluator has returned.
      */
     internal var evaluator: (trust: SecTrustRef, queue: dispatch_queue_t, host: String, done: (Boolean, CFErrorRef?) -> Unit) -> Unit =
         { trust, q, _, done ->
@@ -133,22 +136,29 @@ internal actual object PlatformVerifier {
                 val q = queue
                 started = true
                 dispatch_async(q) {
-                    evaluator(trust, q, host.value) { ok, error ->
-                        // runs on the queue: read the outcome, then release everything; a cancelled caller's resume is ignored
-                        val r =
-                            try {
-                                // the chain SecTrust built, leaf first and its anchor last; when it cannot be read, pins see the
-                                // leaf alone (as on the JDK) and the level holds on the presented chain (platformLevel)
-                                if (ok) {
-                                    val built = validatedChain(trust)
-                                    PlatformVerdict(VerifyResult.Accepted(built ?: chain.take(1)), built)
-                                } else {
-                                    PlatformVerdict(rejection(error, host, chain), null)
+                    // SecTrustEvaluateAsyncWithError still uses the trust after it handed the answer to another thread of the
+                    // queue, and takes no hold of its own: without this one the answer frees it under the call
+                    CFRetain(trust)
+                    try {
+                        evaluator(trust, q, host.value) { ok, error ->
+                            // runs on the queue: read the outcome, then release everything; a cancelled caller's resume is ignored
+                            val r =
+                                try {
+                                    // the chain SecTrust built, leaf first and its anchor last; when it cannot be read, pins see the
+                                    // leaf alone (as on the JDK) and the level holds on the presented chain (platformLevel)
+                                    if (ok) {
+                                        val built = validatedChain(trust)
+                                        PlatformVerdict(VerifyResult.Accepted(built ?: chain.take(1)), built)
+                                    } else {
+                                        PlatformVerdict(rejection(error, host, chain), null)
+                                    }
+                                } finally {
+                                    release(owned)
                                 }
-                            } finally {
-                                release(owned)
-                            }
-                        cont.resume(r)
+                            cont.resume(r)
+                        }
+                    } finally {
+                        CFRelease(trust)
                     }
                 }
             }

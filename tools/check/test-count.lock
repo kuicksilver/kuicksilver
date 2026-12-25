@@ -9152,6 +9152,7 @@ kuicksilver-tls/src/androidDeviceTest	io.kuicksilver.tls.AndroidOfflineTrustTest
 kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleBuiltPathTest.negative_customRefusesTheWeakCrossCertificate
 kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleBuiltPathTest.negative_secTrustRefusalOfAWeakChainIsBadCertificate
 kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleBuiltPathTest.platformAcceptsAWeakCrossCertificateOffItsPath
+kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleTrustAsyncTest.negative_anAnswerInsideTheEvaluatorDoesNotFreeTheTrust
 kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleTrustAsyncTest.negative_pinsNeverReplaceThePlatformBase
 kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleTrustAsyncTest.offlineEvaluationAllowsNoNetworkFetch
 kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleTrustAsyncTest.pinsOnTopOfThePlatformBase

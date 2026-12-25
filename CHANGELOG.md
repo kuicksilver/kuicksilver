@@ -220,6 +220,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - `kuicksilver-ktor-server`: the version check at startup covers `ktor-http` too, whose internals the engine uses; another
   minor version of it was not reported at startup and could fail while a request was served.
+- TLS, Apple platforms: the platform verifier could crash the process (a segmentation fault inside Security.framework)
+  when the answer to a certificate evaluation came on another thread before `SecTrustEvaluateAsyncWithError` had returned:
+  the answer released the `SecTrust` that call was still using. The verifier now holds it until both are done. Seen twice
+  on the iOS simulator; 0.2.0, 0.2.1 and 0.3.0-rc1 have the same code.
 - QUIC: a peer that stalls for a moment while its socket overflows no longer holds the connection at 1200-byte packets for a
   minute. The lost packets look like a path that stopped carrying large ones, so the size drops to 1200; one probe of the old
   size now follows as soon as the peer answers again, and restores it when it gets through. When it is lost, or the path loses
