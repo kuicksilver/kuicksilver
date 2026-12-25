@@ -10,7 +10,7 @@ import java.io.File
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -224,19 +224,35 @@ class KslAvailabilityTest {
 
     @Test fun concurrentFirstCallsMakeOneAttempt() {
         val attempts = AtomicInteger()
-        val state = KslLoadState { attempts.incrementAndGet().let { NativeAvailability.Available } }
-        val pool = Executors.newFixedThreadPool(8)
-        val start = CountDownLatch(1)
-        val results =
-            (1..8).map {
-                pool.submit<NativeAvailability> {
-                    start.await()
-                    state.availability()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        // the first attempt lasts until the seven other calls are known to have found no outcome yet; any other one ends at once
+        val state =
+            KslLoadState {
+                if (attempts.incrementAndGet() == 1) {
+                    entered.countDown()
+                    check(release.await(60, TimeUnit.SECONDS)) { "the first attempt was never let go" }
                 }
+                NativeAvailability.Available
             }
-        start.countDown()
-        results.forEach { assertSame(NativeAvailability.Available, it.get(10, TimeUnit.SECONDS)) }
-        pool.shutdown()
+        val results = Array<FutureTask<NativeAvailability>>(8) { FutureTask { state.availability() } }
+        val threads = results.mapIndexed { i, r -> Thread(r, "first-call-$i").apply { isDaemon = true } }
+        try {
+            threads[0].start()
+            assertTrue(entered.await(30, TimeUnit.SECONDS), "the first call attempts the load")
+            threads.drop(1).forEach { it.start() }
+            // each of them waits for the attempt (BLOCKED on a monitor, WAITING for another lock), or made one of its own and is done
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            val settled = setOf(Thread.State.BLOCKED, Thread.State.WAITING, Thread.State.TERMINATED)
+            while (threads.drop(1).any { it.state !in settled }) {
+                check(System.nanoTime() < deadline) { "calls neither wait nor end: ${threads.map { it.state }}" }
+                Thread.onSpinWait()
+            }
+            assertEquals(1, attempts.get(), "calls made while the first attempt runs wait for it")
+        } finally {
+            release.countDown()
+        }
+        results.forEach { assertSame(NativeAvailability.Available, it.get(30, TimeUnit.SECONDS)) }
         assertEquals(1, attempts.get())
     }
 

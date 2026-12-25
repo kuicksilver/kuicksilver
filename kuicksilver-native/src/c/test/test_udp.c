@@ -2772,21 +2772,53 @@ void run_udp(void) {
             ksl_udp *c = open_lo(KSL_UDP_GRO, lc);
             CHECK(c != NULL, "third socket");
             if (c) {
-                uint8_t ra[64 * KSL_UDP_ADDR_LEN];
-                uint32_t rl[64];
-                uint32_t got = ping(a, b, lb, 4, 1200, 0, NULL, ra, rl);
-                CHECK(got == 4, "a's four");
-                uint8_t rc2[64 * KSL_UDP_ADDR_LEN];
-                uint32_t got2 = ping(c, b, lb, 4, 1200, 0, NULL, rc2, rl);
-                CHECK(got2 == 4, "c's four");
-                int ok = 1;
-                for (uint32_t i = 0; i < got; i++)
-                    if (port_of(ra + i * KSL_UDP_ADDR_LEN) != port_of(la))
-                        ok = 0;
-                for (uint32_t i = 0; i < got2; i++)
-                    if (port_of(rc2 + i * KSL_UDP_ADDR_LEN) != port_of(lc))
-                        ok = 0;
-                CHECK(ok, "each sender's segments carry its own address");
+                /* both bursts wait in b's queue before it is read. Where the queue can be counted that is awaited; elsewhere (Linux)
+                   the receive call itself tells: it held datagrams of both senders, or the bursts are sent again (as when loopback
+                   lost one); what each attempt received is checked whatever came of it */
+                int both = 0, ok = 1, all = 0;
+                for (int attempt = 0; attempt < 20 && !(both && all); attempt++) {
+                    both = 0;
+                    ksl_udp *from[2] = {a, c};
+                    const uint8_t *addr[2] = {la, lc};
+                    static uint8_t out[2][4][1200], in[64][1500];
+                    uint8_t *rb[64], ra[64 * KSL_UDP_ADDR_LEN], re[64], to[4 * KSL_UDP_ADDR_LEN], ecns[4] = {0};
+                    uint32_t rc[64], rl[64], total = 0, seen[2] = {0, 0};
+                    for (int i = 0; i < 64; i++)
+                        rb[i] = in[i], rc[i] = 1500;
+                    for (int i = 0; i < 4; i++)
+                        memcpy(to + i * KSL_UDP_ADDR_LEN, lb, KSL_UDP_ADDR_LEN);
+                    for (int k = 0; k < 2; k++) {
+                        uint8_t *bufs[4];
+                        uint32_t lens[4] = {1200, 1200, 1200, 1200}, sent = 0;
+                        for (int i = 0; i < 4; i++) {
+                            bufs[i] = out[k][i];
+                            memset(bufs[i], 0x10 * (k + 1) + i, 1200);
+                            bufs[i][1] = (uint8_t)attempt;
+                        }
+                        CHECK(ksl_udp_send(from[k], bufs, lens, to, ecns, 4, &sent) == KSL_OK && sent == 4,
+                              "a burst sent");
+                    }
+                    wait_queued(b, 8, 2000);
+                    for (int tries = 0; tries < 10 && total < 8; tries++) {
+                        uint32_t got = 0, mine[2] = {0, 0};
+                        int r = ksl_udp_recv(b, rb, rc, rl, ra, re, 64, &got, 200);
+                        CHECK(r == KSL_OK || r == KSL_WANT_READ, "recv");
+                        for (uint32_t i = 0; i < got; i++) {
+                            int k = in[i][0] >> 4 == 2, at = in[i][0] & 15;
+                            if (in[i][1] != (uint8_t)attempt)
+                                continue; /* a late one of the attempt before */
+                            if (rl[i] != 1200 || at > 3 || memcmp(in[i], out[k][at], 1200) ||
+                                memcmp(ra + i * KSL_UDP_ADDR_LEN, addr[k], KSL_UDP_ADDR_LEN))
+                                ok = 0;
+                            mine[k]++, seen[k]++, total++;
+                        }
+                        both |= mine[0] && mine[1];
+                    }
+                    all = seen[0] == 4 && seen[1] == 4;
+                }
+                CHECK(both, "one receive call took datagrams of both senders");
+                CHECK(all, "a's four and c's four");
+                CHECK(ok, "each sender's segments carry its own address and payload");
                 ksl_udp_close(c);
             }
         }

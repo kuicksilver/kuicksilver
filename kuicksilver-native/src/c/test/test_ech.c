@@ -176,10 +176,12 @@ static blob keyset(int n, ...) {
     return b;
 }
 
-/* ksl_ech_keys_new + ksl_ctx_set_ech_keys: KSL_OK, or KSL_ERROR when the set does not read or the context refuses it */
+/* ksl_ech_keys_new + ksl_ctx_set_ech_keys: KSL_OK, or KSL_ERROR when the set does not read (keys_msg says why) or the context
+   refuses it */
+static _Thread_local char keys_msg[256]; /* each thread that sets keys reads its own */
 static int set_keys(ksl_ctx *c, const uint8_t *framed, size_t len) {
-    char msg[256];
-    ksl_ech_keys *k = ksl_ech_keys_new(framed, len, msg, sizeof msg);
+    keys_msg[0] = 0;
+    ksl_ech_keys *k = ksl_ech_keys_new(framed, len, keys_msg, sizeof keys_msg);
     if (!k)
         return KSL_ERROR;
     int r = ksl_ctx_set_ech_keys(c, k);
@@ -1136,6 +1138,7 @@ static void test_grease(void) {
     free(ka.buf);
     END();
 }
+static char *pem_with_list(const echkey *k, const uint8_t *list, size_t len);
 static void test_rotation(void) {
     SECTION("ech_key_rotation");
     blob both = keyset(2, &key_b, 1, &key_a, 0), only_b = keyset(1, &key_b, 1);
@@ -1176,17 +1179,39 @@ static void test_rotation(void) {
     blob bad = keyset(1, &key_a, 1);
     memcpy(bad.buf + 5, "-----BEGIN NOTHING", 18);
     CHECK(set_keys(sc, bad.buf, bad.len) == KSL_ERROR, "negative_ech_keys_garbage_pem");
-    bad.buf[4] = 2;
-    CHECK(set_keys(sc, bad.buf, bad.len) == KSL_ERROR, "negative_ech_keys_unknown_flag");
+    blob flagged = keyset(1, &key_a, 1);
+    flagged.buf[4] = 3; /* the retry flag and an unknown one: only the unknown one is wrong with this set */
+    CHECK(set_keys(sc, flagged.buf, flagged.len) == KSL_ERROR && strstr(keys_msg, "bad ECH key framing"),
+          "negative_ech_keys_unknown_flag");
+    flagged.buf[4] = 2;
+    CHECK(set_keys(sc, flagged.buf, flagged.len) == KSL_ERROR && strstr(keys_msg, "bad ECH key framing"),
+          "negative_ech_keys_unknown_flag: alone");
+    free(flagged.buf);
     CHECK(set_keys(sc, bad.buf, 3) == KSL_ERROR, "negative_ech_keys_truncated_framing");
     CHECK(set_keys(sc, NULL, 0) == KSL_ERROR, "negative_ech_keys_empty");
+    /* key_b under 17 config_ids: 16 of them are a set, the 17th is one too many */
     blob many = {0};
+    size_t sixteen = 0;
     for (int i = 0; i < 17; i++) {
-        many.buf = realloc(many.buf, many.len + only_b.len);
-        memcpy(many.buf + many.len, only_b.buf, only_b.len);
-        many.len += only_b.len;
+        uint8_t l[600];
+        CHECK(key_b.list_len <= sizeof l, "the list fits");
+        memcpy(l, key_b.list, key_b.list_len);
+        l[6] = (uint8_t)i; /* the config_id */
+        echkey twin = key_b;
+        twin.pem = pem_with_list(&key_b, l, key_b.list_len);
+        blob one = keyset(1, &twin, 1);
+        sixteen = many.len;
+        many.buf = realloc(many.buf, many.len + one.len);
+        memcpy(many.buf + many.len, one.buf, one.len);
+        many.len += one.len;
+        free(one.buf);
+        free(twin.pem);
     }
-    CHECK(set_keys(sc, many.buf, many.len) == KSL_ERROR, "negative_ech_keys_too_many: 17 keys");
+    ksl_ech_keys *most = ksl_ech_keys_new(many.buf, sixteen, NULL, 0);
+    CHECK(most != NULL, "control: 16 keys are a set");
+    ksl_ech_keys_free(most);
+    CHECK(set_keys(sc, many.buf, many.len) == KSL_ERROR && strstr(keys_msg, "1 to 16 keys"),
+          "negative_ech_keys_too_many: 17 keys");
     blob pubonly = keyset(1, &key_a, 1);
     echkey public_only = key_a; /* the ECHCONFIG block without the private key before it */
     public_only.pem = strstr(key_a.pem, "-----BEGIN ECHCONFIG-----");
@@ -1968,7 +1993,7 @@ static size_t first_payload(ksl_ctx *cc, const echkey *k, const char *name, int 
     if (k)
         ksl_ssl_set(c, KSL_SET_ECH_CONFIG_LIST, k->list, k->list_len);
     if (captured)
-        ksl_ssl_set_session(c, captured);
+        CHECK(ksl_ssl_set_session(c, captured) == KSL_OK, "the ticket is offered under this name");
     if (mode == KSL_MODE_QUIC)
         ksl_quic_set_transport_params(c, TP, sizeof TP);
     ksl_drive(c);
@@ -1988,34 +2013,53 @@ static size_t first_payload(ksl_ctx *cc, const echkey *k, const char *name, int 
     ksl_ssl_free(c);
     return has ? hello_ech_payload : 0;
 }
+/* the name of the next session instead of INNER (a session_hook) */
+static const char *hook_name;
+static void rename_session(ksl_ssl *c) {
+    CHECK(ksl_ssl_set(c, KSL_SET_SNI, (const uint8_t *)hook_name, strlen(hook_name)) == KSL_OK &&
+              ksl_ssl_set(c, KSL_SET_VERIFY_NAME, (const uint8_t *)hook_name, strlen(hook_name)) == KSL_OK,
+          "another name for the session");
+}
+#define GREASE_NAMES 28 /* of 6, 13, ... 195 bytes */
 static void test_grease_length(void) {
     SECTION("ech_grease_payload_length");
     ksl_ctx *gc = ech_client(KSL_VERIFY_OPENSSL, 1), *tc = ech_client(KSL_VERIFY_OPENSSL, 1);
     static const uint8_t alpn_tcp[] = {2, 'h', '2', 8, 'h', 't', 't', 'p', '/', '1', '.', '1'};
     ksl_ctx_set_alpn(tc, alpn_tcp, sizeof alpn_tcp);
-    int same = 1, n = 0;
+    /* a ticket is offered under the name it was issued for only: a server whose certificate has every name tried */
+    char san[GREASE_NAMES * 210], *end = san;
+    for (int i = 0; i < GREASE_NAMES; i++) {
+        end += snprintf(end, 8, "%sDNS:", i ? "," : "");
+        name_of(end, 6 + 7 * i);
+        end += 6 + 7 * i;
+    }
+    ident id_names = make_ident(san);
+    blob ka = keyset(1, &key_a, 1);
+    ksl_ctx *sa = ech_server(&id_names, &ka, NULL);
+    static const uint8_t tk[80] = {3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1};
+    ksl_ctx_set_ticket_keys(sa, tk, 1);
+    ksl_ctx_set_option(sa, KSL_OPT_NUM_TICKETS, 2);
+    size_t without[GREASE_NAMES] = {0}; /* the payload of a real QUIC offer without a ticket */
+    int same = 1, n = 0, longer = 0;
     for (int with_ticket = 0; with_ticket < 2; with_ticket++) {
-        if (with_ticket) { /* a ticket of an accepted QUIC ECH connection, offered by both */
-            blob ka = keyset(1, &key_a, 1);
-            ksl_ctx *sa = ech_server(&id_both, &ka, NULL);
-            static const uint8_t tk[80] = {3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1};
-            ksl_ctx_set_ticket_keys(sa, tk, 1);
-            ksl_ctx_set_option(sa, KSL_OPT_NUM_TICKETS, 2);
-            session_hook_late = capture_session;
-            quic_run(gc, sa, &key_a, NULL);
-            session_hook_late = NULL;
-            ksl_ctx_free(sa);
-            free(ka.buf);
-            CHECK(captured != NULL, "a ticket to offer");
-        }
         for (int mode = 0; mode < 2; mode++)
-            for (int d = 6; d < 200; d += 7) {
+            for (int i = 0; i < GREASE_NAMES; i++) {
+                int d = 6 + 7 * i;
                 char name[256];
                 name_of(name, d);
                 ksl_ctx *c = mode == 0 ? gc : tc;
                 int m = mode == 0 ? KSL_MODE_QUIC : KSL_MODE_TCP;
                 if (with_ticket && m == KSL_MODE_TCP)
                     continue; /* the QUIC ticket is for QUIC */
+                if (with_ticket) {
+                    /* a ticket of an accepted QUIC ECH connection to this name, offered by both */
+                    hook_name = name;
+                    session_hook = rename_session;
+                    session_hook_late = capture_session;
+                    run q = quic_run(gc, sa, &key_a, NULL);
+                    session_hook = session_hook_late = NULL;
+                    CHECK(q.done && q.status_c == KSL_ECH_ACCEPTED && captured != NULL, "a ticket to offer");
+                }
                 size_t real = first_payload(c, &key_a, name, m), grease = first_payload(c, NULL, name, m);
                 n++;
                 if (!real || real != grease) {
@@ -2024,12 +2068,21 @@ static void test_grease_length(void) {
                                with_ticket ? ", ticket" : "", real, grease);
                     same = 0;
                 }
+                if (m == KSL_MODE_QUIC && !with_ticket)
+                    without[i] = real;
+                if (with_ticket)
+                    longer += real >= without[i] + 64; /* a ticket and its binder: more than any padding step */
+                ksl_session_free(captured);
+                captured = NULL;
             }
-        ksl_session_free(captured);
-        captured = NULL;
     }
-    CHECK(same && n > 60,
+    CHECK(same && n == 3 * GREASE_NAMES,
           "GREASE and a real offer have one payload length (QUIC and TCP, 28 name lengths, with a ticket)");
+    CHECK(longer == GREASE_NAMES, "the ticket is in the payload: every offer with one is longer than the one without");
+    ksl_ctx_free(sa);
+    free(ka.buf);
+    free(id_names.chain.buf);
+    free(id_names.key);
     ksl_ctx_free(tc);
     ksl_ctx_free(gc);
     END();

@@ -24,8 +24,10 @@ import io.netty.util.AsciiString
 import io.netty.util.ReferenceCountUtil
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.TestInstance
@@ -37,6 +39,8 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -224,13 +228,31 @@ internal class NettyH3ClientToServerTest {
             )
         }
 
-    /** Ten request streams at once on the one connection. */
+    /**
+     * Ten request streams at once on the one connection: all ten handlers run before the first response may end, and ten
+     * different responses each reach the stream that asked for them.
+     */
     @Test fun concurrentStreams() =
         interopTest {
-            val all =
+            val ids = (0 until 10).map { "netty-h3-$it" }
+            val holds = ids.map { server.probe.hold(it) }
+            try {
                 coroutineScope {
-                    (0 until 10).map { i -> async { exchange("GET", "/bytes/${2000 + i}").body.size } }.map { it.await() }
+                    val all = ids.map { async { exchange("GET", "/hold/$it") } }
+                    val entered = withTimeoutOrNull(15.seconds) { holds.forEach { it.entered.await() } }
+                    assertNotNull(entered, "handlers running at once: ${holds.count { it.entered.isCompleted }} of 10")
+                    assertTrue(all.none { it.isCompleted }, "no response ended before its release")
+                    holds.forEach { it.release.complete(Unit) }
+                    for (a in all.awaitAll()) {
+                        assertEquals("200", a.status)
+                        assertEquals("first;second", a.body.decodeToString())
+                    }
                 }
-            assertEquals((0 until 10).map { 2000 + it }, all)
+            } finally {
+                holds.forEach { it.release.complete(Unit) }
+            }
+            val sizes = (0 until 10).map { 2000 + it }
+            val got = coroutineScope { sizes.map { async { exchange("GET", "/bytes/$it").body.size } }.awaitAll() }
+            assertEquals(sizes, got)
         }
 }

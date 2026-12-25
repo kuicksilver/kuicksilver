@@ -17,12 +17,12 @@ printf 'const char *ksl_version_text(void) { return "OpenSSL 0.0.0 1 Jan 2000"; 
 printf 'const char *ksl_version_text(void) { return "OpenSSL %s 29 Sep 2026"; }\n' "$ossl" > "$tmp/unmapped.c"
 CC="${CC:-cc}"; vis="-fvisibility=default"; rc=0
 command -v "${CC%% *}" >/dev/null || { echo "FAIL: no C compiler ($CC)"; exit 2; }
-expect() { # <0|1> <what> <lib>
-  bash "$here/native-release.sh" "$3" "$plat" > "$tmp/out.txt" 2>&1; local got=$?; [ "$got" = 0 ] || got=1
-  if [ "$got" = "$1" ]; then echo "ok: $2"; else echo "FAIL: $2 (exit $got)"; sed 's/^/  | /' "$tmp/out.txt"; rc=1; fi
+expect() { # <0|1> <what> <lib or directory> [a line the output must hold] [kind instead of $plat]
+  bash "$here/native-release.sh" "$3" "${5:-$plat}" > "$tmp/out.txt" 2>&1; local got=$?
+  if [ "$got" = "$1" ] && { [ -z "${4:-}" ] || grep -qE -- "$4" "$tmp/out.txt"; }; then echo "ok: $2"; else echo "FAIL: $2 (exit $got)"; sed 's/^/  | /' "$tmp/out.txt"; rc=1; fi
 }
 $CC -shared -fPIC $vis $stay -O2 "$tmp/ok.c" -o "$tmp/clean.$ext" && expect 0 "a clean library passes" "$tmp/clean.$ext"
-$CC -shared -fPIC $vis $stay -O1 -fsanitize=address,undefined "$tmp/ok.c" -o "$tmp/asan.$ext" && expect 1 "negative: a sanitizer build fails" "$tmp/asan.$ext"
+$CC -shared -fPIC $vis $stay -O1 -fsanitize=address,undefined "$tmp/ok.c" -o "$tmp/asan.$ext" && expect 1 "negative: a sanitizer build fails" "$tmp/asan.$ext" 'asan\.[a-z]+ carries sanitizer/coverage instrumentation:'
 $CC -shared -fPIC $vis $stay -O2 "$tmp/old.c" -o "$tmp/old.$ext" && expect 1 "negative: another OpenSSL version fails" "$tmp/old.$ext"
 $CC -shared -fPIC $vis -O2 "$tmp/unmapped.c" -o "$tmp/unmapped.$ext" && expect 1 "negative: a library that can be unmapped fails" "$tmp/unmapped.$ext"
 readelf=$(ksl_llvm_tool llvm-readelf); ndkcc="${readelf%/*}/clang"
@@ -30,6 +30,7 @@ if [ "$plat" = macos ] && [ -d "${readelf%/*}/../sysroot" ] && [ -x "$ndkcc" ]; 
   plat=android
   $ndkcc --target=aarch64-linux-android24 -shared -fPIC $vis -O2 -Wl,-z,nodelete "$tmp/unmapped.c" -o "$tmp/elf.so" && expect 0 "an ELF library with -z nodelete passes" "$tmp/elf.so"
   $ndkcc --target=aarch64-linux-android24 -shared -fPIC $vis -O2 "$tmp/unmapped.c" -o "$tmp/elf2.so" && expect 1 "negative: an ELF library without -z nodelete fails" "$tmp/elf2.so"
+  $ndkcc --target=aarch64-linux-android24 -shared -fPIC $vis -O2 -g -Wl,-z,nodelete "$tmp/unmapped.c" -o "$tmp/elf3.so" && expect 1 "negative: debug sections fail (ELF)" "$tmp/elf3.so" 'elf3\.so has debug sections: \.debug_'
   plat=windows; bin="${readelf%/*}"   # a DLL without a C runtime, kernel32's import library made from a list of names
   printf 'LIBRARY KERNEL32.dll\nEXPORTS\nGetModuleHandleW\nGetModuleHandleExW\n' > "$tmp/k32.def"
   "$bin/llvm-dlltool" -m i386:x86-64 -d "$tmp/k32.def" -l "$tmp/k32.lib" || { echo "FAIL: making an import library"; exit 2; }
@@ -41,7 +42,14 @@ if [ "$plat" = macos ] && [ -d "${readelf%/*}/../sysroot" ] && [ -x "$ndkcc" ]; 
   expect 1 "negative: a DLL that does not pin its module fails" "$tmp/GetModuleHandleW.dll"
   plat=macos
 fi
-if [ "$plat" = linux ]; then $CC -shared -fPIC $vis $stay -O2 -g "$tmp/ok.c" -o "$tmp/debug.$ext" && expect 1 "negative: debug sections fail" "$tmp/debug.$ext"; fi
-mkdir -p "$tmp/arch"; for a in libcrypto libssl libksl; do $CC -c -O1 -fsanitize=address "$tmp/ok.c" -o "$tmp/$a.o" && ar rcs "$tmp/arch/$a.a" "$tmp/$a.o" 2>/dev/null || { echo "FAIL: building the sanitized archives"; exit 2; }; done
-bash "$here/native-release.sh" "$tmp/arch" archives > "$tmp/out.txt" 2>&1 && { echo "FAIL: negative: sanitized archives pass"; rc=1; } || echo "ok: negative: sanitized archives fail"
+# a dylib keeps its debug information in the object files or a .dSYM: a __DWARF section is put into this one by the linker
+dbg=$([ "$plat" = macos ] && echo "-Wl,-sectcreate,__DWARF,__debug_info,$tmp/ok.c" || echo -g)
+$CC -shared -fPIC $vis $stay -O2 $dbg "$tmp/ok.c" -o "$tmp/debug.$ext" && expect 1 "negative: debug sections fail" "$tmp/debug.$ext" 'debug\.[a-z]+ has debug sections: '
+archives() { # <directory> <flags>: the three archives of a Kotlin/Native target, of one object each
+  local a; mkdir -p "$tmp/$1"
+  for a in libcrypto libssl libksl; do $CC -c -O1 $2 "$tmp/ok.c" -o "$tmp/$a.o" && rm -f "$tmp/$1/$a.a" && ar rcs "$tmp/$1/$a.a" "$tmp/$a.o" 2>/dev/null || { echo "FAIL: building the archives $1"; exit 2; }; done
+}
+archives plain ""; expect 0 "clean archives pass" "$tmp/plain" "" archives
+archives arch -fsanitize=address
+for a in libcrypto libssl libksl; do expect 1 "negative: sanitized archives fail ($a)" "$tmp/arch" "$a\.a carries sanitizer/coverage instrumentation:" archives; done
 exit $rc

@@ -36,6 +36,23 @@ static void w4(uint8_t a[KSL_UDP_ADDR_LEN], uint16_t port) {
     a[3] = 127;
     a[6] = 1;
 }
+/* the build number of this Windows: RtlGetVersion, which no application manifest changes (GetVersionEx answers 9200 without one) */
+static DWORD win_build(void) {
+    typedef LONG(WINAPI * version_fn)(OSVERSIONINFOW *);
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    version_fn get = nt ? (version_fn)(void *)GetProcAddress(nt, "RtlGetVersion") : NULL;
+    OSVERSIONINFOW v;
+    memset(&v, 0, sizeof v);
+    v.dwOSVersionInfoSize = sizeof v;
+    CHECK(get && get(&v) == 0, "RtlGetVersion");
+    return v.dwBuildNumber;
+}
+/* wine answers a Windows build of its choice and need not have what that build has */
+static int on_wine(void) {
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    return nt && GetProcAddress(nt, "wine_get_version") != NULL;
+}
+#define USO_BUILD 19041 /* Windows 10 and Windows Server, version 2004: the first with UDP_SEND_MSG_SIZE */
 /* a plain Winsock socket with SO_REUSEADDR on 127.0.0.1:port: 1 when its bind is refused */
 static int raw_reuseaddr_bind_fails(const uint8_t a[KSL_UDP_ADDR_LEN]) {
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -491,6 +508,14 @@ void run_udp_win(void) {
     printf("udp(win): granted ECN=%d USO=%d URO=%d DF=%d\n", !!(caps & KSL_UDP_ECN), !!(caps & KSL_UDP_GSO),
            !!(caps & KSL_UDP_GRO), !!(caps & KSL_UDP_DF));
     CHECK(caps & KSL_UDP_DF, "DF granted (IP_DONTFRAGMENT)");
+    /* where the system has USO its cases run whatever was granted: a grant lost by ksl is a failure, not a case less */
+    const DWORD build = win_build();
+    const int uso = (build >= USO_BUILD && !on_wine()) || (caps & KSL_UDP_GSO);
+    CHECK(!uso || (caps & KSL_UDP_GSO), "USO granted on a Windows that has UDP_SEND_MSG_SIZE");
+    if (!uso)
+        printf("SKIPPED udp(win): build %lu has no USO: udp_win_uso_transient_error_keeps_uso and "
+               "udp_win_uso_refused_falls_back\n",
+               (unsigned long)build);
     CHECK(!(caps & KSL_UDP_REUSEPORT), "REUSEPORT never granted on Windows (exclusive bind)");
     CHECK((caps & KSL_UDP_GSO) ? gso_max >= 2 : 1, "USO max segments when granted");
     /* udp_win_batch_send_recv: 32 datagrams of distinct lengths, each with the sender's address */
@@ -547,7 +572,7 @@ void run_udp_win(void) {
             if (rl[i] != 1200)
                 ok = 0;
         CHECK(ok, "segments are 1200 each");
-        if (caps & KSL_UDP_GSO)
+        if (uso)
             CHECK(ksl_udp_syscalls_for_test(a) - before == 1, "one WSASendMsg for the run (USO)");
         else
             CHECK(ksl_udp_syscalls_for_test(a) - before == 8, "one WSASendMsg per datagram without USO");
@@ -686,7 +711,7 @@ void run_udp_win(void) {
         free(rb[0]);
     }
     /* udp_win_uso_transient_error_keeps_uso: WSAENOBUFS on a USO send resends that run one by one and leaves USO on */
-    if (wcaps(a, NULL) & KSL_UDP_GSO) {
+    if (uso) {
         uint32_t rl[64];
         uint32_t before = ksl_udp_syscalls_for_test(a);
         ksl_udp_fail_next_gso_for_test(a, W_WSAENOBUFS);
@@ -698,7 +723,7 @@ void run_udp_win(void) {
               "the next run leaves in one USO call");
     }
     /* udp_win_uso_refused_falls_back: WSAEOPNOTSUPP on a USO send turns USO off and resends every segment one by one */
-    if (caps & KSL_UDP_GSO) {
+    if (uso) {
         ksl_udp_fail_next_gso_for_test(a, W_WSAEOPNOTSUPP);
         uint32_t rl[64];
         CHECK(wping(a, b, lb, 6, 1000, 0, NULL, NULL, rl) == 6, "all six delivered after the fallback");

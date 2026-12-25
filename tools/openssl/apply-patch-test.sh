@@ -45,7 +45,18 @@ expect_refused "negative_context_differs" $'--- a/d/f.c\n+++ b/d/f.c\n@@ -2,3 +2
 expect_refused "negative_offset_hunk" $'--- a/d/f.c\n+++ b/d/f.c\n@@ -3,3 +3,3 @@\n two\n-three\n+THREE\n four\n'
 expect_refused "negative_counts_wrong" $'--- a/d/f.c\n+++ b/d/f.c\n@@ -2,4 +2,3 @@\n two\n-three\n+THREE\n four\n'
 expect_refused "negative_renamed_file" $'--- a/d/f.c\n+++ b/d/g.c\n@@ -2,3 +2,3 @@\n two\n-three\n+THREE\n four\n'
-expect_refused "negative_path_traversal" $'--- a/../f.c\n+++ b/../f.c\n@@ -2,3 +2,3 @@\n two\n-three\n+THREE\n four\n'
+# files outside the tree that the patch fits: only the look at the path keeps them as they are
+for p in ../f.c d/../../f.c "$tmp/f.c"; do
+  tree; cp "$tmp/t/d/f.c" "$tmp/f.c"
+  # an absolute path is read below the tree ("<tree>/$file"): a copy there, so that it fits as well
+  mkdir -p "$tmp/t$tmp"; cp "$tmp/f.c" "$tmp/t$tmp/f.c"
+  printf -- '--- a/%s\n+++ b/%s\n@@ -2,3 +2,3 @@\n two\n-three\n+THREE\n four\n' "$p" "$p" > "$tmp/p"
+  what="negative_path_traversal (${p/#$tmp/<absolute>})"
+  if perl "$here/apply-patch.pl" "$tmp/t" "$tmp/p" >"$tmp/out" 2>&1; then bad "$what (applied)"
+  elif ! cmp -s "$tmp/f.c" "$tmp/t/d/f.c" || ! cmp -s "$tmp/t$tmp/f.c" "$tmp/t/d/f.c"; then bad "$what (a file changed)"
+  elif ! grep -qF "unsafe path $p" "$tmp/out"; then bad "$what (another error: $(head -1 "$tmp/out"))"
+  else ok "$what refused, the file unchanged"; fi
+done
 expect_refused "negative_no_newline_marker" $'--- a/d/f.c\n+++ b/d/f.c\n@@ -2,3 +2,3 @@\n two\n-three\n\\ No newline at end of file\n+THREE\n four\n'
 expect_refused "negative_second_hunk_fails" $'--- a/d/f.c\n+++ b/d/f.c\n@@ -1,1 +1,1 @@\n-one\n+ONE\n@@ -5,1 +5,1 @@\n-FIVE\n+5\n'
 expect_refused "negative_overlapping_hunks" $'--- a/d/f.c\n+++ b/d/f.c\n@@ -2,2 +2,2 @@\n-two\n+TWO\n three\n@@ -3,1 +3,1 @@\n-three\n+3\n'

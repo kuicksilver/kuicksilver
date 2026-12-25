@@ -148,12 +148,12 @@ t "feature, 0.2.1"                                       "refuse:not main or"   
 t "detached main tip, no --release-commit"               refuse                         "--detach $M" 0.3.0
 t "--release-commit main tip, 0.3.0"                     ok:push_branch=main            "--detach $M" 0.3.0 --release-commit $M
 t "--release-commit release/0.2.x tip, 0.2.1"            ok:push_branch=release/0.2.x   "--detach $B" 0.2.1 --release-commit $B
-t "--release-commit release/0.2.x tip, 0.3.0"            refuse                         "--detach $B" 0.3.0 --release-commit $B
+t "--release-commit release/0.2.x tip, 0.3.0"            "refuse:is not contained in main or" "--detach $B" 0.3.0 --release-commit $B
 t "--release-commit fork point (both), 0.2.1"            ok:push_branch=release/0.2.x   "--detach $BASE" 0.2.1 --release-commit $BASE
 t "--release-commit main-only commit, 0.2.1"             "refuse:not on release/0.2.x"  "--detach $M" 0.2.1 --release-commit $M
 t "--release-commit not HEAD"                            refuse                         "--detach $B" 0.2.1 --release-commit $M
 t "--release-commit on release/0.2.x checkout"           ok                             release/0.2.x 0.2.1 --release-commit $B
-t "--release-commit feature-only commit"                 refuse                         "--detach $F" 0.2.1 --release-commit $F
+t "--release-commit feature-only commit"                 "refuse:is not contained in main or" "--detach $F" 0.2.1 --release-commit $F
 # the tree's version coordinates
 t "release/0.5.x, 0.5.0, README names 0.3.0"             "refuse:README.md"             release/0.5.x 0.5.0
 t "release/0.6.x, 0.6.0, iOS guide names 0.3.0"          "refuse:docs/guide/ios.md"     release/0.6.x 0.6.0

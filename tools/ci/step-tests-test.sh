@@ -60,7 +60,9 @@ t "a bash -c command line is read, and failures are counted" 0 '^tests=2 skipped
 start; xml kuicksilver-a/build/test-results/jvmTest 2; old kuicksilver-a
 t "negative_bashCommandLineWithOldResults" 1 ':kuicksilver-a:jvmTest wrote no test results' bash -c "./gradlew -q :kuicksilver-a:jvmTest && python3 x.py"
 start; xml kuicksilver-a/build/test-results/jvmTest 2; printf 'x\nSKIPPED negative_anUndecidedConnect: this network answers\nKSL-SKIP x.C.t ipv6 unavailable\n' > "$r/build/ci/log"
-t "SKIPPED and KSL-SKIP lines of the log are listed" 0 'skip: KSL-SKIP x.C.t ipv6 unavailable' "${G[@]}" :kuicksilver-a:jvmTest
+t "SKIPPED and KSL-SKIP lines of the log are listed" 0 '^skip: KSL-SKIP x\.C\.t ipv6 unavailable$' "${G[@]}" :kuicksilver-a:jvmTest
+t "SKIPPED and KSL-SKIP lines of the log are listed: SKIPPED" 0 '^skip: SKIPPED negative_anUndecidedConnect: this network answers$' "${G[@]}" :kuicksilver-a:jvmTest
+t "SKIPPED and KSL-SKIP lines of the log are listed: both counted" 0 '^tests=2 skipped=0 failed=0 logged-skips=2$' "${G[@]}" :kuicksilver-a:jvmTest
 # skips per runner, against tools/ci/test-skips.lock
 start; xml kuicksilver-a/build/test-results/jvmTest 2; xml kuicksilver-b/build/test-results/jvmTest 1 skipped
 t "each runner gets its line" 0 '^runner: :kuicksilver-b:jvmTest tests=1 skipped=1$' "${G[@]}" :kuicksilver-a:jvmTest :kuicksilver-b:jvmTest
@@ -82,7 +84,10 @@ t "a bare word outside a Gradle command is no task" 0 '^tests=2' bash -c "./grad
 cp "$r/tools/ci/test-skips.lock" "$tmp/skips.bak"; printf ':kuicksilver-a:jvmTest 3
 ' >> "$r/tools/ci/test-skips.lock"
 start; xml kuicksilver-a/build/test-results/jvmTest 2
-t "negative_malformedSkipsLock (a space, not a tab; a runner twice)" 1 'test-skips.lock:5: not' "${G[@]}" :kuicksilver-a:jvmTest
+t "negative_malformedSkipsLock (a space, not a tab)" 1 'test-skips.lock:5: not' "${G[@]}" :kuicksilver-a:jvmTest
+# a second line of a runner, well formed: its number must not take the place of the first
+cp "$tmp/skips.bak" "$r/tools/ci/test-skips.lock"; printf ':kuicksilver-a:jvmTest\t3\n' >> "$r/tools/ci/test-skips.lock"
+t "negative_malformedSkipsLock (a runner twice)" 1 'test-skips.lock:5: not .*:kuicksilver-a:jvmTest' "${G[@]}" :kuicksilver-a:jvmTest
 cp "$tmp/skips.bak" "$r/tools/ci/test-skips.lock"
 out=$(python3 -I "$here/step-tests.py" -- ./gradlew :kuicksilver-a:jvmTest 2>&1); rc=$?
 if [ "$rc" = 2 ] && grep -q usage <<< "$out"; then pass=$((pass+1)); echo "ok   a run without a marker is a usage error"; else fail=$((fail+1)); echo "FAIL a run without a marker: rc=$rc"; fi
