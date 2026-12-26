@@ -491,17 +491,6 @@ public suspend fun QuicStream.awaitReceivedAllForTest() {
 }
 
 /**
- * Test hook: [this] endpoint reads its time, in nanoseconds, from [clock], a hand-set one that never goes back and starts
- * at 2 s or later. With the endpoint's dispatcher on the same virtual time, its timers and what it measures agree. Set
- * before the first connection; fails for an endpoint of several loops and for other implementations.
- */
-@InternalKuicksilverApi
-public fun QuicEndpoint.clockForTest(clock: () -> Long) {
-    val loop = this as? io.kuicksilver.quic.runtime.EndpointLoop ?: error("not an endpoint of one loop: ${this::class}")
-    loop.clockForTest = clock
-}
-
-/**
  * Test hook: the device of [this] connection's endpoint sleeps for [time]: the clock that counts sleep goes on by as
  * much, and nothing else does, no wait of the endpoint ends. It falls asleep once neither end, [peer] being the other one, has anything under
  * way on the connection, so no packet of before the sleep arrives after it. Fails for connections of another implementation.

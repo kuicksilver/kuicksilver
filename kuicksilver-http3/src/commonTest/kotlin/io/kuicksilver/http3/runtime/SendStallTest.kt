@@ -33,6 +33,7 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.receiveAborted
+import io.kuicksilver.tls.RuntimeSeams
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -112,7 +113,7 @@ class SendStallTest {
                     maxIdleTimeout = null
                     expert { resetStreamAt = webTransport }
                 }
-            pair = QuicPair.open(quic, dispatcher = dispatcher, clock = { 2_000_000_000L + scheduler.currentTime * 1_000_000 })
+            pair = QuicPair.open(quic, seams = RuntimeSeams(dispatcher, scheduler.timeSource))
             val limited =
                 quic
                     .toBuilder()

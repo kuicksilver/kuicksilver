@@ -68,7 +68,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -990,7 +989,7 @@ internal class ConnectionRuntime(
                     if (!serverSide && session.trustCommitPending) {
                         // the core is Connected, so its handshake timer is off: the commit gets what is left of it
                         val left = core.timers.handshakeDeadline?.let { it - loop.now() } ?: core.config.handshakeTimeout
-                        loop.scope.launch(Dispatchers.Default) { commitTrustThenComplete(session, left) }
+                        loop.scope.launch(loop.workers) { commitTrustThenComplete(session, left) }
                     } else {
                         completeHandshake()
                     }
@@ -1000,12 +999,12 @@ internal class ConnectionRuntime(
                     // one verification at a time: a second request (the attempt restarted after Version Negotiation) is for a
                     // new TLS session, and nothing would take the answer of the first
                     verifyJob?.cancel()
-                    verifyJob = loop.scope.launch(Dispatchers.Default) { verify(e) }
+                    verifyJob = loop.scope.launch(loop.workers) { verify(e) }
                     if (finished) verifyJob?.cancel() // ended while this event waited: nothing will apply the verdict
                 }
 
                 is ConnectionEvent.SniRequested -> {
-                    sniJob = loop.scope.launch(Dispatchers.Default) { selectSni(e) }
+                    sniJob = loop.scope.launch(loop.workers) { selectSni(e) }
                     if (finished) sniJob?.cancel() // ended while this event waited: nothing will apply the selection
                 }
 
