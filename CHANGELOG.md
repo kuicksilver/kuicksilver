@@ -295,8 +295,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   as an IPv6 address on a host without IPv6 whose answer came first; the next address is tried at once.
 - Ktor client: when every address with a route failed (a refused certificate, a refused connection), an HTTP/3 setup no longer
   waits until the connect timeout for an address the host has no route to: it ends 250 ms later at most, so the fallback to
-  TCP starts then, `RaceHeadStart.NoRace` included, and the failure reported is the one of an address with a route, over TCP
-  too. It was a `ConnectTimeoutException` that hid the cause.
+  TCP starts then, `RaceHeadStart.NoRace` included, and the failure reported is the one of an address with a route or
+  that answered, over TCP too. It was a `ConnectTimeoutException` that hid the cause.
 - Ktor client: IPv4-mapped addresses (`::ffff:192.0.2.1`) and duplicates among the addresses an HTTPS answer carried are
   dropped, as from any other answer; a host given in both forms was tried twice. The RFC 6724 sort takes an IPv4-mapped address as IPv4 in
   Rule 9 too: with both forms in one list the result depended on the order the addresses came in.

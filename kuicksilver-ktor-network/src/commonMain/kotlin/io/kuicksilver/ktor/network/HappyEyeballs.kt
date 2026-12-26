@@ -241,8 +241,11 @@ private enum class FamilyState { NotAsked, Pending, Positive, Negative }
  * [NO_ROUTE_GRACE] more, and then the race fails. While no address with a route has failed, they are all there is, and go
  * on to their own end.
  *
- * [noSource] tells, once the race failed, which failures say only that the system could not send: [chooseFailure] picks among
- * the others when there are any, so the caller sees what an address that could be reached answered.
+ * [saysNothing] tells a failure that says nothing about the host, only that the system could not send; it is asked as an
+ * attempt fails, with the failure and whether the attempt was without a route. By default every failure without a route is
+ * one; a caller that can tell excepts those that prove an answer of the peer's, since the probe can be wrong. [chooseFailure]
+ * picks among the other failures when there are any, so the caller sees what an address that could be reached answered, and
+ * only they count as the failure of an address with a route above.
  *
  * [known] (with no [resolution]): a list given up front, both families settled. [failures] collects every attempt's failure
  * as it comes (a caller whose own timeout ends the race still has them); when every attempt failed, [chooseFailure] picks
@@ -265,7 +268,7 @@ public suspend fun <S> raceAddresses(
     chooseFailure: (List<Throwable>) -> Throwable = { it.last() },
     unreachable: (TcpAddress) -> Boolean = { false },
     noRoute: (TcpAddress) -> Boolean = { false },
-    noSource: (TcpAddress) -> Boolean = noRoute,
+    saysNothing: (TcpAddress, Throwable, withoutRoute: Boolean) -> Boolean = { _, _, withoutRoute -> withoutRoute },
 ): S {
     require(attemptDelay.isPositive()) { "attemptDelay must be positive, was $attemptDelay" }
     require(resolution != null || known.isNotEmpty()) { "no address to connect to" }
@@ -277,7 +280,8 @@ public suspend fun <S> raceAddresses(
             val received = ArrayList<TcpAddress>(known.distinct())
             val avoided = received.filterTo(HashSet(), unreachable)
             val attempted = HashSet<TcpAddress>()
-            val errors = ArrayList<Pair<TcpAddress, Throwable>>()
+            val errors = ArrayList<Throwable>()
+            val telling = ArrayList<Throwable>() // those of [errors] that say something of the host
             val routeless = HashSet<TcpAddress>() // attempted, without a route as the attempt started
             val lookupErrors = ArrayList<Throwable>()
             val ipv6Only = resolution?.ipv6Only == true
@@ -301,7 +305,6 @@ public suspend fun <S> raceAddresses(
             var gapTimer: Job? = null
             var lastResortTimer: Job? = null
             var routedInFlight = 0
-            var routedFailed = false
             var graceTimer: Job? = null
             var graceOver = false
 
@@ -413,9 +416,9 @@ public suspend fun <S> raceAddresses(
                 maybeStart(due = true)
             }
 
-            // every address with a route is tried and at least one failed; only attempts without a route still run
+            // every address with a route is tried and an address that could be reached failed; only attempts without a route still run
             fun onlyRoutelessLeft(): Boolean =
-                routedFailed && routedInFlight == 0 && inFlight > 0 && v6 != FamilyState.Pending &&
+                telling.isNotEmpty() && routedInFlight == 0 && inFlight > 0 && v6 != FamilyState.Pending &&
                     (v4 == FamilyState.Positive || v4 == FamilyState.Negative) && pending().isEmpty()
 
             while (!won.isCompleted) {
@@ -424,7 +427,7 @@ public suspend fun <S> raceAddresses(
                     graceTimer = null
                     graceOver = false
                 } else if (graceOver) {
-                    throw raceFailure(host, errors, lookupErrors, chooseFailure, noSource)
+                    throw raceFailure(host, errors, telling, lookupErrors, chooseFailure)
                 } else if (graceTimer == null) {
                     graceTimer = timer(NO_ROUTE_GRACE, RaceEvent.GraceOver)
                 }
@@ -433,7 +436,7 @@ public suspend fun <S> raceAddresses(
                         askIpv4() // section 7.2: every IPv6 attempt failed already, nothing to wait for
                         continue
                     }
-                    throw raceFailure(host, errors, lookupErrors, chooseFailure, noSource)
+                    throw raceFailure(host, errors, telling, lookupErrors, chooseFailure)
                 }
                 select<Unit> {
                     won.onJoin {}
@@ -476,13 +479,12 @@ public suspend fun <S> raceAddresses(
                             }
 
                             is RaceEvent.Failed -> {
-                                errors += e.address to e.cause
+                                errors += e.cause
                                 failures?.add(e.cause)
                                 inFlight--
-                                if (e.address !in routeless) {
-                                    routedInFlight--
-                                    routedFailed = true
-                                }
+                                val withoutRoute = e.address in routeless
+                                if (!withoutRoute) routedInFlight--
+                                if (!saysNothing(e.address, e.cause, withoutRoute)) telling += e.cause
                                 maybeStart(due = true)
                             }
 
@@ -526,22 +528,21 @@ public suspend fun <S> raceAddresses(
 }
 
 /**
- * The race's failure: the attempt failure [chooseFailure] picks (among those at addresses with a source, [noSource], when
- * there are any), the others suppressed in it (they are the race's own);
+ * The race's failure: the attempt failure [chooseFailure] picks (among those that say something of the host, [telling],
+ * when there are any), the others suppressed in it (they are the race's own);
  * else the lookups' (shared with the request's other races, so never changed: one alone as it is, several as the causes
  * of a fresh [IOException]); else "no address".
  */
 private fun raceFailure(
     host: String,
-    errors: List<Pair<TcpAddress, Throwable>>,
+    errors: List<Throwable>,
+    telling: List<Throwable>,
     lookupErrors: List<Throwable>,
     chooseFailure: (List<Throwable>) -> Throwable,
-    noSource: (TcpAddress) -> Boolean,
 ): Throwable {
     if (errors.isNotEmpty()) {
-        val all = errors.map { it.second }
-        val chosen = chooseFailure(errors.filterNot { noSource(it.first) }.map { it.second }.ifEmpty { all })
-        for (e in all.distinct()) if (e !== chosen) chosen.addSuppressed(e)
+        val chosen = chooseFailure(telling.ifEmpty { errors })
+        for (e in errors.distinct()) if (e !== chosen) chosen.addSuppressed(e)
         return chosen
     }
     if (lookupErrors.isNotEmpty()) return sharedFailures(host, lookupErrors.distinct())

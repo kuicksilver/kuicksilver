@@ -207,6 +207,52 @@ class HappyEyeballsResolutionTest {
             }
         }
 
+    /**
+     * A failure that proves an answer of the peer's counts whatever the probe said of the route: it is told rather than the
+     * refusal of another address, and it alone lets the race end without the silent attempts.
+     */
+    @Test fun negative_anAnswerCountsThoughNoRouteWasFound() =
+        runTest {
+            val certificate = IOException("bad certificate")
+            for (othersRefuse in listOf(true, false)) {
+                for (canTell in listOf(true, false)) {
+                    val r = Fake()
+                    val end =
+                        backgroundScope.async {
+                            runCatching {
+                                raceAddresses(
+                                    "example.test",
+                                    r,
+                                    250.milliseconds,
+                                    order,
+                                    connect = { a ->
+                                        if (a == v6a) throw certificate
+                                        if (a.isIpv6) awaitCancellation()
+                                        throw IOException("refused")
+                                    },
+                                    close = {},
+                                    chooseFailure = { l -> l.firstOrNull { it === certificate } ?: l.last() },
+                                    noRoute = { it.isIpv6 },
+                                    saysNothing = { _, e, withoutRoute -> withoutRoute && !(canTell && e === certificate) },
+                                )
+                            }
+                        }
+                    r.aaaa.complete(listOf(v6a, v6b))
+                    r.a.complete(if (othersRefuse) listOf(v4a) else emptyList())
+                    testScheduler.advanceTimeBy(1_000.milliseconds)
+                    testScheduler.runCurrent()
+                    if (!othersRefuse && !canTell) {
+                        assertTrue(end.isActive, "nothing says that a host was reached")
+                        end.cancel()
+                        continue
+                    }
+                    assertTrue(end.isCompleted, "refused=$othersRefuse")
+                    val expected = if (canTell) "bad certificate" else "refused"
+                    assertEquals(expected, end.await().exceptionOrNull()?.message, "refused=$othersRefuse")
+                }
+            }
+        }
+
     /** With no address that has a route, or none that failed, they are all there is: the race goes on. */
     @Test fun attemptsWithoutARouteAloneGoOn() =
         runTest {

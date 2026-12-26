@@ -17,15 +17,23 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
+import io.kuicksilver.http3.UdpProxyTemplate
 import io.kuicksilver.ktor.network.TcpAddress
+import io.kuicksilver.quic.AdmissionDecision
+import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.DatagramIo
+import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.ipLiteral
+import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsIdentity
+import io.kuicksilver.tls.VerifyReason
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -161,12 +169,71 @@ class ClientHappyEyeballsTest {
                             kotlinx.coroutines.withTimeout(30.seconds) {
                                 runCatching { c.get("https://server.test:$port/") }.exceptionOrNull()
                             }
-                        assertTrue(e != null && e !is ConnectTimeoutException, "$discovery, $start: $e")
+                        assertIs<VerifyReason.Expired>(certificateFailure(e)?.reason, "$discovery, $start: $e")
                     }
                 }
             } finally {
                 silent?.close()
                 server.stop(100, 500)
+            }
+        }
+
+    /** The refused certificate in [e] or its causes. */
+    private fun certificateFailure(e: Throwable?): TlsException.Verify? =
+        generateSequence(e) { it.cause }.take(10).firstNotNullOfOrNull { it as? TlsException.Verify }
+
+    /**
+     * The probe finds no source for an address that works: its server's refused certificate is still the call's failure, not
+     * the CONNECTION_REFUSED of the other address, which would count as "try again" and mark nothing. Directly, and at a
+     * CONNECT-UDP proxy's addresses, where it is the [ProxyTlsException]. The control has a source for both.
+     */
+    @Test fun negative_anAnswerFromAnAddressWithoutASourceIsTold() =
+        h3Test {
+            if (!ipv6LoopbackAvailable()) {
+                return@h3Test println(
+                    "negative_anAnswerFromAnAddressWithoutASourceIsTold: no IPv6 loopback, skipped",
+                )
+            }
+            val expired = TlsIdentity.fromDer(listOf(TestCerts.expired), TestCerts.expiredKey.copyOf())
+            val (answers, refuses, port) =
+                bindOnSamePort(
+                    { p ->
+                        testServer(host = "::1", port = p, tls = { tls { identity = expired } }) {
+                            routing { get("/") { call.respondText("ok") } }
+                        }
+                    },
+                    { it.stop(100, 500) },
+                    { p ->
+                        // refuses every client (RFC 9000 section 5.2.2)
+                        val refuse = ConnectionAdmission { AdmissionDecision.Close(TransportError.CONNECTION_REFUSED) }
+                        quicServer("h3", refuse, port = p).let { it to it.localAddress.port }
+                    },
+                    { it.close() },
+                )
+            try {
+                for (hasSource in listOf(true, false)) {
+                    for (proxied in listOf(false, true)) {
+                        testClient(Http3Discovery.H3Only, engine = {
+                            connectTimeout = 60.seconds
+                            sourceForTest = { if (it.isIpv6 && !hasSource) null else it }
+                            familyResolverForTest = { _, v6 -> listOf(if (v6) loopback6 else loopback4) }
+                            if (proxied) {
+                                proxies {
+                                    connectUdp =
+                                        ConnectUdpProxy(UdpProxyTemplate.wellKnown("server.test:$port")) { it.host == "origin.test" }
+                                }
+                            }
+                        }).use { c ->
+                            val url = if (proxied) "https://origin.test/" else "https://server.test:$port/"
+                            val e = runCatching { c.get(url) }.exceptionOrNull()
+                            assertIs<VerifyReason.Expired>(certificateFailure(e)?.reason, "source=$hasSource, proxied=$proxied: $e")
+                            if (proxied) assertIs<ProxyTlsException>(e, "source=$hasSource")
+                        }
+                    }
+                }
+            } finally {
+                refuses.close()
+                answers.stop(100, 500)
             }
         }
 
@@ -209,34 +276,46 @@ class ClientHappyEyeballsTest {
             }
         }
 
-    /** Over TCP too the failure is that of the address the host has a route to, also when the other one fails last. */
-    @Test fun negative_tcpReportsTheFailureOfTheAddressWithARoute() =
+    /**
+     * Over TCP too: "network unreachable" of an address without a source never is the call's failure while another address
+     * was refused. A refusal is an answer: it counts whatever the probe said, and the last failure is the call's then.
+     */
+    @Test fun negative_tcpReportsTheFailureOfAnAddressThatWasReached() =
         clientTest {
-            val asked = CompletableDeferred<Unit>()
-            val failures = MutableStateFlow(emptyList<ConnectFailure>())
-            val events =
-                object : KuicksilverEventListener() {
-                    override fun connectFailed(
-                        request: io.ktor.client.request.HttpRequestData,
-                        failure: ConnectFailure,
-                    ) = failures.update { it + failure }
+            for (unreachable in listOf(true, false)) {
+                val asked = CompletableDeferred<Unit>()
+                val failures = MutableStateFlow(emptyList<ConnectFailure>())
+                val events =
+                    object : KuicksilverEventListener() {
+                        override fun connectFailed(
+                            request: io.ktor.client.request.HttpRequestData,
+                            failure: ConnectFailure,
+                        ) = failures.update { it + failure }
+                    }
+                testClient(engine = {
+                    connectTimeout = 20.seconds
+                    observability { eventListener = events }
+                    sourceForTest = { if (it.isIpv6) null else it }
+                    familyResolverForTest = { _, v6 ->
+                        // the A answer first: the sort then puts the address without a source last
+                        if (v6) asked.await() else asked.complete(Unit)
+                        listOf(if (v6) loopback6 else loopback4)
+                    }
+                }).use { c ->
+                    if (unreachable) {
+                        (c.engine as KuicksilverEngine).h1.tcpConnectForTest =
+                            { if (it.isIpv6) throw IOException("Network is unreachable") }
+                    } else if (!ipv6LoopbackAvailable()) {
+                        return@use
+                    }
+                    val e = runCatching { c.get("http://origin.test:1/") }.exceptionOrNull() // tcpmux: nobody listens
+                    val causes = generateSequence(e) { it.cause }.take(10).toList()
+                    assertEquals(2, failures.value.size, "${failures.value}")
+                    val told = if (unreachable) failures.value.single { ':' !in it.address!!.ipLiteral() } else failures.value.last()
+                    val other = failures.value.single { it !== told }
+                    assertTrue(causes.any { it === told.cause }, "unreachable=$unreachable: $e")
+                    assertTrue(causes.none { it === other.cause }, "unreachable=$unreachable: $e")
                 }
-            testClient(engine = {
-                connectTimeout = 20.seconds
-                observability { eventListener = events }
-                sourceForTest = { if (it.isIpv6) null else it }
-                familyResolverForTest = { _, v6 ->
-                    // the A answer first: the sort then puts the address without a source last
-                    if (v6) asked.await() else asked.complete(Unit)
-                    listOf(if (v6) loopback6 else loopback4)
-                }
-            }).use { c ->
-                val e = runCatching { c.get("http://origin.test:1/") }.exceptionOrNull() // tcpmux: nobody listens
-                val causes = generateSequence(e) { it.cause }.take(10).toList()
-                val (without, with) = failures.value.partition { ':' in it.address!!.ipLiteral() }
-                assertEquals(1, without.size, "${failures.value}")
-                assertTrue(causes.any { it === with.single().cause }, "$e")
-                assertTrue(causes.none { it === without.single().cause }, "$e")
             }
         }
 
