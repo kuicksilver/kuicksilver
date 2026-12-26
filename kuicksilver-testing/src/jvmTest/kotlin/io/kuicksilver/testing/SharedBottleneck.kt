@@ -24,6 +24,7 @@ import io.kuicksilver.tls.TlsIdentity
 import kotlinx.coroutines.runBlocking
 import kotlin.random.Random
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 
@@ -40,6 +41,8 @@ internal class SharedBottleneck(
     acks: LinkParams = LinkParams(delay = data.delay),
     /** What both endpoints' sockets can do (ECN, DF for PMTUD); null: the portable socket (no ECN, the MTU stays 1200). */
     private val caps: IoCapabilities? = null,
+    /** How every endpoint's timer fires ([TimerModel]); null: exact timers, and every connection is polled at every event. */
+    private val timers: TimerModel? = null,
 ) {
     var now: TimeMark = TimeMark(1_000_000_000L)
         private set
@@ -103,6 +106,21 @@ internal class SharedBottleneck(
         /** The application has nothing to send while set (an on/off flow); the stream stays open. */
         var paused = false
 
+        /** What the application may still write; null: as much as the stream takes (a bulk transfer). */
+        var budget: Long? = null
+
+        /** With [timers]: the timers of the two endpoints, and whether their loops have a reason to poll in this step. */
+        val clientTimer = timers?.let { SimTimer(it, Random(seedBase + 300 + index)) }
+        val serverTimer = timers?.let { SimTimer(it, Random(seedBase + 400 + index)) }
+        var fullBatch = false
+        var clientTouched = false
+        var serverTouched = false
+
+        /** The bytes of data datagrams the client sent within [BURST_SPAN], and the most of them since [mark]. */
+        val recent = ArrayDeque<Pair<TimeMark, Int>>()
+        var recentBytes = 0L
+        var largestBurst = 0L
+
         fun begin() {
             client =
                 clientEp.connect(QuicClientConfig.Builder(tls.first).apply { this.quic = quicConfig }.build(), serverAddr, now).also { c ->
@@ -118,7 +136,10 @@ internal class SharedBottleneck(
 
     /** Starts the measurement window: goodput and queueing delay count from here. */
     fun mark() {
-        for (f in flows) f.readAtMark = f.read
+        for (f in flows) {
+            f.readAtMark = f.read
+            f.largestBurst = 0
+        }
         measuring = true
         queueAreaNanos2 = 0.0
         markedAt = now
@@ -165,8 +186,14 @@ internal class SharedBottleneck(
             }
             for (f in flows) {
                 if (f.client == null) consider(f.start)
-                consider(f.client?.nextTimeout())
-                consider(f.server?.nextTimeout())
+                if (timers == null) {
+                    consider(f.client?.nextTimeout())
+                    consider(f.server?.nextTimeout())
+                    if (f.fullBatch) consider(now + 1.nanoseconds) // due again at once, which no time after now stands for
+                } else {
+                    consider(f.clientTimer?.wake)
+                    consider(f.serverTimer?.wake)
+                }
             }
             consider(c2s.nextArrival())
             consider(s2c.nextArrival())
@@ -180,12 +207,30 @@ internal class SharedBottleneck(
 
     private fun step() {
         for (f in flows) {
-            if (f.client == null && now >= f.start) f.begin()
-            f.client?.let { c -> c.nextTimeout()?.let { if (it <= now) c.onTimeout(now) } }
-            f.server?.let { s -> s.nextTimeout()?.let { if (it <= now) s.onTimeout(now) } }
+            f.clientTouched = timers == null
+            f.serverTouched = timers == null
+            if (f.client == null && now >= f.start) {
+                f.begin()
+                f.clientTouched = true
+            }
+            val clientFired = f.clientTimer?.fired(now) != false
+            val serverFired = f.serverTimer?.fired(now) != false
+            f.client?.let { c ->
+                if (clientFired && c.nextTimeoutOrNever() <= now) {
+                    c.onTimeout(now)
+                    f.clientTouched = true
+                }
+            }
+            f.server?.let { s ->
+                if (serverFired && s.nextTimeoutOrNever() <= now) {
+                    s.onTimeout(now)
+                    f.serverTouched = true
+                }
+            }
         }
         for (d in c2s.due(now)) {
             val f = flows[d.tag]
+            f.serverTouched = true
             deliver(f.serverEp, d, f.clientAddr)?.let { if (f.server == null) f.server = it }
         }
         for (f in flows) {
@@ -200,6 +245,7 @@ internal class SharedBottleneck(
         }
         for (d in s2c.due(now)) {
             val f = flows[d.tag]
+            f.clientTouched = true
             deliver(f.clientEp, d, f.serverAddr)
             f.clientEp.processPending(now)
         }
@@ -209,8 +255,11 @@ internal class SharedBottleneck(
             f.server?.let { if (drain(it)) f.serverReady = true }
             if (f.clientReady && f.serverReady) {
                 if (f.stream < 0) f.stream = c.openStream(true, StreamPriority.Default)
-                if (f.stream >= 0 && !f.paused) {
-                    while (c.writeStream(f.stream, chunk, 0, chunk.size, false) > 0) {}
+                while (f.stream >= 0 && !f.paused && f.budget != 0L) {
+                    val n = c.writeStream(f.stream, chunk, 0, minOf(chunk.size.toLong(), f.budget ?: Long.MAX_VALUE).toInt(), false)
+                    if (n <= 0) break
+                    f.budget = f.budget?.minus(n)
+                    f.clientTouched = true
                 }
             }
             f.server?.let { s ->
@@ -219,12 +268,16 @@ internal class SharedBottleneck(
                         val n = s.readStream(f.stream, sink, 0, sink.size)
                         if (n <= 0) break
                         f.read += n
+                        f.serverTouched = true
                     }
                 }
             }
-            poll(c, c2s, f.index, data = true)
-            f.server?.let { poll(it, s2c, f.index, data = false) }
+            f.fullBatch = false
+            if (f.clientTouched) f.fullBatch = poll(c, c2s, f.index, data = true) == batch.capacity
+            f.server?.let { if (f.serverTouched) poll(it, s2c, f.index, data = false) }
             f.lost = c.stats.lostPackets
+            f.clientTimer?.update(c.nextTimeoutOrNever(), now)
+            f.serverTimer?.update(f.server?.nextTimeoutOrNever() ?: TimeMark.NEVER, now)
         }
     }
 
@@ -258,10 +311,11 @@ internal class SharedBottleneck(
         link: SimLink,
         tag: Int,
         data: Boolean,
-    ) {
+    ): Int {
         batch.clear()
         val n = core.poll(batch, now)
         for (i in 0 until n) {
+            if (data) flows[tag].noteSent(batch.length(i))
             link.send(batch.buffer(i).toByteArray(batch.length(i)), batch.ecn(i), now, tag)
             if (data && measuring) {
                 val q = link.lastQueueDelay
@@ -270,6 +324,14 @@ internal class SharedBottleneck(
                 if (q > maxQueueDelay) maxQueueDelay = q
             }
         }
+        return n
+    }
+
+    private fun Flow.noteSent(bytes: Int) {
+        recent.addLast(now to bytes)
+        recentBytes += bytes
+        while (recent.first().first < now - BURST_SPAN) recentBytes -= recent.removeFirst().second
+        if (recentBytes > largestBurst) largestBurst = recentBytes
     }
 
     /** Goodput of [f] in bits per second since [mark], over [window]. */
@@ -277,4 +339,9 @@ internal class SharedBottleneck(
         f: Flow,
         window: Duration,
     ): Long = (f.read - f.readAtMark) * 8 * 1000 / window.inWholeMilliseconds
+
+    private companion object {
+        /** Datagrams within this time are one burst: a poll that filled its batch is repeated [SimTimer.DUE_NOW] later. */
+        val BURST_SPAN = 20.microseconds
+    }
 }

@@ -9274,6 +9274,12 @@ kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.rebindKeep
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.secondPathIndependentLoss
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.seedStillReproducesRun
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.setMtuMidRunAffectsOnlyLaterDatagrams
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimTimerTest.aDeadlineAlreadyDueIsServedByTheNextRound
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimTimerTest.aLaterDeadlineKeepsTheTimerAndAnEarlierOneArmsItAgain
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimTimerTest.aTransferWithLateTimersEndsAndRepeats
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimTimerTest.aWaitIsRoundedUpToAWholeMillisecond
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimTimerTest.negative_aModelWithoutATimeUnitIsRefused
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimTimerTest.theLatenessStaysInItsRangeAndFollowsTheSeed
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.aSecondConnectIsRefused
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.bandwidthLimitRespected
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.burstLossRecovers
