@@ -265,7 +265,9 @@ public class H2ServerStream internal constructor(
     /**
      * Sends a response head: [status] and the regular [fields] (lowercase, no connection-specific fields); [endStream]
      * when there is no content. A 1xx status is an interim response (RFC 9110 section 15.2) and never ends the stream.
-     * Throws [Http2Exception] when the stream already ended (the client reset it, the connection ended). Fields named in
+     * Throws [Http2Exception] when the stream already ended (the client reset it, the connection ended), and
+     * [Http2Exception.FieldSectionTooLarge], with nothing sent, for a head above the client's SETTINGS_MAX_HEADER_LIST_SIZE;
+     * the stream can still take a smaller one. Fields named in
      * [neverIndexed] are sent as literals never indexed (RFC 7541 section 6.2.3).
      */
     public fun respond(
@@ -342,7 +344,9 @@ public class H2ServerStream internal constructor(
      * Sends trailers, which end the stream; fields named in [neverIndexed] as literals never indexed (RFC 7541 section
      * 6.2.3). Not on a CONNECT answered with a 2xx (IllegalStateException): only DATA go on a tunnel (RFC 9113 section 8.5).
      * A field the response head could not carry, or `host` or `content-length` (their definitions do not permit trailers,
-     * RFC 9110 section 6.5.1), resets the stream with INTERNAL_ERROR and throws IllegalArgumentException.
+     * RFC 9110 section 6.5.1), resets the stream with INTERNAL_ERROR and throws IllegalArgumentException. Trailers above the
+     * client's SETTINGS_MAX_HEADER_LIST_SIZE throw [Http2Exception.FieldSectionTooLarge] with nothing sent: the stream still
+     * waits for its end.
      */
     public fun trailers(
         fields: List<Pair<String, String>>,

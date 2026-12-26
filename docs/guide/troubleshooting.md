@@ -1175,7 +1175,8 @@ offers only `http/1.1` again, as in 0.2; report the server's behaviour (with the
   `transfer-encoding` or `connection`, an uppercase field name, a content-length that does not match the body). Fix the
   server; the engine does not accept such responses over HTTP/2.
 - `Http2Exception.FieldSectionTooLarge`: the response's header fields exceed `http2 { settings { maxFieldSectionSize } }`
-  (64 KiB); raise it only for a server you trust.
+  (64 KiB); raise it only for a server you trust. When its message names the request, the request's fields
+  exceed what the server allows, and it was not sent.
 - `Http2Exception.ConnectionClosed` mentioning PING: `pingInterval` is set and the server did not answer a PING within
   it; raise the interval or leave it at `null` (no PINGs, the default).
 

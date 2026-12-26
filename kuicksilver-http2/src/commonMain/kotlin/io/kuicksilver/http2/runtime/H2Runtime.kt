@@ -544,6 +544,7 @@ internal class H2Runtime(
                 s,
                 Http2Exception.FieldSectionTooLarge(
                     "the field section of stream ${e.streamId} is above ${settings.maxHeaderListSize} bytes",
+                    sending = false,
                 ),
                 Http2ErrorCode.CANCEL,
             )
@@ -1302,7 +1303,7 @@ internal class H2Runtime(
         } catch (e: H2ConnectionUnusable) {
             throw unusable(e)
         } catch (e: H2HeaderListTooLarge) {
-            throw Http2Exception.FieldSectionTooLarge("the request's ${e.message}")
+            throw Http2Exception.FieldSectionTooLarge("the request's ${e.message}", sending = true)
         }
         return s!!
     }
@@ -1487,13 +1488,20 @@ internal class H2Runtime(
     /**
      * A core call for [s] that does not suspend (a server's response head and trailers): a refusal because the stream
      * ended under us becomes the stream's failure, or a typed reset when the runtime does not know it yet; the core's
-     * IllegalStateException never reaches the application.
+     * IllegalStateException never reaches the application. A section above the client's limit is refused with nothing sent
+     * ([Http2Exception.FieldSectionTooLarge]), and the stream stays as it was.
      */
     private inline fun guarded(
         s: StreamRt,
         crossinline block: H2ConnectionCore.() -> Unit,
     ) {
-        withCoreUnlessRefused { block() } ?: throw lock.withLock { s.failure } ?: closeCause
+        val done =
+            try {
+                withCoreUnlessRefused { block() }
+            } catch (e: H2HeaderListTooLarge) {
+                throw Http2Exception.FieldSectionTooLarge("the response's ${e.message}", sending = true)
+            }
+        done ?: throw lock.withLock { s.failure } ?: closeCause
             ?: Http2Exception.StreamReset(
                 s.id,
                 Http2ErrorCode.CANCEL,

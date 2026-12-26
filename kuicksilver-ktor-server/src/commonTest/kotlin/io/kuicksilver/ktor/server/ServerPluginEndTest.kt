@@ -27,12 +27,14 @@ import io.ktor.server.application.install
 import io.ktor.server.engine.connector
 import io.ktor.server.http.HttpRequestLifecycle
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.receiveText
 import io.ktor.server.response.ApplicationSendPipeline
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
@@ -40,6 +42,7 @@ import io.ktor.server.websocket.webSocketRaw
 import io.ktor.util.AttributeKey
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.discard
 import io.ktor.utils.io.readByte
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
@@ -1095,5 +1098,117 @@ class ServerPluginEndTest {
             assertEquals(0, heard.active.value, "$protocol")
             assertEquals(List<Int?>(2) { 200 }, heard.logged.value, "$protocol")
             assertEquals(2, heard.wrapped.value, "$protocol")
+        }
+
+    /**
+     * A response head above the client's limit on a field section (SETTINGS_MAX_HEADER_LIST_SIZE, RFC 9113 section 6.5.2;
+     * SETTINGS_MAX_FIELD_SECTION_SIZE, RFC 9114 section 4.2.2) is not sent: the call failed on the server, its client did not
+     * leave. Its error response carries the same fields here and cannot go either.
+     */
+    @Test fun negative_aResponseHeadAboveTheClientsLimitIsTheServersFailure() =
+        eachProtocol { protocol ->
+            if (protocol == Protocol.H1) return@eachProtocol // no such limit
+            val heard = Heard()
+            val (server, port) =
+                server(protocol, heard) {
+                    routing {
+                        get("/big") {
+                            call.response.headers.append("x-big", "v".repeat(2_000))
+                            call.respondText("never")
+                        }
+                        get("/ok") { call.respondText("ok") }
+                    }
+                }
+            try {
+                if (protocol == Protocol.H2) {
+                    RawH2Client.connect(port).use { raw ->
+                        raw.preface(0x6 to 1_000L)
+                        raw.headers(1, RawH2Client.get("/ok"))
+                        assertNotNull(raw.await { it.stream == 1 && it.endStream })
+                        raw.headers(3, RawH2Client.get("/big"))
+                        val end = assertNotNull(raw.await { it.stream == 3 })
+                        assertEquals(RawFrame.RST_STREAM, end.type)
+                        assertEquals(0x2, end.errorCode, "INTERNAL_ERROR")
+                        heard.awaitEnded(2)
+                    }
+                } else {
+                    val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+                    try {
+                        val c =
+                            ep.connect(
+                                InetSocketAddress("127.0.0.1", port),
+                                ServerFixtures.clientTls(alpn = listOf("h3")),
+                                settings = http3Settings { maxFieldSectionSize = 1_000 },
+                            )
+                        assertEquals(200, c.request(http3Request("GET", "server.test", "/ok")).also { it.body.discard() }.status)
+                        assertTrue(runCatching { c.request(http3Request("GET", "server.test", "/big")) }.isFailure)
+                        heard.awaitEnded(2)
+                        c.close()
+                    } finally {
+                        ep.close()
+                    }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+            assertEquals(listOf<Int?>(200, 500), heard.ended.value, "$protocol: requestEnded")
+            assertEquals(listOf<Int?>(200, 500), heard.logged.value, "$protocol: logged once each")
+            assertTrue(heard.causes.value.last() is IOException, "$protocol: ${heard.causes.value.last()}")
+            assertEquals(0, heard.active.value, "$protocol: the gauge of active calls")
+        }
+
+    /**
+     * The other direction: request trailers above our limit fail the body under the handler, and the answer it still tries
+     * fails with the same reason. That is the client's doing, not a response this side refused.
+     */
+    @Test fun negative_requestTrailersAboveOurLimitAreNotTheServersFailure() =
+        eachProtocol { protocol ->
+            if (protocol == Protocol.H1) return@eachProtocol // no field section of its own
+            val heard = Heard()
+            val limits: KuicksilverApplicationEngine.Configuration.() -> Unit = {
+                http2 { settings { maxFieldSectionSize = 1_000 } }
+                http3 { settings { maxFieldSectionSize = 1_000 } }
+            }
+            val (server, port) =
+                server(protocol, heard, configure = limits) {
+                    routing {
+                        post("/upload") {
+                            heard.started.update { it + 1 }
+                            assertTrue(runCatching { call.receiveText() }.isFailure)
+                            call.respondText("never") // the client has its answer, a 431 or a reset
+                        }
+                    }
+                }
+            val post = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/upload")
+            val trailers = listOf("x-big" to "v".repeat(1_500))
+            try {
+                if (protocol == Protocol.H2) {
+                    RawH2Client.connect(port).use { raw ->
+                        raw.preface()
+                        raw.headers(1, post, endStream = false)
+                        heard.awaitStarted(1)
+                        raw.headers(1, trailers)
+                        heard.awaitEnded(1)
+                    }
+                } else {
+                    val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+                    try {
+                        val c = ep.connect(InetSocketAddress("127.0.0.1", port), ServerFixtures.clientTls(alpn = listOf("h3")))
+                        val st = c.quic.openBidi()
+                        st.output.writeFully(rawHeadersFrame(rawFieldSection(post)))
+                        st.output.flush()
+                        heard.awaitStarted(1)
+                        st.output.writeFully(rawHeadersFrame(rawFieldSection(trailers)))
+                        st.output.flush()
+                        heard.awaitEnded(1)
+                        c.close()
+                    } finally {
+                        ep.close()
+                    }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+            heard.assertEndedOnce("$protocol", 1, 499)
         }
 }

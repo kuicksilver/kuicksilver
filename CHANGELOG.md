@@ -218,6 +218,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2 server: a response head or trailers above the client's `SETTINGS_MAX_HEADER_LIST_SIZE` fail with
+  `Http2Exception.FieldSectionTooLarge` instead of an internal exception. Over HTTP/3 the Ktor server no longer reports a
+  call with such a head to its plugins as 499 (the client left), but as 500.
 - HTTP/3 client: after a rejected 0-RTT the `SETTINGS_MAX_FIELD_SECTION_SIZE` remembered from the earlier connection no
   longer fails requests that go out before the server's new SETTINGS arrive.
 - HTTP/3 client: a request that waits for its stream while the server's SETTINGS arrive is held to their

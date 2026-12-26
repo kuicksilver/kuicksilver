@@ -422,7 +422,7 @@ internal fun H3Session.checkPeerFieldLimit(
     var size = 0L
     for ((n, v) in fields.withOctetValues()) {
         size += entrySize(n, v)
-        if (size > limit) throw Http3Exception.FieldSectionTooLarge(streamId, limit)
+        if (size > limit) throw Http3Exception.FieldSectionTooLarge(streamId, limit, sending = true)
     }
 }
 

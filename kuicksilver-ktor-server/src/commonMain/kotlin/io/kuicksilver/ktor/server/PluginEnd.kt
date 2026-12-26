@@ -13,6 +13,8 @@ import io.ktor.server.routing.RoutingCall
 import io.ktor.util.AttributeKey
 import io.ktor.util.cio.ChannelIOException
 import io.ktor.utils.io.ConnectionClosedException
+import io.kuicksilver.http2.runtime.Http2Exception
+import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.ktor.network.MAX_CAUSE_DEPTH
 import io.kuicksilver.ktor.server.h1.RequestBodyTimeout
 import io.kuicksilver.ktor.server.h1.routingCallOf
@@ -73,13 +75,20 @@ private fun engineResponseOf(call: PipelineCall) =
 
 /**
  * Whether [call], whose coroutine this is, has nobody left to answer as it ends with [failure]: it was cancelled, and not by
- * a failure of its own ([ownFailure]), or its connection failed. Asked before the engine resets the call's stream: over
+ * a failure of its own ([ownFailure]), or its connection failed; not when the response was above the client's limit on a
+ * field section, which this side refused to send. Asked before the engine resets the call's stream: over
  * HTTP/2 the reset itself cancels the call.
  */
 internal suspend fun callIsGone(
     call: ApplicationCall,
     failure: Throwable?,
-): Boolean = call.ownFailure() == null && (!currentCoroutineContext().isActive || failure is IOException)
+): Boolean = call.ownFailure() == null && (!currentCoroutineContext().isActive || (failure is IOException && !isRefusedSection(failure)))
+
+/** A section of the client's above our limit is no such refusal: the request failed, by the client's doing. */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+private fun isRefusedSection(failure: IOException) =
+    (failure is Http2Exception.FieldSectionTooLarge && failure.sending) ||
+        (failure is Http3Exception.FieldSectionTooLarge && failure.sending)
 
 /** The job of the engine's handler of a call, the parent of the call's own: see [ownFailure]. */
 private val HandlerJobKey = AttributeKey<Job>("KuicksilverHandlerJob")
