@@ -369,6 +369,15 @@ complete its handshake stores its key and the others must have the same, or they
 Kuicksilver sees to that for each `TofuStore` instance; a store that several processes or instances write to must refuse
 (throw from) a `put` for a name that has another pin by then.
 
+The store's names are host names without a port, so all services of a host share one key; a host whose services have keys of
+their own needs a `TofuStore` for each. An IPv6 address has one name, the text RFC 5952 recommends (`2001:db8::1`, no
+brackets), however the URL spells it. Up to 0.3.0-rc1 the store was given the URL's spelling. An entry of that time is still
+found: when the store has none under the address's name, it is asked for the spelling of the connection and for the
+address's regular spellings (no `::` or one for any run of zero groups, leading zeros in all groups or none, the last
+32 bits in hex or as an IPv4 address), and the key found is stored under the address's name once a handshake with it
+completed. Only a spelling that pads some of the groups (`2001:db8:0:00::1`) is not found from another one; if your store
+may hold one, rename it to `HostName.normalize(name).value`.
+
 `TrustConfig.Custom` hands trust to your verifier and still
 runs the shared name check afterwards (it is marked `@DelicateKuicksilverApi` for that reason).
 

@@ -261,6 +261,8 @@ internal class Verification(
         val name: String,
         val pin: SpkiSha256,
         val presented: List<Certificate>,
+        /** The store has [pin] for the host already, under an older spelling of its address ([olderEntry]). */
+        val known: Boolean,
     )
 
     /**
@@ -269,7 +271,9 @@ internal class Verification(
      * time for a name ([TofuTurns]): the key it has now is the first one seen, and this connection must have the same, or it
      * fails with a [TlsException.Verify] ([VerifyReason.PinMismatch]) and the store keeps what it has. A store that fails,
      * also with a [CancellationException] of its own, fails with a [TlsException.Protocol] that has the store's failure as
-     * its cause; only the caller's own cancellation goes on.
+     * its cause; only the caller's own cancellation goes on. A key the store had under an older spelling of an address
+     * is stored under its name the same way, but a store that does not take it fails nothing: the connection was trusted
+     * on the entry it has, which stays.
      */
     suspend fun commitTrust() {
         val p = pendingTofu ?: return
@@ -279,6 +283,7 @@ internal class Verification(
                 TofuTurns.inTurn(p.store, p.name) { p.store.get(p.name) ?: p.pin.also { p.store.put(p.name, it) } }
             } catch (t: Throwable) {
                 if (t is CancellationException) currentCoroutineContext().ensureActive()
+                if (p.known) return
                 throw TlsException.Protocol(null, "the TofuStore could not remember the key of ${p.name}", t)
             }
         if (stored != p.pin) throw TlsException.Verify(VerifyReason.PinMismatch(listOf(p.pin), p.name), p.presented)
@@ -332,18 +337,21 @@ internal class Verification(
             )
         }
         val leaf = presented[0].spkiSha256
-        val known = store.get(reference.value)
+        val own = store.get(reference.value)
+        val known = own ?: olderEntry(store, reference)
         return when {
             known == null && !firstContact -> {
                 VerifyResult.Rejected(VerifyReason.Custom("no pin known for the ECH public_name ${reference.value}"))
             }
 
             known == null -> {
-                pendingTofu = PendingTofu(store, reference.value, leaf, presented) // stored once the handshake completed (commitTrust)
+                // stored once the handshake completed (commitTrust)
+                pendingTofu = PendingTofu(store, reference.value, leaf, presented, known = false)
                 VerifyResult.Accepted(presented)
             }
 
             known == leaf -> {
+                if (own == null) pendingTofu = PendingTofu(store, reference.value, leaf, presented, known = true)
                 VerifyResult.Accepted(presented)
             }
 
@@ -351,5 +359,22 @@ internal class Verification(
                 VerifyResult.Rejected(VerifyReason.PinMismatch(listOf(leaf), reference.value))
             }
         }
+    }
+
+    /**
+     * The key [store] has for an IPv6 address under another text than its name: up to 0.3.0-rc1 the store was given the address
+     * as the caller spelled it. Asked before a first contact only: for the spelling of this connection, then for the regular
+     * ones ([ipv6Spellings]).
+     */
+    private suspend fun olderEntry(
+        store: TofuStore,
+        reference: HostName,
+    ): SpkiSha256? {
+        val ip = if (reference.isIpLiteral) ipLiteralBytes(reference.value) else null
+        if (ip?.size != 16) return null
+        for (spelling in setOf(reference.given) + ipv6Spellings(ip)) {
+            if (spelling != reference.value) store.get(spelling)?.let { return it }
+        }
+        return null
     }
 }

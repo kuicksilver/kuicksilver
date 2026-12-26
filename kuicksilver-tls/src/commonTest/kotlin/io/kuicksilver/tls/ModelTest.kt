@@ -130,6 +130,30 @@ class HostNameTest {
         assertFalse(HostName.normalize("a.b").isIpLiteral)
     }
 
+    /** RFC 5952: one text per IPv6 address, so two spellings of it are one name; an IPv4-mapped one is no IPv4 address. */
+    @Test fun negative_anIpv6AddressHasOneSpelling() {
+        for ((given, value) in listOf(
+            "2001:DB8:0:0:0:0:0:1" to "2001:db8::1",
+            "[2001:0db8::0001]" to "2001:db8::1",
+            "2001:db8:0:1:1:1:1:1" to "2001:db8:0:1:1:1:1:1", // section 4.2.2: one zero group is not shortened
+            "2001:db8::1:1:1:1:1" to "2001:db8:0:1:1:1:1:1",
+            "2001:0:0:1:0:0:0:1" to "2001:0:0:1::1", // section 4.2.3: the longest run
+            "2001:db8:0:0:1:0:0:1" to "2001:db8::1:0:0:1", // the first of two equal ones
+            "0:0:0:0:0:0:0:0" to "::",
+            "::13.1.68.3" to "::d01:4403",
+            "0:0:0:0:0:FFFF:7f00:1" to "::ffff:127.0.0.1", // section 5
+            "::ffff:127.0.0.1" to "::ffff:127.0.0.1",
+            "1:0:0:0:0:0:0:0" to "1::",
+        )) {
+            val name = HostName.normalize(given)
+            assertEquals(value, name.value, given)
+            assertTrue(name.isIpLiteral)
+            assertEquals(name, HostName.normalize(name.value))
+            assertTrue(ipLiteralBytes(given.trim('[', ']')).contentEquals(ipLiteralBytes(value)), given)
+        }
+        assertTrue(HostName.normalize("::ffff:127.0.0.1") != HostName.normalize("127.0.0.1"))
+    }
+
     @Test fun wildcardNotAllowed() {
         assertFailsWith<TlsException.Config> { HostName.normalize("*.wild.test") }
     }

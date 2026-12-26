@@ -3077,6 +3077,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTls12Ksl
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTls12KslServerTest.negative_tls12ServerWithoutEmsIsRefused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTls12KslServerTest.tls12SessionIsResumedOnTheEnginesNextConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTls12KslServerTest.webSocketOverH2OnATls12Connection
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTofuAddressTest.negative_aTofuKeyHoldsForEverySpellingOfAnAddress
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientTofuAddressTest.negative_theTlsLayerWritesAnAddressAsTheOriginsDo
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebSocketCloseOrderTest.clientClosesPlainServerClosesTcpFirst
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebSocketCloseOrderTest.clientClosesTlsServerClosesFirst
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientWebSocketCloseOrderTest.h2ClientClosesServerEndsStreamFirst
@@ -9375,6 +9377,7 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostMatchTest.negative_partial
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostNameTest.emptyRejected
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostNameTest.ipLiteralsDetected
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostNameTest.lowercaseAndTrailingDot
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostNameTest.negative_anIpv6AddressHasOneSpelling
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostNameTest.negative_nonAsciiHostRejected
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostNameTest.negative_sloppyIdentifiersRejected
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.HostNameTest.validIdentifiersAtTheLimitsAreAccepted
@@ -9764,10 +9767,16 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuCommitTest.negative_tcpSto
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuCommitTest.quicFirstContactPinsOnceTheHandshakeCompleted
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuCommitTest.tcpFirstContactPinsOnceTheHandshakeCompleted
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.aCancelledFirstContactHoldsNobodyUp
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.aStoreThatCannotTakeTheNewNameKeepsWorking
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.anotherStoreIsNotHeldUp
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_aFirstContactWaitsForTheOneBeingStored
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_aKeyUnderAnOlderSpellingIsNoFirstContact
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_aStoreThatCannotBeReadAgainFailsTheConnection
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_aTcpConnectionWithAnotherKeyThanTheOneStoredMeanwhileFails
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_anIrregularSpellingIsFoundByItself
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_anOlderEntryDoesNotReplaceANewerKey
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_oneKeyForEverySpellingOfAnAddress
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_theAddressesOwnEntryDecides
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.twoFirstContactsWithOneKeyBothPass
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TrailingBytesVerifyTest.negative_aLongerThanMinimalOuterLengthIsRefused

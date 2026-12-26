@@ -135,7 +135,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>260 controls in 67 test classes</summary>
+<details><summary>268 controls in 68 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -147,6 +147,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ClientHostPinsTest`: `negative_aMismatchFailsOnEveryProtocolNamingTheHostAndTheChain`, `negative_aRedirectMeetsTheNewHostsPins`, `negative_aResumedConnectionIsHeldToThePins`, `negative_aTunnelCarriesTheOriginsPinsAndTheProxyHopItsOwn`, `negative_anAltSvcAlternativeMeetsTheOriginsPins`, `negative_anHttpsRecordTargetMeetsTheOriginsPins`, `negative_coalescingNeedsEqualPins`, `negative_h2CoalescesOnlyHostsWithEqualPins`, `negative_h3CoalescesOnlyHostsWithEqualPins`, `negative_noSpellingOfAPinnedHostEscapesThePins`, `negative_pinsNeverReplaceTheTrust`, `negative_pinsOnTofuOrCustomAreRefused`, `negative_pinsWithAPinnedTrustAreRefused`, `negative_proxyPinsWithAPinnedProxyTrustAreRefused`, `negative_theScopeIsLeafByDefault`, `negative_zeroRttIsHeldToThePins`
 - `ClientTls12JdkServerTest`: `negative_pinsHoldOverTls12`
 - `ClientTls12KslServerTest`: `negative_pinsHoldOverTls12`
+- `ClientTofuAddressTest`: `negative_aTofuKeyHoldsForEverySpellingOfAnAddress`, `negative_theTlsLayerWritesAnAddressAsTheOriginsDo`
 - `DetachedVerifierTest`: `negative_aCallCancelledBeforeItsThreadNeverRuns`, `negative_aCancelledCallerDoesNotWaitForTheVerifier`, `negative_theHandshakeDeadlineDoesNotWaitForTheVerifier`
 - `EngineMainTest`: `negative_clientAuthKeyWithoutTheIdentityFilesRefused`
 - `GivenUpConnectionTest`: `negative_aCallerCancelledAfterTheHandshakeSendsAnAlertOrCloseNotify`, `negative_aClientThatMissesThePinsReadsAnAlertUnderBothVersions`, `negative_aContextCancelledAfterTheHandshakeSendsAnAlertOrCloseNotify`, `negative_aDeadlineThatPassesAfterTheHandshakeSendsAnAlertOrCloseNotify`, `negative_aFirstContactRefusedAsItIsStoredNamesItsAlertOrSendsCloseNotify`, `negative_aJobThatEndsWithTheHandshakeSendsAnAlertOrCloseNotify`, `negative_aRefusalReachesThePeerOverANarrowTransport`, `negative_aServerThatMissesThePinsReadsAnAlertUnderBothVersions`, `negative_aServersDeadlineThatPassesAfterTheHandshakeSendsAnAlertOrCloseNotify`, `negative_aServersRefusalAfterTheHandshakeNamesItsAlertOrSendsCloseNotify`, `negative_aStoreThatFailsAfterTheHandshakeEndsWithAnAlertOrCloseNotify`
@@ -154,7 +155,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H1CloseNotifyRuleTest`: `negative_aResponseRecordTheClientCannotDecryptEndsWithItsAlertAndAFin`, `negative_aWebSocketCloseThatCannotSendCloseNotifyResetsTheConnection`, `negative_anOrderlyClosePastItsBoundResetsTheConnection`
 - `HandshakeTest`: `negative_serverDefersOneRttUntilFinished`
 - `HostMatchTest`: `negative_aNameOutsideAsciiMatchesNothing`, `negative_commonNameIsNeverUsed`, `negative_dnsNameSpellingAnAddressIsNoIpId`, `negative_ipv4WithLeadingZerosIsNoAddress`, `negative_matchesWhatOpenSslMatches`, `negative_namesAndAddressesTheLeafDoesNotCarry`, `negative_partialWildcardMatchesNothing`
-- `HostNameTest`: `negative_nonAsciiHostRejected`, `negative_sloppyIdentifiersRejected`
+- `HostNameTest`: `negative_anIpv6AddressHasOneSpelling`, `negative_nonAsciiHostRejected`, `negative_sloppyIdentifiersRejected`
 - `HostPinsTest`: `negative_badPatternsAreRefused`, `negative_badPinsAreRefusedWithTheReason`, `negative_hostSpellingsDoNotEscapeThePins`
 - `HttpPairSuite`: `negative_untrustedServerIsRefused`
 - `IdentityFileWatcherTest`: `negative_expiredChainKeepsOldAndWarnsOnce`
@@ -195,7 +196,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `TlsTransportEndTest`: `negative_aReadChannelOpenedAfterTheOutputFailedIsNoLocalClose`, `negative_aWriteAfterTheInputFailedIsNoLocalClose`, `negative_channelsOpenedAfterTheInputFailedAreNoLocalClose`
 - `TlsWriteFailureTest`: `negative_aCancelledTransportInputFailsTheInputWithATlsException`, `negative_aCancelledTransportOutputFailsTheOutput`, `negative_aCancelledTransportOutputMetByTheDrainerFailsBothChannels`, `negative_aFailedOutputOverAFullTransportIsBounded`, `negative_aTransportCancelledDuringTheHandshakeIsATlsFailure`, `negative_anOutputCancelledUnderHeldInputEndsTheInputWithItsCause`, `negative_anOutputCancelledWithACancellationFailsTheConnection`, `negative_plaintextReceivedBeforeAFailedDrainIsDelivered`, `negative_plaintextReceivedBeforeAFailedWriteIsDelivered`, `negative_whatAServerReceivedBeforeAFailedDrainIsDelivered`
 - `TofuCommitTest`: `negative_tcpStoreThatFailsFailsTheConnection`
-- `TofuOverlapTest`: `negative_aFirstContactWaitsForTheOneBeingStored`, `negative_aStoreThatCannotBeReadAgainFailsTheConnection`, `negative_aTcpConnectionWithAnotherKeyThanTheOneStoredMeanwhileFails`, `negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey`
+- `TofuOverlapTest`: `negative_aFirstContactWaitsForTheOneBeingStored`, `negative_aKeyUnderAnOlderSpellingIsNoFirstContact`, `negative_aStoreThatCannotBeReadAgainFailsTheConnection`, `negative_aTcpConnectionWithAnotherKeyThanTheOneStoredMeanwhileFails`, `negative_anIrregularSpellingIsFoundByItself`, `negative_anOlderEntryDoesNotReplaceANewerKey`, `negative_oneKeyForEverySpellingOfAnAddress`, `negative_theAddressesOwnEntryDecides`, `negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey`
 - `TofuRuntimeTest`: `negative_aConnectionClosedAtOncePinsItsKeyAndAnotherKeyIsRefused`, `negative_aStoreThatFailsFailsTheConnection`, `negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout`
 - `TrailingBytesVerifyTest`: `negative_aLongerThanMinimalOuterLengthIsRefused`, `negative_applicationVerifierIsNotAskedAboutBytesAfterACertificate`, `negative_platformTrustRefusesBytesAfterACertificate`
 - `TrustConfigTest`: `negative_pinnedOverExpectedNameCustomIsConfigError`

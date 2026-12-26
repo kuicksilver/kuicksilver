@@ -2163,8 +2163,11 @@ public class SessionCache(
             ech: Boolean = false,
             revocation: RevocationPolicy = RevocationPolicy.StapledIfPresent,
         ): String =
-            "$sni|$reference|${trust.cacheKey()}|id:${identity?.chain?.firstOrNull()?.spkiSha256 ?: "none"}" +
+            "${sni?.let(::nameKey)}|$reference|${trust.cacheKey()}|id:${identity?.chain?.firstOrNull()?.spkiSha256 ?: "none"}" +
                 (if (ech) "|ech" else "") + if (revocation == RevocationPolicy.Off) "|no-status" else ""
+
+        /** [serverName] as the keys have it: a host's sessions are its own however it was spelled. */
+        private fun nameKey(serverName: String): String = runCatching { HostName.normalize(serverName).value }.getOrDefault(serverName)
     }
 
     /** Removes and returns the newest live ticket of [key]: a ticket is used at most once (RFC 9846 appendix C.4). */
@@ -2305,13 +2308,14 @@ public class SessionCache(
     @ExperimentalKuicksilverApi
     public suspend fun dropQuic(serverName: String): Int =
         mutex.withLock {
+            val name = nameKey(serverName)
             var n = 0
             val it = entries.entries.iterator()
             while (it.hasNext()) {
                 val (k, l) = it.next()
                 // "quic|<alpn>|<sni>|...": an ALPN list is joined with commas, never with "|"
                 val parts = k.split('|', limit = 4)
-                if (parts.size < 3 || parts[0] != "quic" || parts[2] != serverName) continue
+                if (parts.size < 3 || parts[0] != "quic" || parts[2] != name) continue
                 l.forEach { e -> e.close() }
                 n += l.size
                 count -= l.size

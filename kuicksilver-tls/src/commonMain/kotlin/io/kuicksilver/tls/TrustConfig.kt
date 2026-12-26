@@ -387,10 +387,20 @@ public class VerificationContext internal constructor(
  * Within a process, connections that share an instance take turns for a name: one [get] and, when it answers null, the [put],
  * with no other in between. A storage with several writers (processes, or several instances over one file) must keep the first
  * key itself: a [put] for a name that has another pin by then must throw and change nothing.
+ *
+ * A name is a [HostName.value]: a DNS name in lower case without a final dot, or an address, an IPv6 one in the text RFC 5952
+ * recommends (`2001:db8::1`), without brackets. Up to 0.3.0-rc1 an IPv6 address came as the caller spelled it. For an address
+ * the store does not know, [get] is therefore asked for its other regular spellings too (at most about a hundred, before a
+ * first contact only), a key found so decides as the address's own, and it is [put] under the address's name once a
+ * handshake with it completed. A spelling that pads some groups of the address with zeros and others not is found only
+ * for a connection that spells it so: a store that may hold one should rename it to `HostName.normalize(name).value`.
+ *
+ * The name has no port: every service of a host shares its key, whatever port it is reached on, as the
+ * pins the Ktor client has per host do. Hosts whose services have different keys on different ports need a store for each.
  */
 public interface TofuStore {
     /**
-     * The pin stored for [name] (a normalized host name), or null on first contact; may be called concurrently. A first contact
+     * The pin stored for [name], or null on first contact; may be called concurrently. A first contact
      * asks twice: when it verifies the server's key and again right before [put].
      */
     public suspend fun get(name: String): SpkiSha256?
