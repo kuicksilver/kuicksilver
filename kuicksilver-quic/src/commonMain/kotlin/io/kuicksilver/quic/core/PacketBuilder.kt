@@ -345,7 +345,7 @@ internal class PacketBuilder(
             }
         }
         congested = false // of this poll, also when no datagram is tried below
-        val quantum = c.pacer.burst(c.cc, c.rtt.smoothed, c.path.mtu)
+        val quantum = c.pacer.burst(c.cc, c.rtt.smoothed, c.path.mtu, now)
         while (count < out.capacity && bytes < quantum) {
             val buf = out.buffer(count)
             var limit = minOf(out.segmentSize, c.path.mtu)
@@ -1292,7 +1292,7 @@ internal class PacketBuilder(
                 target.cc.onPacketSent(now, p.size)
                 // the delivery-rate snapshot (draft-ietf-ccwg-bbr section 4.1.2.2)
                 (target.cc as? io.kuicksilver.quic.Bbr)?.onPacketStamped(p, now)
-                target.pacer.onSent(now, p.size, target.rtt.smoothed)
+                p.pastBurstBase = target.pacer.onSent(now, p.size, target.rtt.smoothed)
             }
             if (ackEliciting) {
                 c.timers.lastAckElicitingSent =

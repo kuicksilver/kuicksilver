@@ -83,8 +83,8 @@ public interface CongestionController {
     /**
      * Largest burst after a pause, in bytes: what the sender hands to the socket at once, then it waits for [pacingRate]. At most
      * 65 536 bytes, or two datagrams when those are larger, and at least one datagram of the path's size ([onMtuUpdate]): a smaller
-     * value counts as that. While data waits for the pacer a burst may be larger, up to the initial window and, on a path
-     * known to carry more, 64 KiB: a timer that fires late then costs no rate (RFC 9002 section 7.7).
+     * value counts as that. While data waits for the pacer a burst may be larger, to make up for a timer that fired
+     * late: up to the initial window and, on a path that took such bursts whole, 8 ms of the rate or 64 KiB (RFC 9002 section 7.7).
      */
     public val sendQuantum: Int
 }

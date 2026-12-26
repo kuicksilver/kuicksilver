@@ -323,6 +323,11 @@ internal class ConnectionLossListener(
         declaredAt: TimeMark,
     ) {
         core.spuriousLosses++
+        core.paths
+            .byId(PathId(pathId))
+            ?.takeIf { it.cc === cc }
+            ?.pacer
+            ?.onSpuriousLoss(declaredAt, now)
         (cc as? io.kuicksilver.quic.Bbr)?.onSpuriousLoss(now, declaredAt)
     }
 
@@ -362,6 +367,12 @@ internal class ConnectionLossListener(
         p: SentPacket,
     ) {
         core.lostPackets++
+        // which bursts the path takes ([io.kuicksilver.quic.recovery.BurstLimit]); a path with another controller by now started over
+        if (p.inFlight && !p.pmtuProbe) {
+            core.paths.byId(PathId(p.pathId))?.takeIf { it.cc === p.cc }?.let {
+                it.pacer.onLost(p.pastBurstBase, p.timeSent, core.now, it.rtt.smoothed)
+            }
+        }
         if (p.inFlight && !p.pmtuProbe) (p.cc as? io.kuicksilver.quic.Bbr)?.onPacketLost(p, core.now)
         core.qlog?.packetLost(space, p.zeroRtt, p.pn, core.now)
         if (p.ecnMarked) {
@@ -397,12 +408,12 @@ internal class ConnectionLossListener(
         // to no frame (and nothing reads its state before)
         val prior = if (event.kind == CongestionKind.Acked || inAckFrame) priorIndex(target) else -1
         val path = core.paths.byId(PathId(event.pathId))
-        // what the path is known to carry ([io.kuicksilver.quic.recovery.Pacer]); a path that has another controller by now started over
+        // which bursts the path takes, the other half ([onLost])
         path?.takeIf { it.cc === target }?.let {
             if (event.kind != CongestionKind.Acked) {
                 if (event.persistentCongestion) it.pacer.onPersistentCongestion()
             } else if (it.rtt.hasSample) {
-                it.pacer.onAcknowledged(event.bytes)
+                it.pacer.onAcknowledged(event.sentTime, event.bytes, event.now, it.rtt.latest, it.rtt.smoothed)
             }
         }
         if (event.kind ==

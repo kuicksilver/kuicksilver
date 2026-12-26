@@ -178,6 +178,9 @@ internal class SentPacket {
     /** The path the packet went out on (RTT samples count only for the active path; RFC 9002 section 5). */
     var pathId: Int = 0
 
+    /** It left past the initial window of its burst: its loss says that the burst was too large ([BurstLimit]). */
+    var pastBurstBase: Boolean = false
+
     /** That path's [io.kuicksilver.quic.core.Path.addressEpoch] when it went out: an acknowledgement proves the address it went to. */
     var addressEpoch: Int = 0
 
@@ -225,6 +228,7 @@ internal class SentPacket {
         zeroRtt = false
         probed = false
         pathId = 0
+        pastBurstBase = false
         cc = null
         ecnMarked =
             false

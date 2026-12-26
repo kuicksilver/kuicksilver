@@ -19,7 +19,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Bulk and paced transfers whose endpoints' timers fire late, as real ones do ([TimerModel]), and whose ACKs come in batches (Wi-Fi, a
- * receiver's GRO): the pacer (RFC 9002 section 7.7) must not turn the lateness into a lower rate, nor into bursts above its bound.
+ * receiver's GRO): the pacer (RFC 9002 section 7.7) must not lose most of the rate to the lateness, nor make it good by bursts above its
+ * bound or above what the path's buffer takes.
  */
 @OptIn(ExperimentalKuicksilverApi::class)
 class LateTimerScenarioTest {
@@ -39,9 +40,10 @@ class LateTimerScenarioTest {
         rtt: Duration,
         ackBatch: Duration,
         timers: TimerModel,
+        buffer: Long = rate / 8 * rtt.inWholeMilliseconds / 1000,
     ) = SharedBottleneck(
         seed = seed,
-        data = LinkParams(delay = rtt / 2, bandwidthBitsPerSecond = rate, queueLimitBytes = rate / 8 * rtt.inWholeMilliseconds / 1000),
+        data = LinkParams(delay = rtt / 2, bandwidthBitsPerSecond = rate, queueLimitBytes = buffer),
         acks = LinkParams(delay = rtt / 2),
         timers = timers,
     ).also { it.s2c.aggregation = ackBatch }
@@ -98,6 +100,25 @@ class LateTimerScenarioTest {
     }
 
     /**
+     * 300 Mbit/s behind a queue of 16 kB: the window of a round trip fits, a burst of 18 kB does not. Taking the acknowledged window for
+     * "knowledge that the network path to the receiver can absorb larger bursts" lost packets at every other late timer: 158 Mbit/s with
+     * CUBIC, 155 with NewReno and 146 with BBR, against 263, 222 and 230 in bursts of the initial window.
+     */
+    @Test fun aBufferSmallerThanTheBurstsIsNotOverrun() {
+        val rate = 300_000_000L
+        for ((name, cc) in controllers) {
+            val net = net(1, rate, 20.milliseconds, Duration.ZERO, coarseTick, buffer = 16_000)
+            val flow = net.addFlow(quicConfig { congestionController = cc })
+            net.run(6.seconds)
+            net.mark()
+            net.run(12.seconds)
+            val got = net.goodputBits(flow, 12.seconds)
+            println("$name, 16 kB: ${got / 1000} kbit/s, largest burst ${flow.largestBurst}")
+            assertTrue(got > rate * 55 / 100, "$name: ${got / 1000} kbit/s of ${rate / 1000}")
+        }
+    }
+
+    /**
      * RFC 9002 section 7.8: "When bytes in flight is smaller than the congestion window and sending is not pacing limited, the congestion
      * window is underutilized". An application that writes 60 kB every 40 ms has never more than that in flight; each burst waits for the
      * pacer, and each ACK then grew the window: 2.2 MB after 10 s, all of it free to go at the application's next bulk write.
@@ -124,7 +145,10 @@ class LateTimerScenarioTest {
         }
     }
 
-    /** The bound at the start and after a pause (RFC 9002 section 7.7): the initial window at once, 12 000 bytes, until the path answers. */
+    /**
+     * The bound at the start and after a pause (RFC 9002 section 7.7): the initial window at once, 12 000 bytes, until the path answers. It
+     * held before late timers were made up for, too: a guard of that change, which fails when a pause is credited like a late timer.
+     */
     @Test fun aPauseLeavesNoLargerBurstThanTheInitialWindow() {
         for ((name, cc) in controllers) {
             val net = net(5, 300_000_000L, 20.milliseconds, 4.milliseconds, coarseTick)

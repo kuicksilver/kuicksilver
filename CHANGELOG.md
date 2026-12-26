@@ -223,11 +223,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
-- QUIC: uploads and downloads no longer lose speed to late timers. The operating system and the coroutine timer wake a sender
+- QUIC: uploads and downloads lose less speed to late timers. The operating system and the coroutine timer wake a sender
   1 to 16 ms late, longer than a burst lasts above about 100 Mbit/s, and that time was lost whenever acknowledgments came in
-  batches (Wi-Fi) or the data in portions. Simulated at 300 Mbit/s and 20 ms: CUBIC 84 -> 288 Mbit/s, BBR 53 -> 283. A burst is still
-  at most the initial congestion window at the start, after a pause and on a new path, and at most 64 KiB on a path that has
-  proved to carry more (RFC 9002 section 7.7).
+  batches (Wi-Fi) or the data in portions. Simulated at 300 Mbit/s and 20 ms with batches of 4 ms: CUBIC 85 -> 288 Mbit/s and BBR
+  50 -> 274 with timers up to 1 ms late, 34 -> 138 and 3 -> 106 with timers up to 16 ms late. A burst is still at most the initial
+  congestion window at the start, after a pause and on a new path. Larger ones, up to 64 KiB, go only to make up for a late timer
+  and only on a path that took the smaller ones whole; a loss there ends them for a while (RFC 9002 section 7.7).
 - QUIC, `congestionController = { Bbr() }`: with late timers the rate no longer falls further and further during a transfer
   (simulated at 50 Mbit/s: from 30 to 10 Mbit/s within 40 s, and to 2 with a timer of 16 ms).
 - QUIC: a poll of `ConnectionCore` that filled its `PacketBatch` left the rest waiting for the peer's next packet. `nextTimeout()` is
