@@ -231,13 +231,56 @@ public class QuicSessionTicket internal constructor(
 }
 
 /**
+ * The questions a QUIC handshake asks outside its loop, answered from the session's configuration: is this chain trusted, is a
+ * first contact remembered, which identity serves this ClientHello. They may suspend (a verifier's network call, a store on disk), and
+ * none of them touches the handshake, so they run off the loop; the transport hands their results back to the [QuicTlsSession].
+ */
+@SubclassOptInRequired(ExperimentalKuicksilverApi::class)
+public interface QuicTlsDecisions {
+    /** Runs the configured trust (platform, custom, TOFU, pins) for a [DriveResult.WantVerify]; the caller then passes the result to [QuicTlsSession.resumeVerify]. */
+    public suspend fun verifyPeer(chain: List<Certificate>): VerifyResult
+
+    /**
+     * Whether [commitTrust] has something to store: the handshake completed ([TlsEvent.HandshakeDone]) after [verifyPeer] took a
+     * `TrustConfig.Tofu` first contact. False otherwise, and always for a session without such trust.
+     */
+    @ExperimentalKuicksilverApi
+    public val trustCommitPending: Boolean get() = false
+
+    /**
+     * Commits what [verifyPeer] decided to remember, once the handshake completed ([TlsEvent.HandshakeDone]): the key of a
+     * `TrustConfig.Tofu` first contact is stored only then, after the peer proved it holds the key (CertificateVerify) and the
+     * handshake (Finished). Does nothing before completion, after a failure, or when there is nothing to remember. Throws a
+     * [TlsException.Verify] when the store has another key for the name by then (another connection's first contact), to be
+     * sent as the alert of a refused chain, and a [TlsException.Protocol] when the store fails. Kuicksilver's connection runtime calls it before the connection is handed to the application, and fails the
+     * connection with that error. **A transport that drives the session itself must call it** after
+     * [TlsEvent.HandshakeDone] while [trustCommitPending]: without it a `Tofu` first contact is accepted and never remembered.
+     */
+    @ExperimentalKuicksilverApi
+    public suspend fun commitTrust() {}
+
+    /**
+     * Server, for a [DriveResult.WantSni]: asks [TlsConfig.sniSelector] about [clientHello] and builds the configuration of
+     * the identity it chose. Safe to call off the connection loop: it reads the configuration only, never the handshake.
+     * Never throws for the selector's sake: an exception from it, or an override that does not suit QUIC, becomes a
+     * selection that ends the handshake with `internal_error`. Pass the result to [QuicTlsSession.resumeSni], or [close][SniSelection.close]
+     * it. [IllegalStateException] when the configuration has no `sniSelector`, and from the default: a session that never
+     * answers [DriveResult.WantSni] has nothing to select.
+     */
+    public suspend fun selectSni(clientHello: ClientHelloInfo): SniSelection =
+        throw IllegalStateException("no SNI selection in this session")
+}
+
+/**
  * The TLS handshake of one QUIC connection, driven by the transport without any I/O of its own (RFC 9001 section 4).
  *
  * A call in the wrong state throws [IllegalStateException]; an error reported by TLS itself throws [TlsException] (most
  * failures arrive as [DriveResult.Failed] instead). The native layer's exceptions never escape.
  */
 @SubclassOptInRequired(ExperimentalKuicksilverApi::class)
-public interface QuicTlsSession : AutoCloseable {
+public interface QuicTlsSession :
+    QuicTlsDecisions,
+    AutoCloseable {
     /**
      * Sets the local transport parameters, already encoded (RFC 9000 section 18), carried in the
      * `quic_transport_parameters` extension (RFC 9001 section 8.2); call it before the first [drive].
@@ -275,39 +318,6 @@ public interface QuicTlsSession : AutoCloseable {
      * [IllegalStateException] when no verification is pending.
      */
     public fun resumeVerify(result: VerifyResult)
-
-    /** Runs the configured trust (platform, custom, TOFU, pins) for a [DriveResult.WantVerify]; the caller then passes the result to [resumeVerify]. */
-    public suspend fun verifyPeer(chain: List<Certificate>): VerifyResult
-
-    /**
-     * Whether [commitTrust] has something to store: the handshake completed ([TlsEvent.HandshakeDone]) after [verifyPeer] took a
-     * `TrustConfig.Tofu` first contact. False otherwise, and always for a session without such trust.
-     */
-    @ExperimentalKuicksilverApi
-    public val trustCommitPending: Boolean get() = false
-
-    /**
-     * Commits what [verifyPeer] decided to remember, once the handshake completed ([TlsEvent.HandshakeDone]): the key of a
-     * `TrustConfig.Tofu` first contact is stored only then, after the peer proved it holds the key (CertificateVerify) and the
-     * handshake (Finished). Does nothing before completion, after a failure, or when there is nothing to remember. Throws a
-     * [TlsException.Verify] when the store has another key for the name by then (another connection's first contact), to be
-     * sent as the alert of a refused chain, and a [TlsException.Protocol] when the store fails. Kuicksilver's connection runtime calls it before the connection is handed to the application, and fails the
-     * connection with that error. **A transport that drives the session itself must call it** after
-     * [TlsEvent.HandshakeDone] while [trustCommitPending]: without it a `Tofu` first contact is accepted and never remembered.
-     */
-    @ExperimentalKuicksilverApi
-    public suspend fun commitTrust() {}
-
-    /**
-     * Server, for a [DriveResult.WantSni]: asks [TlsConfig.sniSelector] about [clientHello] and builds the configuration of
-     * the identity it chose. Safe to call off the connection loop: it reads the configuration only, never the handshake.
-     * Never throws for the selector's sake: an exception from it, or an override that does not suit QUIC, becomes a
-     * selection that ends the handshake with `internal_error`. Pass the result to [resumeSni], or [close][SniSelection.close]
-     * it. [IllegalStateException] when the configuration has no `sniSelector`, and from the default: a session that never
-     * answers [DriveResult.WantSni] has nothing to select.
-     */
-    public suspend fun selectSni(clientHello: ClientHelloInfo): SniSelection =
-        throw IllegalStateException("no SNI selection in this session")
 
     /**
      * Resumes a handshake paused at [DriveResult.WantSni] with [selection] from this session's [selectSni], then call

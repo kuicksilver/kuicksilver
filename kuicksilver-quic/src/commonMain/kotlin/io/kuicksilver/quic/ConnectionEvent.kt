@@ -6,7 +6,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.ClientHelloInfo
 import io.kuicksilver.tls.QuicSessionTicket
-import io.kuicksilver.tls.QuicTlsSession
+import io.kuicksilver.tls.QuicTlsDecisions
 
 /** Lifecycle of a connection as the core reports it. */
 public enum class ConnectionState {
@@ -33,15 +33,33 @@ public enum class ConnectionState {
 public sealed interface ConnectionEvent {
     /**
      * The handshake completed (RFC 9001 section 4.1.1): [ConnectionCore.peerCertificates] and [ConnectionCore.negotiatedAlpn] are readable.
+     * On a client whose trust has a key to remember it comes only after [TrustCommitRequested] was answered.
      */
     public object HandshakeCompleted : ConnectionEvent
 
-    /** The handshake paused for certificate verification: run `session.verifyPeer(chain)` off the loop and pass the result to [ConnectionCore.resumeVerify]. */
+    /**
+     * The handshake paused for certificate verification: run `session.verifyPeer(chain)` off the loop and pass the result to
+     * [ConnectionCore.resumeVerify]. A `TrustConfig.Tofu` first contact accepted here is not remembered yet: [TrustCommitRequested]
+     * follows once the server proved that it holds the key.
+     */
     public class VerifyRequested internal constructor(
         /** The peer's certificate chain as presented, leaf first. */
         public val chain: List<Certificate>,
         /** The TLS session that verifies [chain][ConnectionEvent.VerifyRequested.chain]. */
-        public val session: QuicTlsSession,
+        public val session: QuicTlsDecisions,
+    ) : ConnectionEvent
+
+    /**
+     * Client with `TrustConfig.Tofu`: the handshake with a server met for the first time completed, and its key has to be stored
+     * before the connection counts as trusted. Run `session.commitTrust()` off the loop and pass what it threw, or null, to
+     * [ConnectionCore.resumeTrustCommit]: [HandshakeCompleted] comes then. Until then use no stream: events of streams the server
+     * opened may come already. Left unanswered, the connection ends with a handshake timeout, so a server whose key was never stored
+     * cannot pass for one that was.
+     */
+    @ExperimentalKuicksilverApi
+    public class TrustCommitRequested internal constructor(
+        /** The TLS session that remembers the key. */
+        public val session: QuicTlsDecisions,
     ) : ConnectionEvent
 
     /**
@@ -53,7 +71,7 @@ public sealed interface ConnectionEvent {
         /** What the ClientHello asks for: server name, ALPN offer, signature schemes. */
         public val clientHello: ClientHelloInfo,
         /** The TLS session whose handshake is paused. */
-        public val session: QuicTlsSession,
+        public val session: QuicTlsDecisions,
     ) : ConnectionEvent
 
     /** The peer opened stream [id][ConnectionEvent.StreamOpened.id] (RFC 9000 section 3.2); a lower stream of the same type it skipped gets its own event first. */

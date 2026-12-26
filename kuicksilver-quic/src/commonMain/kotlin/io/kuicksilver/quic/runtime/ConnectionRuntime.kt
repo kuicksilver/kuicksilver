@@ -973,7 +973,8 @@ internal class ConnectionRuntime(
         while (true) {
             val e = core.nextEvent() ?: break
             when (e) {
-                ConnectionEvent.HandshakeCompleted -> {
+                ConnectionEvent.HandshakeCompleted, is ConnectionEvent.TrustCommitRequested -> {
+                    core.trustCommitAwaited = false // committed below, under a bound of this runtime's own
                     negotiatedVersion = core.version // settled: no switch after the handshake (RFC 9368 section 2)
                     earlyAccepted = core.earlyDataAccepted
                     certificateCompression = core.peerCertificateCompression // read once, on the loop, like the certificates

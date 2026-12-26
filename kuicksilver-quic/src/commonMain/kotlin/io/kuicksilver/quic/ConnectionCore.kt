@@ -45,6 +45,8 @@ import io.kuicksilver.quic.core.ecnCeReceived
 import io.kuicksilver.quic.core.enableServerEarlyData
 import io.kuicksilver.quic.core.enterClosing
 import io.kuicksilver.quic.core.fail
+import io.kuicksilver.quic.core.failAt
+import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.finishPathResponses
 import io.kuicksilver.quic.core.glitch
 import io.kuicksilver.quic.core.idleDeadline
@@ -91,8 +93,10 @@ import io.kuicksilver.tls.PacketProtector
 import io.kuicksilver.tls.QuicCrypto
 import io.kuicksilver.tls.ResetKey
 import io.kuicksilver.tls.TlsConfig
+import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.VerifyResult
+import io.kuicksilver.tls.refusalAlert
 import io.kuicksilver.tls.sniSelectedFor
 import kotlin.random.Random
 
@@ -1457,6 +1461,49 @@ public class ConnectionCore internal constructor(
         }
         if (handshake.failed) return
         drainStreamEvents()
+    }
+
+    /**
+     * [ConnectionEvent.TrustCommitRequested] was raised and not answered: [ConnectionEvent.HandshakeCompleted] is held back and the
+     * handshake deadline still runs.
+     */
+    internal var trustCommitAwaited = false
+
+    /**
+     * Answers [ConnectionEvent.TrustCommitRequested] with what `session.commitTrust()` threw, null when it returned. Null raises
+     * [ConnectionEvent.HandshakeCompleted]; [TlsException.Verify] (the store has another key for the name by now) closes the connection
+     * with the alert of a refused certificate, any other failure with INTERNAL_ERROR. IllegalStateException for null while the commit was
+     * not run. An answer after the connection ended, or that nobody waits for, is ignored. [now] is the time of the call.
+     */
+    @ExperimentalKuicksilverApi
+    public fun resumeTrustCommit(
+        failure: Throwable?,
+        now: TimeMark,
+    ) {
+        if (!trustCommitAwaited || ended) return
+        if (failure == null) {
+            check(!handshake.session.trustCommitPending) { "the key is not stored: run session.commitTrust() of the event first" }
+        }
+        trustCommitAwaited = false
+        this.now = now
+        when (failure) {
+            null -> {
+                events += ConnectionEvent.HandshakeCompleted
+            }
+
+            is TlsException.Verify -> {
+                failAt(
+                    now,
+                    TransportError.crypto(tlsConfig.refusalAlert(failure.reason)),
+                    failure.message ?: "TLS failure",
+                    failure,
+                )
+            }
+
+            else -> {
+                failInternal(failure, now)
+            }
+        }
     }
 
     /**

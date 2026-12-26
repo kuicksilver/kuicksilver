@@ -539,7 +539,7 @@ sealed interface io.kuicksilver.quic/ConnectionEvent { // io.kuicksilver.quic/Co
         final val clientHello // io.kuicksilver.quic/ConnectionEvent.SniRequested.clientHello|{}clientHello[0]
             final fun <get-clientHello>(): io.kuicksilver.tls/ClientHelloInfo // io.kuicksilver.quic/ConnectionEvent.SniRequested.clientHello.<get-clientHello>|<get-clientHello>(){}[0]
         final val session // io.kuicksilver.quic/ConnectionEvent.SniRequested.session|{}session[0]
-            final fun <get-session>(): io.kuicksilver.tls/QuicTlsSession // io.kuicksilver.quic/ConnectionEvent.SniRequested.session.<get-session>|<get-session>(){}[0]
+            final fun <get-session>(): io.kuicksilver.tls/QuicTlsDecisions // io.kuicksilver.quic/ConnectionEvent.SniRequested.session.<get-session>|<get-session>(){}[0]
     }
 
     final class StopSendingReceived : io.kuicksilver.quic/ConnectionEvent { // io.kuicksilver.quic/ConnectionEvent.StopSendingReceived|null[0]
@@ -590,11 +590,16 @@ sealed interface io.kuicksilver.quic/ConnectionEvent { // io.kuicksilver.quic/Co
             final fun <get-bidi>(): kotlin/Boolean // io.kuicksilver.quic/ConnectionEvent.StreamsAvailable.bidi.<get-bidi>|<get-bidi>(){}[0]
     }
 
+    final class TrustCommitRequested : io.kuicksilver.quic/ConnectionEvent { // io.kuicksilver.quic/ConnectionEvent.TrustCommitRequested|null[0]
+        final val session // io.kuicksilver.quic/ConnectionEvent.TrustCommitRequested.session|{}session[0]
+            final fun <get-session>(): io.kuicksilver.tls/QuicTlsDecisions // io.kuicksilver.quic/ConnectionEvent.TrustCommitRequested.session.<get-session>|<get-session>(){}[0]
+    }
+
     final class VerifyRequested : io.kuicksilver.quic/ConnectionEvent { // io.kuicksilver.quic/ConnectionEvent.VerifyRequested|null[0]
         final val chain // io.kuicksilver.quic/ConnectionEvent.VerifyRequested.chain|{}chain[0]
             final fun <get-chain>(): kotlin.collections/List<io.kuicksilver.tls/Certificate> // io.kuicksilver.quic/ConnectionEvent.VerifyRequested.chain.<get-chain>|<get-chain>(){}[0]
         final val session // io.kuicksilver.quic/ConnectionEvent.VerifyRequested.session|{}session[0]
-            final fun <get-session>(): io.kuicksilver.tls/QuicTlsSession // io.kuicksilver.quic/ConnectionEvent.VerifyRequested.session.<get-session>|<get-session>(){}[0]
+            final fun <get-session>(): io.kuicksilver.tls/QuicTlsDecisions // io.kuicksilver.quic/ConnectionEvent.VerifyRequested.session.<get-session>|<get-session>(){}[0]
     }
 
     final object DatagramsReadable : io.kuicksilver.quic/ConnectionEvent // io.kuicksilver.quic/ConnectionEvent.DatagramsReadable|null[0]
@@ -831,6 +836,7 @@ final class io.kuicksilver.quic/ConnectionCore { // io.kuicksilver.quic/Connecti
     final fun resetStream(kotlin/Long, kotlin/Long) // io.kuicksilver.quic/ConnectionCore.resetStream|resetStream(kotlin.Long;kotlin.Long){}[0]
     final fun resetStreamAt(kotlin/Long, kotlin/Long, kotlin/Long) // io.kuicksilver.quic/ConnectionCore.resetStreamAt|resetStreamAt(kotlin.Long;kotlin.Long;kotlin.Long){}[0]
     final fun resumeSni(io.kuicksilver.tls/SniSelection, io.kuicksilver.quic/TimeMark) // io.kuicksilver.quic/ConnectionCore.resumeSni|resumeSni(io.kuicksilver.tls.SniSelection;io.kuicksilver.quic.TimeMark){}[0]
+    final fun resumeTrustCommit(kotlin/Throwable?, io.kuicksilver.quic/TimeMark) // io.kuicksilver.quic/ConnectionCore.resumeTrustCommit|resumeTrustCommit(kotlin.Throwable?;io.kuicksilver.quic.TimeMark){}[0]
     final fun resumeVerify(io.kuicksilver.tls/VerifyResult, io.kuicksilver.quic/TimeMark) // io.kuicksilver.quic/ConnectionCore.resumeVerify|resumeVerify(io.kuicksilver.tls.VerifyResult;io.kuicksilver.quic.TimeMark){}[0]
     final fun setPathCapabilities(io.kuicksilver.quic/PathId, io.kuicksilver.quic/IoCapabilities) // io.kuicksilver.quic/ConnectionCore.setPathCapabilities|setPathCapabilities(io.kuicksilver.quic.PathId;io.kuicksilver.quic.IoCapabilities){}[0]
     final fun setPriority(kotlin/Long, io.kuicksilver.quic/StreamPriority) // io.kuicksilver.quic/ConnectionCore.setPriority|setPriority(kotlin.Long;io.kuicksilver.quic.StreamPriority){}[0]

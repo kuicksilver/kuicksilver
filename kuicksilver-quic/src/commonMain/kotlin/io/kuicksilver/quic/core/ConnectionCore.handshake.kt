@@ -691,7 +691,13 @@ internal class ConnectionHandshakeSink(
             if (core.readKeys[1] == null) core.receiver.dropBufferedLevel(1) // refused 0-RTT is never processed (RFC 9001 section 4.6.2)
         }
         core.state = ConnectionState.Established
-        core.events += ConnectionEvent.HandshakeCompleted
+        val session = core.handshake.session
+        if (core.role == TlsRole.Client && session.trustCommitPending) {
+            core.trustCommitAwaited = true
+            core.events += ConnectionEvent.TrustCommitRequested(session)
+        } else {
+            core.events += ConnectionEvent.HandshakeCompleted
+        }
         if (core.role == TlsRole.Server) {
             core.sendHandshakeDone = true
             core.confirmHandshake()

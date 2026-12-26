@@ -146,6 +146,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the default cipher suites and one certificate for every name. Serve the port with a `tlsConnector`, or put the
   setting into the `tls { }` of the `tlsConnector` it is for.
 - QUIC (breaking), only for code that drives a `ConnectionCore` or an `EndpointCore` in an event loop of its own:
+  - a client with `TrustConfig.Tofu` gets `ConnectionEvent.TrustCommitRequested` at a first contact. Run
+    `event.session.commitTrust()` and pass what it threw, or null, to `ConnectionCore.resumeTrustCommit`;
+    `HandshakeCompleted` comes after that. Without an answer the connection ends at the handshake timeout. Until now nothing
+    asked for the commit, so the server's key was never stored and every later contact was a first one again.
+  - the `session` of `VerifyRequested` and `SniRequested` is a `QuicTlsDecisions`, with what the event asks for
+    (`verifyPeer`, `selectSni`, `commitTrust`) and none of the calls that drive the handshake, which belong to the connection.
   - once the connection ended, `openStream` returns -1 and `writeStream` takes nothing; after the loop took the `Closed`
     event, `writeStream`, `addPath`, `probePath` and a `readStream` with nothing left to read throw `IllegalStateException`.
     They answered as on a live connection, so a loop could go on writing for ever. What arrived before the end stays readable.

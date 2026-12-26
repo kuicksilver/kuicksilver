@@ -121,6 +121,7 @@ public final class io/kuicksilver/quic/ConnectionCore {
 	public final fun resetStream (JJ)V
 	public final fun resetStreamAt (JJJ)V
 	public final fun resumeSni-R7_EaNg (Lio/kuicksilver/tls/SniSelection;J)V
+	public final fun resumeTrustCommit-R7_EaNg (Ljava/lang/Throwable;J)V
 	public final fun resumeVerify-R7_EaNg (Lio/kuicksilver/tls/VerifyResult;J)V
 	public final fun setDatagramSender (Lio/kuicksilver/quic/DatagramSender;)V
 	public final fun setPathCapabilities-pqKNJPU (ILio/kuicksilver/quic/IoCapabilities;)V
@@ -189,7 +190,7 @@ public final class io/kuicksilver/quic/ConnectionEvent$SessionTicket : io/kuicks
 
 public final class io/kuicksilver/quic/ConnectionEvent$SniRequested : io/kuicksilver/quic/ConnectionEvent {
 	public final fun getClientHello ()Lio/kuicksilver/tls/ClientHelloInfo;
-	public final fun getSession ()Lio/kuicksilver/tls/QuicTlsSession;
+	public final fun getSession ()Lio/kuicksilver/tls/QuicTlsDecisions;
 }
 
 public final class io/kuicksilver/quic/ConnectionEvent$StopSendingReceived : io/kuicksilver/quic/ConnectionEvent {
@@ -228,9 +229,13 @@ public final class io/kuicksilver/quic/ConnectionEvent$StreamsAvailable : io/kui
 	public final fun getBidi ()Z
 }
 
+public final class io/kuicksilver/quic/ConnectionEvent$TrustCommitRequested : io/kuicksilver/quic/ConnectionEvent {
+	public final fun getSession ()Lio/kuicksilver/tls/QuicTlsDecisions;
+}
+
 public final class io/kuicksilver/quic/ConnectionEvent$VerifyRequested : io/kuicksilver/quic/ConnectionEvent {
 	public final fun getChain ()Ljava/util/List;
-	public final fun getSession ()Lio/kuicksilver/tls/QuicTlsSession;
+	public final fun getSession ()Lio/kuicksilver/tls/QuicTlsDecisions;
 }
 
 public final class io/kuicksilver/quic/ConnectionInfo {

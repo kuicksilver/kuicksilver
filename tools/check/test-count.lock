@@ -7850,6 +7850,11 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TlsKeyUpdateMessageTest
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TlsKeyUpdateMessageTest.negative_tlsKeyUpdateFromClientIsCryptoError0x10a
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TlsKeyUpdateMessageTest.negative_tlsKeyUpdateFromServerIsCryptoError0x10a
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TlsKeyUpdateMessageTest.negative_tlsKeyUpdateSplitAcrossFramesIsCryptoError0x10a
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.aFirstContactCompletesOnceItsKeyIsStored
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.negative_aStoreThatFailsEndsTheConnection
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.negative_anAnswerWithoutACommitIsRefused
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.negative_anUnansweredRequestEndsTheConnection
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.negative_anotherKeyStoredMeanwhileIsARefusedCertificate
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.VersionUpgradeTest.clientPreferringV2StartsInV1AndUpgrades
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.VersionUpgradeTest.clientStartingInV2
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.VersionUpgradeTest.compatibleUpgradeV1ToV2
