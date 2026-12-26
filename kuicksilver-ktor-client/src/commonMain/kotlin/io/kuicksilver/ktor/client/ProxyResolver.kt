@@ -363,11 +363,11 @@ internal class NoProxy private constructor(
     }
 }
 
-private fun isMapped(ip: ByteArray): Boolean =
+internal fun isMapped(ip: ByteArray): Boolean =
     ip.size == 16 && (0 until 10).all { ip[it] == 0.toByte() } && ip[10] == 0xff.toByte() && ip[11] == 0xff.toByte()
 
 /** [ip], or the IPv4 address it maps (`::ffff:a.b.c.d`). */
-private fun unmapped(ip: ByteArray): ByteArray = if (isMapped(ip)) ip.copyOfRange(12, 16) else ip
+internal fun unmapped(ip: ByteArray): ByteArray = if (isMapped(ip)) ip.copyOfRange(12, 16) else ip
 
 private fun prefixMatches(
     net: ByteArray,
@@ -449,7 +449,7 @@ internal fun parseWinInetProxy(
 ): ResolvedProxy? {
     val host = socketHost(url.host)
     if (isLoopback(host)) return null
-    if (bypass != null && winInetBypasses(bypass, host)) return null
+    if (bypass != null && winInetBypasses(bypass, url.host)) return null
     val entries = proxy?.split(';', ' ', '\t', '\n')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: return null
     var plain: String? = null
     val byScheme = HashMap<String, String>()
@@ -481,19 +481,22 @@ internal fun parseWinInetProxy(
     }
 }
 
-/** Whether a WinINet bypass list covers [host]. */
+/**
+ * Whether a WinINet bypass list covers [host], as [policyHost] reads it and the entries: an entry for an address or a name
+ * covers it in every spelling, and one with a `*` is matched with that text.
+ */
 internal fun winInetBypasses(
     bypass: String,
     host: String,
 ): Boolean {
-    val h = host.lowercase()
+    val h = policyHost(host)
     for (raw in bypass.split(';', ' ', '\t', '\n').map { it.trim().lowercase() }.filter { it.isNotEmpty() }) {
         if (raw == "<local>") {
             // a dot-less name; a dot-less number is an address to the engine (`167772161`), no name
             if ('.' !in h && literalAddressOf(h) == null) return true
             continue
         }
-        if (glob(raw.removePrefix("http://").removePrefix("https://"), h)) return true
+        if (glob(policyHost(raw.removePrefix("http://").removePrefix("https://")), h)) return true
     }
     return false
 }

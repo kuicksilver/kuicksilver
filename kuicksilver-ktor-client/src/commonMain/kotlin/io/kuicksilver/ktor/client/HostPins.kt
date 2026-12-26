@@ -188,7 +188,7 @@ internal object PinHosts {
                 throw IllegalArgumentException(e.message, e)
             }
         require(prefix.isEmpty() || !name.isIpLiteral) { "a wildcard in front of an IP literal" }
-        if (name.isIpLiteral) return ipText(name.value)
+        if (name.isIpLiteral) return policyHost(name.value)
         for (label in name.value.split('.')) {
             if (label.startsWith("xn--")) require(Punycode.roundTrips(label.substring(4))) { "$label is not a valid A-label" }
         }
@@ -203,36 +203,7 @@ internal object PinHosts {
      */
     fun canonicalHost(host: String): String {
         val name = HostName.normalize(host)
-        return if (name.isIpLiteral) ipText(name.value) else name.value
-    }
-
-    private fun ipText(literal: String): String {
-        val b = parseIpLiteral(literal) ?: throw IllegalArgumentException("$literal is not an IP literal")
-        if (b.size == 4) return b.joinToString(".") { (it.toInt() and 0xff).toString() }
-        val mapped = (0 until 10).all { b[it].toInt() == 0 } && (b[10].toInt() and 0xff) == 0xff && (b[11].toInt() and 0xff) == 0xff
-        if (mapped) return (12 until 16).joinToString(".") { (b[it].toInt() and 0xff).toString() }
-        val w = IntArray(8) { ((b[2 * it].toInt() and 0xff) shl 8) or (b[2 * it + 1].toInt() and 0xff) }
-        // RFC 5952 section 4.2: the longest run of two or more zero groups as `::`, the first on a tie
-        var bestStart = -1
-        var bestLen = 1
-        var i = 0
-        while (i < 8) {
-            if (w[i] != 0) {
-                i++
-                continue
-            }
-            var j = i
-            while (j < 8 && w[j] == 0) j++
-            if (j - i > bestLen) {
-                bestStart = i
-                bestLen = j - i
-            }
-            i = j
-        }
-        if (bestStart < 0) return w.joinToString(":") { it.toString(16) }
-        val left = (0 until bestStart).joinToString(":") { w[it].toString(16) }
-        val right = (bestStart + bestLen until 8).joinToString(":") { w[it].toString(16) }
-        return "$left::$right"
+        return if (name.isIpLiteral) policyHost(name.value) else name.value
     }
 
     /** OkHttp's `Pin.matchesHostname`, on canonical forms. */

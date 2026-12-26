@@ -98,6 +98,7 @@ import io.kuicksilver.ktor.client.sentContent
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.statusRepeatOf
 import io.kuicksilver.ktor.client.tlsConfigFor
+import io.kuicksilver.ktor.client.unmapped
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.webSocketResponseHeaders
 import io.kuicksilver.ktor.client.wireAuthority
@@ -390,13 +391,6 @@ internal class Destination(
         fun of(a: TcpAddress): Destination = Destination(unmapped(a.bytes), a.port, a.scopeId)
     }
 }
-
-private fun unmapped(b: ByteArray): ByteArray =
-    if (b.size == 16 && (0 until 10).all { b[it] == 0.toByte() } && b[10] == 0xff.toByte() && b[11] == 0xff.toByte()) {
-        b.copyOfRange(12, 16)
-    } else {
-        b
-    }
 
 /**
  * What a failure of [H3Pool.execute]'s exchange says through its causes, read in one call of [h3FailureFacts]: the retry

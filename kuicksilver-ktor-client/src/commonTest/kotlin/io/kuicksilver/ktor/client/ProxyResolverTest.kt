@@ -305,6 +305,44 @@ class ProxyResolverTest {
         assertEquals(ResolvedProxy.http("p.test", 1), parseWinInetProxy("p.test:1", "<local>", io.ktor.http.Url("http://167772161/")))
     }
 
+    /** A Windows bypass entry covers a host however the URL spells it, as the `no_proxy` entry beside it does. */
+    @Test fun negative_aBypassEntryCoversEverySpellingOfItsHost() {
+        for ((bypass, noProxy, url) in listOf(
+            Triple("*.corp.test", ".corp.test", "https://git.corp.test./"),
+            Triple("git.corp.test.", "git.corp.test.", "https://GIT.corp.test/"),
+            Triple("<local>", "intranet", "https://intranet./"),
+            Triple("10.0.0.1", "10.0.0.1", "http://10.0.0.1./"),
+            Triple("10.*", "10.0.0.0/8", "http://167772161/"),
+            Triple("10.0.0.1", "10.0.0.1", "http://10.1/"),
+            Triple("10.*", "10.0.0.0/8", "http://[::ffff:10.0.0.1]/"),
+            Triple("::ffff:10.0.0.1", "::ffff:10.0.0.1", "http://10.0.0.1/"),
+            Triple("2001:db8::1", "2001:db8::1", "http://[2001:DB8:0::1]/"),
+            Triple("2001:DB8:0:0::1", "2001:DB8:0:0::1", "http://[2001:db8::1]/"),
+            Triple("[2001:db8::1]", "[2001:db8::1]", "http://[2001:db8::1]/"),
+            Triple("http://[2001:db8::1]", "[2001:db8::1]", "http://[2001:db8::1]/"),
+            Triple("2001:db8:*", "2001:db8::/32", "http://[2001:0DB8::1]/"),
+            Triple("[2001:db8:*]", "2001:db8::/32", "http://[2001:0DB8::1]/"),
+            Triple("fe80::1", "fe80::1", "http://[fe80::1%25en0]/"),
+        )) {
+            val u = Url(url)
+            assertTrue(NoProxy.parse(noProxy).matches(u.host, u.port), "no_proxy $noProxy, $url")
+            assertNull(parseWinInetProxy("p.test:1", bypass, u), "$bypass, $url")
+        }
+        for ((bypass, url) in listOf(
+            "10.*" to "http://[::ffff:11.0.0.1]/",
+            "10.*" to "http://[2001:db8::10.0.0.1]/",
+            "2001:db8::1" to "http://[2001:db8::10]/",
+            "*.corp.test" to "http://corp.test./",
+            "<local>" to "http://[2001:db8::1]/",
+            "<local>" to "http://[::ffff:10.0.0.1]/",
+            "<local>" to "http://10.1/",
+            "" to "http://intranet/",
+            "[]" to "http://intranet/",
+        )) {
+            assertEquals(ResolvedProxy.http("p.test", 1), parseWinInetProxy("p.test:1", bypass, Url(url)), "$bypass, $url")
+        }
+    }
+
     /**
      * The proxy rules take a name for loopback exactly when the resolution answers it with loopback (ktor-network's
      * isLocalhostName, RFC 6761 section 6.3): a name with an empty label (`.localhost`, `..localhost`, `a..localhost`) is

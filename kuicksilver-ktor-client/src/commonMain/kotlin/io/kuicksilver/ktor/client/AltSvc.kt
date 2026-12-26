@@ -655,30 +655,15 @@ internal fun originKeyOf(url: Url): String =
  * `scheme://host:port` for [host], an IPv6 literal with or without its brackets: the host lowercased as RFC 6454 section 4
  * does, ASCII letters only (`i;ascii-casemap`, RFC 4790 section 9.2; a non-ASCII name keeps its spelling), nothing else
  * changed (a trailing dot stays: `example.com.` and `example.com` are two origins), and an IPv6 address in RFC 5952 text
- * (lower-case hex, no leading zeros, the longest run of zero groups as `::`), a `%zone` kept as given, in brackets. Also
+ * (lower-case hex, no leading zeros, the longest run of zero groups as `::`), a `%zone` kept as given, in brackets
+ * ([canonicalHost]). Also
  * the form a [FileAltSvcStore] record is read into, so a file written by an older version keys its origins the same way.
  */
 internal fun canonicalOrigin(
     scheme: String,
     host: String,
     port: Int,
-): String {
-    val raw = socketHost(host)
-    if (':' !in raw) return "$scheme://${asciiLowercase(raw)}:$port"
-    // an IPv6 literal: its zone (an interface name, `%eth0`) is split off first and kept as given, case included
-    val zoneAt = raw.indexOf('%')
-    val zone = if (zoneAt >= 0) raw.substring(zoneAt) else ""
-    var h = asciiLowercase(if (zoneAt >= 0) raw.substring(0, zoneAt) else raw)
-    val ip = parseIpLiteral(h)?.takeIf { it.size == 16 }
-    if (ip != null) {
-        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-        h =
-            io.kuicksilver.ktor.network
-                .TcpAddress(ip, 0)
-                .hostText
-    }
-    return "$scheme://[$h$zone]:$port"
-}
+): String = "$scheme://${canonicalHost(host, zoneMark = "%")}:$port"
 
 /** [s] with A-Z mapped to a-z and every other character as it is (`i;ascii-casemap`, RFC 4790 section 9.2). */
 internal fun asciiLowercase(s: String): String =

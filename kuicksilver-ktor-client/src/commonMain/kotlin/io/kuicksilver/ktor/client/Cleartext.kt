@@ -52,8 +52,7 @@ internal fun cleartextPolicyHost(urlHost: String): String {
     if (':' in host || urlHost.startsWith('[')) {
         // parseIpLiteral drops the zone; scope 0 leaves it out of the text
         val ip = parseIpLiteral(host)?.takeIf { it.size == 16 } ?: throw IOException("$urlHost is not an IP address")
-        val mapped = (0 until 10).all { ip[it].toInt() == 0 } && ip[10] == 0xff.toByte() && ip[11] == 0xff.toByte()
-        return TcpAddress(if (mapped) ip.copyOfRange(12, 16) else ip, 0).hostText
+        return TcpAddress(unmapped(ip), 0).hostText
     }
     return numericAnswer(host, ipv6 = false)?.single()?.hostText ?: host
 }
