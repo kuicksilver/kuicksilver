@@ -9024,7 +9024,6 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.FixtureThreadTest.negative_anEn
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.GuideSamplesTest.admissionAndLoopsSamples
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.GuideSamplesTest.configSample
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.GuideSamplesTest.connectEchoAndServerAcceptSamples
-kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.GuideSamplesTest.coreLoopSample
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.GuideSamplesTest.incomingSample
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.GuideSamplesTest.keyUpdateCoreSample
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.GuideSamplesTest.keyUpdateDatagramsAndMigrationSamples
@@ -9099,6 +9098,9 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.portableCapab
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.stableAddressReusesInstance
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.trySendDoesNotSuspend
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NormalPathExceptionsJvmTest.aNormalConnectionBuildsOnlyItsCloseReasons
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.OwnLoopGuideSamplesTest.aServerThatStopsEndsItsConnections
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.OwnLoopGuideSamplesTest.bothLoopsServeRequestsAndEnd
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.OwnLoopGuideSamplesTest.negative_aFloodOfJunkDoesNotHoldTheTimersBack
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.PlatformLoggerJvmTest.withoutAnSlf4jProviderTheWarningsGoToStandardError
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.PlatformLoggerJvmTest.withoutSlf4jOnTheClassPathTheWarningsGoToStandardError
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.PreferredAddressJvmTest.nameIsRefusedByItsName

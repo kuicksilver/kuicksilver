@@ -45,13 +45,16 @@ import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.ConnectionCore
+import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.ConnectionInfo
 import io.kuicksilver.quic.ConnectionListener
+import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.Datagram
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.DatagramPolicy
 import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.Ecn
+import io.kuicksilver.quic.EndpointCore
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.MemoryTokenStore
@@ -62,6 +65,7 @@ import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicLbConfig
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.incomingConnections
 import io.kuicksilver.quic.incomingStreams
@@ -78,6 +82,8 @@ import io.kuicksilver.tls.KslQuicCrypto
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.TrustConfig
+import io.kuicksilver.tls.VerifyReason
+import io.kuicksilver.tls.VerifyResult
 import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1477,29 +1483,161 @@ val endpointWithAsyncQlog = quicEndpointConfig { observability { qlog = AsyncQlo
 
 ## The sans-IO core directly
 
-`ConnectionCore` has no coroutines and no sockets (ADR-0004): `handleDatagram` feeds it a received datagram,
-`poll` fills a `PacketBatch` with what it wants to send, `nextTimeoutOrNever`/`onTimeout` drive its one timer, `nextEvent`
-drains application-visible events. A caller with its own loop (for example a real-time protocol with its own
-scheduler) can drive it directly instead of going through `QuicEndpoint`.
+`ConnectionCore` and `EndpointCore` have no coroutines and no sockets (ADR-0004), for a caller with its own event loop, such as
+a real-time protocol with its own scheduler. `ConnectionCore` is one connection: `handleDatagram` feeds it a received
+datagram, `poll` fills a `PacketBatch` with what it wants to send, `nextTimeoutOrNever`/`onTimeout` drive its one timer,
+`nextEvent` drains application-visible events. `EndpointCore` holds many and routes datagrams to them; a server needs it.
+
+The two loops below are complete, and a test runs them as they are over UDP. They leave four functions to you:
+
+- `clock()`: a `TimeMark` of a monotonic clock, for example `TimeMark(System.nanoTime())`;
+- `send(buffer, length, address)`: one datagram to your socket;
+- `receiveOrWaitUntil(deadline)`: the next datagram (its `buffer`, `length` and sender `from`), or null once the deadline
+  passed or something woke the loop;
+- `offLoop(work) { answer }`: runs the suspending `work` on another thread, then wakes `receiveOrWaitUntil`, which runs `answer`
+  with the `Result` on the thread of the loop. The core is not thread-safe: another thread of yours that wants to write hands
+  its work over the same way.
+
+A client that sends one request and reads the response, with `tls` from any `TrustConfig`, `Tofu` included:
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 // guide:quic:core-loop
-val core = ConnectionCore.client(quic, tlsClientConfig, KslQuicCrypto, remote, now = now)
-val out = PacketBatch(capacity = 4)
+val core = ConnectionCore.client(quic, tls, KslQuicCrypto, remote, now = clock())
+val out = PacketBatch(capacity = 16)
+val request = "ping".encodeToByteArray()
+val chunk = ByteArray(16 * 1024)
+var response = ""
 try {
-    while (running) {
-        val n = core.poll(out, now)
-        for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
-        val deadline = core.nextTimeoutOrNever()          // TimeMark.NEVER when no timer is armed; nextTimeout() is the nullable form
-        val datagram = receiveOrWaitUntil(deadline)       // your socket; returns null when the deadline passed first
-        now = clock()
-        if (datagram != null) core.handleDatagram(datagram.buffer, datagram.length, datagram.from, Ecn.NotEct, now)
-        else if (deadline <= now) core.onTimeout(now)
-        while (true) { val event = core.nextEvent() ?: break; handle(event) }
+    while (core.state != ConnectionState.Closed) {
+        // every call below can leave something to send: poll until nothing is left
+        while (true) {
+            val n = core.poll(out, clock())
+            if (n == 0) break
+            for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
+        }
+        val datagram = receiveOrWaitUntil(core.nextTimeoutOrNever())
+        if (datagram != null) core.handleDatagram(datagram.buffer, datagram.length, datagram.from, Ecn.NotEct, clock())
+        // after a datagram too: a socket that always has one ready must not hold the timers back
+        val now = clock()
+        if (core.nextTimeoutOrNever() <= now) core.onTimeout(now)
+        while (true) {
+            when (val event = core.nextEvent() ?: break) {
+                is ConnectionEvent.VerifyRequested ->
+                    offLoop({ event.session.verifyPeer(event.chain) }) { verdict ->
+                        core.resumeVerify(verdict.getOrElse { VerifyResult.Rejected(VerifyReason.Custom("verifier failed")) }, clock())
+                    }
+                // TrustConfig.Tofu, a server met for the first time: its key is stored before the connection is used
+                is ConnectionEvent.TrustCommitRequested ->
+                    offLoop({ event.session.commitTrust() }) { stored -> core.resumeTrustCommit(stored.exceptionOrNull(), clock()) }
+                is ConnectionEvent.HandshakeCompleted -> {
+                    val id = core.openStream(bidi = true)
+                    core.writeStream(id, request, 0, request.size, fin = true)   // may take fewer bytes: see StreamWritable below
+                }
+                is ConnectionEvent.StreamReadable -> {
+                    var n = core.readStream(event.id, chunk, 0, chunk.size)
+                    while (n > 0) {
+                        response += chunk.decodeToString(0, n)
+                        n = core.readStream(event.id, chunk, 0, chunk.size)
+                    }
+                    if (n == -1) core.close(0, "done", clock())   // the state is Closed once the closing period ended, a timer
+                }
+                is ConnectionEvent.Closed -> println("response '$response', ended: ${event.reason.message}")
+                else -> {}
+            }
+        }
     }
-} finally { out.close() }
+} finally {
+    core.release()   // frees the TLS session and the keys, also when an exception left the loop early
+    out.close()
+}
 ```
+
+A server that answers every request, and closes its connections once `running` is false:
+
+```kotlin
+@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+// guide:quic:core-server-loop
+val endpoint = EndpointCore(quicEndpointConfig { server = quicServerConfig(tls) })
+val out = PacketBatch(capacity = 16)
+val chunk = ByteArray(16 * 1024)
+val reply = "pong".encodeToByteArray()
+val requests = HashMap<ConnectionCore, MutableSet<Long>>()   // the application's own state of each connection
+try {
+    while (running || endpoint.connectionCount > 0) {
+        if (!running) {
+            for (c in endpoint.connections()) {
+                c.close(0, "server stops", clock())
+                endpoint.markDirty(c)
+            }
+        }
+        do {
+            val n = endpoint.pollStateless(out)
+            for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
+        } while (endpoint.hasStateless)
+        // the list first, then clearDirty: a connection marked during the round is in the next one
+        val dirty = endpoint.dirtyConnections
+        endpoint.clearDirty()
+        for (c in dirty) {
+            while (true) {
+                when (val event = c.nextEvent() ?: break) {
+                    is ConnectionEvent.StreamOpened -> requests[c]?.add(event.id)
+                    is ConnectionEvent.StreamReadable -> {
+                        var n = c.readStream(event.id, chunk, 0, chunk.size)
+                        while (n > 0) n = c.readStream(event.id, chunk, 0, chunk.size)
+                        if (n == -1 && requests[c]?.remove(event.id) == true) {
+                            c.writeStream(event.id, reply, 0, reply.size, fin = true)
+                        }
+                    }
+                    else -> {}
+                }
+            }
+            while (true) {
+                val n = c.poll(out, clock())
+                if (n == 0) break
+                for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
+            }
+            if (c.state == ConnectionState.Closed) {
+                requests.remove(c)
+                endpoint.remove(c)   // releases it too
+            }
+        }
+        // many connections: keep their deadlines in a heap instead of asking each one
+        val deadline = endpoint.connections().minOfOrNull { it.nextTimeoutOrNever() } ?: TimeMark.NEVER
+        val datagram = receiveOrWaitUntil(deadline)
+        if (datagram != null) endpoint.handleDatagram(datagram.buffer, datagram.length, datagram.from, Ecn.NotEct, clock())
+        endpoint.processPending(clock())   // makes the connections of new clients
+        while (true) {
+            val c = endpoint.nextAccepted() ?: break
+            requests[c] = HashSet()
+        }
+        val now = clock()
+        for (c in endpoint.connections()) {
+            if (c.nextTimeoutOrNever() <= now) {
+                c.onTimeout(now)
+                endpoint.markDirty(c)
+            }
+        }
+    }
+} finally {
+    endpoint.close()   // releases every connection it still holds, and its own keys
+    out.close()
+}
+```
+
+What such a loop has to keep to:
+
+- **Answer what an event asks.** `VerifyRequested` (a server that asks for client certificates gets it too), `SniRequested` (a server
+  with an `sniSelector`: `session.selectSni(event.clientHello)`, then `resumeSni`) and `TrustCommitRequested` hold the handshake until
+  their `resume…` call; in a server, `markDirty` the connection after it. Unanswered, the connection ends with the handshake timeout.
+- **Run due timers after every datagram**, not only when the wait timed out. Otherwise a sender that never pauses switches off
+  loss detection, the handshake timeout and the idle timeout.
+- **End every connection.** One that reached `Closed` freed its TLS session and its keys. To drop one earlier, call `release()`; the
+  peer is told nothing then, so `close` and `poll` first where it should know. `EndpointCore.remove` and `EndpointCore.close` call it.
+- **Read events after every call until `nextEvent` returns null.** A `SessionTicket` belongs to you: store it or close it.
+- **Leave `random` at its default**, OpenSSL's CSPRNG. Who can predict it knows the connection IDs.
+- After the `Closed` event, `writeStream` and a `readStream` with nothing left to read throw `IllegalStateException`; before it, calls
+  on an ended connection do nothing.
 
 Stream events tell such a loop when to retry instead of polling: `StreamReadable` after new data, an end or a reset;
 `StreamWritable` once acknowledgements free send-buffer room after `writeStream` took fewer bytes than offered, or once the

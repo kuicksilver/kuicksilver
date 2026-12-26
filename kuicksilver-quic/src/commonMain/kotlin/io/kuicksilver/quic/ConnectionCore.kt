@@ -1334,7 +1334,9 @@ public class ConnectionCore internal constructor(
 
     /**
      * Runs every timer due at [now]: loss detection and PTO, idle, handshake and lifetime limits, path validation, PMTUD, key discard. Call
-     * it once [nextTimeout] passed, then [poll]; an early call does nothing harmful.
+     * it once [nextTimeout] passed, then [poll]; an early call does nothing harmful. Look at [nextTimeout] after every datagram too, not
+     * only when a wait for one timed out: a socket that always has a datagram ready would hold back loss detection, and the handshake and
+     * idle limits with it, for as long as a peer or an attacker keeps sending.
      */
     public fun onTimeout(now: TimeMark) {
         runDueTimers(now)

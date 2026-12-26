@@ -14,13 +14,16 @@ import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.ConnectionCore
+import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.ConnectionInfo
 import io.kuicksilver.quic.ConnectionListener
+import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.Datagram
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.DatagramPolicy
 import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.Ecn
+import io.kuicksilver.quic.EndpointCore
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.MemoryTokenStore
@@ -31,6 +34,7 @@ import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicLbConfig
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.incomingConnections
 import io.kuicksilver.quic.incomingStreams
@@ -47,6 +51,8 @@ import io.kuicksilver.tls.KslQuicCrypto
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.TrustConfig
+import io.kuicksilver.tls.VerifyReason
+import io.kuicksilver.tls.VerifyResult
 import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -145,6 +151,9 @@ suspend fun everyQuicImport(dir: String) {
         connection.pathEvents.collect { if (it is PathEvent.SocketLost) connection.rebind() }
         NetworkMigrator(connection, kotlinx.coroutines.flow.emptyFlow<String>(), { DatagramIo.open(InetSocketAddress("0.0.0.0", 0)) }, this)
         println(Ecn.NotEct to PacketBatch(capacity = 4))
-        println(ConnectionCore::class)
+        println(
+            listOf(ConnectionCore::class, EndpointCore::class, ConnectionEvent.HandshakeCompleted, ConnectionState.Closed, TimeMark.NEVER),
+        )
+        println(VerifyResult.Rejected(VerifyReason.Custom("x")))
     }
 }

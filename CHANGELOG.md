@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- QUIC guide: "The sans-IO core directly" has a complete event loop for a client (`ConnectionCore`) and one for a server
+  (`EndpointCore`), both run by a test as printed. The loop shown before ran the timers only when no datagram had come, so
+  a peer that never paused kept loss detection, the handshake timeout and the idle timeout from running, and it never
+  freed the connection. If you copied it, run `onTimeout` whenever `nextTimeoutOrNever()` has passed, also after a datagram.
 - QUIC: `ConnectionCore.client`, `ConnectionCore.server` and `EndpointCore` take their random source as an optional
   parameter: the default is OpenSSL's CSPRNG. The guide's sample passed `kotlin.random.Random`, whose output, connection
   IDs among it, can be predicted. If you copied it, drop the argument: `ConnectionCore.client(quic, tls, KslQuicCrypto,
