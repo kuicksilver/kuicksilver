@@ -20,7 +20,7 @@ plugins {
 repositories { mavenCentral() }
 dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
-    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation(platform("io.ktor:ktor-bom:3.6.3"))
     implementation("io.kuicksilver:kuicksilver-ktor-server")
     implementation("io.ktor:ktor-server-core")
 }
@@ -35,7 +35,7 @@ An Android app with the Ktor client (`minSdk` 24):
 // app/build.gradle.kts
 dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
-    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation(platform("io.ktor:ktor-bom:3.6.3"))
     implementation("io.kuicksilver:kuicksilver-ktor-client")
     implementation("io.ktor:ktor-client-core")
 }
@@ -56,7 +56,7 @@ kotlin {
     }
     sourceSets.commonMain.dependencies {
         implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
-        implementation(project.dependencies.platform("io.ktor:ktor-bom:3.6.1"))
+        implementation(project.dependencies.platform("io.ktor:ktor-bom:3.6.3"))
         implementation("io.kuicksilver:kuicksilver-ktor-client")   // or kuicksilver-http3, kuicksilver-quic
     }
 }
@@ -94,7 +94,7 @@ This has a page of its own: [Modules](modules.md).
 ## Swift only
 
 **Not a supported way to build an app in 0.3.0.** An app with no Kotlin of its own adds one small Kotlin
-Multiplatform module as its facade (as [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/samples/ios/README.md) does) and uses Kuicksilver from there,
+Multiplatform module as its facade (as [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/ios/README.md) does) and uses Kuicksilver from there,
 as above; a Swift-friendly API is planned for 0.4.0. The Swift package
 [kuicksilver-swift](https://github.com/kuicksilver/kuicksilver-swift) (binary target `Kuicksilver.xcframework` of the
 GitHub release) exists, but its API is the Objective-C header Kotlin/Native generates, which Swift cannot use safely as
@@ -113,7 +113,7 @@ minors are adopted in Kuicksilver releases; see [Supported Ktor versions](ktor.m
 
 For the code of `main` after the release candidate, build from a checkout of `main` and use `0.3.0-SNAPSHOT` as the BOM
 version, with `mavenLocal()` in your repositories. `./gradlew publishToMavenLocal` publishes every target, so it needs everything
-in [CONTRIBUTING.md](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/CONTRIBUTING.md#building): Docker (OpenSSL and `libksl` for Linux and Windows), the Android NDK
+in [CONTRIBUTING.md](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/CONTRIBUTING.md#building): Docker (OpenSSL and `libksl` for Linux and Windows), the Android NDK
 and, on macOS, Xcode. For a JVM application,
 
 ```sh

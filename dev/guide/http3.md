@@ -263,7 +263,7 @@ connection with `H3_EXCESSIVE_LOAD`. `http3Settings { expert { glitchProtection 
 
 A connection whose QUIC configuration has a qlog sink ([QUIC: qlog](quic-operations.md#qlog)) gets its HTTP/3 events in the same
 trace as the transport's, in the schema of that trace: qlog 0.3 with the events of draft-ietf-quic-qlog-h3-events-04
-([ADR-0021](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0021-qlog-http3-events.md)). Every frame sent and read is there as `http:frame_created` or
+([ADR-0021](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0021-qlog-http3-events.md)). Every frame sent and read is there as `http:frame_created` or
 `http:frame_parsed` with its stream, its length and its contents (the fields of a HEADERS frame, the settings of a
 SETTINGS frame, the identifier of a GOAWAY); unidirectional streams as `http:stream_type_set`; SETTINGS also as
 `http:parameters_set` and, for a 0-RTT client, the remembered ones as `http:parameters_restored`; the QPACK dynamic
@@ -503,7 +503,7 @@ name a draft), and after 0-RTT a client takes a draft-17 server's
 WebTransport settings as the new connection sends them, while it holds a draft-16 or draft-14 server to those it kept
 (their section 3.2).
 Interop note: Safari 27.2 speaks draft-14 and sends `reset_stream_at`, which draft-14 needs
-([interop](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)). The client waits
+([interop](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)). The client waits
 ten seconds for the server's SETTINGS and ten more for the answer to its CONNECT (`WebTransportException.Timeout`). Check the `origin` field before accepting a browser's session. The client offers application
 protocols in `WT-Available-Protocols` and the server picks one of `availableProtocols`; a choice the client did not
 offer fails `webTransport` with `WebTransportException.Alpn` (a `WT-Protocol` that is not a valid Structured Field

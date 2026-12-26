@@ -48,6 +48,9 @@ val connection = client.connect(
 `QuicStream` exposes a ktor-io `ByteReadChannel`/`ByteWriteChannel` pair; closing `output` sends a FIN, cancelling
 `input` sends `STOP_SENDING` and the connection survives.
 
+One coroutine at a time reads `input`, and one at a time writes `output`; `flush()` and `flushAndClose()` count as writes.
+Reading and writing in two coroutines is fine, and so is any number of streams side by side.
+
 Only the peer's FIN, with every byte before it read, ends `input`: then `isClosedForRead` is true, `readAvailable`
 returns -1 and `closedCause` is null. Any other end — a `RESET_STREAM`, a connection closed by either side (also
 with code 0), an idle timeout, a stateless reset, our own `stopSending` — fails every read with its cause
@@ -88,7 +91,7 @@ admission policy act before any TLS session exists, so they are the same with or
 ## 0-RTT (opt-in, experimental)
 
 0-RTT lets a returning client send data with its first flight instead of one round trip later (RFC 9001 section 4.6;
-design in [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0015-0rtt-implementation.md)). It is off on both sides by default.
+design in [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0015-0rtt-implementation.md)). It is off on both sides by default.
 
 > **Replay warning.** An attacker who sees the client's first flight can send it to the server again. Write early only
 > what is safe to execute twice, and act on anything else only after `awaitHandshake()`. When 0-RTT helps, what must

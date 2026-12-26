@@ -91,7 +91,7 @@ until the session ends ([Closing the client](client.md#closing-the-client)).
   {}`, which calls it) runs the request in a coroutine of the client's own scope: when the coroutine that called it is
   cancelled before the response head came, the request goes on, and the session made from the response is handed to
   nobody. Nothing reads or closes it, so it holds its call, stream or connection while the server streams on, and
-  `client.close()` never completes. This is Ktor's (3.6.1, CIO and OkHttp alike); the engine gets no signal that the
+  `client.close()` never completes. This is Ktor's (3.6.3, CIO and OkHttp alike); the engine gets no signal that the
   session was dropped. Avoid cancelling a caller that waits for a session (a timeout around `serverSentEventsSession()`
   included); where it can happen, a client plugin that keeps each SSE response's `coroutineContext[Job]` can cancel the
   call, which ends it.
@@ -144,7 +144,8 @@ before a session opens, other engines with the `ProtocolViolationException` the 
 accepts the first offer it can keep to and declines the others (RFC 7692 section 7): an offered
 `server_max_window_bits` is answered with the same value when the deflater can keep to it (9 to 15 on Kotlin/Native;
 only 15 on the JVM and Android, whose `Deflater` has a fixed 32 KiB window: a smaller one is declined, and a client that
-offered nothing else gets an uncompressed session), `client_max_window_bits` is a hint it leaves unanswered. Install one extension per RSV bit: Kuicksilver's server engine
+offered nothing else gets an uncompressed session), `client_max_window_bits` is a hint it leaves unanswered. Install one extension per RSV bit: from
+3.6.3 on, Ktor's plugin refuses to install two whose factories claim the same bit. With an earlier 3.6.x, Kuicksilver's server engine
 refuses an upgrade that negotiated two extensions claiming the same bit (Ktor's own `WebSocketDeflateExtension` next
 to `PerMessageDeflate`, say) with 500, and its client engine fails such an answer, as RFC 7692 section 5 requires. Incoming
 messages are always inflated with a 32 KiB window, which reads every smaller one.
@@ -253,7 +254,7 @@ val server = embeddedServer(Kuicksilver, configure = {
 ```
 
 A whole application on this route and on the client's `webTransport` is
-[samples/webtransport-chat](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/samples/webtransport-chat/README.md): a chat room with a bidirectional stream per
+[samples/webtransport-chat](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/webtransport-chat/README.md): a chat room with a bidirectional stream per
 member for the messages and datagrams for the typing indicators, its refusals as session close codes, and a test that
 runs the server and its clients in one JVM.
 
@@ -267,7 +268,7 @@ A page talks to such a route with the browser's `WebTransport` API. What a brows
 - **An origin the route admits.** Browsers always send `origin`: the default `sameHostOrigin` admits a page served by
   this server; a page served elsewhere needs a `checkOrigin` of your own.
 - **Stream codes up to 255.** Chrome and Firefox negotiate draft-02, whose stream error codes are 8 bits
-  (`session.maxStreamErrorCode`); Safari negotiates draft-14 ([interop](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/interop.md)).
+  (`session.maxStreamErrorCode`); Safari negotiates draft-14 ([interop](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/interop.md)).
 - **Datagrams through `createWritable()`** where the browser has it (Safari, the current W3C API), else through the
   older `datagrams.writable` (Chrome, Firefox).
 
@@ -355,7 +356,7 @@ Extended CONNECT and `reset_stream_at` turned on for a WebTransport-capable conn
 each (with `network { httpsRecords }` the records' resolution and the endpoints' connections share twice `connectTimeout`,
 each endpoint at most one, and the origin, tried after them, gets one of its own: at most 2 × `connectTimeout`, then
 one for the origin and 10 s each for its SETTINGS and the CONNECT's answer, per connection the session tries;
-[endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/endpoint-selection.md#budgets) has the worst case of each mode).
+[endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/endpoint-selection.md#budgets) has the worst case of each mode).
 There is no fallback: a server without WebTransport fails with `Http3Exception.Settings`. Refused with
 `UnsupportedOperationException`: `http3 { enabled = false }`, and a proxy that applies to the URL — WebTransport runs
 over UDP, which an HTTP proxy does not carry — unless the host is exempt from the proxy or
@@ -500,8 +501,9 @@ client's close_notify is not waited for), END_STREAM or FIN right after the sess
 How long `client.close()` can wait for a WebSocket whose server stays silent: it waits for the session's end, and that is
 bounded by three close waits (15 s) after the session's own Close at most: 5 s for the server's Close (then the session
 is cancelled and the connection or stream ended at once: an HTTP/1.1 connection is closed cleanly when everything the
-session wrote was whole and taken by the socket, and reset when something was still queued, cut inside a frame or failed,
-so nothing leaves after the wait (on macOS a server that stopped reading, its receive window at 0, ignores that reset
+session wrote was whole and taken by the socket. When something was still queued, cut inside a frame or failed, a
+connection without TLS is reset, so nothing leaves after the wait; over TLS what is already encrypted still goes out, then
+an alert or `close_notify` and the FIN, and it is reset only when the server does not take one of these within 1 s (on macOS a server that stopped reading, its receive window at 0, ignores that reset
 until it sends something itself); an HTTP/2 or HTTP/3 stream is reset), 5 s for the server's close of the transport (then the client
 closes its side cleanly), and over HTTP/2 and HTTP/3 5 s more for the server's END_STREAM or FIN after the client's own
 (then the stream is reset). The session's end handlers are cut off two close waits after the session ended, whatever

@@ -119,7 +119,7 @@ sets up several can take a multiple of it:
 - **With HTTPS records** ([experimental](client-http3.md#https-records-experimental)) their resolution and their endpoints
   share twice the timeout, each endpoint gets at most the timeout, and the origin after them gets it again for each
   setup. In all that is at most twice the timeout plus the origin's setups, by mode
-  ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/endpoint-selection.md#budgets)): up to 5 times for `Auto` and `H3Only`; 10 times for
+  ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/endpoint-selection.md#budgets)): up to 5 times for `Auto` and `H3Only`; 10 times for
   `Preferred` (HTTP/3, then TCP); none for an origin whose every endpoint has `ech`; for a WebTransport session once for
   all its connections, and 10 s each for SETTINGS and the CONNECT per try, up to five tries.
 - **To bound the whole call**, set `HttpTimeout`'s `requestTimeoutMillis`: it has no default.
@@ -138,7 +138,7 @@ sets up several can take a multiple of it:
   network with `http3 { migration = Http3ConnectionMigration.followDefaultNetwork(connectivity) }`
   ([Connection migration](client-http3.md#connection-migration)), and remember alternatives across app restarts with a
   `FileAltSvcStore`. A runnable Android and iOS app that uses the client engine is
-  [compose-demo](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/samples/compose-demo/README.md): a Compose Multiplatform app (its `androidApp` and iOS targets)
+  [compose-demo](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/compose-demo/README.md): a Compose Multiplatform app (its `androidApp` and iOS targets)
   with a small server; its README says how to start the server and install the app on an emulator or a phone.
 - **iOS.** Through Kotlin Multiplatform (a static framework), with Swift calling a Kotlin facade of yours; first decide
   whether you need Kuicksilver there at all: [iOS](ios.md#do-you-need-kuicksilver-on-ios). App Transport Security does
@@ -270,7 +270,7 @@ val client = HttpClient(Kuicksilver) {
 ```
 
 An `http://` request whose origin (host and port as in the URL) is in `http2 { priorKnowledge }` goes over HTTP/2 on
-cleartext TCP (RFC 9113 section 3.3, experimental; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0018-h2c-and-coalescing-in-030.md)): the client
+cleartext TCP (RFC 9113 section 3.3, experimental; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0018-h2c-and-coalescing-in-030.md)): the client
 connection preface right after the TCP connect, no TLS, no ALPN, never `Upgrade: h2c` (deprecated by section 3.1). The
 list is per origin, where OkHttp's `Protocol.H2_PRIOR_KNOWLEDGE` turns a whole client to h2c: the application names the
 servers it knows, and every other `http://` request stays HTTP/1.1. Nothing is learned (section 3.3: a server that once
@@ -367,7 +367,7 @@ val client = HttpClient(Kuicksilver) {
 }
 ```
 
-With `pool { coalescing = true }` (off by default; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0018-h2c-and-coalescing-in-030.md)) a request for
+With `pool { coalescing = true }` (off by default; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0018-h2c-and-coalescing-in-030.md)) a request for
 one `https` origin may go on an open HTTP/2 or HTTP/3 connection of another origin, as RFC 9113 section 9.1.1 and RFC 9114
 section 3.3 allow: two names behind one wildcard certificate or one CDN certificate then share a connection, a handshake
 and a congestion window. A request goes there only when both conditions of RFC 9110 section 4.3.3 hold:
@@ -426,7 +426,7 @@ coalesce by default; Go's `net/http` and curl do not.
 
 Every connection the engine makes to a host name, HTTP/1.1 and HTTP/2 over TCP, HTTP/3 over QUIC, to the origin, to an
 alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; details and the RFC text in
-[RFC 8305](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/rfc/8305.md)):
+[RFC 8305](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/rfc/8305.md)):
 
 - **Resolution.** With the system's resolver (the default; `network { dns }` sets [your own](#name-resolution-experimental)), the
   name's IPv6 (AAAA) and IPv4 (A) addresses are asked for separately, IPv6 first: one `getaddrinfo`
@@ -463,7 +463,8 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   ticket while the race has one that completed a handshake, or while the lookup that may bring the address of the server's
   last handshake has not answered (it starts all the same, with a full handshake). A name that answers with a new address
   resumes there, but its first requests wait for the handshake. One that sent nothing back while another answered goes last for
-  5 minutes. Both are forgotten on a network change the engine sees (`network { networkId }` or `http3 { migration }`), and
+  5 minutes, and one that completed a handshake counts for an hour after its last one. Both are forgotten on a network
+  change the engine sees (`network { networkId }` or `http3 { migration }`), and
   hold only while the system sends to the address from the same source address, so not through another interface. When
   every address fails, a server's CONNECTION_REFUSED counts as a refusal (no broken mark) only when every address refused.
   The [h3/h1 race](client-http3.md#racing-and-fallback) runs on top: each side races the addresses of the request's one

@@ -88,7 +88,7 @@ with `http3 { earlyData { enabled = true } }`, so without it only a lost datagra
   2 days): not resuming would change nothing there.
 - `H3Only` fails the call with `ServerConnectionIdChanged` once the attempt ends; the raw QUIC API fails `connect` with it.
 
-Interop: [msquic's provisional SCID](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21).
+Interop: [msquic's provisional SCID](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21).
 
 ### `connect` fails at once with `TransportClosed(code = 0x02)`
 
@@ -343,7 +343,7 @@ moves it, with `http3 { migration }`) and opens the next one from a new socket. 
 DPLPMTUD raises the packet size above 1200 bytes only on sockets that set DF. A path that silently drops large packets
 (a tunnel with a small MTU that does not send ICMP) is detected: three lost packets above 1200 bytes with none as large
 delivered since, or two PTOs in a row while a large packet is unanswered, bring the connection back to 1200 and pause the
-search for 60 s
+search for 60 s, unless one probe of the old size gets through once the peer answers again
 ([QUIC: Path MTU](quic-transport.md#path-mtu)). Each drop costs a few round trips.
 
 - Watch `ConnectionStats.pathMtu`, `ConnectionEvent.MtuUpdated` and the qlog.

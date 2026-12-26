@@ -18,6 +18,9 @@ Part of [Changelog](changelog.md).
   label first if the repository lacks it. The bug form asks for the engine and protocol.
 - RFC compliance in three views from one source: each requirement of a note in `docs/spec/rfc/` is a short structured block (clause, level, status, release, code, tests, open item), from which the summary rows of `docs/spec/rfc-compliance.md`, `docs/spec/rfc-compliance.json`, `llms-spec.txt` and the documentation site's new RFC pages (an index with a status bar per RFC, and a page per RFC with one compact line per requirement, status and level filters, and its code by file and tests by class on demand, linked at the release tag) are generated; RFC 9000 and RFC 7838 come first, with a new note on RFC 6761 section 6.3 (localhost names, every item of it at its own BCP 14 level; a statement without a keyword is level "none"), which records that the CONNECT-UDP proxy still looks up localhost target names. RFC 9000 section 14 (DF bit, path MTU) is now partial instead of met: on Apple before Darwin 24 (macOS 12 to 14, iOS 15 to 17) whether DF covers IPv4-mapped traffic is unverified. The rest of the notes follow.
 - Documentation site, "How we verify" › Engine interop: an interop matrix in the shape of the QUIC Interop Runner's site — Kuicksilver as client against each peer's server and as server against each peer's client, a cell per test case (passed, failed, unsupported, not run) linked to its CI run, a filter for rows with a failure, and a per-peer summary of passed cases with the run's date.
+- Documentation site, "How we verify" › Public HTTP/3 servers: the latest weekly results of the Ktor client against six
+  public deployments (HTTP/3, Alt-Svc, 0-RTT, migration, ECH), with the run they come from and the reason of every check
+  that did not pass.
 - Documentation site, interop matrix: a cell links to its logs in the CI artifact, a failed cell keeps the end of its output on the page (it outlives the artifact), the cells CI requires (`tools/interop/required.json`) are outlined, a cell run again counts once with its last result, and a release or development page whose commit had no interop run shows the newest weekly run's cells, labelled with that run's commit and date.
 - Documentation site: the tables of the RFC, interop, platform and other "How we verify" pages sort by any column (a button in each column head, announced with `aria-sort`), and the RFC and interop tables filter by text; without JavaScript they read as before.
 - Documentation site: the version menu lists the development build of `main` (with its commit), the newest prerelease while it is newer than the latest release, and the releases, in labelled groups (older prereleases stay on the landing page); every page's header says what its version is (final, latest, prerelease, or `main` at a commit) and, on any but the latest release, links the same page of the latest release.
@@ -87,6 +90,30 @@ Part of [Changelog](changelog.md).
 
 ### Changed
 
+- Ktor 3.6.3 (was 3.6.1). Its fixes that reach an application on these engines: a redirect to another host no longer
+  carries the `Cookie` header and other sensitive headers (KTOR-9905), a crash at start on Android that 3.6.1 brought is gone
+  (KTOR-10160), and installing two WebSocket extensions that use the same RSV bit fails at once (KTOR-3145). Ktor's own
+  suites for HTTP/1.1 framing and request smuggling now run against the server engine. Over HTTP/3, a 204 or 205 with
+  content that a route gives to a CONNECT it does not accept still goes out as a whole 501: with Ktor 3.6.2 and later its
+  stream was reset. Applications on an earlier Ktor
+  3.6.x keep working: Kuicksilver supports Ktor 3.6.x.
+- TLS over TCP: a connection whose application cancelled its output, or failed halfway through it, now ends with
+  `close_notify` and a FIN where OpenSSL has no error alert to send: from a TLS 1.3 client and a TLS 1.2 server (RFC 9846
+  section 6.1: "Each party MUST send a "close_notify" alert before closing its write side of the connection, unless it has
+  already sent some error alert"). The peer saw a reset without either. A TLS 1.3 server and a TLS 1.2 client still send
+  `internal_error`; so does the Ktor client over TLS 1.2 for a request body that was cut and for an HTTP/1.1 WebSocket cut
+  inside a frame or with frames still queued at its close wait, where it reset the connection. A peer reads `close_notify`
+  as the clean end of the TLS stream, so what shows that a message was cut is its own framing, which does not change:
+  HTTP/1.1 sends no last chunk or stays short of its Content-Length, HTTP/2 resets the stream, a WebSocket frame stays
+  incomplete. A protocol that only the end of the connection delimits needs an end mark of its own (docs/guide/tls.md).
+  Among the ends that are still resets: an explicit `abort()`, a transport that failed, a peer that does not read within
+  the bound, a stop past its grace, a `TlsSocket` whose coroutine context was cancelled, and a session that holds part of
+  a handshake message of the peer.
+- Ktor server on the JVM (breaking): `tls { cipherSuites }`, `tls { sniSelector }`, `tls { sessionTickets }` and
+  `tls { keylog }` next to Ktor's own `sslConnector` (`-sslPort`) fail the start with `TlsException.Config` naming them,
+  as the other settings that connector cannot express already did. They were dropped without a word, and the port served
+  the default cipher suites and one certificate for every name. Serve the port with a `tlsConnector`, or put the
+  setting into the `tls { }` of the `tlsConnector` it is for.
 - QUIC (breaking): `ConnectionCore.resumeVerify` and `ConnectionCore.resumeSni` take the time of the call, `now`, as every
   other entry point of the core does. Only code that drives a `ConnectionCore` itself calls them.
 - Documentation site: the landing page says what the library is, that it is experimental, the dependency to install and where to go for Android, iOS, the Ktor client and the Ktor server; the full feature table stays in the README. The header links the quickstart.
@@ -181,8 +208,30 @@ Part of [Changelog](changelog.md).
 
 ### Fixed
 
+- `kuicksilver-ktor-server`: the version check at startup covers `ktor-http` too, whose internals the engine uses; another
+  minor version of it was not reported at startup and could fail while a request was served.
+- TLS, Apple platforms: the platform verifier could crash the process (a segmentation fault inside Security.framework)
+  when the answer to a certificate evaluation came on another thread before `SecTrustEvaluateAsyncWithError` had returned:
+  the answer released the `SecTrust` that call was still using. The verifier now holds it until both are done. Seen twice
+  on the iOS simulator; 0.2.0, 0.2.1 and 0.3.0-rc1 have the same code.
+- QUIC: a peer that stalls for a moment while its socket overflows no longer holds the connection at 1200-byte packets for a
+  minute. The lost packets look like a path that stopped carrying large ones, so the size drops to 1200; one probe of the old
+  size now follows as soon as the peer answers again, and restores it when it gets through. When it is lost, or the path loses
+  its large packets again within a minute, the 60 s pause stands (RFC 8899 sections 4.3, 5.2 and 5.3.3).
+- QUIC server: a handshake whose packets are lost recovers sooner. When a client's Initial packet shows that it still waits for
+  the ServerHello (it repeats the ClientHello, or is a PING because the ClientHello was acknowledged), the server sends all of
+  the unacknowledged ServerHello again at once, both packets of it with an ML-KEM key share, and the oldest Handshake packet
+  with it, up to three times per connection and within the anti-amplification limit and the congestion window (RFC 9002
+  sections 6.2.3 and 7). It answered with an ACK alone until its probe timeout, which backs off under repeated loss, so a
+  client with a short handshake timeout gave up first.
 - Ktor client: `close()` does not wait for the handshake of a 0-RTT connection whose server went silent. The engine noted in the
   background whether QUIC works, and its cleanup (sockets, sessions) waited for that up to the connect timeout.
+- Ktor server: Ktor's plugins (`MicrometerMetrics`, `CallLogging`, any `ResponseSent` hook) hear once of the end of every
+  call, over HTTP/1.1, HTTP/2 and HTTP/3, also of one that ends without a response or whose response is cut. A call cancelled
+  with no response written for it is reported with the status 499, in `requestEnded` too; that status is never sent, and
+  `StatusPages` is not asked for an answer to it.
+- Ktor server: the application's pipeline, its `Setup` and `Monitoring` interceptors included, runs once for a call whose
+  error response fails too.
 - HTTP/3: every close with `H3_NO_ERROR` carries a GOAWAY, in the packet of the CONNECTION_CLOSE (RFC 9114 sections 3.3 and
   5.3): `Http3Connection.close()`, `Http3Endpoint.close()` and the close a client makes once a stopping server left it idle.
   The other side learns which requests were taken, and a Kuicksilver client fails a request the server never saw with
@@ -197,6 +246,9 @@ Part of [Changelog](changelog.md).
 - Ktor server, HTTP/1.1: a call whose response failed by itself (a source that broke or was cancelled) could end with "the
   client is gone" as the `cause` of `requestEnded`: the engine cuts the connection for such a response, and could take its own
   cut for the client's leaving before the failure had reached the call. The call now ends with what failed its response.
+- Ktor server: a call that a coroutine of its own (`call.launch`) failed while the client waited is reported with that failure
+  and the status 500, over HTTP/1.1, HTTP/2 and HTTP/3, and the failure is logged as one the handler throws. It was reported as a call whose
+  client left (499), with its cancellation as the `cause` of `requestEnded`, and logged at debug at most.
 - Ktor server: a WebTransport session cut before its close (the CONNECT stream reset or stopped, the connection lost) always
   fails its call. A handler that returned before the call's cancellation came, or whose client reset or stopped the CONNECT
   stream while its connection went on, left `requestEnded` without a cause.
@@ -242,6 +294,17 @@ Part of [Changelog](changelog.md).
 - Ktor client: the time a device sleeps counts toward `pool { idleTimeout }` and `maxConnectionLifetime` on the JVM too, and
   toward the 10 s of quiet after which an HTTP/2 connection is checked with a PING before it takes a request, on every
   platform. A laptop that woke up used connections its servers had closed hours before.
+- Ktor client: the TLS session tickets an `https` origin gives over TCP stay on their route, as over HTTP/3: direct
+  connections and the tunnels of each HTTP, `https://` or SOCKS5 proxy keep their own, so a connection through a proxy
+  resumes no session of a direct one or of another proxy's (RFC 9846 appendix C.4). The first connection of each route makes
+  a full handshake; equal credentials are one route, also when a resolver builds them anew for every answer. The
+  tickets of the 16 proxy routes used last are kept, for CONNECT-UDP proxies too.
+- Ktor client: what the engine remembers of the paths to its servers ends with the network and in time (RFC 8305 section 4).
+  The RTT that sets HTTP/3's head start in the race with TCP (1.5 x it) is forgotten when the network changes and not
+  used through another interface; it was kept until the origin's next connection. It and, with `http3 { earlyData { enabled } }`,
+  the addresses that answered QUIC count for an hour after the last completed handshake, so a client that sets neither
+  `network { networkId }` nor `http3 { migration }` does not go by an earlier network either: after that hour an address wins
+  with a completed handshake again before requests go early.
 - Ktor client: with `http3 { earlyData { enabled } }` a resumed HTTP/3 connection no longer goes to an address that never
   answered. The first address of the name (IPv6 as a rule) could send 0-RTT and won the address race before the server had
   said anything, so on a host whose IPv6 leads nowhere every request after a reconnect waited for the connect timeout and
@@ -448,8 +511,10 @@ Part of [Changelog](changelog.md).
   out of the handshake's. `connect` and `connectEarly` end with `ConnectionLost.Timeout`; they waited as long as the
   verifier did.
 - `AsyncQlogSink`: a `delegate` that throws a `CancellationException` ends the trace of its connection only, as with any
-  other exception, and a `dispatcher` the application closed ends the sink: open traces are closed, `open` returns null,
-  nothing queues any more and `flush` returns. The writer stopped for good, while records queued and `flush` waited.
+  other exception, and a `dispatcher` the application closed ends the sink the next time its writer has something to do:
+  open traces are closed, `open` returns null and nothing queues any more. The writer stopped for good, while records
+  queued and `flush` waited. `flush` after `close` waits until the queue is written and every trace closed; it returned
+  at once.
 - QUIC-LB: `updateLoadBalancer` sends the new connection IDs at once also on connections without traffic of their own, on
   every loop of a group, and when its caller is cancelled after the change (draft-ietf-quic-load-balancers-21 section
   3.1). They waited for the connection's next packet or timer; a loop that was busy for longer than 5 s, for its next
@@ -549,24 +614,37 @@ Part of [Changelog](changelog.md).
   tries that network once more, and a socket lost while there was no network, or before the first one was known, is
   replaced on the next network, also when the same one returns. The connection stayed on the dead socket until its idle
   timeout.
-- TLS over TCP: a peer whose certificate is refused once the handshake completed (a pin over a CA OpenSSL verifies, a
-  client CA reloaded meanwhile) gets the certificate's alert, `bad_certificate` (42) for a pin, as over QUIC and during the
-  handshake (RFC 9846 section 6.2), or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose
-  handshake had succeeded read an empty, complete stream. OpenSSL can send no alert there for a TLS 1.3 client and a TLS
-  1.2 server: `transportOut` is cancelled with a `TlsException` instead of closed, and its owner resets the transport. The
-  same holds when the alert is cut short.
+- TLS: a `CompressedCertificate` that does not decompress, or announces more than the certificate list may hold, is a
+  `TlsException.Protocol` with OpenSSL's code and text, for the alert RFC 8879 section 4 asks for, `bad_certificate`. It was
+  reported as `TlsException.Verify(BadSignature)`, though no certificate had been read and no signature checked; a server
+  certificate that does not parse was too, and is `VerifyReason.BadEncoding` now, as documented.
+- TLS over TCP: a certificate that misses the pins is refused while it is verified, under every trust, version and role:
+  the peer reads `bad_certificate` (42), or `handshake_failure` with `genericAlerts` (RFC 9846 section 6.2, RFC 5246
+  section 7.2.2), and its handshake fails, except a TLS 1.3 client's: that one is complete before the server sees the
+  client's certificate (RFC 9846 section 2), so the client learns of the refusal from its next read. A client certificate
+  is held to a client CA reloaded before it came in the same step. Over a CA OpenSSL verifies, and on Linux Native's
+  `Platform`, both were checked once the handshake had completed. What is accepted has not changed.
+- TLS over TCP: a cached session is offered only after the server's chain passed `trust` again with the platform's verifiers
+  and `Custom` too, as with `AnchoredCa` (they were asked once the resumed handshake had completed). A verifier's no now
+  means a full handshake, and what the server presents decides; it was a `TlsException.Verify`. The verifier is therefore
+  asked before the ClientHello when there is a cached session.
+- TLS over TCP: a peer whose certificate is refused only once the handshake completed (another connection stored another
+  `Tofu` key meanwhile, or the client CA was reloaded after the certificate was verified) gets the certificate's alert, as
+  over QUIC, or `handshake_failure` with `genericAlerts`. It got `close_notify`, so a client whose handshake had succeeded
+  read an empty, complete stream. OpenSSL can send no alert there for a TLS 1.3 client and a TLS 1.2 server, which still end
+  with `close_notify`. When the alert is cut short, `transportOut` is cancelled with a `TlsException` instead of closed, and
+  its owner resets the transport; a deadline that passes over it no longer hides the refusal it was sent for.
 - TLS over TCP: a handshake given up says so (RFC 9846 section 6.1): when its deadline passes or its caller or its `context`
   is cancelled, the peer gets `user_canceled` and `close_notify` while the handshake is in plaintext (also from a server
   that still waits for the ClientHello), `internal_error` while the certificate is under verification or, once the
-  handshake completed, from a TLS 1.3 server and a TLS 1.2 client; a `TofuStore` that fails is reported the same way. In the
-  other states `transportOut` is cancelled with a `TlsException`, so that its owner can reset the transport: between the
-  ServerHello and the end of a TLS 1.3 handshake, and between this side's ChangeCipherSpec and the end of a TLS 1.2 one,
-  OpenSSL can send nothing, nor can a side whose flight of more than about 17 KiB stopped inside a record; from a TLS 1.3
-  client and a TLS 1.2 server whose handshake completed it can send `close_notify` but no alert, and that alone would tell
-  the peer of a complete, empty stream. The transport ended in order with neither an alert nor `close_notify` in all of
-  these cases. The engines' own sockets are reset; ktor-network's (`aSocket(...).tcp()` under `Socket.tls`) may still end
-  with a FIN. The end waits for room on the transport for 1 s at most, and `Socket.tls` reads what the peer still sends
-  before it closes unless the deadline passed waiting for a silent peer or the call or its `context` was cancelled.
+  handshake completed, from a TLS 1.3 server and a TLS 1.2 client, `close_notify` from the other two; a `TofuStore` that
+  fails is reported the same way. In the other states `transportOut` is cancelled with a `TlsException`, so that its owner
+  can reset the transport: between the ServerHello and the end of a TLS 1.3 handshake, and between this side's
+  ChangeCipherSpec and the end of a TLS 1.2 one, OpenSSL can send nothing, nor can a side whose flight of more than about
+  17 KiB stopped inside a record. The transport ended in order with neither an alert nor `close_notify` in all of these
+  cases. The engines' own sockets are reset; ktor-network's (`aSocket(...).tcp()` under `Socket.tls`) may still end with a
+  FIN. The end waits for room on the transport for 1 s at most, and `Socket.tls` reads what the peer still sends before it
+  closes unless the deadline passed waiting for a silent peer or the call or its `context` was cancelled.
 - TLS over TCP: cancelling the `context` of `TlsConnection.client` or `server` ends a handshake at once, whatever it waits
   for: the peer, a verifier, a `TofuStore`, an `sniSelector`, room on the transport. Code of the application that must
   finish there needs `NonCancellable`, as under a cancelled call.
@@ -1406,10 +1484,6 @@ Part of [Changelog](changelog.md).
   bytes). BBR counted its 4-datagram floor in the new size from the next ACK on, and NewReno and CUBIC their
   2-datagram minimum from the next loss on, which raised such a window; the minimum now follows a larger size once
   the window has grown to it.
-- QUIC server: a client's Initial that repeats CRYPTO data the server already has (the client did not get the
-  server's flight) is answered with the unacknowledged handshake data at once, once per connection and within the
-  anti-amplification limit (RFC 9002 section 6.2.3), not with an ACK alone until the server's PTO. Under repeated
-  loss that PTO had backed off, and a client with a short handshake timeout gave up first.
 - QUIC: a copy of a `QuicException` (`createCopy()`: what coroutines' stack-trace recovery and a closed channel
   throw) names the exception it was made from in the new `QuicException.copiedFrom`, so the stack where the failure
   was found can still be read. Its `cause` is unchanged: the cause the original was created with.

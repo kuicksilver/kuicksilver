@@ -16,7 +16,7 @@ Kotlin 2.3 or newer (Kotlin/Native: 2.4.x), JVM 17 or newer, Android `minSdk` 24
 // build.gradle.kts
 dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
-    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation(platform("io.ktor:ktor-bom:3.6.3"))
     implementation("io.kuicksilver:kuicksilver-ktor-client") // the client engine
     implementation("io.kuicksilver:kuicksilver-ktor-server") // the server engine
     implementation("io.ktor:ktor-server-core")
@@ -96,4 +96,4 @@ Server push (HTTP/3 and HTTP/2), QUIC multipath (planned for 0.4.0), CONNECT-UDP
 - [Troubleshooting](https://kuicksilver.github.io/kuicksilver/dev/guide/troubleshooting.md)
 - [iOS](https://kuicksilver.github.io/kuicksilver/dev/guide/ios.md)
 - [API stability](https://kuicksilver.github.io/kuicksilver/dev/guide/stability.md)
-- [RFC compliance](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/rfc-compliance.md)
+- [RFC compliance](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/rfc-compliance.md)

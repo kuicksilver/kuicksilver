@@ -15,7 +15,7 @@ Decide this first:
   what that path is: Apple's stack, outside Kuicksilver's control and outside its test matrix. Do not expect the
   guarantees Kuicksilver documents (RFC-strict behaviour, the same errors, timeouts and trust settings as on the other
   platforms). What Kuicksilver checks of Apple's stack is one manual run, nothing more: Safari's WebTransport over HTTP/3
-  against the Ktor server (the Safari row of [interop.md](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)).
+  against the Ktor server (the Safari row of [interop.md](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)).
   No test runs `URLSession` or Ktor's Darwin engine against a Kuicksilver server.
 - **WebTransport, CONNECT-UDP, raw QUIC, a server inside the app, Encrypted Client Hello, or the same behaviour on every
   platform:** use Kuicksilver through Kotlin Multiplatform, as this page describes, together with the OpenSSL and App
@@ -32,14 +32,14 @@ Decide this first:
   requests (`HttpClient(Kuicksilver)`), `-http3` or `-quic` for HTTP/3-only protocols and raw QUIC.
 
 **Minimal example.** The Gradle setup is in [Kotlin Multiplatform: klibs and one framework](#kotlin-multiplatform-klibs-and-one-framework),
-and a running app in [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/samples/ios/README.md).
+and a running app in [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/ios/README.md).
 
 Kuicksilver runs on iOS through Kotlin/Native (`iosArm64`, `iosSimulatorArm64`). OpenSSL 4.1 and the `ksl` C shim are
 linked statically into your app with every OpenSSL symbol renamed to `ksl_ossl_*` (ADR-0007), so another OpenSSL or
 BoringSSL in the same app does not clash with it. The QUIC socket is the accelerated `ksl` socket (ECN, DF; no GSO/GRO
 on Darwin). Certificates are checked by SecTrust when you use `TrustConfig.Platform`.
 
-The working example is [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/samples/ios/README.md): a SwiftUI app over a small Kotlin facade, with
+The working example is [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/ios/README.md): a SwiftUI app over a small Kotlin facade, with
 GET through one shared `HttpClient(Kuicksilver)` (HTTP/3 first, TCP when it fails) or, for comparison, on a raw
 `Http3Endpoint`, a raw QUIC echo with an RTT and path-event log, and a server mode advertised over Bonjour.
 
@@ -67,7 +67,7 @@ kotlin {
     }
     sourceSets.commonMain.dependencies {
         implementation(project.dependencies.platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
-        implementation(project.dependencies.platform("io.ktor:ktor-bom:3.6.1"))  // with -ktor-client: Ktor 3.6.x
+        implementation(project.dependencies.platform("io.ktor:ktor-bom:3.6.3"))  // with -ktor-client: Ktor 3.6.x
         implementation("io.kuicksilver:kuicksilver-ktor-client")   // or -http3, -quic
     }
 }
@@ -130,7 +130,7 @@ SwiftPM resolves the tag of that version in that repository, reads its `Package.
 `https://github.com/kuicksilver/kuicksilver/releases/download/v0.3.0-rc1/Kuicksilver.xcframework.zip`, which it accepts only
 if its SHA-256 is the checksum there. The release signs the zip with the release key (`.asc` next to it) and lists it in
 the build provenance; `tools/verify/verify-release.sh` checks both and that the Swift package's `Package.swift` names
-exactly that zip ([Verifying a release](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/verifying.md#the-swift-package)). A release candidate is tagged too
+exactly that zip ([Verifying a release](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/verifying.md#the-swift-package)). A release candidate is tagged too
 (`0.3.0-rc1`); SwiftPM never picks a prerelease for a version range, so name it with `exact: "0.3.0-rc1"`. In Swift
 (`import Kuicksilver`), `KuicksilverInfo.shared.VERSION` names the version you got.
 
@@ -161,13 +161,13 @@ The zip is reproducible on the same toolchain: the klibs name the sources relati
 the framework binary relative to it, the zip has fixed
 timestamps and order, and the slices are listed in a fixed order, so the same commit and Xcode give the same checksum
 in any checkout directory. Only the native libraries inside are compared with an independent rebuild by
-`verify-release.sh` ([Which native libraries are reproducible](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/verifying.md#which-native-libraries-are-reproducible));
+`verify-release.sh` ([Which native libraries are reproducible](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/verifying.md#which-native-libraries-are-reproducible));
 the Kotlin code is not.
 
 ## Privacy manifest
 
 Apple requires a privacy manifest that declares every "required reason" API an app or SDK uses. Kuicksilver's is
-[`kuicksilver-native/apple/PrivacyInfo.xcprivacy`](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/kuicksilver-native/apple/PrivacyInfo.xcprivacy): no tracking,
+[`kuicksilver-native/apple/PrivacyInfo.xcprivacy`](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/kuicksilver-native/apple/PrivacyInfo.xcprivacy): no tracking,
 no collected data, one API category.
 
 | Category | Symbols in a Release arm64 link | Where from | Reason |

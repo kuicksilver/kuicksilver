@@ -81,7 +81,10 @@ server.start(wait = true)
   `TlsException.Config`. Ktor's connector cannot express a stapled OCSP response or a trusted gateway: it staples
   nothing and answers `421 Misdirected Request` for hosts its certificate does not name; for either, set
   `tls { ocspStapling }` or `tlsConnector { allowMisdirectedHosts }` in code, or serve the port with the `kuicksilver.tls.*` keys of
-  `EngineMain` ([below](server-config-file.md#enginemain-and-configuration-keys)). Any other HTTPS connector type fails with
+  `EngineMain` ([below](server-config-file.md#enginemain-and-configuration-keys)). It takes none of the other settings of
+  the engine's `tls { }` either, so one that is set next to it (`cipherSuites`, `sniSelector`, `sessionTickets`, `keylog`,
+  `keyExchangeGroups`, `echKeys`, `versions`, client certificates) fails the start with `TlsException.Config` naming it:
+  serve that port with a `tlsConnector`, or put the setting into the `tls { }` of the `tlsConnector` it is for. Any other HTTPS connector type fails with
   `TlsException.Config` rather than serving cleartext.
 - `call.request.local.remoteAddress` and `remoteHost` (and `localAddress`, `localHost`) are IP literals over HTTP/1.1,
   HTTP/2 and HTTP/3: the engine makes no reverse DNS lookup for a connection. `remoteAddress` and `localAddress` are
@@ -100,6 +103,10 @@ server.start(wait = true)
   closes in order looks like one that only finished sending (RFC 9112 §9.6), so its handler runs on, unless the
   application installs Ktor's `HttpRequestLifecycle { cancelCallOnClose = true }`. The other Ktor engines cancel
   less by default ([migrating](migrating-ktor-engines.md)).
+- A response that fails halfway is cut, and the client can tell: HTTP/2 and HTTP/3 reset its stream, and over HTTP/1.1 it
+  lacks its last chunk or bytes of its Content-Length. A response that only the end of the connection delimits (one without
+  a length to an HTTP/1.0 client, or a protocol of your own after an upgrade) has no such mark, and over TLS 1.2 its
+  connection ends with `close_notify` as a whole one does: give such a protocol its own end mark, or the response a length.
 - Slow and silent clients (slowloris): a client has `requestHeaderTimeout` (30 s) to send a
   complete request head, counted from the accepted TCP connection for the first request (the TLS handshake included)
   and from the end of the previous response on a keep-alive connection; header bytes trickling in do not extend it. One
@@ -328,7 +335,7 @@ configuration. HTTP/2 is on by default since 0.3.0; its tuning API is experiment
 
 ## h2c on the server
 
-HTTP/2 over cleartext TCP with prior knowledge (h2c, RFC 9113 section 3.3; experimental, off by default; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0018-h2c-and-coalescing-in-030.md))
+HTTP/2 over cleartext TCP with prior knowledge (h2c, RFC 9113 section 3.3; experimental, off by default; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0018-h2c-and-coalescing-in-030.md))
 is for a server behind a TLS-terminating proxy or load balancer, inside a service mesh whose sidecar does the TLS, and
 for gRPC between services: the hop from the proxy to the server keeps HTTP/2's multiplexing instead of falling back to
 HTTP/1.1. It is turned on per plain connector:
@@ -380,7 +387,7 @@ SM
 **Cleartext.** Nothing authenticates the client or protects the bytes (CWE-319): serve h2c only behind a trusted network
 or proxy (a loopback hop, a private network, a sidecar that does mTLS), never on a port the internet reaches. When the
 front is an HTTP/1.1 proxy that turns requests into h2c, the server's HTTP/2 message checks (connection-specific fields,
-`content-length` against the content) reject what would smuggle a second request ([threat model 3.23.1](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/threat-model.md#3-23-1-h2c)).
+`content-length` against the content) reject what would smuggle a second request ([threat model 3.23.1](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/threat-model.md#3-23-1-h2c)).
 
 ## Turning HTTP/3 off on the server
 

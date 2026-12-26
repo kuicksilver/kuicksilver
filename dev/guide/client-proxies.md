@@ -144,7 +144,7 @@ rather than speak plain HTTP to what may be an `https://` proxy: use `ResolvedPr
 `ResolvedProxy.http(host, 443)` from a resolver for a plain proxy on that port)
 makes the engine speak TLS to the proxy itself, as curl's HTTPS proxy and Chrome do, before anything else: the CONNECT
 or the absolute-form request, its `Proxy-Authorization` and the CONNECT's target travel inside that TLS session
-([ADR-0023](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0023-https-proxy.md)).
+([ADR-0023](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0023-https-proxy.md)).
 
 - The proxy's certificate is verified against the proxy's host as configured (a DNS name, or an IP address as an IP-ID;
   RFC 9525), which is also its SNI unless it is an IP address (RFC 6066 section 3); the name goes through the engine's
@@ -163,6 +163,11 @@ or the absolute-form request, its `Proxy-Authorization` and the CONNECT's target
 - HTTP/2 to the proxy itself (CONNECT over HTTP/2, RFC 9113 section 8.5, several tunnels on one connection) is not
   offered: one TLS connection to the proxy carries one tunnel, as with curl's default and OkHttp. A new connection to the
   proxy resumes an earlier TLS session from a cache that holds proxy tickets only.
+- Through any proxy, the origin's own session tickets stay on the route they came on, one cache per proxy (its scheme, host,
+  port and credentials; the 16 used last) and one for direct connections, so the origin cannot link a proxied connection to
+  the client's own address by the ticket it resumes. The first connection of each route makes a full handshake. For the
+  tickets equal credentials are one route, also when a resolver builds a new `ProxyCredentials` for every answer; a pooled
+  connection is reused only with the same instance, so keep one where you can.
 
 **Through an HTTP, HTTPS or SOCKS5 proxy there is no HTTP/3.** QUIC is UDP, which neither CONNECT (to an `http://` or an
 `https://` proxy) nor SOCKS5 CONNECT carries (SOCKS5 UDP ASSOCIATE is not supported), as with Chrome and curl. HTTP/3 goes

@@ -20,7 +20,7 @@ Part of [Changelog](changelog.md).
   [WebTransport](realtime.md#webtransport-over-http3-experimental),
   [ECH](engine-tls.md#encrypted-client-hello-experimental).
 - **One QUIC connection moves about 7 times the bytes** over loopback, 29 to 213 MiB/s on the JVM
-  ([benchmarks](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/benchmarks.md#one-connection-over-loopback-2026-11-08)). The bundled OpenSSL went from 3.5.9 to 4.1.1.
+  ([benchmarks](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/benchmarks.md#one-connection-over-loopback-2026-11-08)). The bundled OpenSSL went from 3.5.9 to 4.1.1.
 - **Breaking**: the options are grouped in blocks ([what to change](configuration-migrating.md#migrating-from-02x)). New
   defaults in the client: a socket timeout of 10 seconds, and TLS 1.2 offered next to TLS 1.3 over TCP.
 
@@ -634,7 +634,7 @@ Part of [Changelog](changelog.md).
   `tools/docs/site.sh <version> <outdir>` builds it locally, offline once the dependencies are cached;
   `.github/workflows/pages.yml` publishes it when a GitHub release is published (docs/release.md, "Every release").
   `./gradlew :dokkaGenerate` writes the API reference alone to `build/dokka/html`.
-- Docs: [Why QUIC](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/why-quic.md), HTTP/3 against HTTP/1.1 and HTTP/2 over TCP (Kuicksilver's own TCP client and
+- Docs: [Why QUIC](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/why-quic.md), HTTP/3 against HTTP/1.1 and HTTP/2 over TCP (Kuicksilver's own TCP client and
   OkHttp) with measured numbers: 10 MiB downloads over a grid of RTT and loss, 20 parallel requests (head-of-line
   blocking), time to first byte on a new connection (with 0-RTT), and an address change in the middle of a 50 MiB
   download, plus when QUIC does not help. `tools/bench/why-quic.sh` runs it in one container with `tc netem` on the
@@ -692,7 +692,7 @@ Part of [Changelog](changelog.md).
   hashes to, and only it answers a Stateless Reset, within the rate limit, for an ID of the current or previous
   configuration that decrypts to this server's ID (decryptions have their own rate limit). `ksl_key_lb`,
   `ksl_key_lb_dup`, `ksl_key_lb_derive` and `ksl_key_ecb16` are additive under ABI 7. See docs/guide/quic.md, "Behind a load balancer".
-- Docs: [compatibility shims](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/compat-shims.md), every place where Kuicksilver departs from or goes beyond a
+- Docs: [compatibility shims](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/compat-shims.md), every place where Kuicksilver departs from or goes beyond a
   standard only for a peer that lags behind or breaks it (WebTransport draft-02 and draft-14 for browsers, the pre-IANA
   `reset_stream_at` codepoint, quiche's FIN handling), each with its peers, the standard text, where it lives, its default, tests,
   risk and removal condition; linked from the RFC compliance summary and the interop results.
@@ -4441,7 +4441,7 @@ QUIC loss recovery and congestion control (RFC 9002 review):
   whole). `engine { pacFullWebSocketUrl = true }` (*experimental*) gives the whole `wss` URI to the script the system
   settings name, given inline or by an `https://` or local `file:///` URL, never to one WPAD found or one fetched over plain
   `http://`
-  ([Proxies](ktor.md#proxies), [RFC 6455 §4.1](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/rfc/6455.md#s4-1-connecting-through-a-proxy)).
+  ([Proxies](ktor.md#proxies), [RFC 6455 §4.1](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/rfc/6455.md#s4-1-connecting-through-a-proxy)).
   The development builds before this passed every script the whole `wss` URI.
 - JVM: the native library extraction (`KslLoader`) no longer creates anything under the umask or an inherited ACL
   (CodeQL `java/local-temp-file-or-directory-information-disclosure`). The library was written through

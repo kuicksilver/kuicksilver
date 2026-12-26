@@ -27,7 +27,7 @@ Every exception type of Kuicksilver, and where this page or the guides cover it.
 | `WebTransportException.StreamReset`, `StreamStopped` | the peer reset a stream or asked to stop sending; `code` is null for a code outside the WebTransport range or above 255 on draft-02 | [Realtime: WebTransport](realtime.md) |
 | `WebTransportException.Alpn`, `ConnectionFull`, `FlowControl`, `Timeout` | the server chose a protocol not offered; no room for one more session on the connection (another connection can take it); the peer broke flow control; a handshake step had no answer within ten seconds | [Realtime: WebTransport](realtime.md) |
 | `ConnectionEndedException` (`PeerClosed`, `PeerUnresponsive`, `LocalClose`) | the TCP connection under an HTTP/1.1 or HTTP/2 exchange ended, and who ended it | [Who ended the connection](observability.md#who-ended-the-connection) |
-| `WebSocketFrameCutException` | a WebSocket's writer stopped inside a frame (a cancelled session): the transport is reset, never closed in order | [Realtime](realtime.md) |
+| `WebSocketFrameCutException` | a WebSocket's writer stopped inside a frame (a cancelled session): the connection or stream is reset; over TLS and HTTP/1.1 it ends with `internal_error` or `close_notify` behind the cut frame | [Realtime](realtime.md) |
 | `ProxyException`, `ProxyTlsException` | a proxy refused or failed the connection (`replyCode`: the SOCKS5 reply or the CONNECT status); TLS to an `https://` proxy failed | [proxies](#requests-go-through-a-proxy-or-not-unexpectedly) |
 | `KslException.NativeLoad`; `KslError` | the native library did not load; `KslError` is the native error snapshot an exception's message is built from | [native library](troubleshooting-platforms.md#kslexceptionnativeload-or-kslloaderavailability-is-unavailable) |
 
@@ -426,7 +426,8 @@ alert: a TLS connector speaks TLS 1.3 only unless it allows TLS 1.2 with `tls { 
 none of the profile's suites (only CBC, SHA-1 or static RSA ones), offers only RSA suites to a server with an ECDSA
 certificate, or leaves out Extended Master Secret: these are refused on purpose (RFC 9325 sections 3.5, 4.1 and 4.2).
 At startup, "tls { versions } (kuicksilver.tls.versions) does not apply to <connector>: use ktor.security.ssl.enabledProtocols there"
-means the option was set for a port Ktor's own `sslConnector` (`-sslPort`) serves: set `ktor.security.ssl.enabledProtocols` for that port instead; and "the Kuicksilver engine serves
+means the option was set for a port Ktor's own `sslConnector` (`-sslPort`) serves: set `ktor.security.ssl.enabledProtocols` for that port instead (the other settings of `tls { }` that connector has
+nothing for, `cipherSuites` or `sniSelector` for example, are refused the same way, each named in the message); and "the Kuicksilver engine serves
 [TLSv1.3] or [TLSv1.2, TLSv1.3]" means `enabledProtocols` asked for TLS 1.2 alone or an older version.
 
 ### A chunked body fails with "Whitespace before the end of a chunk size line"

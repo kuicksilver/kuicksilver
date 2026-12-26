@@ -242,7 +242,8 @@ Host names are always checked (RFC 9525) and the check cannot be disabled; it ca
 for proxies (`ExpectedName` wraps `Platform`, `AnchoredCa` or `Custom`; to pin as well, put it inside `Pinned` — except
 around `Custom`, which `Pinned` refuses directly and through `ExpectedName`:
 `Pinned(pins, base = ExpectedName(name, base))`). Pins are an additional check against the validated chain, never a
-replacement for it. A pin's text and how to make one: [TLS in the Ktor engines: Certificate
+replacement for it, and a peer that misses them reads `bad_certificate` like one whose certificate is not trusted. A pin's
+text and how to make one: [TLS in the Ktor engines: Certificate
 pinning](engine-tls.md#certificate-pinning).
 
 ```kotlin
@@ -473,6 +474,11 @@ TCP socket. On a client (`Socket.tls`) it drops what is left after 3 s in all (a
 socket anyway; on a server (`Socket.tlsServer`) it waits for the client to take everything, however slowly it reads, so
 bound the connection yourself (an idle or stall timeout) where a client may never read.
 
+A write channel that is cancelled, or fails, ends the connection after what was already sent: with the TLS alert
+`internal_error` from a TLS 1.3 server and a TLS 1.2 client, with `close_notify` from a TLS 1.3 client and a TLS 1.2 server,
+which have no alert to send. The peer of those two reads a clean end of the TLS stream, so a protocol of your own needs its
+own end mark or a length to show that a message was cut short. `Socket.abort()` resets the connection and sends neither.
+
 The same works on the server side with `Socket.tlsServer(config)` after `ServerSocket.accept()`.
 
 ### Middleboxes
@@ -493,8 +499,9 @@ mode and answers a client that sends a session ID with `change_cipher_spec`, as 
 A resumed handshake carries no certificates, so the client checks the chain it cached from the full handshake again
 before it offers the ticket (ADR-0011): under `AnchoredCa` and the Linux `Platform` store `ksl` verifies it again
 against the trust store, the current time, the name and the purpose; under the other platform verifiers and `Custom`
-the verifier runs again on it. Pins are then checked against the cached validated chain. A chain that no longer passes
-(an expired leaf, for example) means a full handshake, not a failure. A server holds only the client's leaf of a
+the verifier runs again on it. Pins are checked against the cached validated chain. A chain that no longer passes
+(an expired leaf, for example, or a `Custom` verifier's no) means a full handshake, not a failure: what the server
+presents then decides. A server holds only the client's leaf of a
 resumed session: its verdict travels with the ticket, which resumes only under the same trust configuration and lives
 at most `SessionTicketConfig.ticketLifetime`.
 
@@ -510,12 +517,12 @@ carries the transport's failure as its cause; what the peer sent before a write 
 
 A handshake that fails says why before it ends `transportOut`: with an alert, or with `user_canceled` and `close_notify`
 when the call or its `context` was cancelled, or the deadline passed, while the handshake is still in plaintext (a server
-that waits for the ClientHello included). An alert received from the peer needs no answer. Where nothing can be sent (under
-TLS 1.3 between the ServerHello and the end of the handshake, or once a TLS 1.3 client refused the server for its pins over
-a trust OpenSSL verifies, for example), `transportOut` is cancelled with a `TlsException` instead: reset the transport then,
-so that the peer does not take its end for a complete stream. The sockets of the Kuicksilver engines do. A socket of
-ktor-network itself (`aSocket(selector).tcp()`, as under `Socket.tls` above) may still end with a FIN: its writer decides
-that, and its peer then has only the missing `close_notify` to tell the two apart.
+that waits for the ClientHello included). An alert received from the peer needs no answer. Where nothing can be sent
+(under TLS 1.3 between the ServerHello and the end of the handshake, for example), `transportOut` is cancelled with a
+`TlsException` instead: reset the transport then, so that the peer does not take its end for a complete stream. The
+sockets of the Kuicksilver engines do. A socket of ktor-network itself (`aSocket(selector).tcp()`, as under `Socket.tls`
+above) may still end with a FIN: its writer decides that, and its peer then has only the missing `close_notify` to tell
+the two apart.
 
 ## Key logging
 
@@ -692,7 +699,7 @@ WebPKI-like RSA-2048 leaf and intermediate about a quarter (2,464 to 1,876 bytes
   certificate from the peer is an `unexpected_message` (10).
 
 The algorithms are built into the bundled OpenSSL from pinned, verified releases of zlib and brotli
-([ADR-0025](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/adr/0025-zlib-and-brotli-in-libcrypto.md)). On Android and iOS only brotli's decoder is built, to keep the
+([ADR-0025](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0025-zlib-and-brotli-in-libcrypto.md)). On Android and iOS only brotli's decoder is built, to keep the
 library small (about 230 KB added, against about 510 KB with the encoder elsewhere): there a server compresses its chain with
 zlib, and a client sends its own certificate uncompressed; both still take brotli and zlib from the peer.
 

@@ -14,19 +14,19 @@ the details.
 ```kotlin
 dependencies {
     implementation(platform("io.kuicksilver:kuicksilver-bom:0.3.0-rc1"))
-    implementation(platform("io.ktor:ktor-bom:3.6.1"))
+    implementation(platform("io.ktor:ktor-bom:3.6.3"))
     implementation("io.kuicksilver:kuicksilver-ktor-client")
 }
 ```
 
-**A runnable app.** [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/samples/compose-demo/README.md) is a Compose Multiplatform app (Android
+**A runnable app.** [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/compose-demo/README.md) is a Compose Multiplatform app (Android
 and iOS) built on the client engine, with a minified release build type.
 
 ## Ktor 3.6.x, held in the build
 
 The engines support Ktor 3.6.x only. On the JVM a wrong Ktor fails when the engine is created; on Android that check
 cannot read a version and never fires, so a library that pulls a newer Ktor shows up later as `NoSuchMethodError` or
-`AbstractMethodError`. Use `enforcedPlatform("io.ktor:ktor-bom:3.6.1")` in place of `platform(...)` when another
+`AbstractMethodError`. Use `enforcedPlatform("io.ktor:ktor-bom:3.6.3")` in place of `platform(...)` when another
 dependency pulls Ktor, and check what the APK gets with `./gradlew :app:dependencies --configuration
 releaseRuntimeClasspath` ([Ktor: Supported Ktor versions](ktor.md#supported-ktor-versions)).
 
@@ -85,7 +85,7 @@ The library's release dex, minified or not, is checked for such loops site by si
 remaining site judged harmless), and the AARs' consumer rules keep R8 from creating new ones; its debug dex has known
 sites. Test API 24 and 25 with a release build (`isMinifyEnabled = true`, or a
 non-debuggable build) before you blame the app for an abort that reads `Tried to mark ... not contained by any spaces`
-([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/docs/spec/art7-deopt-loops.md)).
+([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/art7-deopt-loops.md)).
 
 ## Is HTTP/3 used?
 

@@ -14,7 +14,7 @@ Both engines report what they do without a logging dependency, in their `observa
 are stable, the listeners (`eventListener`, `connectionListener`) experimental. The QUIC side
 is the one described in [QUIC: Observability](quic-operations.md#observability): counters, a `KuicksilverLogger`, a
 `ConnectionListener` and qlog.
-[`samples/kq-cli`](https://github.com/kuicksilver/kuicksilver/blob/6f0667bf6051b897ec0b3e98bbdd43e128c0bd4a/samples/kq-cli/README.md) puts the client side together in a command line, `kq get -v <url>`:
+[`samples/kq-cli`](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/kq-cli/README.md) puts the client side together in a command line, `kq get -v <url>`:
 the protocol of each response and why, the QUIC connection (handshake time, RTT, ALPN, 0-RTT), the `Alt-Svc` learned
 and a qlog trace per connection, built for macOS, Linux and Windows.
 
@@ -56,6 +56,21 @@ per endpoint loop; see [Observability](quic-operations.md#observability)), and `
 around the application's pipeline with the `ApplicationCall` (its response status) and the pipeline's failure, if any:
 also that of a response whose head went out and whose content did not (the client cut it or stopped taking it, or it did
 not match its `Content-Length`, which is logged as a warning over HTTP/2 and HTTP/3).
+A call cancelled before a response was written for it (its client left, the server stopped) ends with the status 499, the one
+nginx logs for such a request; it is only reported, never sent. A response the application writes for the cancellation itself
+(`StatusPages` with a handler for every exception) counts, and the call ends with its status, unless the client reset the
+stream it would go out on (HTTP/2, HTTP/3). A call that a failure of its own cancelled, in a coroutine the application launched in
+it (`call.launch`), is not one of those: it ends with that failure and the status 500, and the failure is logged as one that the handler throws.
+
+<a id="ktors-plugins-and-calls-without-a-response"></a>Ktor's own plugins see every call end once too: `MicrometerMetrics`
+lowers its `active` gauge and records the call, `CallLogging` writes its line, and so does any plugin that uses Ktor's
+`ResponseSent` hook. Ktor runs that hook only after a response was sent; for a call that is cancelled before its response, or
+whose response its client cut, the engine runs it when the call is over. A call without a response has the status 499, one
+that was cut keeps the status that went out, and `MicrometerMetrics` has the failure in its `throwable` tag. Nothing is sent
+for it, and what works on a response (`StatusPages`' `status` handlers, compression, `onCallRespond`, an interceptor of an
+earlier send phase) does not run. A plugin that measures in a send phase of its own, not through `ResponseSent`, does not hear of
+such a call: use `requestStarted` and `requestEnded` for it.
+
 On the running engine, `engine.http3Stats` (0.3.0) gives the QUIC endpoint counters (`EndpointStats`) of every HTTP/3
 listener, one per connector serving HTTP/3: datagrams, drops, refusals by the admission policy, the connection limits
 and the accept queue, handshakes ([Deploying: Observability](deployment.md#observability)).
