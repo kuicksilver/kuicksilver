@@ -753,11 +753,24 @@ public class KuicksilverApplicationEngine(
         }
     }
 
-    /** Starts the server and suspends until it listens; with [wait] true it also suspends until it stops. */
+    /** [PHASE_NEW] until the engine is started, or stopped before that ([PHASE_STOPPED]): the server job then ends without having run. */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private val phase = kotlin.concurrent.atomics.AtomicInt(PHASE_NEW)
+
+    /**
+     * Starts the server and suspends until it listens; with [wait] true it also suspends until it stops. After a stop it
+     * returns at once and listens on nothing: an engine starts once.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     override suspend fun startSuspend(wait: Boolean): ApplicationEngine {
         @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, io.ktor.utils.io.InternalAPI::class)
         io.kuicksilver.ktor.network.KtorVersionPolicy
             .check(*KTOR_ARTIFACTS.toTypedArray()) // docs/guide/ktor.md, "Supported Ktor versions"
+        if (!phase.compareAndSet(PHASE_NEW, PHASE_STARTED) && phase.load() == PHASE_STOPPED) {
+            // a signal while the modules load, say: a process that was told to end is not to fail for it
+            logGuarded { log.warn("the server was stopped before its start: it opens no port") }
+            return this
+        }
         serverJob.start()
         startupJob.await()
         raiseGuarded(ServerReady)
@@ -797,11 +810,14 @@ public class KuicksilverApplicationEngine(
     private val stops = CoroutineScope(SupervisorJob() + engineDispatcher)
 
     /** The stop of [stopSuspend] once it is requested, in [stops]. */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     private suspend fun end(
         gracePeriodMillis: Long,
         timeoutMillis: Long,
     ) {
         try {
+            // a wait for the server job would start it, and open its ports
+            if (phase.compareAndSet(PHASE_NEW, PHASE_STOPPED)) serverJob.cancel()
             var ended = endsWithin(gracePeriodMillis)
             stopWasForcedForTest = !ended
             if (!ended) {
@@ -1355,6 +1371,11 @@ internal val KTOR_ARTIFACTS: List<Pair<String, kotlin.reflect.KClass<*>>> =
 
 /** As many as plain `Dispatchers.IO` has ([KuicksilverApplicationEngine.engineDispatcher]). */
 private const val ENGINE_THREADS = 64
+
+/** The phases of an engine before its server job runs. */
+private const val PHASE_NEW = 0
+private const val PHASE_STARTED = 1
+private const val PHASE_STOPPED = 2
 
 /** Whether this is what a connector without `tls { sessionTickets }` runs with, written out or not. */
 @OptIn(InternalKuicksilverApi::class)

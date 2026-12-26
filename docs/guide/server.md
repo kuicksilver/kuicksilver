@@ -660,7 +660,7 @@ differs from the JVM's shutdown hooks, one per server:
 |---|---|---|
 | Several servers in one process | every one stops | only the one started last stops; the others go on until the process ends, and their calls are cut |
 | `start(wait = false)`, or a server that has stopped already | the process ends once the hooks have run | the signal stops the server and does not end the process: it goes on until `main` returns |
-| A signal while the modules load | the stop waits until the start is done | the engine is stopped at once; the module still runs to its end, then the process ends |
+| A signal while the modules load | no port is opened; the modules still load to their end, then the process ends | the same |
 | Exit code after SIGTERM, after Ctrl-C | 143, 130 | 0 where `main` returns after `start(wait = true)` |
 | `exitProcess(n)` in a handler | a graceful stop first; the call that asked for it cannot end, so it takes the whole `shutdownTimeout`; exit code `n` | the process ends at once and every call in flight is cut; exit code `n` |
 | SIGHUP (a terminal that closes) | as SIGTERM | not handled: the process ends at once |
@@ -668,7 +668,6 @@ differs from the JVM's shutdown hooks, one per server:
 - With several servers on Kotlin/Native, stop the others yourself once the last one has: after its `start(wait = true)`
   returned.
 - After `start(wait = false)` on Kotlin/Native, end `main` yourself once the server is down.
-- A signal while the modules load can open the ports for some milliseconds before the process ends, on both.
 - systemd counts the JVM's 143 as a success with `SuccessExitStatus=143`.
 - A second SIGTERM or Ctrl-C during the stop changes nothing: the stop ends within its bounds.
 

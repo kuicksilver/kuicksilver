@@ -235,6 +235,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   and on the JVM a process that ended on SIGTERM could leave empty qlog files. This holds for every pair of grace period and
   timeout, the same value for both included, and for a second stop. The wait is at most 1 s beyond the timeout. The stop also
   waits for what an `AsyncQlogSink` still holds.
+- Ktor server: an engine stopped before its start opens no port. SIGTERM while the modules load, or a stop after a module
+  failed, bound the ports for a moment and closed them again. A start after such a stop returns at once, with a warning in
+  the log.
 - Ktor server: a stop whose caller is cancelled (`engine.stopSuspend` in a handler whose client goes away) keeps its bounds:
   the calls in flight get the grace period, what is left is cut at its end, and the listeners are closed. Before, it went on
   without a deadline, so an HTTP/1.1 or HTTP/2 call that never ended kept the server from ending.
