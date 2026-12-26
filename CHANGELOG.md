@@ -103,7 +103,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: the system's proxy settings and a PAC script are asked about a host in one spelling: an address as
   browsers write it (`10.1` is `10.0.0.1`, an IPv6 address in the text RFC 5952 recommends, without a zone), an
   IPv4-mapped one as IPv4, a name in lower case without a final dot. An exception or an `http.nonProxyHosts` entry
-  for the host holds for every spelling.
+  written that way holds for every spelling in a URL. One written another way (`[2001:db8:0:0:0:0:0:1]`,
+  `git.corp.test.`) matched a URL with that same spelling and matches none now: write it as above.
 - Ktor 3.6.3 (was 3.6.1). Its fixes that reach an application on these engines: a redirect to another host no longer
   carries the `Cookie` header and other sensitive headers (KTOR-9905), a crash at start on Android that 3.6.1 brought is gone
   (KTOR-10160), and installing two WebSocket extensions that use the same RSV bit fails at once (KTOR-3145). Ktor's own

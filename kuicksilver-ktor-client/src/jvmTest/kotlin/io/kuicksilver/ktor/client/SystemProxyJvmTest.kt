@@ -97,7 +97,10 @@ class SystemProxyJvmTest {
         }
     }
 
-    /** `http.nonProxyHosts` holds for a host however the URL spells it: the selector gets one spelling. */
+    /**
+     * `http.nonProxyHosts` holds for a host however the URL spells it: the selector gets one spelling, which an entry has to
+     * have. The URL's own is not asked about: a pattern that matches its text may be for another address.
+     */
     @Test fun negative_nonProxyHostsCoverEverySpellingOfAHost() {
         val keys = listOf("http.proxyHost", "http.proxyPort", "http.nonProxyHosts")
         val before = keys.associateWith { System.getProperty(it) }
@@ -125,6 +128,10 @@ class SystemProxyJvmTest {
             )
             val others = listOf("http://corp.test/", "http://11.1/", "http://[2001:db8::2]/")
             assertEquals(others, proxied(others))
+            // `10.10` is 10.0.0.10 and `168430090` 10.10.10.10; the entries in another spelling match nothing
+            System.setProperty("http.nonProxyHosts", "10.10*|1684*|[2001:db8:0:0:0:0:0:1]|git.corp.test.")
+            val otherwise = listOf("http://10.10/", "http://[2001:db8:0:0:0:0:0:1]/", "http://git.corp.test./")
+            assertEquals(otherwise, proxied(otherwise + "http://168430090/"))
         } finally {
             for ((k, v) in before) if (v == null) System.clearProperty(k) else System.setProperty(k, v)
         }

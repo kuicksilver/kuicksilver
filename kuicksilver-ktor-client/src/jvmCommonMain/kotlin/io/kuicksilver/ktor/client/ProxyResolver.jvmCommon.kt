@@ -19,7 +19,9 @@ import java.net.URI
  * /resource name/, and the /secure/ flag"; the selectors know only `http` and `https` (the JDK's gives `ws` and `wss` no
  * proxy at all), so `ws` maps to `http` and `wss` to `https`, the secure flag kept. Other requests give the
  * path `/` (the answers are kept per scheme, host and port). The host is in the one spelling the client's rules have for
- * it ([policyHost]), so an entry of `http.nonProxyHosts` or a rule of a PAC script holds however the URL spells it. The authority is given as text, so a name `java.net.URI`
+ * it ([policyHost]), so an entry of `http.nonProxyHosts` or a rule of a PAC script written in it holds however the URL spells
+ * it. The URL's own spelling is never asked about besides: a pattern matches text, and `10.10*` would take `http://10.10/`,
+ * which is 10.0.0.10, past the proxy. The authority is given as text, so a name `java.net.URI`
  * takes for no server's (`my_service`) stays in it as a registry-based authority, which the JDK's selector reads; an IPv6
  * zone, this host's own, is left out.
  */
