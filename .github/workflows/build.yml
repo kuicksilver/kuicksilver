@@ -632,9 +632,9 @@ jobs:
         shell: pwsh
         run: |
           # every module linked by linux-native (KSL_LINK_MODULES), split in two shards: kuicksilver-testing (its simulator
-          # transfers take ~22 of the ~30 minutes) and the other seven; a module that failed keeps the others running
+          # transfers take ~22 of the ~30 minutes) and the other eight; a module that failed keeps the others running
           $all = @(Get-ChildItem -Path exe -Recurse -Filter test.exe)
-          if ($all.Count -lt 8) { Write-Host "::error::expected 8 test.exe, found $($all.Count)"; exit 1 }
+          if ($all.Count -lt 9) { Write-Host "::error::expected 9 test.exe, found $($all.Count)"; exit 1 }
           $sim = { $_.FullName -match '\\kuicksilver-testing\\' }
           $exes = if ('${{ matrix.shard }}' -eq 'testing') { @($all | Where-Object $sim) } else { @($all | Where-Object { -not (& $sim) }) }
           if ($exes.Count -lt 1) { Write-Host "::error::no test.exe in shard ${{ matrix.shard }}"; exit 1 }

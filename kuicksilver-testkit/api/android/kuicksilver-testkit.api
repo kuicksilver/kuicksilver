@@ -1,0 +1,33 @@
+public final class io/kuicksilver/testkit/SteppedClock {
+	public final fun advance-LRDsOJo (J)V
+	public final fun armed ()Ljava/util/List;
+	public final fun awaitTimer-KLykuaI (JILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun awaitTimer-KLykuaI$default (Lio/kuicksilver/testkit/SteppedClock;JILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun getTime ()Lkotlin/time/TimeSource$WithComparableMarks;
+}
+
+public final class io/kuicksilver/testkit/SteppedTestKt {
+	public static final fun steppedTest-VtjQ1oo (JLkotlin/jvm/functions/Function2;)V
+	public static synthetic fun steppedTest-VtjQ1oo$default (JLkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
+}
+
+public final class io/kuicksilver/testkit/SteppedTestScope : kotlinx/coroutines/CoroutineScope {
+	public final fun getClock ()Lio/kuicksilver/testkit/SteppedClock;
+	public fun getCoroutineContext ()Lkotlin/coroutines/CoroutineContext;
+	public final fun getSeams ()Lio/kuicksilver/tls/RuntimeSeams;
+}
+
+public final class io/kuicksilver/testkit/VirtualTestKt {
+	public static final fun virtualTest-VtjQ1oo (JLkotlin/jvm/functions/Function2;)V
+	public static synthetic fun virtualTest-VtjQ1oo$default (JLkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
+}
+
+public final class io/kuicksilver/testkit/VirtualTestScope : kotlinx/coroutines/CoroutineScope {
+	public final fun awaitUntil-dWUq8MI (Ljava/lang/String;JLkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun awaitUntil-dWUq8MI$default (Lio/kuicksilver/testkit/VirtualTestScope;Ljava/lang/String;JLkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public fun getCoroutineContext ()Lkotlin/coroutines/CoroutineContext;
+	public final fun getElapsed-UwyO8pc ()J
+	public final fun getSeams ()Lio/kuicksilver/tls/RuntimeSeams;
+	public final fun pass-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+

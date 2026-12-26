@@ -174,7 +174,7 @@ Out of scope:
 - side channels of the host (shared CPU caches, power analysis), traffic analysis, and compromise of the operating
   system or a root user on the host;
 - bugs in OpenSSL that Kuicksilver does not make reachable (report them to OpenSSL);
-- anything in `samples/`, test certificates and test keys, or the unpublished modules (`kuicksilver-testing`,
+- anything in `samples/`, test certificates and test keys, or the unpublished modules (`kuicksilver-testing`, `kuicksilver-testkit`,
   `kuicksilver-bench`, `kuicksilver-interop`, `kuicksilver-soak`, `kuicksilver-engine-interop`, `kuicksilver-dokka`), unless it shows a flaw in a published module.
 
 ## Safe harbor

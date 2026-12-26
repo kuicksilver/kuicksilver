@@ -26,8 +26,8 @@ Every security check has a `negative_*` test that fails when the check is remove
 text or, section by section, in `tools/check/negative-controls.sections` (written out as
 [the threat model's controls appendix](spec/threat-model-controls.md)). Other negative controls carry the prefix too and
 are listed in `tools/check/negative-controls.lock` ([repository checks](#repository-checks)). The rule for new tests is
-no waiting with `sleep` or `delay`: virtual time, the seeded network simulator in `kuicksilver-testing` or
-`MemoryNetwork`, so a failure reproduces from its seed; some older tests still poll with a deadline. A new test never
+no waiting with `sleep` or `delay`: virtual time or a clock the test moves (`virtualTest` and `steppedTest` in
+`kuicksilver-testkit`), the seeded network simulator in `kuicksilver-testing` or `MemoryNetwork`, so a failure reproduces from its seed; some older tests still poll with a deadline. A new test never
 uses `delay()` as synchronization: it waits for the event itself (a `CompletableDeferred`, a channel, a job), and
 `tools/ci/flake-hunt.sh` reruns a suite 20 times under CPU load to find the tests that still wait with a delay. The
 sleeps that remain may only become fewer, and a test that no runner would run, or a drop in the number of tests, fails
@@ -374,7 +374,7 @@ whose value comes through a lambda (`= runBlocking { ... }`, a fixture helper) i
 that one sees the JVM and Android compilations and the samples' only (a test only in an Apple, Linux or Windows source set
 is not read there), and a test inherited from a class of another class directory is not followed. `test-sleeps.py` resolves a helper by its name, package and imports, not by types: two
 same-named functions both visible to a file (overloads, members of different classes of one package) are taken for one,
-a helper of the main sources (`kuicksilver-testing`) is not followed, a wait written as a busy loop over the clock is no
+a helper of the main sources (`kuicksilver-testing`, `kuicksilver-testkit`) is not followed, a wait written as a busy loop over the clock is no
 call it counts, and a new file Git takes for a copy of a file that lost sleeps may take them over. `env-apis.py` matches names, so a lookup
 reached through a function of another name (a wrapper) is not seen. `rfc-tests.py` checks that a named test exists, not
 that it tests what the row claims. `reproducers.py` knows a reproducer by its name only: one committed under another name

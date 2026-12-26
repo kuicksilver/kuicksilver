@@ -8,6 +8,8 @@ val allowed = mapOf(
     "kuicksilver-ktor-network" to setOf("kuicksilver-tls"),
     "kuicksilver-quic" to setOf("kuicksilver-tls"),
     "kuicksilver-testing" to setOf("kuicksilver-quic"),
+    // virtual and stepped time for tests: only test source sets depend on it, which the rule does not cover (not published)
+    "kuicksilver-testkit" to setOf("kuicksilver-tls"),
     "kuicksilver-interop" to setOf("kuicksilver-quic", "kuicksilver-http3"),
     // MemoryNetwork for the endpoint benchmarks, HTTP/3 for the memory benchmark's idle HTTP/3 connections (not published)
     "kuicksilver-bench" to setOf("kuicksilver-quic", "kuicksilver-testing", "kuicksilver-http3"),

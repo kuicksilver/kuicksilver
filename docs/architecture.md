@@ -210,6 +210,15 @@ applications without sockets. The simulator's timers are exact by default; `Time
 rounded up to whole milliseconds and late by a seeded amount, for the faults only a late timer shows (a pacer that loses
 rate). Not published yet.
 
+### `kuicksilver-testkit`
+
+What the tests of the other modules run a component's time on, used from test source sets only and not published.
+`virtualTest` runs a test and its components in the virtual time of `kotlinx-coroutines-test`: for components whose network
+is in memory, no deadline waits for the wall clock, and a loaded machine changes nothing. `steppedTest` gives a component
+real threads and a clock that moves only when the test moves it: for the engines, whose sockets are real. Both hand the
+dispatcher and the clock over as one object, `RuntimeSeams` (`kuicksilver-tls`, internal), so a component never waits by
+one time and measures by another. A `virtualTest` whose component ran a coroutine on another dispatcher fails.
+
 ### `kuicksilver-interop`, `kuicksilver-bench`, `samples/`
 
 The QUIC Interop Runner endpoint (`kuicksilver-interop`, Docker image in `tools/interop`), the engine interop bench

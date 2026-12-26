@@ -300,7 +300,9 @@ request without such tests is not merged. The tests run in the automated suites 
   (`CHECK(ok, "negative_<what>: ...")`, a `SECTION`, an `EXPECT_FAIL`, a table row). The check works the other way too:
   a name the threat model lists is a test, or it says `(no test yet: ...)`.
 - **Determinism, no sleeps.** Do not wait with `sleep` or `delay` for something to happen. Use virtual time
-  (`kotlinx-coroutines-test`, the sans-IO core takes time as a parameter), the network simulator in
+  (`virtualTest` of `kuicksilver-testkit`: components over in-memory networks, whose deadlines pass by themselves; the
+  sans-IO core takes time as a parameter), a clock the test moves (`steppedTest` of the same module: engines with real
+  sockets), the network simulator in
   `kuicksilver-testing` (seeded and reproducible), `MemoryNetwork` for in-memory UDP, or wait for an explicit event with
   a generous timeout. A new test never uses `delay()` (or `Thread.sleep`) as synchronization, that is, to let another
   coroutine, thread or the peer get somewhere first: it waits on the event itself, a `CompletableDeferred` completed

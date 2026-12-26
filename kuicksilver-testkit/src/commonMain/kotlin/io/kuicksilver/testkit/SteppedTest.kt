@@ -1,0 +1,79 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+@file:OptIn(InternalKuicksilverApi::class)
+
+package io.kuicksilver.testkit
+
+import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.tls.RuntimeSeams
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Runs [test] with a clock that only it moves ([SteppedTestScope.clock]), for components with real sockets (the Ktor engines):
+ * they run on real threads, and their deadlines wait for the test. A test waits for the component to come to a wait
+ * (`clock.awaitTimer(5.seconds)`), then lets it pass (`clock.advance(5.seconds)`). Another wait of the component may be as
+ * long: where one is, the test first waits for an event only the right one follows (a connection the server took, a hook).
+ *
+ * Once the clock moved, the component works on its own threads: that something has not happened yet proves nothing right after
+ * [SteppedClock.advance]. That a deadline is not shorter is what `awaitTimer` with all of it proves; that it is not longer,
+ * the component's end with the clock standing still.
+ *
+ * QUIC endpoints do not go on it: their pacer needs the time to go on before the next burst leaves, and loss recovery before
+ * anything is sent again. The engines keep theirs on real time.
+ *
+ * The test's own coroutines and whatever it does not give [SteppedTestScope.seams] (the server a client under test talks to)
+ * stay on real time: a `delay` in [test] is a real one. After [test] the clock goes on by itself, so that components close.
+ *
+ * [timeout] is real time, for a test that hangs; the failure lists the timers that were armed.
+ */
+public fun steppedTest(
+    timeout: Duration = 60.seconds,
+    test: suspend SteppedTestScope.() -> Unit,
+) {
+    val clock = SteppedClock()
+    // a view of its own size, as the components' blocking work must not wait for threads other tests' leftovers hold
+    val dispatcher = SteppedDispatcher(clock, Dispatchers.IO.limitedParallelism(THREADS, "stepped-test"))
+    val seams = RuntimeSeams(dispatcher, clock.time)
+    runBlocking {
+        var stuck: List<Duration>? = null
+        try {
+            coroutineScope {
+                val body = async { SteppedTestScope(this, clock, seams).test() }
+                val watchdog =
+                    launch {
+                        delay(timeout)
+                        stuck = clock.armed()
+                        clock.letGo() // the test's own `finally` blocks close components, which may wait for a timer
+                        body.cancel()
+                    }
+                body.await()
+                watchdog.cancel()
+            }
+        } catch (e: CancellationException) {
+            throw AssertionError("the test did not end within $timeout; timers armed: ${stuck ?: throw e}", e)
+        } finally {
+            clock.letGo()
+        }
+    }
+}
+
+/** A [steppedTest]'s scope, on real time itself. */
+public class SteppedTestScope internal constructor(
+    scope: CoroutineScope,
+    /** The clock of every component that was given [seams]. */
+    public val clock: SteppedClock,
+    /** The stepped dispatcher and clock: an engine takes them from its configuration (`seamsForTest`). */
+    public val seams: RuntimeSeams,
+) : CoroutineScope by scope
+
+private const val THREADS = 64
