@@ -287,6 +287,50 @@ class EchOfferTest {
             }
         }
 
+    // ---- a configured list and a record's `ech` that can be used
+
+    /** The record's list goes first: the server's key opens it, so the origin's name comes at once, without a rejection of the entry. */
+    @Test fun aRecordsUsableEchGoesBeforeAConfiguredListOverTcp() =
+        clientTest {
+            val seen =
+                names(listOf(rec("server.test", "http/1.1", ech = listB.bytes)), engine = { offers(listA) }) { c, port ->
+                    ok(c, port, HttpProtocolVersion.HTTP_2_0)
+                }
+            assertEquals(listOf<String?>("server.test"), seen)
+        }
+
+    @Test fun aRecordsUsableEchGoesBeforeAConfiguredListOverQuic() =
+        h3Test {
+            val seen =
+                names(listOf(rec("server.test", "h3", ech = listB.bytes)), engine = { offers(listA) }) { c, port ->
+                    ok(c, port, HttpProtocolVersion.HTTP_3_0)
+                }
+            assertEquals(listOf<String?>("server.test"), seen)
+        }
+
+    /** `fromHttpsRecords = false`: the entry is the only source, whatever the record has (RFC 9849 section 10.2: it may be forged). */
+    @Test fun negative_withoutTheRecordsEchTheConfiguredListIsOffered() =
+        h3Test {
+            for (alpn in listOf("http/1.1", "h3")) {
+                val seen =
+                    names(listOf(rec("server.test", alpn, ech = listB.bytes)), engine = {
+                        offers(listA)
+                        tls { ech { fromHttpsRecords = false } }
+                    }) { c, port -> ok(c, port, if (alpn == "h3") HttpProtocolVersion.HTTP_3_0 else HttpProtocolVersion.HTTP_2_0) }
+                assertEquals(offered, seen, alpn)
+            }
+        }
+
+    /**
+     * RFC 9848 section 5.1 holds as without a configured list: when every endpoint has `ech` and none can be reached, the
+     * request fails, though a connection to the origin would offer the configured list.
+     */
+    @Test fun negative_aConfiguredListDoesNotMakeAReliantRequestFallBack() =
+        clientTest {
+            val records = listOf(rec("gone.test", "http/1.1", ech = listB.bytes))
+            assertEquals(emptyList(), reliantFailure(records, engine = { offers(listA) }))
+        }
+
     // ---- one server that disabled ECH, and the next
 
     /**

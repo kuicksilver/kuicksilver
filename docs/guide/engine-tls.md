@@ -488,6 +488,9 @@ val client =
     }
 ```
 
+- **Forged records.** The record's `ech` goes first, so an entry in `configLists` does not protect the name from whoever
+  forges the HTTPS record with a key of its own (RFC 9849 section 10.2), unless the records come over a protected resolver
+  (`Exchange(secure = true)`). `tls { ech { fromHttpsRecords = false } }` makes the entries the only source, for every host of the client.
 - **Rejection.** A server that cannot decrypt the configuration (it rotated its keys) answers with its retry
   configurations after the client authenticated it for the `public_name`: the engine retries once, on a new connection
   to the addresses the request already resolved (over HTTP/3 the same address; over TCP the race of those addresses

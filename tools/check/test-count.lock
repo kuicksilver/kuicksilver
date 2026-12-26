@@ -3346,6 +3346,8 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negati
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_ipAddressRefusesWhatIsNoLiteral
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.negative_unusableDestinationsAreDropped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.DnsTest.systemDnsAnswersLiteralsWithoutALookup
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.aRecordsUsableEchGoesBeforeAConfiguredListOverQuic
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.aRecordsUsableEchGoesBeforeAConfiguredListOverTcp
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.aRequestToAnAddressIsServedBesideAnEntry
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.aSetWithoutACompatibleEndpointIsNotSvcbReliant
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.aSetWithoutAnyUsableEchIsUsed
@@ -3354,6 +3356,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.a
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.keysThatEqualARequestsHostAreTaken
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aBuildWithoutEchDoesNotWaitForTheRecords
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aBuildWithoutEchIsNotSvcbReliant
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aConfiguredListDoesNotMakeAReliantRequestFallBack
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aConfiguredListIsOfferedBesideAnUnusableAlternativesEch
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchByAWebSocket
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchByAWebTransportSession
@@ -3372,6 +3375,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.n
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_anUnusableEchBesideAUsableOneOfAnotherProtocolIsNotUsedInTheClear
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_theAlternativesRecordsAreKeptWhenTheOriginsAreNotAnswered
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_theOriginsRecordsAreKeptWhenTheAlternativesAreNotAnswered
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_withoutTheRecordsEchTheConfiguredListIsOffered
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineSessionCacheTest.engineCloseDropsItsSessions
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.alpnAndServerNameComeFromTheRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.everyOptionOfTheBlockApplies
