@@ -4294,6 +4294,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTe
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.randomListsReadBackAsTheirTokens
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.theExtensionReaderAcceptsTheGrammarAndNothingElse
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.FieldListsTest.webSocketExtensionListsAreReadAsTheirGrammarSays
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsRandomTest.negative_theRaceEndsWhenTheRuleSaysAndLeavesNothing
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.aFirstWaitsTheResolutionDelayForAaaa
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.aLateAddressIsTriedBeforeTheRaceEnds
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.HappyEyeballsResolutionTest.aReachableIpv6AddressStartsAtOnceBeforeAnUnreachableOne
