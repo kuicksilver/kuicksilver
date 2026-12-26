@@ -649,6 +649,27 @@ call waits for Ktor's shutdown hook, the hook for the start to finish, and the s
 does not end it either. Throw instead: the start fails, `start` throws the exception, and a `main` that lets it
 through ends the process with exit code 1. On Kotlin/Native `exitProcess` in a module ends the process at once.
 
+### Signals and exit codes
+
+What `start` registers on Kotlin/Native is Ktor's one signal handler for the process, for SIGTERM and SIGINT (Ctrl-C). It
+differs from the JVM's shutdown hooks, one per server:
+
+| | JVM | Kotlin/Native |
+|---|---|---|
+| Several servers in one process | every one stops | only the one started last stops; the others go on until the process ends, and their calls are cut |
+| `start(wait = false)`, or a server that has stopped already | the process ends once the hooks have run | the signal stops the server and does not end the process: it goes on until `main` returns |
+| A signal while the modules load | the stop waits until the start is done | the engine is stopped at once; the module still runs to its end, then the process ends |
+| Exit code after SIGTERM, after Ctrl-C | 143, 130 | 0 where `main` returns after `start(wait = true)` |
+| `exitProcess(n)` in a handler | a graceful stop first; the call that asked for it cannot end, so it takes the whole `shutdownTimeout`; exit code `n` | the process ends at once and every call in flight is cut; exit code `n` |
+| SIGHUP (a terminal that closes) | as SIGTERM | not handled: the process ends at once |
+
+- With several servers on Kotlin/Native, stop the others yourself once the last one has: after its `start(wait = true)`
+  returned.
+- After `start(wait = false)` on Kotlin/Native, end `main` yourself once the server is down.
+- A signal while the modules load can open the ports for some milliseconds before the process ends, on both.
+- systemd counts the JVM's 143 as a success with `SuccessExitStatus=143`.
+- A second SIGTERM or Ctrl-C during the stop changes nothing: the stop ends within its bounds.
+
 ## TLS on 443 and a cleartext port
 
 An HTTP-to-HTTPS redirect or an ACME HTTP-01 webroot needs a cleartext port next to the TLS one. Leave the engine's

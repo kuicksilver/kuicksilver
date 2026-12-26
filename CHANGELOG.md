@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Server guide: "Signals and exit codes", what a Kotlin/Native process does on SIGTERM, Ctrl-C and SIGHUP where it differs
+  from the JVM (several servers, `start(wait = false)`, during the start, exit codes, `exitProcess`).
 - Server guide: a module that has to give up throws; `exitProcess` in it hangs the process on the JVM, with any Ktor engine.
 - Server guide: "Stopping a Kotlin/Native server". Ktor closes the application there before it stops the engine, so calls
   in flight lose what the application closes; a subscriber that gives the order of the JVM, and where not to call `stop`.
