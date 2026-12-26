@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Vendored from Ktor 3.6.3 ktor-server/ktor-server-test-suites/jvm/src/io/ktor/server/testing/suites/Http1SpecFramingTestSuite.kt, adapted:
 // an exchange that neither ends nor closes fails instead of counting as a rejection, an empty line before a request is
-// ignored, and the tests of the CONNECT and Upgrade exemptions of Netty's validator are left out. Three expectations are
+// ignored, a handler may start before its body proves malformed but never gets that body (Ktor's test wants no start, which a
+// server that streams bodies cannot promise), and the tests of the CONNECT and Upgrade exemptions of Netty's validator are left out. Three expectations are
 // Netty's rather than the RFCs': a chunk size with 16 leading zeros and an empty element after `chunked` are valid (RFC 9112
 // section 7.1, RFC 9110 section 5.6.1.2), and a Content-Length of more than 18 digits gets 413, not 400.
 package io.kuicksilver.ktor.server.contract
@@ -505,11 +506,14 @@ abstract class Http1SpecFramingTestSuite<TEngine : ApplicationEngine, TConfigura
             var handled = false
             createAndStartServer {
                 post("/") {
+                    val body = call.receiveText()
                     handled = true
-                    call.respondText("received:" + call.receiveText())
+                    call.respondText("received:$body")
                 }
             }
-            exchange(head("Transfer-Encoding: chunked\r\nConnection: close\r\n") + "+5\r\nhello\r\n0\r\n\r\n")
+            assertRejectedWith400(
+                exchange(head("Transfer-Encoding: chunked\r\nConnection: close\r\n") + "+5\r\nhello\r\n0\r\n\r\n"),
+            )
             assertEquals(false, handled)
         }
 
