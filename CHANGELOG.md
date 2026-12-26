@@ -218,6 +218,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2, client and server: the bound on a peer that takes nothing of a body (the client's socket timeout, the server's
+  send-stall deadline) no longer starts again when the peer raises its window and takes it back in one SETTINGS frame; only
+  window the body can use counts as progress.
 - HTTP/2 client: a server that lowers `SETTINGS_MAX_CONCURRENT_STREAMS` while requests still wait to be written no longer
   gets them above the new limit (RFC 9113 section 5.1.2), which some servers answer by ending the connection with every
   request on it. Such a request was not sent, so it goes on another connection, or waits for a free stream within the

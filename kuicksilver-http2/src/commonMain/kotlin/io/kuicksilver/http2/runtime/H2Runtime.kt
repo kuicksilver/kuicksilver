@@ -1363,7 +1363,7 @@ internal class H2Runtime(
         end: Boolean = true,
     ) {
         val buf = s.sendBuffer
-        var since = Long.MIN_VALUE // when the wait for the peer began ([awaitPeer])
+        var since = Long.MIN_VALUE // when the wait for the peer began ([awaitPeer]); it goes on until something was taken
         try {
             while (true) {
                 val n = fill(source, buf)
@@ -1509,8 +1509,10 @@ internal class H2Runtime(
      * moved or only waited for its turn behind other streams of ours on a connection the peer reads
      * ([H2ConnectionCore.sendMovedAt]; RFC 9218 section 10 orders the streams, so a wait there says nothing of the peer).
      *
-     * [Long.MIN_VALUE] once [wait] returned. Otherwise the stream moved within the bound: the caller looks again at what
-     * it can send and, when that is still nothing, passes the time returned as [since], from which the bound then runs.
+     * The caller then looks again at what it can send and, when that is still nothing, passes the time returned as [since],
+     * from which the bound runs: the start of the wait once [wait] returned, since a wake-up alone is no progress (a peer
+     * that raises its window and takes it back in one SETTINGS frame wakes the writer and gives it nothing), else the
+     * moment the stream moved.
      *
      * A stream that is not held to the bound ([isStallBound]) waits without one; one that stops being held to it during the
      * wait is looked at again, as one that moved.
@@ -1528,7 +1530,7 @@ internal class H2Runtime(
         }
         val now = clock()
         val from = if (since == Long.MIN_VALUE) now else since
-        // set as the wait returns: a window (or a written frame) taken as the bound fires is progress, though
+        // set as the wait returns: a window (or a written frame) that came as the bound fires is still looked at, though
         // withTimeoutOrNull drops what the block returned when its timeout lands after it
         var moved = false
         // at least 1 ms: what is already there when the bound has run out is taken, a timeout of 0 would not look
@@ -1537,7 +1539,7 @@ internal class H2Runtime(
             moved = true
             stallWaitedForTest?.invoke()
         }
-        if (moved) return Long.MIN_VALUE
+        if (moved) return from
         val movedAt = lock.withLock { core.sendMovedAt(s.id) }
         if (movedAt > from) return movedAt
         val err = stallError()
