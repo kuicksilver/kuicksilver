@@ -291,6 +291,12 @@ class ConnectionPlanTest {
         val callConnectTimeout: Duration? = null,
         /** Every datagram the client receives over QUIC is held this long (a longer round trip). */
         val receiveDelay: Duration = Duration.ZERO,
+        /**
+         * [receiveDelay] ends once a QUIC setup to a live address failed: it is the endpoint's round trip, not the origin's.
+         * (Batches that wait behind one another add their delays up, so how many the origin's flight comes in would decide
+         * whether its handshake fits its connect timeout.)
+         */
+        val delayUntilQuicFailed: Boolean = false,
         /** The longest each call may take; one per call, the last for every later one (null: no bound). */
         val within: List<Duration?> = listOf(null),
         /** How long a call takes at least, the first one (null: no bound). */
@@ -333,7 +339,11 @@ class ConnectionPlanTest {
         val retryEvents: Int? = null,
         /** The attempt numbers of the `retry` events, in order, over all calls (null: not checked). */
         val retryAttempts: List<Int>? = null,
-        /** The marks are checked once the race's lost QUIC side settled (it settles after the call, in the background). */
+        /**
+         * The marks are checked once the race's lost QUIC side settled (it settles after the call, in the background), if the
+         * endpoint's TCP side won the race and served the call. If neither side was ready within the attempt's budget, no
+         * race was lost: the call judged the endpoint itself and went on to the origin, and nothing settles later.
+         */
         val settleRaceLoser: Boolean = false,
         /** The WebTransport sessions stay open until the last call ended (each call then needs a session slot of its own). */
         val holdSessions: Boolean = false,
@@ -1359,6 +1369,7 @@ class ConnectionPlanTest {
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
                 receiveDelay = 600.milliseconds,
+                delayUntilQuicFailed = true,
                 // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (the engine's mark rule, docs/spec/endpoint-selection.md)
                 unmarked = listOf("ep2.test"),
                 marked = mapOf("ep1.test" to 0),
@@ -1371,6 +1382,7 @@ class ConnectionPlanTest {
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
                 receiveDelay = 600.milliseconds,
+                delayUntilQuicFailed = true,
                 // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (the engine's mark rule, docs/spec/endpoint-selection.md)
                 unmarked = listOf("ep2.test"),
                 marked = mapOf("ep1.test" to 0),
@@ -1383,8 +1395,23 @@ class ConnectionPlanTest {
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
                 receiveDelay = 600.milliseconds,
+                delayUntilQuicFailed = true,
                 // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (the engine's mark rule, docs/spec/endpoint-selection.md); TCP wins
-                // the race, and the lost QUIC side settles after the call
+                // the race, and the lost QUIC side settles after the call; a host that takes the 0.5 s for the TCP side too is the next row
+                settleRaceLoser = true,
+                unmarked = listOf("ep2.test"),
+                marked = mapOf("ep1.test" to 0),
+            ),
+            Row(
+                "B1 Auto, ep2 dual, records 1 s late, a dead endpoint, then one over a 600 ms round trip whose TCP never completes TLS: both sides cut short by the phase's remainder, the origin, no mark",
+                Http3Discovery.Auto,
+                listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.RejectsTcpHolds, listOf("h3", "h2"), quicOnly = false)),
+                listOf(Outcome.Served(null, viaRecord = false)),
+                records = Records.Slow,
+                connectTimeout = 1500.milliseconds,
+                receiveDelay = 600.milliseconds,
+                delayUntilQuicFailed = true,
+                // no race was lost, so nothing settles after the call: the marks stand when it ends
                 settleRaceLoser = true,
                 unmarked = listOf("ep2.test"),
                 marked = mapOf("ep1.test" to 0),
@@ -2700,8 +2727,8 @@ class ConnectionPlanTest {
                         }
                     }
                     connectTimeout = row.connectTimeout
+                    val ios = FaultyIos().apply { delayReceived(row.receiveDelay) }
                     if (row.receiveDelay.isPositive()) {
-                        val ios = FaultyIos().apply { delayReceived(row.receiveDelay) }
                         http3 { endpointIoForTest = { local -> ios.open(local) } }
                     }
                     network {
@@ -2810,6 +2837,16 @@ class ConnectionPlanTest {
                     observability {
                         eventListener =
                             object : KuicksilverEventListener() {
+                                override fun connectFailed(
+                                    request: io.ktor.client.request.HttpRequestData,
+                                    failure: ConnectFailure,
+                                ) {
+                                    // 127.0.0.1, where the live endpoints are; a dead one is 127.0.0.2
+                                    val address = failure.address?.resolveAddress()
+                                    val live = failure.transport == Transport.Quic && address?.last() == 1.toByte()
+                                    if (row.delayUntilQuicFailed && live) ios.delayReceived(Duration.ZERO)
+                                }
+
                                 override fun retry(
                                     request: io.ktor.client.request.HttpRequestData,
                                     attempt: Int,
@@ -2895,7 +2932,7 @@ class ConnectionPlanTest {
                     for ((i, r) in results.withIndex()) check(row, i, r)
                     held.forEach { runCatching { it.close(0, "") } }
                     val engine = c.engine as KuicksilverEngine
-                    if (row.settleRaceLoser) {
+                    if (row.settleRaceLoser && results.any { it.reason == ProtocolReason.Race }) {
                         assertTrue(withTimeoutOrNull(10.seconds) { raceLoser.await() } != null, "the race's lost QUIC side never settled")
                     }
                     row.attempts?.let { assertEquals(it, results.first().attempts, "the first call's attempts") }
