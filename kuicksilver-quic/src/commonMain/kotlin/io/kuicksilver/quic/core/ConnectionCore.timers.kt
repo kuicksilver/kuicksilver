@@ -396,6 +396,15 @@ internal class ConnectionLossListener(
         // the state before the frame is taken at a controller's first event of it, a loss included; a loss of the loss timer belongs
         // to no frame (and nothing reads its state before)
         val prior = if (event.kind == CongestionKind.Acked || inAckFrame) priorIndex(target) else -1
+        val path = core.paths.byId(PathId(event.pathId))
+        // what the path is known to carry ([io.kuicksilver.quic.recovery.Pacer]); a path that has another controller by now started over
+        path?.takeIf { it.cc === target }?.let {
+            if (event.kind != CongestionKind.Acked) {
+                if (event.persistentCongestion) it.pacer.onPersistentCongestion()
+            } else if (it.rtt.hasSample) {
+                it.pacer.onAcknowledged(event.bytes)
+            }
+        }
         if (event.kind ==
             CongestionKind.Acked
         ) {
@@ -404,7 +413,7 @@ internal class ConnectionLossListener(
                 event.sentTime,
                 event.bytes,
                 core.rtt.smoothed,
-                appLimited = !cwndLimited(target, prior, core.paths.byId(PathId(event.pathId))?.mtu ?: MIN_DATAGRAM),
+                appLimited = !cwndLimited(target, prior, path?.mtu ?: MIN_DATAGRAM),
             )
         } else {
             target.onLoss(event.now, event.bytes, event.sentTime, event.persistentCongestion)

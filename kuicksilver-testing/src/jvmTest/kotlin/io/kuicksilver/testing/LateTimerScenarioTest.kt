@@ -1,0 +1,122 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+package io.kuicksilver.testing
+
+import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.Bbr
+import io.kuicksilver.quic.CongestionController
+import io.kuicksilver.quic.Cubic
+import io.kuicksilver.quic.NewReno
+import io.kuicksilver.quic.quicConfig
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Bulk and paced transfers whose endpoints' timers fire late, as real ones do ([TimerModel]), and whose ACKs come in batches (Wi-Fi, a
+ * receiver's GRO): the pacer (RFC 9002 section 7.7) must not turn the lateness into a lower rate, nor into bursts above its bound.
+ */
+@OptIn(ExperimentalKuicksilverApi::class)
+class LateTimerScenarioTest {
+    @BeforeTest fun load() {
+        KslLoader.ensureLoaded()
+    }
+
+    private val controllers: List<Pair<String, () -> CongestionController>> =
+        listOf("NewReno" to { NewReno() }, "CUBIC" to { Cubic() }, "BBR" to { Bbr() })
+
+    private val upToOneMsLate = TimerModel(lateUpTo = 1.milliseconds)
+    private val coarseTick = TimerModel(lateUpTo = 16.milliseconds)
+
+    private fun net(
+        seed: Long,
+        rate: Long,
+        rtt: Duration,
+        ackBatch: Duration,
+        timers: TimerModel,
+    ) = SharedBottleneck(
+        seed = seed,
+        data = LinkParams(delay = rtt / 2, bandwidthBitsPerSecond = rate, queueLimitBytes = rate / 8 * rtt.inWholeMilliseconds / 1000),
+        acks = LinkParams(delay = rtt / 2),
+        timers = timers,
+    ).also { it.s2c.aggregation = ackBatch }
+
+    /** 300 Mbit/s, 20 ms, ACKs in 4 ms batches, a timer of whole milliseconds up to 1 ms late: 84 Mbit/s with NewReno and CUBIC, 53 with BBR. */
+    @Test fun aLateTimerAndBatchedAcksLeaveTheRateAtTheLinks() {
+        val rate = 300_000_000L
+        for ((name, cc) in controllers) {
+            val net = net(1, rate, 20.milliseconds, 4.milliseconds, upToOneMsLate)
+            val flow = net.addFlow(quicConfig { congestionController = cc })
+            net.run(3.seconds)
+            net.mark()
+            net.run(2.seconds)
+            val got = net.goodputBits(flow, 2.seconds)
+            println("$name: ${got / 1000} kbit/s, largest burst ${flow.largestBurst}")
+            assertTrue(got > rate * 8 / 10, "$name: ${got / 1000} kbit/s of ${rate / 1000}")
+            assertTrue(flow.largestBurst <= LARGEST_BURST, "$name: ${flow.largestBurst} bytes at once")
+        }
+    }
+
+    /** 50 Mbit/s, 40 ms, a coarse system tick: 22 Mbit/s with NewReno and CUBIC, 2 with BBR, whose quantum follows its falling estimate. */
+    @Test fun aCoarseSystemTickDoesNotHalveTheRate() {
+        val rate = 50_000_000L
+        for ((name, cc) in controllers) {
+            val net = net(2, rate, 40.milliseconds, 8.milliseconds, coarseTick)
+            val flow = net.addFlow(quicConfig { congestionController = cc })
+            net.run(4.seconds)
+            net.mark()
+            net.run(6.seconds)
+            val got = net.goodputBits(flow, 6.seconds)
+            println("$name: ${got / 1000} kbit/s, largest burst ${flow.largestBurst}")
+            assertTrue(got > rate * 8 / 10, "$name: ${got / 1000} kbit/s of ${rate / 1000}")
+            assertTrue(flow.largestBurst <= LARGEST_BURST, "$name: ${flow.largestBurst} bytes at once")
+        }
+    }
+
+    /**
+     * BBR's estimate and its send quantum lowered each other for as long as the timers came late: 46 Mbit/s, then 15 after 15 s, 10
+     * after 40 s, with no end. The last 5 s of 40 bring what the first after the start did.
+     */
+    @Test fun bbrDoesNotDecayWithLateTimers() {
+        val rate = 50_000_000L
+        val net = net(3, rate, 40.milliseconds, 8.milliseconds, upToOneMsLate)
+        val flow = net.addFlow(quicConfig { congestionController = { Bbr() } })
+        val per5s =
+            List(8) {
+                net.mark()
+                net.run(5.seconds)
+                net.goodputBits(flow, 5.seconds)
+            }
+        println("BBR per 5 s: ${per5s.map { it / 1000 }} kbit/s")
+        assertTrue(per5s.drop(1).all { it > rate * 8 / 10 }, "per 5 s: $per5s")
+        assertTrue(per5s.last() > per5s[1] * 95 / 100, "no decay: $per5s")
+    }
+
+    /** The bound at the start and after a pause (RFC 9002 section 7.7): the initial window at once, 12 000 bytes, until the path answers. */
+    @Test fun aPauseLeavesNoLargerBurstThanTheInitialWindow() {
+        for ((name, cc) in controllers) {
+            val net = net(5, 300_000_000L, 20.milliseconds, 4.milliseconds, coarseTick)
+            val flow = net.addFlow(quicConfig { congestionController = cc })
+            net.mark()
+            net.run(35.milliseconds) // the handshake, and the first data before its first ACK
+            assertTrue(flow.largestBurst in 1..12_000, "$name: ${flow.largestBurst} bytes at once at the start")
+            net.run(3.seconds)
+            flow.paused = true
+            net.run(1.seconds)
+            net.mark()
+            flow.paused = false
+            net.run(19.milliseconds)
+            println("$name: ${flow.largestBurst} bytes at once after the pause")
+            assertTrue(flow.largestBurst in 1..12_000, "$name: ${flow.largestBurst} bytes at once after a pause")
+        }
+    }
+
+    private companion object {
+        /** 64 KiB, and the datagram the rate may add within the 20 us that count as one instant. */
+        const val LARGEST_BURST = 65_536L + 1_200
+    }
+}

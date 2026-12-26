@@ -1257,9 +1257,14 @@ public class ConnectionCore internal constructor(
     }
 
     /**
-     * Fills [out] with datagrams to send now; returns their number (at most one send quantum). Once the idle deadline has
-     * passed it sends nothing, queued data included, until [onTimeout] runs and closes the connection: a packet sent then
-     * would restart the idle timer (RFC 9000 section 10.1).
+     * Fills [out] with datagrams to send now; returns their number: at most its capacity, and of data at most what the congestion
+     * controller and the pacer let go at once ([CongestionController.sendQuantum]). A poll that filled every slot may have more to
+     * send, of any kind (data, acknowledgments, probes), so [nextTimeout] is [now] after it, as long as the
+     * connection is open: send the batch and poll again, at
+     * the same time or a later one, until a poll returns less than the capacity. After that [nextTimeout] says when the pacer lets
+     * the next datagram go. A capacity of 1 therefore works, with more calls. Once the idle deadline has passed it sends
+     * nothing, queued data included, until [onTimeout] runs and closes the connection: a packet sent then would restart the idle
+     * timer (RFC 9000 section 10.1).
      */
     public fun poll(
         out: PacketBatch,
