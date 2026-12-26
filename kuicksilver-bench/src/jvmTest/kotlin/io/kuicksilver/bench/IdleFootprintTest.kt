@@ -46,6 +46,8 @@ class IdleFootprintTest {
     }
 
     private companion object {
+        // 79 192-79 472 measured (2026-12-26, JVM 21, macOS arm64): the core's +184 B (CORE_CEILING) and the timing spread below.
+        // The ceiling goes up by 400 B to 80 000, 528 B above the highest run.
         // 78 768-79 032 measured (2026-12-19, JVM 21, macOS arm64, 30 runs of the whole bench suite, 10 of them beside 14 busy
         // loops; records 0, 0, 2 in every run): about -1 300 B (the floor from 80 064), the session's drainers let go of a
         // reader when it ends. They kept ended readers until 64 piled up, so the inventory held the request's stream (1 288 B)
@@ -104,7 +106,13 @@ class IdleFootprintTest {
         // last request stream and its 8 KiB input segment when that request had arrived while the loop waited
         // (docs/benchmarks.md, "Memory"); this ceiling catches that mode coming back. 88-104 K with 4 KiB reassembly
         // windows, 292 K with per-stream staging arrays
-        const val HTTP3_CEILING = 79_600L
+        const val HTTP3_CEILING = 80_000L
+        // 34 128 measured (2026-12-26, JVM 21, macOS arm64): +184 B over 33 944, state of fixes. Each of the four crypto SendStreams
+        // (+32) and the stream manager (+16) keep when they last moved, which tells a stalled upload from one that waits its turn; the
+        // core has the flags of a told end and of
+        // an awaited trust commit (+8); the rest (+128) is in rows too small for the list: the parser that checks a client's
+        // first TLS messages and the pacer's flag and burst limit, which is made by its first use. The ceiling goes up by 180 B,
+        // the same 52 B above what is measured.
         // 33 944 measured (2026-12-23, JVM 21, macOS arm64): +96 B over 33 848, state of fixes. The bound on the memory of all
         // send buffers: each crypto SendStream knows the budget it counts in (+32 for the four) and the connection has that
         // budget (+32); the stream manager's marks for STREAMS_BLOCKED sent at once and again (+16); the rest (+16) is spread
@@ -147,6 +155,6 @@ class IdleFootprintTest {
         // up front, now by the first hold). 35 552 measured (2026-11-11, JVM 21): the 0.3.0 RFC 9000/9002 state a
         // connection keeps from the start (its own IDs for removal by key, per-path ECN and persistent-congestion
         // marks, the 0-RTT packet range); 35 104 before (2026-11-06), 36 160 with the DATAGRAM ring made up front
-        const val CORE_CEILING = 34_000L
+        const val CORE_CEILING = 34_180L
     }
 }
