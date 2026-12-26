@@ -19,6 +19,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * A `ConnectTimeoutException` names the connect timeout that fired, also when it is the engine's own `connectTimeout`
@@ -79,7 +80,10 @@ class ConnectTimeoutMessageTest {
                     val e =
                         assertFailsWith<ConnectTimeoutException> {
                             c.get("https://never.test/") {
-                                attributes.put(ConnectBudgetKey, ConnectBudget.attempt(400.milliseconds, left.milliseconds))
+                                attributes.put(
+                                    ConnectBudgetKey,
+                                    ConnectBudget.attempt(TimeSource.Monotonic, 400.milliseconds, left.milliseconds),
+                                )
                             }
                         }
                     assertNames(named, e)

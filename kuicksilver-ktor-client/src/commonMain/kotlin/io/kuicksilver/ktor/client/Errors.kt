@@ -74,10 +74,12 @@ internal fun HttpRequestData.baseConnectTimeoutMillis(config: KuicksilverEngineC
  */
 internal class ConnectBudget private constructor(
     val connectTimeout: kotlin.time.Duration,
-    private val deadline: kotlin.time.TimeSource.Monotonic.ValueTimeMark?,
+    private val deadline: kotlin.time.ComparableTimeMark?,
     val capped: Boolean,
     /** What a timeout under this budget names ([namedConnectTimeoutMillis]): ct, or the cut budget of a capped attempt. */
     val named: kotlin.time.Duration = connectTimeout,
+    /** The clock of [deadline]: the engine's ([time]). */
+    private val clock: kotlin.time.TimeSource.WithComparableMarks,
 ) {
     /** What is left of the phase (a full ct when it has no deadline). */
     fun left(): kotlin.time.Duration = deadline?.let { -it.elapsedNow() } ?: connectTimeout
@@ -99,7 +101,7 @@ internal class ConnectBudget private constructor(
     fun attempt(): ConnectBudget = attempt(left())
 
     /** [attempt] when the phase has [left]: one reading of the clock for the attempt and [endsWithPhase]. */
-    fun attempt(left: kotlin.time.Duration): ConnectBudget = attempt(connectTimeout, left)
+    fun attempt(left: kotlin.time.Duration): ConnectBudget = attempt(clock, connectTimeout, left)
 
     companion object {
         /** How much shorter than ct a budget must be to be [capped]: less is the overhead between two attempts. */
@@ -107,16 +109,17 @@ internal class ConnectBudget private constructor(
 
         /** An endpoint's attempt when [left] is what its phase has left: ct from now, or [left], [capped] when that is less. */
         fun attempt(
+            clock: kotlin.time.TimeSource.WithComparableMarks,
             connectTimeout: kotlin.time.Duration,
             left: kotlin.time.Duration,
         ): ConnectBudget =
             ConnectBudget(
                 connectTimeout,
-                kotlin.time.TimeSource.Monotonic
-                    .markNow() + minOf(connectTimeout, left),
+                clock.markNow() + minOf(connectTimeout, left),
                 // a few ms short of ct is overhead (the previous endpoint spent its full ct), not a cap (rv-plat12 m-D)
                 capped = left < connectTimeout - CAP_SLACK,
                 named = if (left < connectTimeout - CAP_SLACK) left.coerceAtLeast(kotlin.time.Duration.ZERO) else connectTimeout,
+                clock = clock,
             )
 
         /**
@@ -125,29 +128,30 @@ internal class ConnectBudget private constructor(
          * short remainder says nothing about the endpoint), but a timeout under it names what the call was given.
          */
         fun remainder(
+            clock: kotlin.time.TimeSource.WithComparableMarks,
             connectTimeout: kotlin.time.Duration,
             left: kotlin.time.Duration,
             named: kotlin.time.Duration,
         ): ConnectBudget =
             ConnectBudget(
                 connectTimeout,
-                kotlin.time.TimeSource.Monotonic
-                    .markNow() + minOf(connectTimeout, left),
+                clock.markNow() + minOf(connectTimeout, left),
                 capped = left < connectTimeout - CAP_SLACK,
                 named = named,
+                clock = clock,
             )
 
         /** The records phase: the resolution and every endpoint's attempt share twice the connect timeout. */
-        fun recordsPhase(connectTimeout: kotlin.time.Duration): ConnectBudget =
-            ConnectBudget(
-                connectTimeout,
-                kotlin.time.TimeSource.Monotonic
-                    .markNow() + connectTimeout * 2,
-                capped = false,
-            )
+        fun recordsPhase(
+            clock: kotlin.time.TimeSource.WithComparableMarks,
+            connectTimeout: kotlin.time.Duration,
+        ): ConnectBudget = ConnectBudget(connectTimeout, clock.markNow() + connectTimeout * 2, capped = false, clock = clock)
 
         /** The origin's attempt after the records phase (RFC 9460 section 3: never starved): a full ct for each wait. */
-        fun origin(connectTimeout: kotlin.time.Duration): ConnectBudget = ConnectBudget(connectTimeout, null, capped = false)
+        fun origin(
+            clock: kotlin.time.TimeSource.WithComparableMarks,
+            connectTimeout: kotlin.time.Duration,
+        ): ConnectBudget = ConnectBudget(connectTimeout, null, capped = false, clock = clock)
     }
 }
 

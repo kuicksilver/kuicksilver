@@ -64,7 +64,9 @@ import io.kuicksilver.ktor.client.h2.h2Exchange
 import io.kuicksilver.ktor.client.h2.h2WebSocket
 import io.kuicksilver.ktor.client.h3.H3Pool.Companion.isReplayable
 import io.kuicksilver.ktor.client.isSetupTimeout
+import io.kuicksilver.ktor.client.markAt
 import io.kuicksilver.ktor.client.mayCoalesce
+import io.kuicksilver.ktor.client.nanos
 import io.kuicksilver.ktor.client.newRequestDns
 import io.kuicksilver.ktor.client.newWebSocketKey
 import io.kuicksilver.ktor.client.platformCleartextPermitted
@@ -74,6 +76,7 @@ import io.kuicksilver.ktor.client.sentContent
 import io.kuicksilver.ktor.client.socketHost
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.statusRepeatOf
+import io.kuicksilver.ktor.client.time
 import io.kuicksilver.ktor.client.tlsConfigFor
 import io.kuicksilver.ktor.client.toInet
 import io.kuicksilver.ktor.client.withEchRetry
@@ -652,9 +655,7 @@ internal class H1Pool(
     private val altSvcFrame: (Url, String) -> Unit = { _, _ -> },
 ) {
     /** The clock the ages of the pool's connections run on, as the HTTP/3 pool's (tests move it past a timeout). */
-    internal val ageClock =
-        io.kuicksilver.ktor.client.h3
-            .MonotonicMillis()
+    internal val ageClock = config.poolClock()
     private val clock: () -> Long = { ageClock() }
 
     /** The HTTP/2 settings of the engine's connections (`http2 { settings { } }`). */
@@ -1215,9 +1216,7 @@ internal class H1Pool(
         key: String,
     ): H2Conn? {
         val signal = h2.watch(key)
-        val started =
-            kotlin.time.TimeSource.Monotonic
-                .markNow()
+        val started = config.time.markNow()
         try {
             while (true) {
                 val seen = h2.version(key)
@@ -1354,9 +1353,7 @@ internal class H1Pool(
         var waitingFor: io.kuicksilver.ktor.client.ConnectStage? = null
         var progress: TcpProgress? = null
         // the connect timeout's start: a new HTTP/2 connection's wait for the server's SETTINGS gets what is left of it
-        val connectStarted =
-            kotlin.time.TimeSource.Monotonic
-                .markNow()
+        val connectStarted = config.nanos() // no mark: this runs for every request
         try {
             val budget = (data.connectTimeoutMillis(config) - resolvedMillis).coerceAtLeast(1)
             obtainBudgetForTest?.invoke(budget)
@@ -1487,7 +1484,7 @@ internal class H1Pool(
                                         key,
                                         dns,
                                         offerH2,
-                                        connectStarted,
+                                        config.markAt(connectStarted),
                                         TcpProgress().also { progress = it },
                                     ).also {
                                         pool.adopt(it, network)
@@ -1758,9 +1755,7 @@ internal class H1Pool(
         val webSocket = data.attributes.contains(io.ktor.client.plugins.websocket.WEBSOCKETS_KEY)
         // a WebSocket is CONNECTING from its connection until the server answers its handshake (RFC 6455 section 4.1)
         if (!webSocket) return exchange(data, callContext, preopened, dns, proxy, null, onSelected)
-        val resolving =
-            kotlin.time.TimeSource.Monotonic
-                .markNow()
+        val resolving = config.time.markNow()
         val keys =
             try {
                 remoteHosts(data, dns, proxy)
@@ -2583,9 +2578,7 @@ internal class H1Pool(
         key: String,
         dns: RequestDns,
         h2Ok: Boolean = false,
-        connectStarted: kotlin.time.TimeMark =
-            kotlin.time.TimeSource.Monotonic
-                .markNow(),
+        connectStarted: kotlin.time.TimeMark = config.time.markNow(),
         progress: TcpProgress? = null,
     ): PooledConnection {
         if (!secure) return connectOnce(data, url, false, proxy, key, dns, h2Ok, connectStarted, progress, null)
