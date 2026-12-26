@@ -24,9 +24,11 @@ import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -73,7 +75,47 @@ class OwnLoopGuideSamplesTest {
 
         @Volatile var running = true
 
-        fun clock() = TimeMark(System.nanoTime())
+        /** Moves this loop's clock ahead of the real one. */
+        @Volatile private var ahead = 0L
+
+        /** Set: the loop takes no datagram on until it opened, and then all that arrived meanwhile in one round. */
+        @Volatile var gate: CountDownLatch? = null
+
+        /** A client loop runs it before its request. */
+        var first: (ConnectionCore) -> Unit = {}
+
+        /** A client loop runs it for each datagram, before the core sees it. */
+        var onReceive: () -> Unit = {}
+
+        /** A server loop runs it for each request that was read to its end. */
+        var onRequest: () -> Unit = {}
+
+        /** Opens once a server loop began to stop. */
+        val stopping = CountDownLatch(1)
+
+        /** Connections a server loop still had when it ended. */
+        var dropped = 0
+
+        /** The most requests a server loop had open when it answered one, that one not counted. */
+        var mostOpen = 0
+
+        fun clock() = TimeMark(System.nanoTime() + ahead)
+
+        fun advance(d: Duration) {
+            ahead += d.inWholeNanoseconds
+            selector.wakeup()
+        }
+
+        /** Sends what [core] has to send now. */
+        fun flush(core: ConnectionCore) {
+            PacketBatch(capacity = 16).use { out ->
+                while (true) {
+                    val n = core.poll(out, clock())
+                    if (n == 0) break
+                    for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
+                }
+            }
+        }
 
         fun send(
             buffer: PacketBuffer,
@@ -91,11 +133,27 @@ class OwnLoopGuideSamplesTest {
             var from = receive()
             if (from == null) {
                 val wait = (deadline - clock()).inWholeMilliseconds + 1
-                if (wait > 0 && answers.isEmpty()) selector.select(wait.coerceAtMost(10_000))
+                if (wait > 0 && answers.isEmpty()) selector.select(wait)
                 selector.selectedKeys().clear()
                 while (true) (answers.poll() ?: break)()
                 from = receive() ?: return null
             }
+            onReceive()
+            return received(from)
+        }
+
+        /** With a [gate]: the next of the datagrams that came until it opened. */
+        fun receiveMore(): Received? {
+            val g = gate ?: return null
+            assertTrue(g.await(30, TimeUnit.SECONDS))
+            last?.close()
+            last = null
+            receive()?.let { return received(it) }
+            gate = null
+            return null
+        }
+
+        private fun received(from: java.net.InetSocketAddress): Received {
             bytes.flip()
             val copy = ByteArray(bytes.remaining()).also { bytes.get(it) }
             return Received(PacketBuffer.of(copy).also { last = it }, copy.size, InetSocketAddress(from.hostString, from.port))
@@ -159,6 +217,11 @@ class OwnLoopGuideSamplesTest {
         val request = "ping".encodeToByteArray()
         val chunk = ByteArray(16 * 1024)
         var response = ""
+        var stream = -1L // the request's
+        val sendRequest = {
+            stream = core.openStream(bidi = true)
+            if (stream >= 0) core.writeStream(stream, request, 0, request.size, fin = true) // may take fewer bytes: see StreamWritable
+        }
         try {
             while (core.state != ConnectionState.Closed) {
                 // every call below can leave something to send: poll until nothing is left
@@ -189,11 +252,17 @@ class OwnLoopGuideSamplesTest {
                         }
 
                         is ConnectionEvent.HandshakeCompleted -> {
-                            val id = core.openStream(bidi = true)
-                            core.writeStream(id, request, 0, request.size, fin = true) // may take fewer bytes: see StreamWritable below
+                            first(core)
+                            sendRequest()
+                        }
+
+                        // openStream gave -1: the server's stream limit was reached, and now it allows more
+                        is ConnectionEvent.StreamsAvailable -> {
+                            if (stream < 0) sendRequest()
                         }
 
                         is ConnectionEvent.StreamReadable -> {
+                            if (event.id != stream) continue // a stream the server opened is not the response
                             var n = core.readStream(event.id, chunk, 0, chunk.size)
                             while (n > 0) {
                                 response += chunk.decodeToString(0, n)
@@ -225,10 +294,14 @@ class OwnLoopGuideSamplesTest {
         val out = PacketBatch(capacity = 16)
         val chunk = ByteArray(16 * 1024)
         val reply = "pong".encodeToByteArray()
-        val requests = HashMap<ConnectionCore, MutableSet<Long>>() // the application's own state of each connection
+        val requests = HashMap<ConnectionCore, MutableSet<Long>>() // the application's own state of each connection: requests being read
+        val finished = LinkedHashSet<Long>() // the requests of one connection that were read to the end in this round
+        var stopAt = TimeMark.NEVER // set when the server stops: the end of its patience with connections that have not closed
         try {
-            while (running || endpoint.connectionCount > 0) {
-                if (!running) {
+            while (true) {
+                if (!running && stopAt == TimeMark.NEVER) {
+                    stopAt = clock() + 5.seconds
+                    stopping.countDown()
                     for (c in endpoint.connections()) {
                         c.close(0, "server stops", clock())
                         endpoint.markDirty(c)
@@ -242,23 +315,49 @@ class OwnLoopGuideSamplesTest {
                 val dirty = endpoint.dirtyConnections
                 endpoint.clearDirty()
                 for (c in dirty) {
-                    while (true) {
-                        when (val event = c.nextEvent() ?: break) {
-                            is ConnectionEvent.StreamOpened -> {
-                                requests[c]?.add(event.id)
-                            }
-
-                            is ConnectionEvent.StreamReadable -> {
-                                var n = c.readStream(event.id, chunk, 0, chunk.size)
-                                while (n > 0) n = c.readStream(event.id, chunk, 0, chunk.size)
-                                if (n == -1 && requests[c]?.remove(event.id) == true) {
-                                    c.writeStream(event.id, reply, 0, reply.size, fin = true)
-                                    served++
+                    finished.clear()
+                    try {
+                        while (true) {
+                            when (val event = c.nextEvent() ?: break) {
+                                // the bit 0x2 marks a unidirectional stream: read it, but there is no way to answer on it
+                                is ConnectionEvent.StreamOpened -> {
+                                    if ((event.id and 0x2) == 0L) requests[c]?.add(event.id)
                                 }
-                            }
 
-                            else -> {}
+                                is ConnectionEvent.StreamReadable -> {
+                                    var n = c.readStream(event.id, chunk, 0, chunk.size)
+                                    while (n > 0) n = c.readStream(event.id, chunk, 0, chunk.size)
+                                    if (n == -1 && requests[c]?.remove(event.id) == true) finished += event.id // the end, or a reset
+                                }
+
+                                // the client gave the request up
+                                is ConnectionEvent.StreamReset -> {
+                                    requests[c]?.remove(event.id)
+                                    finished -= event.id
+                                }
+
+                                // the client wants no answer: writing to the stream would throw
+                                is ConnectionEvent.StopSendingReceived -> {
+                                    requests[c]?.remove(event.id)
+                                    finished -= event.id
+                                }
+
+                                is ConnectionEvent.Closed -> {
+                                    finished.clear()
+                                }
+
+                                else -> {}
+                            }
                         }
+                        for (id in finished) {
+                            onRequest()
+                            mostOpen = maxOf(mostOpen, requests[c]!!.size)
+                            served++
+                        }
+                        // after the last event: one of them may have taken a finished request back
+                        for (id in finished) c.writeStream(id, reply, 0, reply.size, fin = true)
+                    } catch (e: Exception) {
+                        c.close(1, "server error", clock()) // what fails for one connection ends that one, not the loop
                     }
                     while (true) {
                         val n = c.poll(out, clock())
@@ -270,13 +369,21 @@ class OwnLoopGuideSamplesTest {
                         endpoint.remove(c) // releases it too
                     }
                 }
+                // before the wait: the last connection may have gone in this round, and then nothing would end the wait
+                if (stopAt != TimeMark.NEVER && (endpoint.connectionCount == 0 || clock() >= stopAt)) break
                 // many connections: keep their deadlines in a heap instead of asking each one
-                val deadline = endpoint.connections().minOfOrNull { it.nextTimeoutOrNever() } ?: TimeMark.NEVER
+                val deadline = minOf(stopAt, endpoint.connections().minOfOrNull { it.nextTimeoutOrNever() } ?: TimeMark.NEVER)
+                if (stopAt != TimeMark.NEVER) assertTrue(endpoint.connectionCount > 0, "a loop that stops waits for nobody")
                 val datagram = receiveOrWaitUntil(deadline)
                 if (datagram != null) endpoint.handleDatagram(datagram.buffer, datagram.length, datagram.from, Ecn.NotEct, clock())
-                endpoint.processPending(clock()) // makes the connections of new clients
+                while (true) {
+                    val more = receiveMore() ?: break
+                    endpoint.handleDatagram(more.buffer, more.length, more.from, Ecn.NotEct, clock())
+                }
+                if (stopAt == TimeMark.NEVER) endpoint.processPending(clock()) // makes the connections of new clients
                 while (true) {
                     val c = endpoint.nextAccepted() ?: break
+                    assertTrue(stopAt == TimeMark.NEVER, "a loop that stops takes no new client")
                     requests[c] = HashSet()
                 }
                 val now = clock()
@@ -288,6 +395,7 @@ class OwnLoopGuideSamplesTest {
                 }
             }
         } finally {
+            dropped = endpoint.connectionCount
             endpoint.close() // releases every connection it still holds, and its own keys
             out.close()
         }
@@ -327,8 +435,8 @@ class OwnLoopGuideSamplesTest {
             val serving = threads.submit<Int> { s.server(CoreFixtures.server()) }
             Loop().use { c ->
                 // a store that never answers keeps this client connected: the server's stop is what ends it
-                val entered = java.util.concurrent.CountDownLatch(1)
-                val gate = java.util.concurrent.CountDownLatch(1)
+                val entered = CountDownLatch(1)
+                val gate = CountDownLatch(1)
                 val store =
                     object : TofuStore {
                         override suspend fun get(name: String): SpkiSha256? = null
@@ -352,6 +460,166 @@ class OwnLoopGuideSamplesTest {
                 } finally {
                     gate.countDown()
                 }
+            }
+        }
+    }
+
+    /** One client does [first] before its own request; that one and a second client's are answered. */
+    private fun negativeOneClientThenAnother(first: (server: Loop, client: Loop, ConnectionCore) -> Unit) {
+        Loop().use { s ->
+            val serving = threads.submit<Int> { s.server(CoreFixtures.server()) }
+            Loop().use { c ->
+                c.first = { first(s, c, it) }
+                val o = threads.submit<Outcome> { c.client(s.address, CoreFixtures.client()) }.within()
+                assertEquals("pong", o.response, "${o.reason}")
+            }
+            Loop().use { c ->
+                assertEquals("pong", threads.submit<Outcome> { c.client(s.address, CoreFixtures.client()) }.within().response)
+            }
+            s.stop()
+            assertEquals(2, serving.within(), "the requests that were answered")
+            assertEquals(0, s.mostOpen, "a stream that needs no answer is not kept")
+        }
+    }
+
+    private val one = byteArrayOf(1)
+
+    @Test fun negative_aUnidirectionalStreamHasNoAnswer() =
+        negativeOneClientThenAnother { _, _, core -> core.writeStream(core.openStream(bidi = false), one, 0, 1, fin = true) }
+
+    @Test fun negative_aStopSendingTakesTheAnswerBack() =
+        negativeOneClientThenAnother { _, _, core ->
+            val id = core.openStream(bidi = true)
+            core.writeStream(id, one, 0, 1, fin = true)
+            core.stopSending(id, 7)
+            core.stopSending(core.openStream(bidi = true).also { core.writeStream(it, one, 0, 1, fin = false) }, 7)
+        }
+
+    @Test fun negative_aResetRequestIsNotAnswered() =
+        negativeOneClientThenAnother { _, client, core ->
+            for (bidi in listOf(true, false)) {
+                val id = core.openStream(bidi)
+                core.writeStream(id, one, 0, 1, fin = false)
+                client.flush(core)
+                core.resetStream(id, 7)
+            }
+        }
+
+    /** The request and what takes it back reach the server in one round: its first event is there, and the stream cannot be answered. */
+    @Test fun negative_aRequestTakenBackInTheSameRoundIsNotAnswered() {
+        for (stop in listOf(true, false)) {
+            negativeOneClientThenAnother { server, client, core ->
+                val gate = CountDownLatch(1)
+                server.gate = gate
+                val id = core.openStream(bidi = true)
+                core.writeStream(id, one, 0, 1, fin = stop)
+                client.flush(core)
+                if (stop) core.stopSending(id, 7) else core.resetStream(id, 7)
+                client.flush(core)
+                gate.countDown()
+            }
+        }
+    }
+
+    /** What the application throws for one connection ends that one. */
+    @Test fun negative_aFailureWhileServingEndsOneConnection() {
+        Loop().use { s ->
+            var failures = 1
+            s.onRequest = { if (failures-- > 0) error("a bug of the application") }
+            val serving = threads.submit<Int> { s.server(CoreFixtures.server()) }
+            Loop().use { c ->
+                val o = threads.submit<Outcome> { c.client(s.address, CoreFixtures.client()) }.within()
+                assertEquals("", o.response)
+                assertEquals(1, assertIs<QuicException.ConnectionLost.ApplicationClosed>(o.reason).code)
+            }
+            Loop().use { c ->
+                assertEquals("pong", threads.submit<Outcome> { c.client(s.address, CoreFixtures.client()) }.within().response)
+            }
+            s.stop()
+            assertEquals(1, serving.within())
+        }
+    }
+
+    /** The stream limit is used up: the request waits for a new one, and what other streams bring is not taken for its response. */
+    @Test fun aClientWaitsForAStreamAndReadsItsOwn() {
+        Loop().use { s ->
+            val serving = threads.submit<Int> { s.server(CoreFixtures.server()) }
+            var others = 0
+            Loop().use { c ->
+                c.first = { core ->
+                    while (true) {
+                        val id = core.openStream(bidi = true)
+                        if (id < 0) break
+                        core.writeStream(id, one, 0, 1, fin = true)
+                        others++
+                    }
+                }
+                val o = threads.submit<Outcome> { c.client(s.address, CoreFixtures.client()) }.within()
+                assertEquals("pong", o.response, "${o.reason}")
+            }
+            assertTrue(others > 0)
+            s.stop()
+            assertEquals(others + 1, serving.within())
+        }
+    }
+
+    @Test fun aServerWithoutConnectionsStopsAtOnce() {
+        Loop().use { s ->
+            val serving = threads.submit<Int> { s.server(CoreFixtures.server()) }
+            s.stop()
+            assertEquals(0, serving.within())
+        }
+    }
+
+    /** Clients that keep arriving do not keep a server that stops. */
+    @Test fun negative_newClientsDoNotHoldAStoppingServerUp() {
+        Loop().use { s ->
+            val serving = threads.submit<Int> { s.server(CoreFixtures.server()) }
+            Loop().use { c ->
+                assertEquals("pong", threads.submit<Outcome> { c.client(s.address, CoreFixtures.client()) }.within().response)
+            }
+            Loop().use { c ->
+                fun arrive() {
+                    val core = ConnectionCore.client(QuicConfig.Default, CoreFixtures.client(), KslQuicCrypto, s.address, now = c.clock())
+                    try {
+                        c.flush(core)
+                    } finally {
+                        core.release()
+                    }
+                }
+                arrive()
+                s.stop()
+                var ended = false
+                repeat(100) {
+                    if (ended) return@repeat
+                    arrive()
+                    ended =
+                        try {
+                            serving.within(100.milliseconds)
+                            true
+                        } catch (_: TimeoutException) {
+                            false
+                        }
+                }
+                assertTrue(ended, "still serving after 100 new clients")
+            }
+        }
+    }
+
+    /** A connection whose closing period is long (three PTOs of a slow path) does not hold the stop up for that long. */
+    @Test fun negative_aStopIsBounded() {
+        Loop().use { s ->
+            val serving = threads.submit<Int> { s.server(CoreFixtures.server()) }
+            Loop().use { c ->
+                var received = 0
+                c.onReceive = { if (received++ < 3) s.advance(1500.milliseconds) } // the server measures a slow path in its handshake
+                s.onRequest = { s.stop() }
+                val client = threads.submit<Outcome> { c.client(s.address, CoreFixtures.client()) }
+                assertTrue(s.stopping.await(30, TimeUnit.SECONDS))
+                s.advance(6.seconds)
+                assertIs<QuicException.ConnectionLost.ApplicationClosed>(client.within().reason)
+                serving.within()
+                assertEquals(1, s.dropped, "the connection was still closing")
             }
         }
     }
