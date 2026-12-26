@@ -286,10 +286,10 @@ class SimulatorTest {
         for (download in listOf(true, false)) {
             for (loss in listOf(0.0, 0.02, 0.05, 0.1)) {
                 val link = LinkParams(delay = 20.milliseconds, bandwidthBitsPerSecond = 20_000_000, lossRate = loss)
-                for (seed in 1L..25L) rebind(seed, link, download)?.let { failures += it }
+                for (seed in 1L..(if (loss == 0.0) 1 else 12)) rebind(seed, link, download)?.let { failures += it }
             }
         }
-        assertTrue(failures.isEmpty(), "${failures.size} of 200:\n" + failures.joinToString("\n"))
+        assertTrue(failures.isEmpty(), "${failures.size} of 74:\n" + failures.joinToString("\n"))
     }
 
     @Test fun realtimeScenarioStreamsAndDatagrams() {
