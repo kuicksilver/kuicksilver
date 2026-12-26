@@ -570,8 +570,8 @@ update) and Ctrl-C run `EmbeddedServer.stop()` with the engine configuration's `
 // guide:ktor:stop-on-sigterm
 val server =
     embeddedServer(Kuicksilver, configure = {
-        shutdownGracePeriod = 5_000 // ms the calls in flight get to finish
-        shutdownTimeout = 10_000 // ms the stop waits at most: above the grace period, see above
+        shutdownGracePeriod = 3_000 // ms the calls in flight get to finish
+        shutdownTimeout = 4_000 // ms until the calls still running are given up; the process can take longer, see below
         tlsConnector {
             tls { this.identity = identity }
             port = 443
@@ -583,12 +583,26 @@ server.start(wait = true) // SIGTERM or Ctrl-C now stops it gracefully
 ```
 
 ```hocon
-ktor.deployment.shutdownGracePeriod = 5000
-ktor.deployment.shutdownTimeout = 10000
+ktor.deployment.shutdownGracePeriod = 3000
+ktor.deployment.shutdownTimeout = 4000
 ```
 
-Keep the grace period below the time your orchestrator waits before it kills the process (Kubernetes
-`terminationGracePeriodSeconds`, 30 s by default; `docker stop`, 10 s), so the stop finishes before a SIGKILL. A load
+The process ends later than `shutdownTimeout` when the application is slow to close. Ktor stops the engine and closes the
+application one after the other:
+
+| | The engine's stop | The application: its coroutines (`application.launch { }`) end | Together, at most |
+|---|---|---|---|
+| JVM | first: `shutdownTimeout`, plus 1 s when it runs out | after it, at most another `shutdownTimeout` | 2 × `shutdownTimeout` + 1 s |
+| Kotlin/Native | second: `shutdownTimeout`, plus 1 s when it runs out | before it, with no bound | the application's own time + `shutdownTimeout` + 1 s |
+
+Subscribers of `ApplicationStopping` and `ApplicationStopped` come on top on both: nothing bounds them. An idle server whose
+application has nothing left to do stops at once.
+
+Keep that total, not the grace period alone, below the time after which your orchestrator kills the process: 10 s for
+`docker stop`, 30 s for Kubernetes (`terminationGracePeriodSeconds`), a `preStop` delay included. Ktor's defaults (1000, 5000)
+can take 11 s on the JVM, which `docker stop` cuts. The pair above, 3000 and 4000, takes 9 s at most; under Kubernetes'
+30 s with a `preStop` delay of 5 s, 10000 and 11000 take 28 s. On Kotlin/Native, see that the application's coroutines end when
+they are cancelled. A load
 balancer that still sends new connections while the pod terminates sees them refused: a `preStop` delay of a few
 seconds before SIGTERM lets it notice first.
 

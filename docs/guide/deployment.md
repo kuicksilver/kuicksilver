@@ -277,9 +277,12 @@ The pod spec should declare `containerPort: 443` with `protocol: TCP` and anothe
   tokens are also bound to the address the server sees.
 - **Rolling updates.** A graceful stop already does what an HTTP/3 client needs ([Graceful stop](server.md#graceful-stop)):
   GOAWAY to every live HTTP/3 connection, and new QUIC clients refused with CONNECTION_REFUSED (under the stateless rate
-  limit) instead of timing out. Stop the server with Ktor's `shutdownGracePeriod` and `shutdownTimeout`; the larger of the
-  two bounds the stop (keep the timeout ≥ the grace period), so keep the `preStop` delay plus `shutdownTimeout` below
-  the pod's `terminationGracePeriodSeconds`.
+  limit) instead of timing out. Set Ktor's `shutdownGracePeriod` and `shutdownTimeout` (keep the timeout above the grace
+  period) for the time the process may take to end, which is longer than `shutdownTimeout`: on the JVM up to 2 ×
+  `shutdownTimeout` + 1 s, on Kotlin/Native the time the application's own coroutines take, which nothing bounds, plus
+  `shutdownTimeout` + 1 s ([Stopping on SIGTERM](server.md#stopping-on-sigterm)). That and the `preStop` delay have to fit in the pod's
+  `terminationGracePeriodSeconds` (30 s): 10000 and 11000 do on the JVM, with a `preStop` delay of 5 s. For `docker stop` and
+  its 10 s, 3000 and 4000 do; Ktor's defaults, 1000 and 5000, can take 11 s.
   Clients like the Kuicksilver client recover quickly: it treats `CONNECTION_REFUSED` as transient, and a connection
   the pod closes with H3_NO_ERROR after its GOAWAY (at the end of the grace period) as an orderly end; either way the affected call falls
   back to TCP once (when it may be repeated) and the next one tries HTTP/3 again, which another pod may take. Neither

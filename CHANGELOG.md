@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Server and deployment guides: how long a process can take to end on SIGTERM, which is more than `shutdownTimeout` (up to
+  twice that and 1 s on the JVM), with values that fit `docker stop` and Kubernetes.
 - Ktor engines: `allowNonAsciiFieldValues` on the client and on the server (`kuicksilver.allowNonAsciiFieldValues` for
   `EngineMain`), `true` by default. With `false`, a header value with characters outside ASCII is refused before anything is
   written, over HTTP/1.1, HTTP/2 and HTTP/3 and in WebSocket and WebTransport handshakes, with an exception that names the

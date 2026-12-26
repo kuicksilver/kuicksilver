@@ -271,8 +271,8 @@ class GuideSamplesTest {
         // guide:ktor:stop-on-sigterm
         val server =
             embeddedServer(Kuicksilver, configure = {
-                shutdownGracePeriod = 5_000 // ms the calls in flight get to finish
-                shutdownTimeout = 10_000 // ms the stop waits at most: above the grace period, see above
+                shutdownGracePeriod = 3_000 // ms the calls in flight get to finish
+                shutdownTimeout = 4_000 // ms until the calls still running are given up; the process can take longer, see below
                 tlsConnector {
                     tls { this.identity = identity }
                     port = 0
@@ -283,8 +283,8 @@ class GuideSamplesTest {
             }
         server.start(wait = false)
         try {
-            assertEquals(5_000, server.engineConfig.shutdownGracePeriod)
-            assertEquals(10_000, server.engineConfig.shutdownTimeout)
+            assertEquals(3_000, server.engineConfig.shutdownGracePeriod)
+            assertEquals(4_000, server.engineConfig.shutdownTimeout)
         } finally {
             server.stop(100, 1000)
         }
