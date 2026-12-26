@@ -349,7 +349,7 @@ class HappyEyeballsResolutionTest {
             assertSame(v6a, end.await().first.getOrNull())
         }
 
-    /** The race does not end while a family's answer is out, and an address that comes in the last 250 ms is tried. */
+    /** The race does not end while a family's answer is out, and the 250 ms do not begin while an address with a route runs. */
     @Test fun aLateAddressIsTriedBeforeTheRaceEnds() =
         runTest {
             val r = Fake()

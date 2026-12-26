@@ -1726,8 +1726,9 @@ internal class H3Pool(
      * resumed session) and wins at once; its handshake failing later fails the requests sent on it, which then fall back as
      * before, and the next setup races that address again. An attempt at any other address wins with its handshake only, and
      * resumes only when the race has no address that answered and awaits none ([QuicPaths.mayResume]).
-     * When every attempt failed, the failure reported is a refusal (CONNECTION_REFUSED, no broken mark) only when every
-     * attempt was refused, else the last attempt's other failure ([quicRaceFailure]).
+     * When the race failed, the failure reported is a refusal (CONNECTION_REFUSED, no broken mark) only when every address
+     * with a route, and every other one that answered, refused, else the last other failure of those ([quicRaceFailure]). An
+     * attempt without a route that the race's failure ends goes to [cut].
      */
     private suspend fun raceQuic(
         host: String,
@@ -4867,9 +4868,9 @@ internal class H3Pool(
 }
 
 /**
- * The failure a QUIC address race reports when every attempt failed, deterministic in the attempts' order: a refusal (the
- * server's CONNECTION_REFUSED, which marks no alternative broken) only when every attempt was refused, else the last
- * failure of another kind, which does (the engine's mark rule, docs/spec/endpoint-selection.md).
+ * The failure a QUIC address race reports, of its [attempts]' failures that count: those at addresses with a route and those
+ * that prove an answer (all of them when there is none such). Deterministic in their order: a refusal (the server's
+ * CONNECTION_REFUSED, which marks no alternative broken) only when each of them is one, else the last failure of another kind, which does (the engine's mark rule, docs/spec/endpoint-selection.md).
  */
 internal fun quicRaceFailure(attempts: List<Throwable>): Throwable =
     if (attempts.all(::isTransientRefusal)) attempts.last() else attempts.last { !isTransientRefusal(it) }

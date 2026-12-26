@@ -19,7 +19,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * What a QUIC address race reports when every attempt failed: a refusal (no broken mark: the engine's mark rule, docs/spec/endpoint-selection.md) only when
- * every address refused, the attempts' failures kept with a timeout.
+ * every address whose failure counts refused, the attempts' failures kept with a timeout.
  */
 class QuicRaceFailureTest {
     private fun refused() =
