@@ -3386,6 +3386,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.n
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_theAlternativesRecordsAreKeptWhenTheOriginsAreNotAnswered
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_theOriginsRecordsAreKeptWhenTheAlternativesAreNotAnswered
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_withoutTheRecordsEchAHostWithoutAnEntryIsOfferedNone
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EchOfferTest.negative_withoutTheRecordsEchTheConfiguredListIsOffered
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineSessionCacheTest.engineCloseDropsItsSessions
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.alpnAndServerNameComeFromTheRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.EngineTlsConfigTest.everyOptionOfTheBlockApplies

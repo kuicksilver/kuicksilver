@@ -548,8 +548,9 @@ val client =
   out when another of the records has an `ech` this client can use, also one for a protocol the request does not use (`h2`
   for `H3Only` or a WebTransport session), and when none has, the connection sends
   GREASE, as RFC 9849 section 6.1 allows ("If no compatible configuration is found, then the client SHOULD proceed as
-  described in Section 6.2"); a record whose `mandatory` names `ech` is skipped then, with an entry or without, since it
-  must not be reached without ECH (RFC 9848 section 5).
+  described in Section 6.2"); a record whose `mandatory` names `ech` is skipped then: without an entry it must not be
+  reached (RFC 9848 section 5), and with one its endpoint is left out too, though the entry could be offered there; the
+  request goes to the next endpoint or the origin, with the entry.
 - **What it does not hide.** The DNS queries for the origin's records and addresses (protect them with DNS over HTTPS),
   the server's address, and the traffic's sizes and timing.
 

@@ -2704,7 +2704,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `VerificationContext` (`CertificateVerifier.verify` overload, experimental) with `hiddenName` and `echPublicName`.
 - Ktor client: Encrypted Client Hello (experimental, `ech { }`, `EchClientConfig`; docs/guide/ktor.md, "Encrypted Client
   Hello"). Each connection offers the `ech` parameter of the HTTPS record of its endpoint (RFC 9848, `fromHttpsRecords`,
-  on by default with `http3.httpsRecords` in `Auto`), else `configLists` for the host (since rc1 `configLists` goes first), else GREASE (`grease`, on by
+  on by default with `http3.httpsRecords` in `Auto`), else `configLists` for the host, else GREASE (`grease`, on by
   default), over TCP and HTTP/3 and inside a proxy's tunnel; a `configLists` entry with nothing usable (or any, in a build
   without ECH) fails the engine's creation. A rejection is retried once on a new connection with the
   server's retry configurations, or without ECH when it sent none; a rejected retry fails the request

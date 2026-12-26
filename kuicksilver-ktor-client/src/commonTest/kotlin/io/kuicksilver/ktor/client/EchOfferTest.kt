@@ -453,6 +453,19 @@ class EchOfferTest {
             }
         }
 
+    /** `fromHttpsRecords = false` turns off the records' `ech` only: a host with an entry is offered the entry, at an endpoint and at the origin. */
+    @Test fun negative_withoutTheRecordsEchTheConfiguredListIsOffered() =
+        clientTest {
+            for (target in listOf("server.test", "gone.test")) {
+                val seen =
+                    names(listOf(rec(target, "http/1.1", ech = listB.bytes)), engine = {
+                        offers(listA)
+                        tls { ech { fromHttpsRecords = false } }
+                    }) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
+                assertEquals(offered, seen, target)
+            }
+        }
+
     /** `fromHttpsRecords = false`: a host without an entry is offered no list of its records, and may fall back to the origin. */
     @Test fun negative_withoutTheRecordsEchAHostWithoutAnEntryIsOfferedNone() =
         clientTest {
