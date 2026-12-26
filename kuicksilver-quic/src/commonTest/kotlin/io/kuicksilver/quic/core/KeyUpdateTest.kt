@@ -56,6 +56,8 @@ class KeyUpdateTest {
         val buf = ByteArray(16384)
         var serverDone = false
         return p.runUntil(limit = limit.milliseconds) {
+            // an application that was told of the end uses the connection no more
+            if (p.closedReason(p.clientEvents) != null || p.closedReason(p.serverEvents) != null) return@runUntil false
             if (written <
                 data.size
             ) {

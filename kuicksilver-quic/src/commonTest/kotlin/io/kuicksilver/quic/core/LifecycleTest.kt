@@ -411,7 +411,7 @@ class LifecycleTest {
                 after.none { it is ConnectionEvent.StreamOpened || it is ConnectionEvent.StreamReadable },
                 "no stream of the packet: $after",
             )
-            assertEquals(0, s.readStream(2, ByteArray(8), 0, 8), "and nothing to read")
+            assertEquals(0, s.takeStreamBytes(2, ByteArray(8), 0, 8), "and nothing to read")
             val sent = p.sentToClient
             silence(p, 2.seconds)
             assertEquals(sent, p.sentToClient, "a draining connection sends nothing")

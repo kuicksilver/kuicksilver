@@ -4269,7 +4269,7 @@ class PathTest {
             val sent = s.pathResponsesSentForTest
             repeat(3) {
                 small.clear()
-                s.poll(small, p.now)
+                s.pollOpen(small, p.now) // poll itself refuses such slots
             }
             assertEquals(sent, s.pathResponsesSentForTest, "nothing fits in 30 bytes")
             assertEquals(1, s.paths.active.strayResponses, "the stray waits")

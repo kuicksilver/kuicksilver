@@ -357,8 +357,20 @@ public final class io/kuicksilver/tls/QuicSessionTicket : java/lang/AutoCloseabl
 	public final fun setRemembered ([B)V
 }
 
-public abstract interface class io/kuicksilver/tls/QuicTlsSession : java/lang/AutoCloseable {
+public abstract interface class io/kuicksilver/tls/QuicTlsDecisions {
 	public fun commitTrust (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getTrustCommitPending ()Z
+	public fun selectSni (Lio/kuicksilver/tls/ClientHelloInfo;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun verifyPeer (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/kuicksilver/tls/QuicTlsDecisions$DefaultImpls {
+	public static fun commitTrust (Lio/kuicksilver/tls/QuicTlsDecisions;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static fun getTrustCommitPending (Lio/kuicksilver/tls/QuicTlsDecisions;)Z
+	public static fun selectSni (Lio/kuicksilver/tls/QuicTlsDecisions;Lio/kuicksilver/tls/ClientHelloInfo;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class io/kuicksilver/tls/QuicTlsSession : io/kuicksilver/tls/QuicTlsDecisions, java/lang/AutoCloseable {
 	public abstract fun drive ()Lio/kuicksilver/tls/DriveResult;
 	public fun enableEarlyData ([BLio/kuicksilver/tls/EarlyDataAdmission;)Z
 	public abstract fun exportKeyingMaterial (Ljava/lang/String;[BI)[B
@@ -369,7 +381,6 @@ public abstract interface class io/kuicksilver/tls/QuicTlsSession : java/lang/Au
 	public abstract fun getNegotiatedAlpn ()Ljava/lang/String;
 	public fun getPeerCertificateCompression ()Lio/kuicksilver/tls/CertificateCompression;
 	public abstract fun getPeerCertificates ()Ljava/util/List;
-	public fun getTrustCommitPending ()Z
 	public abstract fun nextEvent ()Lio/kuicksilver/tls/TlsEvent;
 	public fun pendingCryptoBytes (Lio/kuicksilver/tls/EncryptionLevel;)I
 	public abstract fun provide (Lio/kuicksilver/tls/EncryptionLevel;[BII)V
@@ -377,10 +388,8 @@ public abstract interface class io/kuicksilver/tls/QuicTlsSession : java/lang/Au
 	public fun resume (Lio/kuicksilver/tls/QuicSessionTicket;)Z
 	public fun resumeSni (Lio/kuicksilver/tls/SniSelection;)V
 	public abstract fun resumeVerify (Lio/kuicksilver/tls/VerifyResult;)V
-	public fun selectSni (Lio/kuicksilver/tls/ClientHelloInfo;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun setQuicVersion (I)V
 	public abstract fun setTransportParameters ([B)V
-	public abstract fun verifyPeer (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class io/kuicksilver/tls/QuicTlsSession$DefaultImpls {

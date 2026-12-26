@@ -125,9 +125,11 @@ public final class io/kuicksilver/quic/ConnectionCore {
 	public final fun probePath-e8CJ3RU (IJ)V
 	public final fun readDatagram ([BI)I
 	public final fun readStream (J[BII)I
+	public final fun release ()V
 	public final fun resetStream (JJ)V
 	public final fun resetStreamAt (JJJ)V
 	public final fun resumeSni-R7_EaNg (Lio/kuicksilver/tls/SniSelection;J)V
+	public final fun resumeTrustCommit-R7_EaNg (Ljava/lang/Throwable;J)V
 	public final fun resumeVerify-R7_EaNg (Lio/kuicksilver/tls/VerifyResult;J)V
 	public final fun setDatagramSender (Lio/kuicksilver/quic/DatagramSender;)V
 	public final fun setPathCapabilities-pqKNJPU (ILio/kuicksilver/quic/IoCapabilities;)V
@@ -140,6 +142,7 @@ public final class io/kuicksilver/quic/ConnectionCore {
 
 public final class io/kuicksilver/quic/ConnectionCore$Companion {
 	public final fun client-bYCw2io (Lio/kuicksilver/quic/QuicConfig;Lio/kuicksilver/tls/TlsConfig;Lio/kuicksilver/tls/QuicCrypto;Lio/ktor/network/sockets/InetSocketAddress;Lkotlin/random/Random;J)Lio/kuicksilver/quic/ConnectionCore;
+	public static synthetic fun client-bYCw2io$default (Lio/kuicksilver/quic/ConnectionCore$Companion;Lio/kuicksilver/quic/QuicConfig;Lio/kuicksilver/tls/TlsConfig;Lio/kuicksilver/tls/QuicCrypto;Lio/ktor/network/sockets/InetSocketAddress;Lkotlin/random/Random;JILjava/lang/Object;)Lio/kuicksilver/quic/ConnectionCore;
 }
 
 public final class io/kuicksilver/quic/ConnectionCoreKt {
@@ -196,7 +199,7 @@ public final class io/kuicksilver/quic/ConnectionEvent$SessionTicket : io/kuicks
 
 public final class io/kuicksilver/quic/ConnectionEvent$SniRequested : io/kuicksilver/quic/ConnectionEvent {
 	public final fun getClientHello ()Lio/kuicksilver/tls/ClientHelloInfo;
-	public final fun getSession ()Lio/kuicksilver/tls/QuicTlsSession;
+	public final fun getSession ()Lio/kuicksilver/tls/QuicTlsDecisions;
 }
 
 public final class io/kuicksilver/quic/ConnectionEvent$StopSendingReceived : io/kuicksilver/quic/ConnectionEvent {
@@ -235,9 +238,13 @@ public final class io/kuicksilver/quic/ConnectionEvent$StreamsAvailable : io/kui
 	public final fun getBidi ()Z
 }
 
+public final class io/kuicksilver/quic/ConnectionEvent$TrustCommitRequested : io/kuicksilver/quic/ConnectionEvent {
+	public final fun getSession ()Lio/kuicksilver/tls/QuicTlsDecisions;
+}
+
 public final class io/kuicksilver/quic/ConnectionEvent$VerifyRequested : io/kuicksilver/quic/ConnectionEvent {
 	public final fun getChain ()Ljava/util/List;
-	public final fun getSession ()Lio/kuicksilver/tls/QuicTlsSession;
+	public final fun getSession ()Lio/kuicksilver/tls/QuicTlsDecisions;
 }
 
 public final class io/kuicksilver/quic/ConnectionInfo {
@@ -487,7 +494,6 @@ public final class io/kuicksilver/quic/EndpointCore {
 	public final fun close ()V
 	public final fun connect-YkdGQLM (Lio/kuicksilver/quic/QuicClientConfig;Lio/ktor/network/sockets/InetSocketAddress;J)Lio/kuicksilver/quic/ConnectionCore;
 	public final fun connections ()Ljava/util/List;
-	public final fun getAcceptBacklog ()Lkotlin/jvm/functions/Function0;
 	public final fun getConfig ()Lio/kuicksilver/quic/QuicEndpointConfig;
 	public final fun getConnectionCount ()I
 	public final fun getDirtyConnections ()Ljava/util/List;
@@ -505,7 +511,6 @@ public final class io/kuicksilver/quic/EndpointCore {
 	public final fun processPending-YpuUXL8 (JI)I
 	public static synthetic fun processPending-YpuUXL8$default (Lio/kuicksilver/quic/EndpointCore;JIILjava/lang/Object;)I
 	public final fun remove (Lio/kuicksilver/quic/ConnectionCore;)V
-	public final fun setAcceptBacklog (Lkotlin/jvm/functions/Function0;)V
 	public final fun updateLoadBalancer (Lio/kuicksilver/quic/QuicLbConfig;)V
 }
 

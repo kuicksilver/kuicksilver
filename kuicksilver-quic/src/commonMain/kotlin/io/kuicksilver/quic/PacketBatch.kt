@@ -39,7 +39,10 @@ public class PacketBatch internal constructor(
     private val ecns = Array(capacity) { Ecn.NotEct }
     private val paths = IntArray(capacity)
 
-    /** Number of filled slots. */
+    /**
+     * One more than the highest slot filled since [clear]. It only grows: after a poll into a batch used before, take the number the poll
+     * returned, not this one.
+     */
     public var count: Int = 0
 
     /** The buffer of slot [i]; its first [length] bytes are the datagram. */

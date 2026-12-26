@@ -14,6 +14,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- QUIC guide: "The sans-IO core directly" has a complete event loop for a client (`ConnectionCore`) and one for a server
+  (`EndpointCore`), both run by a test as printed. The loop shown before ran the timers only when no datagram had come, so
+  a peer that never paused kept loss detection, the handshake timeout and the idle timeout from running, and it never
+  freed the connection. If you copied it, run `onTimeout` whenever `nextTimeoutOrNever()` has passed, also after a datagram.
+- QUIC: `ConnectionCore.client`, `ConnectionCore.server` and `EndpointCore` take their random source as an optional
+  parameter: the default is OpenSSL's CSPRNG. The guide's sample passed `kotlin.random.Random`, whose output, connection
+  IDs among it, can be predicted. If you copied it, drop the argument: `ConnectionCore.client(quic, tls, KslQuicCrypto,
+  remote, now = now)`.
+- QUIC: `ConnectionCore.release()` frees what a connection holds in native memory (its TLS session, its keys, session
+  tickets nobody took) in any state. An event loop of your own that gave up a connection before it was closed, such as a
+  cancelled handshake, had no way to do it, and the memory stayed allocated until the process ended.
 - Server guide: "Signals and exit codes", what a Kotlin/Native process does on SIGTERM, Ctrl-C and SIGHUP where it differs
   from the JVM (several servers, `start(wait = false)`, during the start, exit codes, `exitProcess`).
 - Server guide: a module that has to give up throws; `exitProcess` in it hangs the process on the JVM, with any Ktor engine.
@@ -144,6 +155,31 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   as the other settings that connector cannot express already did. They were dropped without a word, and the port served
   the default cipher suites and one certificate for every name. Serve the port with a `tlsConnector`, or put the
   setting into the `tls { }` of the `tlsConnector` it is for.
+- QUIC (breaking), only for code that drives a `ConnectionCore` or an `EndpointCore` in an event loop of its own:
+  - a client with `TrustConfig.Tofu` gets `ConnectionEvent.TrustCommitRequested` at a first contact. Run
+    `event.session.commitTrust()` and pass what it threw, or null, to `ConnectionCore.resumeTrustCommit`;
+    `HandshakeCompleted` comes after that. Without an answer the connection ends at the handshake timeout. Until now nothing
+    asked for the commit, so the server's key was never stored and every later contact was a first one again. Only a
+    commit that returned counts: after a store that failed, a cancelled call or another key in the store,
+    `resumeTrustCommit(null)` throws, and `commitTrust()` can be called again (it asks the store again, and reports another
+    key again). Until the answer `openStream` and `writeStream` throw `IllegalStateException`: send the first request at
+    `HandshakeCompleted`, as before.
+  - the `session` of `VerifyRequested` and `SniRequested` is a `QuicTlsDecisions`, with what the event asks for
+    (`verifyPeer`, `selectSni`, `commitTrust`) and none of the calls that drive the handshake, which belong to the connection.
+  - once the connection ended, `openStream` returns -1 and `writeStream` takes nothing; after the loop took the `Closed`
+    event, `writeStream`, `addPath`, `probePath` and a `readStream` with nothing left to read throw `IllegalStateException`.
+    They answered as on a live connection, so a loop could go on writing for ever. What arrived before the end stays readable.
+  - `EndpointCore.dirtyConnections` and `connections()` return copies, so a loop can `remove` connections while it walks
+    them. Take `dirtyConnections`, call `clearDirty()`, then serve the connections: one marked meanwhile is in the next list.
+  - `EndpointCore.connect` refuses `EarlyDataState.Required`, which it cannot meet (it takes no session ticket): use
+    `QuicEndpoint` for 0-RTT, or set `Allowed` or `Disabled`.
+  - After `EndpointCore.close()`, `connect` throws `IllegalStateException` and datagrams are dropped.
+  - `poll` and `pollStateless` refuse a `PacketBatch` whose slots hold less than 1200 bytes.
+  - `EndpointCore.remove` releases the connection it takes out, one that is not closed yet too. Drop a call that freed it
+    another way; to go on with a connection, do not remove it.
+  - `ConnectionCore.server` needs `@OptIn(DelicateKuicksilverApi::class)`: it leaves routing, limits, Retry and Stateless
+    Reset to you. Serve with an `EndpointCore`, which does them.
+  - `EndpointCore.acceptBacklog` is internal: remove the assignment; `nextAccepted()` keeps the count.
 - QUIC (breaking): `ConnectionCore.resumeVerify` and `ConnectionCore.resumeSni` take the time of the call, `now`, as every
   other entry point of the core does. Only code that drives a `ConnectionCore` itself calls them.
 - Documentation site: the landing page says what the library is, that it is experimental, the dependency to install and where to go for Android, iOS, the Ktor client and the Ktor server; the full feature table stays in the README. The header links the quickstart.
@@ -268,6 +304,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC server: a client whose address changes before it read the server's first reply gets that reply at the new address
   with its next datagram, also when the server had no budget to send there before; until now it could wait for a later, doubled
   retransmission timer.
+- QUIC, `ConnectionCore` and `EndpointCore` in an event loop of your own: a certificate verdict that comes after the
+  connection ended (`resumeVerify`) is ignored instead of throwing, and `EndpointCore.pollStateless` no longer leaves the ECN
+  mark and the path of an earlier datagram in a slot it fills. The documentation of `openStream`, `writeStream`,
+  `readStream`, `nextAccepted`, `Closed` and `PacketBatch.count` says what they do.
 - Ktor server: a stop that runs out its time returns once the listeners are closed. The HTTP/3 endpoints were closed without
   waiting for them, so with a call still in flight a new server on the same port could fail with "Address already in use",
   and on the JVM a process that ended on SIGTERM could leave empty qlog files. This holds for every pair of grace period and

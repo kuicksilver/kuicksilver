@@ -74,7 +74,7 @@ internal fun EndpointLoop.noticeSleep() {
     val slept = asleep - asleepCharged
     if (slept < SLEEP_NOTICED) return
     asleepCharged = asleep
-    val all = core.connections()
+    val all = core.connections
     if (all.isEmpty()) return
     for (c in all) {
         c.timers.onSlept(slept.nanoseconds)

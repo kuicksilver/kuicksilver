@@ -30,7 +30,6 @@ import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.core.earliestDeadlineName
 import io.kuicksilver.quic.core.preferredSocketDown
-import io.kuicksilver.quic.core.release
 import io.kuicksilver.tls.QuicCrypto
 import kotlinx.coroutines.runBlocking
 import kotlin.random.Random

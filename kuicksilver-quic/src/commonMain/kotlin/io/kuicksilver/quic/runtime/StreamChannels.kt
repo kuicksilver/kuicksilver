@@ -117,7 +117,7 @@ internal class StreamInput(
                     // the loop's scratch: filled and emptied here, with no suspension in between (EndpointLoop.scratch)
                     val tmp = stream.loop.scratch
                     val want = minOf(EndpointLoop.STREAM_CHUNK.toLong(), limit - takenTotal).toInt()
-                    val n = stream.conn.core.readStream(stream.id, tmp, 0, want)
+                    val n = stream.conn.core.takeStreamBytes(stream.id, tmp, 0, want)
                     if (n >
                         0
                     ) {
@@ -374,7 +374,8 @@ internal class StreamOutput(
         if (!stream.live()) throw ClosedWriteChannelException(closedCause ?: QuicException.StreamError.EarlyDataRejected(stream.id))
         return try {
             stream.conn.core
-                .writeStream(stream.id, data, off, len, fin)
+                .streams
+                .write(stream.id, data, off, len, fin)
                 .also { stream.sentToCore += it }
         } catch (e: IllegalStateException) {
             throw ClosedWriteChannelException(closedCause ?: refusal().also { closeWith(it) })

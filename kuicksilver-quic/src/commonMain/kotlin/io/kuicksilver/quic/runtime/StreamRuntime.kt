@@ -325,7 +325,7 @@ internal class StreamRuntime(
         val out = outChannel ?: return false
         if (conn !== on || !live() || out.isClosedForWrite || out.midWrite) return false
         if (conn.core.streamWriteRoom(id, register = false) < frame.size) return false
-        sentToCore += conn.core.writeStream(id, frame, 0, frame.size, fin = false)
+        sentToCore += conn.core.streams.write(id, frame, 0, frame.size, fin = false)
         return true
     }
 

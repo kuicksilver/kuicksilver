@@ -25,7 +25,6 @@ import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TimeMark
-import io.kuicksilver.quic.core.release
 import io.kuicksilver.tls.QuicCrypto
 import kotlinx.coroutines.runBlocking
 import kotlin.random.Random
@@ -371,18 +370,11 @@ internal class EndpointPair(
         return if (ep.connectionCount > before) ep.connections().last() else null
     }
 
-    /**
-     * Takes [c] out of [ep] as the endpoint loop does with a closed connection (its IDs, its slot), and frees its native
-     * state as the loop's runtime does after it: [EndpointCore.remove] alone leaves the connection's TLS session and keys
-     * to whoever removed it.
-     */
+    /** Takes [c] out of [ep] as the endpoint loop does with a closed connection: its IDs, its slot, its native state. */
     fun remove(
         ep: EndpointCore,
         c: ConnectionCore,
-    ) {
-        ep.remove(c)
-        c.release()
-    }
+    ) = ep.remove(c)
 
     fun stateless(ep: EndpointCore): List<ByteArray> {
         batch.clear()

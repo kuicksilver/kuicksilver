@@ -890,7 +890,7 @@ internal class EndpointLoop private constructor(
      */
     internal fun moveToLoadBalancer() {
         core.reissueForLoadBalancer()
-        if (core.dirtyConnections.isNotEmpty()) wake.trySend(Unit)
+        if (core.dirty.isNotEmpty()) wake.trySend(Unit)
     }
 
     /** [block] on the loop's dispatcher while the endpoint is open (the core is alive there); [QuicException.EndpointClosing] once it closes. */
@@ -979,7 +979,7 @@ internal class EndpointLoop private constructor(
                     // through the config is its owner's
                     if (ownsSessions) sessions.close()
                     val now = now()
-                    for (c in core.connections().toList()) {
+                    for (c in core.connections()) {
                         // one connection that fails to close does not keep the others from their CONNECTION_CLOSE
                         r.release {
                             runtimes[c]?.closeCore(code, reason, now) ?: c.close(code, reason, now)

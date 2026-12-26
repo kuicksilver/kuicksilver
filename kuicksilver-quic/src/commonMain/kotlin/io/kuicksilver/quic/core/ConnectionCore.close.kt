@@ -178,10 +178,11 @@ internal fun ConnectionCore.silentClose(reason: QuicException.ConnectionLost) {
  */
 internal fun ConnectionCore.markClosed() {
     state = ConnectionState.Closed
-    release()
+    releaseNative()
 }
 
-internal fun ConnectionCore.release() {
+/** Frees the TLS session and the keys without touching the state: for [markClosed], and for a constructor that failed. */
+internal fun ConnectionCore.releaseNative() {
     if (released) return
     released = true
     releaseCrypto()

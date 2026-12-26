@@ -76,9 +76,87 @@ class TofuOverlapTest {
             assertMismatch(assertFailsWith<TlsException.Verify> { b.commitTrust() })
             assertEquals(one.spkiSha256, store.m["server.test"], "the first key stays")
             assertEquals(1, store.puts)
-            assertFalse(b.trustPending)
-            b.commitTrust() // nothing is left to remember
+            // the answer stays the same, also when the store has another key, or none, by then: this connection was refused
+            for (later in listOf(one.spkiSha256, two.spkiSha256, null)) {
+                if (later == null) store.m.clear() else store.m["server.test"] = later
+                assertTrue(b.trustPending)
+                assertMismatch(assertFailsWith<TlsException.Verify> { b.commitTrust() })
+                assertEquals(later, store.m["server.test"])
+            }
+            assertEquals(1, store.puts)
+        }
+
+    /** A commit that failed stored nothing, so it does not count as one: the next call asks the store again. */
+    @Test fun negative_aFailedCommitIsRepeatedNotSkipped(): Unit =
+        runBlocking {
+            var failures = 2
+            val store = Store { if (failures-- > 0) throw IllegalStateException("disk full") }
+            val v = contact(store, one)
+            repeat(2) {
+                assertFailsWith<TlsException.Protocol> { v.commitTrust() }
+                assertTrue(v.trustPending)
+                assertTrue(store.m.isEmpty())
+            }
+            v.commitTrust()
+            assertFalse(v.trustPending)
             assertEquals(one.spkiSha256, store.m["server.test"])
+            v.commitTrust() // nothing is left to remember
+            assertEquals(3, store.puts)
+        }
+
+    /** The caller's own time limit ended the commit: the key is not stored, and the next call stores it. */
+    @Test fun negative_aCancelledCommitIsRepeatedNotSkipped(): Unit =
+        runBlocking {
+            val writing = CompletableDeferred<Unit>()
+            var hang = true
+            val store =
+                Store {
+                    if (hang) {
+                        writing.complete(Unit)
+                        CompletableDeferred<Unit>().await()
+                    }
+                }
+            val v = contact(store, one)
+            val first = launch { v.commitTrust() }
+            withTimeout(10.seconds) { writing.await() }
+            assertTrue(v.trustPending, "being stored is not stored")
+            withTimeout(10.seconds) { first.cancelAndJoin() }
+            assertTrue(v.trustPending)
+            hang = false
+            v.commitTrust()
+            assertFalse(v.trustPending)
+            assertEquals(one.spkiSha256, store.m["server.test"])
+        }
+
+    /** Two commits of one connection at once: neither returns before the key is stored, and a mismatch is one for both. */
+    @Test fun negative_twoCommitsAtOnceBothWaitForTheStore(): Unit =
+        runBlocking {
+            for (other in listOf(false, true)) {
+                val writing = CompletableDeferred<Unit>()
+                val gate = CompletableDeferred<Unit>()
+                lateinit var store: Store
+                store =
+                    Store {
+                        writing.complete(Unit)
+                        gate.await()
+                        if (other) {
+                            store.m["server.test"] = one.spkiSha256
+                            throw IllegalStateException("has another pin")
+                        }
+                    }
+                val v = contact(store, two)
+                val first = async { runCatching { v.commitTrust() } }
+                withTimeout(10.seconds) { writing.await() }
+                val second = async(start = CoroutineStart.UNDISPATCHED) { runCatching { v.commitTrust() } }
+                assertFalse(second.isCompleted, "the key is not stored yet")
+                gate.complete(Unit)
+                val results = withTimeout(10.seconds) { listOf(first.await(), second.await()) }
+                for (r in results) {
+                    if (other) assertMismatch(assertIs<TlsException.Verify>(r.exceptionOrNull())) else r.getOrThrow()
+                }
+                assertEquals(other, v.trustPending)
+                assertEquals(1, store.puts)
+            }
         }
 
     @Test fun twoFirstContactsWithOneKeyBothPass(): Unit =
@@ -339,6 +417,7 @@ class TofuOverlapTest {
             val (v, r) = contact(store, "::1")
             assertIs<VerifyResult.Accepted>(r)
             v.commitTrust()
+            assertFalse(v.trustPending, "the key is known: nothing is left to do")
             assertEquals(1, store.puts)
             assertEquals(setOf("0:0::1"), store.m.keys)
         }

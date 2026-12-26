@@ -87,6 +87,30 @@ class TofuRuntimeTest {
 
     private fun Throwable.chain(): Sequence<Throwable> = generateSequence(this) { it.cause }
 
+    /**
+     * The runtime bounds the commit itself: the core's own deadline for an unanswered [io.kuicksilver.quic.ConnectionEvent.TrustCommitRequested]
+     * must be off, or it would end a connection whose key was stored once the handshake timeout passed.
+     */
+    @Test fun aFirstContactThatWasStoredKeepsNoHandshakeDeadline(): Unit =
+        runBlocking {
+            val store = GatedStore().also { it.gate.complete(Unit) }
+            val p = ApiPair.open(crypto = ksl)
+            try {
+                withTimeout(10.seconds) { p.client.connect(p.server.localAddress, clientConfig(store)) }
+                assertEquals(1, store.m.size)
+                val loop = p.client as io.kuicksilver.quic.runtime.EndpointLoop
+                withContext(loop.dispatcher) {
+                    val core =
+                        loop.runtimes.values
+                            .single()
+                            .core
+                    assertFalse(core.trustCommitAwaited)
+                }
+            } finally {
+                p.close()
+            }
+        }
+
     @Test fun negative_aConnectionClosedAtOncePinsItsKeyAndAnotherKeyIsRefused(): Unit =
         runBlocking {
             val store = GatedStore()

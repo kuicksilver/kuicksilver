@@ -78,6 +78,7 @@ class AeadLimitsTest {
         var read = 0
         val buf = ByteArray(16384)
         return p.runUntil(limit = limit.milliseconds) {
+            if (p.closedReason(p.clientEvents) != null) return@runUntil false // the application was told: it writes no more
             if (written < size) written += p.client.writeStream(id, buf, 0, minOf(buf.size, size - written), fin = false)
             while (true) {
                 val n = p.server!!.readStream(id, buf, 0, buf.size)

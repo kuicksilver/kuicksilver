@@ -17,7 +17,6 @@ import io.kuicksilver.quic.core.checkStatelessReset
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.pto
 import io.kuicksilver.quic.core.refreshLocalTp
-import io.kuicksilver.quic.core.release
 import io.kuicksilver.quic.core.useTicket
 import io.kuicksilver.quic.endpoint.AddressTokens
 import io.kuicksilver.quic.endpoint.AdmissionQueue
@@ -33,6 +32,7 @@ import io.kuicksilver.quic.endpoint.StatelessClose
 import io.kuicksilver.quic.endpoint.StatelessRateLimiter
 import io.kuicksilver.quic.endpoint.StatelessReset
 import io.kuicksilver.quic.endpoint.TokenCheck
+import io.kuicksilver.quic.runtime.KslRandom
 import io.kuicksilver.quic.wire.ConnectionId
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
@@ -72,10 +72,18 @@ public class EndpointCore internal constructor(
     /** A group's connection slots, shared by its loops so the limits bound the whole endpoint; null makes this endpoint's own. */
     sharedSlots: io.kuicksilver.quic.endpoint.ConnectionSlots? = null,
 ) {
-    /** An endpoint with its own Retry, NEW_TOKEN and reset keys; [loopIndex][EndpointCore.loopIndex] is its routing byte in a group (0 alone). */
-    public constructor(config: QuicEndpointConfig, random: Random, loopIndex: Int = 0) : this(config, random, loopIndex, null)
+    /**
+     * An endpoint with its own Retry, NEW_TOKEN and reset keys; [loopIndex][EndpointCore.loopIndex] is its routing byte in a group (0 alone).
+     * [random] supplies what nobody may predict, the connection IDs of every connection among it: leave the default, a CSPRNG stream of the
+     * endpoint's own (OpenSSL's `RAND_bytes`). Pass another one only in a test, to repeat a run.
+     */
+    public constructor(
+        config: QuicEndpointConfig,
+        random: Random = KslRandom.newSource(),
+        loopIndex: Int = 0,
+    ) : this(config, random, loopIndex, null)
 
-    // [random] must be a CSPRNG in production (the runtime passes a per-loop `RAND_bytes` stream): every connection of this endpoint draws its
+    // [random] is a CSPRNG in production (the runtime passes a per-loop `RAND_bytes` stream): every connection of this endpoint draws its
     // connection IDs, PATH_CHALLENGE data and skipped packet numbers from it directly; tests pass a seeded Random to stay deterministic
     internal val registry = ConnectionIdRegistry(random.nextLong(), random.nextLong())
     internal val connections = ArrayList<ConnectionCore>()
@@ -346,8 +354,11 @@ public class EndpointCore internal constructor(
     internal var testFreshCidAfterRetry = false
     internal val cidLength: Int get() = config.connectionIdLength
 
-    /** Connections that completed their handshake and wait for the application's `accept()`; the loop replaces the default (this core's own queue). */
-    public var acceptBacklog: () -> Int = { accepted.size }
+    /**
+     * Server connections the application has not taken yet, which `acceptQueue` bounds: those made and not returned by [nextAccepted]; the
+     * endpoint loop puts its own count here, of connections that completed their handshake and wait for `accept()`.
+     */
+    internal var acceptBacklog: () -> Int = { accepted.size }
     private val registrar =
         object : CidRegistrar {
             override fun add(
@@ -405,13 +416,29 @@ public class EndpointCore internal constructor(
     /**
      * A new client connection to [remote]; its first [ConnectionCore.poll] produces the Initial datagrams. Throws
      * [QuicException.ConnectionLost.Internal] when 16 draws of its connection ID all hit one this endpoint already routes (RFC 9000
-     * section 10.3.2; only likely with a short `connectionIdLength` and many connections).
+     * section 10.3.2; only likely with a short `connectionIdLength` and many connections), IllegalStateException after [close].
+     *
+     * No session ticket and no address-validation token goes into it: [client]'s `tokenStore` is not used, and with `earlyData` the
+     * connection reports tickets ([ConnectionEvent.SessionTicket]) and sends no 0-RTT. [EarlyDataState.Required][io.kuicksilver.tls.EarlyDataState.Required]
+     * could therefore never be met and is refused with IllegalArgumentException. [QuicEndpoint] does all three.
      */
     public fun connect(
         client: QuicClientConfig,
         remote: InetSocketAddress,
         now: TimeMark,
     ): ConnectionCore {
+        require(client.earlyData != io.kuicksilver.tls.EarlyDataState.Required) {
+            "EarlyDataState.Required needs a session ticket, which EndpointCore.connect cannot take: use QuicEndpoint for 0-RTT"
+        }
+        return open(client, remote, now)
+    }
+
+    private fun open(
+        client: QuicClientConfig,
+        remote: InetSocketAddress,
+        now: TimeMark,
+    ): ConnectionCore {
+        check(!closed) { "the endpoint is closed" }
         // the endpoint is the one place for the connection ID length and the qlog sink
         val own = client.quic.withEndpoint(cidLength, config.qlog)
         // RFC 9002 section 6.2.2: a connection to a server this endpoint already measured starts from that RTT, so a lost first flight
@@ -443,7 +470,7 @@ public class EndpointCore internal constructor(
         now: TimeMark,
         ticket: io.kuicksilver.tls.QuicSessionTicket?,
     ): ConnectionCore {
-        val core = connect(client, remote, now)
+        val core = open(client, remote, now)
         if (ticket != null) {
             if (client.earlyData == io.kuicksilver.tls.EarlyDataState.Disabled) ticket.close() else core.useTicket(ticket)
         }
@@ -605,12 +632,19 @@ public class EndpointCore internal constructor(
     }
 
     // ---- dirty connections: the loop polls only connections something happened to since its last flush ----
-    private val dirty = ArrayList<ConnectionCore>()
+    internal val dirty = ArrayList<ConnectionCore>()
 
-    /** Connections touched since [clearDirty]: a datagram, a timer, an application command or creation; the loop's flush visits only these. */
-    public val dirtyConnections: List<ConnectionCore> get() = dirty
+    /**
+     * The connections to poll: those a datagram reached, that were made or that [markDirty] named since [clearDirty]. The list is a copy,
+     * so connections can be [remove]d while it is walked. Take it, call [clearDirty], then serve each: a connection marked meanwhile
+     * is then in the next list, while a [clearDirty] after the round would forget it.
+     */
+    public val dirtyConnections: List<ConnectionCore> get() = dirty.toList()
 
-    /** Puts [core] on [dirtyConnections] so the next flush polls it; call it after touching a connection from outside [handleDatagram]. */
+    /**
+     * Puts [core] on [dirtyConnections] so the next round polls it; call it after touching a connection from outside [handleDatagram]
+     * (a write, [ConnectionCore.onTimeout], a verdict).
+     */
     public fun markDirty(core: ConnectionCore) {
         if (!core.dirty) {
             core.dirty = true
@@ -618,7 +652,7 @@ public class EndpointCore internal constructor(
         }
     }
 
-    /** Empties [dirtyConnections] once the loop flushed every connection on it. */
+    /** Empties [dirtyConnections]; call it after taking the list and before serving the connections on it. */
     public fun clearDirty() {
         for (i in 0 until dirty.size) dirty[i].dirty = false
         dirty.clear()
@@ -738,8 +772,8 @@ public class EndpointCore internal constructor(
     private fun routedElsewhere(owner: Int): Boolean = grouped && owner >= 0 && owner != loopIndex && owner < config.loops
 
     /**
-     * Routes one datagram; returns the connection that took it, or null when it was dropped, answered statelessly or
-     * queued as a new client Initial (those become connections in [processPending]).
+     * Routes one datagram; returns the connection that took it, or null when it was dropped, answered statelessly ([pollStateless]) or
+     * queued as a new client Initial (those become connections in [processPending]). After [close] every datagram is dropped.
      */
     public fun handleDatagram(
         data: PacketBuffer,
@@ -775,6 +809,7 @@ public class EndpointCore internal constructor(
         socket: PathId,
         local: InetSocketAddress?,
     ): ConnectionCore? {
+        if (closed) return null
         rxLocal = local
         noteClock(now)
         if (!PacketHeaderCodec.parse(data, 0, length, cidLength, hv)) {
@@ -915,6 +950,7 @@ public class EndpointCore internal constructor(
         now: TimeMark,
         max: Int = 64,
     ): Int {
+        if (closed) return 0
         noteClock(now)
         retryPendingIssues()
         val q = queue ?: return 0
@@ -1106,8 +1142,16 @@ public class EndpointCore internal constructor(
         state.validate(config)
     }
 
-    /** Frees the queue, the stateless buffer and every connection's native resources. */
+    /** [close] ran: the native buffers and keys are gone, and nothing makes new ones. */
+    private var closed = false
+
+    /**
+     * Frees the queue, the stateless buffer and every connection's native resources, without a word to the peers: [ConnectionCore.close]
+     * the connections and send what they give first. Afterwards datagrams are dropped and [connect] throws; a second call does nothing.
+     */
     public fun close() {
+        if (closed) return
+        closed = true
         // every release runs even when one before it threw; the first failure is rethrown at the end
         val r = Releaser()
         try {
@@ -1120,6 +1164,7 @@ public class EndpointCore internal constructor(
             accepted.clear()
             byRemote.clear() // with the lists above: nothing keeps a released connection reachable through a closed endpoint
             dirty.clear()
+            stateless.clear()
             earlyPending.clear()
             registry.clear()
             r.release { vnBuffer.close() }
@@ -1139,14 +1184,22 @@ public class EndpointCore internal constructor(
         }
     }
 
-    /** The next server connection the application has not taken yet. */
+    /**
+     * The next server connection the application has not taken yet, null when there is none. It was made from the client's first Initial
+     * and is still in its handshake: wait for [ConnectionEvent.HandshakeCompleted]. Until it is taken it counts towards `acceptQueue`,
+     * and needs polls and timers like any other ([dirtyConnections], [connections]).
+     */
     public fun nextAccepted(): ConnectionCore? = accepted.removeFirstOrNull()
 
     /** True while stateless answers wait in [pollStateless]. */
     public val hasStateless: Boolean get() = stateless.isNotEmpty()
 
-    /** Stateless answers (Version Negotiation, Retry, Stateless Reset, Initial CONNECTION_CLOSE) to send. */
+    /**
+     * Fills [out] with stateless answers (Version Negotiation, Retry, Stateless Reset, Initial CONNECTION_CLOSE) to send, from slot 0;
+     * returns their number. With a full batch, call it again ([hasStateless]). The slots need at least 1200 bytes, as in [ConnectionCore.poll].
+     */
     public fun pollStateless(out: PacketBatch): Int {
+        requireSlots(out)
         var i = 0
         while (i <
             out.capacity
@@ -1157,6 +1210,9 @@ public class EndpointCore internal constructor(
             out.setLength(i, s.bytes.size)
             out.setAddress(i, s.to)
             out.setLocalAddress(i, s.from)
+            // the slot may hold the mark and the socket of an earlier datagram
+            out.setEcn(i, Ecn.NotEct)
+            out.setPath(i, PathId.Initial)
             i++
         }
         return i
@@ -1233,8 +1289,20 @@ public class EndpointCore internal constructor(
         if (rttMemory.size > RTT_MEMORY) rttMemory.remove(rttMemory.keys.first())
     }
 
-    /** Forgets a closed connection, every ID that routed to it and its per-IP slot. */
+    /**
+     * Forgets [core], every ID that routed to it and its per-IP slot, and [releases][ConnectionCore.release] it: nothing it holds outside
+     * the heap is left. For a connection whose state is [ConnectionState.Closed]; one removed earlier ends without a word to its peer, whose
+     * later packets this endpoint answers as those of a connection it does not know.
+     */
     public fun remove(core: ConnectionCore) {
+        try {
+            forget(core)
+        } finally {
+            core.release()
+        }
+    }
+
+    private fun forget(core: ConnectionCore) {
         rememberRtt(core)
         core.cids.forEachLocal { route.release(it) }
         core.cids.peerTokens?.let { sink ->
@@ -1264,6 +1332,6 @@ public class EndpointCore internal constructor(
         core.admissionIpKey = null
     }
 
-    /** Connections in creation order (for the loop). */
-    public fun connections(): List<ConnectionCore> = connections
+    /** Every connection this endpoint holds, in creation order; a copy, so connections can be [remove]d while it is walked. */
+    public fun connections(): List<ConnectionCore> = connections.toList()
 }

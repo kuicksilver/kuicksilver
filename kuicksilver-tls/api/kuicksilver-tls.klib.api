@@ -224,7 +224,16 @@ abstract interface io.kuicksilver.tls/QuicCrypto { // io.kuicksilver.tls/QuicCry
     open fun newSession(io.kuicksilver.tls/TlsConfig, kotlin/Boolean): io.kuicksilver.tls/QuicTlsSession // io.kuicksilver.tls/QuicCrypto.newSession|newSession(io.kuicksilver.tls.TlsConfig;kotlin.Boolean){}[0]
 }
 
-abstract interface io.kuicksilver.tls/QuicTlsSession : kotlin/AutoCloseable { // io.kuicksilver.tls/QuicTlsSession|null[0]
+abstract interface io.kuicksilver.tls/QuicTlsDecisions { // io.kuicksilver.tls/QuicTlsDecisions|null[0]
+    open val trustCommitPending // io.kuicksilver.tls/QuicTlsDecisions.trustCommitPending|{}trustCommitPending[0]
+        open fun <get-trustCommitPending>(): kotlin/Boolean // io.kuicksilver.tls/QuicTlsDecisions.trustCommitPending.<get-trustCommitPending>|<get-trustCommitPending>(){}[0]
+
+    abstract suspend fun verifyPeer(kotlin.collections/List<io.kuicksilver.tls/Certificate>): io.kuicksilver.tls/VerifyResult // io.kuicksilver.tls/QuicTlsDecisions.verifyPeer|verifyPeer(kotlin.collections.List<io.kuicksilver.tls.Certificate>){}[0]
+    open suspend fun commitTrust() // io.kuicksilver.tls/QuicTlsDecisions.commitTrust|commitTrust(){}[0]
+    open suspend fun selectSni(io.kuicksilver.tls/ClientHelloInfo): io.kuicksilver.tls/SniSelection // io.kuicksilver.tls/QuicTlsDecisions.selectSni|selectSni(io.kuicksilver.tls.ClientHelloInfo){}[0]
+}
+
+abstract interface io.kuicksilver.tls/QuicTlsSession : io.kuicksilver.tls/QuicTlsDecisions, kotlin/AutoCloseable { // io.kuicksilver.tls/QuicTlsSession|null[0]
     abstract val negotiatedAlpn // io.kuicksilver.tls/QuicTlsSession.negotiatedAlpn|{}negotiatedAlpn[0]
         abstract fun <get-negotiatedAlpn>(): kotlin/String? // io.kuicksilver.tls/QuicTlsSession.negotiatedAlpn.<get-negotiatedAlpn>|<get-negotiatedAlpn>(){}[0]
     abstract val peerCertificates // io.kuicksilver.tls/QuicTlsSession.peerCertificates|{}peerCertificates[0]
@@ -239,8 +248,6 @@ abstract interface io.kuicksilver.tls/QuicTlsSession : kotlin/AutoCloseable { //
         open fun <get-localCertificates>(): kotlin.collections/List<io.kuicksilver.tls/Certificate> // io.kuicksilver.tls/QuicTlsSession.localCertificates.<get-localCertificates>|<get-localCertificates>(){}[0]
     open val peerCertificateCompression // io.kuicksilver.tls/QuicTlsSession.peerCertificateCompression|{}peerCertificateCompression[0]
         open fun <get-peerCertificateCompression>(): io.kuicksilver.tls/CertificateCompression? // io.kuicksilver.tls/QuicTlsSession.peerCertificateCompression.<get-peerCertificateCompression>|<get-peerCertificateCompression>(){}[0]
-    open val trustCommitPending // io.kuicksilver.tls/QuicTlsSession.trustCommitPending|{}trustCommitPending[0]
-        open fun <get-trustCommitPending>(): kotlin/Boolean // io.kuicksilver.tls/QuicTlsSession.trustCommitPending.<get-trustCommitPending>|<get-trustCommitPending>(){}[0]
 
     abstract fun drive(): io.kuicksilver.tls/DriveResult // io.kuicksilver.tls/QuicTlsSession.drive|drive(){}[0]
     abstract fun exportKeyingMaterial(kotlin/String, kotlin/ByteArray?, kotlin/Int): kotlin/ByteArray // io.kuicksilver.tls/QuicTlsSession.exportKeyingMaterial|exportKeyingMaterial(kotlin.String;kotlin.ByteArray?;kotlin.Int){}[0]
@@ -249,13 +256,10 @@ abstract interface io.kuicksilver.tls/QuicTlsSession : kotlin/AutoCloseable { //
     abstract fun resumeVerify(io.kuicksilver.tls/VerifyResult) // io.kuicksilver.tls/QuicTlsSession.resumeVerify|resumeVerify(io.kuicksilver.tls.VerifyResult){}[0]
     abstract fun setQuicVersion(kotlin/Int) // io.kuicksilver.tls/QuicTlsSession.setQuicVersion|setQuicVersion(kotlin.Int){}[0]
     abstract fun setTransportParameters(kotlin/ByteArray) // io.kuicksilver.tls/QuicTlsSession.setTransportParameters|setTransportParameters(kotlin.ByteArray){}[0]
-    abstract suspend fun verifyPeer(kotlin.collections/List<io.kuicksilver.tls/Certificate>): io.kuicksilver.tls/VerifyResult // io.kuicksilver.tls/QuicTlsSession.verifyPeer|verifyPeer(kotlin.collections.List<io.kuicksilver.tls.Certificate>){}[0]
     open fun enableEarlyData(kotlin/ByteArray?, io.kuicksilver.tls/EarlyDataAdmission?): kotlin/Boolean // io.kuicksilver.tls/QuicTlsSession.enableEarlyData|enableEarlyData(kotlin.ByteArray?;io.kuicksilver.tls.EarlyDataAdmission?){}[0]
     open fun pendingCryptoBytes(io.kuicksilver.tls/EncryptionLevel): kotlin/Int // io.kuicksilver.tls/QuicTlsSession.pendingCryptoBytes|pendingCryptoBytes(io.kuicksilver.tls.EncryptionLevel){}[0]
     open fun resume(io.kuicksilver.tls/QuicSessionTicket): kotlin/Boolean // io.kuicksilver.tls/QuicTlsSession.resume|resume(io.kuicksilver.tls.QuicSessionTicket){}[0]
     open fun resumeSni(io.kuicksilver.tls/SniSelection) // io.kuicksilver.tls/QuicTlsSession.resumeSni|resumeSni(io.kuicksilver.tls.SniSelection){}[0]
-    open suspend fun commitTrust() // io.kuicksilver.tls/QuicTlsSession.commitTrust|commitTrust(){}[0]
-    open suspend fun selectSni(io.kuicksilver.tls/ClientHelloInfo): io.kuicksilver.tls/SniSelection // io.kuicksilver.tls/QuicTlsSession.selectSni|selectSni(io.kuicksilver.tls.ClientHelloInfo){}[0]
 }
 
 abstract interface io.kuicksilver.tls/ResetKey : kotlin/AutoCloseable { // io.kuicksilver.tls/ResetKey|null[0]

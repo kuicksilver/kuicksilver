@@ -317,7 +317,7 @@ options: `KeyExchangeGroups`, `CertificateCompression`, `RevocationPolicy`, `Cer
 | `CertificateVerifier.verify(chain, serverName, role, context)`, `VerificationContext` (`hiddenName`, `echPublicName`) | what a custom verifier is told about the name it checks (RFC 9849 sections 6.1.7 and 10.7) |
 | `VerifyReason.InvalidStatusResponse`, `WeakKey`, `WeakSignature`, `TlsConfig.revocation`, `ocspStapling` | revocation checks and OCSP stapling, and why a chain was refused |
 | `TlsConnection.localCertificates`, `peerCertificateCompression`, `QuicTlsSession.localCertificates`, `peerCertificateCompression`, `Certificate.matchesHost` | the chain this side presented, the peer's certificate compression (RFC 8879), and host matching as the verifier does it |
-| `QuicTlsSession.trustCommitPending`, `commitTrust`, `pendingCryptoBytes`, `SessionCache.takeQuic` / `putQuic` / `dropQuic`, `TlsConfig.alpnFallback` | driving a session from a transport of your own (`TrustConfig.Tofu` commits, CRYPTO data held, QUIC tickets in the cache) |
+| `QuicTlsDecisions.trustCommitPending`, `commitTrust`, `pendingCryptoBytes`, `SessionCache.takeQuic` / `putQuic` / `dropQuic`, `TlsConfig.alpnFallback` | driving a session from a transport of your own (`TrustConfig.Tofu` commits, CRYPTO data held, QUIC tickets in the cache) |
 | `LoadBalancerKey` (to implement), `QuicCrypto.newLoadBalancerKey` | the block key of QUIC-LB connection IDs (draft-ietf-quic-load-balancers) |
 
 ### `kuicksilver-quic`
@@ -329,7 +329,7 @@ options: `KeyExchangeGroups`, `CertificateCompression`, `RevocationPolicy`, `Cer
 | `PreferredAddress`, `QuicServerConfig.preferredAddress`, `PathChangeReason.PreferredAddress` (`quicConfig { migration { followPreferredAddress } }` is stable) | the server's preferred address (RFC 9000 section 9.6) |
 | `EndpointStats.ptbAccepted` / `ptbIgnored` (`quicConfig { pathMtu { icmpHints } }` is stable) | ICMP Packet Too Big and EMSGSIZE as DPLPMTUD hints (RFC 8899 section 4.6) |
 | `CongestionController` (to implement), `Bbr` | pluggable congestion control and BBRv3 (`Cubic` and `NewReno` are stable) |
-| `ConnectionCore`, `EndpointCore`, `QuicConnection.core` | the sans-IO core used directly |
+| `ConnectionCore`, `EndpointCore`, `QuicConnection.core`, `ConnectionEvent.TrustCommitRequested` | the sans-IO core used directly |
 | `NetworkMigrator`, `MigrationEvent`, `QuicConnection.rebind` | automatic migration (`QuicConnection.migrate`, `addPath`, `probe`, `switchTo` are stable) |
 | Android: `QuicConnection.followDefaultNetwork(connectivityManager, scope)`, `ConnectivityManager.defaultNetworks()`, `DatagramIo.open(local, network, prefer)` | following the default network on Android |
 | Android: `qlogDirectory(context, name)` | a qlog directory in the app's cache directory |

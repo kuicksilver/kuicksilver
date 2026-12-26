@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Negative controls of tools/check/guide-sync.sh on a fixture tree: a guide block found in its test passes; a guide line
 # missing from the test fails; an import block (a marker named `*imports`) that drops an import, adds one or reorders
-# them fails, while an ordinary block may be a subset of its test block. A module's Module.md: a block marked by the
+# them fails, while an ordinary block may be a subset of its test block; a line that names Random fails. A module's Module.md: a block marked by the
 # `<!-- guide:<page>:<name> -->` line before its fence and found in a sample function (marker above the function) passes;
 # a line of it missing from the sample, a kotlin block without that line, and a marker inside the fence that no test
 # carries fail; `<!-- guide-sync: not compiled (...) -->` exempts a block there too.
@@ -52,6 +52,12 @@ guide $'import a.Second\nimport a.First\nimport a.Third\n' $'val one = First()\n
 expect fail "the same imports in another order" "same imports, other order"
 guide "$all" $'val four = Fourth()\n'
 expect fail "a sample line missing from the test" "guide line not found in the test"
+# a predictable random source in a sample fails, also where the test shows the same line
+sed -i.bak 's/^    val three = Third()$/    val three = Third(Random)/' "$tmp/m/src/jvmTest/kotlin/GuideImportsTest.kt"
+rm "$tmp/m/src/jvmTest/kotlin/GuideImportsTest.kt.bak"
+guide "$all" $'val three = Third(Random)\n'
+expect fail "a sample that passes Random" "a sample names Random; leave the default"
+test_file
 # Module.md, against a sample function of the module's commonTest
 mkdir -p "$tmp/kuicksilver-x/src/commonTest/kotlin/x/samples"
 cat > "$tmp/kuicksilver-x/src/commonTest/kotlin/x/samples/XSamples.kt" <<'K'

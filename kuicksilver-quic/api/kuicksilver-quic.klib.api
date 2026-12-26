@@ -539,7 +539,7 @@ sealed interface io.kuicksilver.quic/ConnectionEvent { // io.kuicksilver.quic/Co
         final val clientHello // io.kuicksilver.quic/ConnectionEvent.SniRequested.clientHello|{}clientHello[0]
             final fun <get-clientHello>(): io.kuicksilver.tls/ClientHelloInfo // io.kuicksilver.quic/ConnectionEvent.SniRequested.clientHello.<get-clientHello>|<get-clientHello>(){}[0]
         final val session // io.kuicksilver.quic/ConnectionEvent.SniRequested.session|{}session[0]
-            final fun <get-session>(): io.kuicksilver.tls/QuicTlsSession // io.kuicksilver.quic/ConnectionEvent.SniRequested.session.<get-session>|<get-session>(){}[0]
+            final fun <get-session>(): io.kuicksilver.tls/QuicTlsDecisions // io.kuicksilver.quic/ConnectionEvent.SniRequested.session.<get-session>|<get-session>(){}[0]
     }
 
     final class StopSendingReceived : io.kuicksilver.quic/ConnectionEvent { // io.kuicksilver.quic/ConnectionEvent.StopSendingReceived|null[0]
@@ -590,11 +590,16 @@ sealed interface io.kuicksilver.quic/ConnectionEvent { // io.kuicksilver.quic/Co
             final fun <get-bidi>(): kotlin/Boolean // io.kuicksilver.quic/ConnectionEvent.StreamsAvailable.bidi.<get-bidi>|<get-bidi>(){}[0]
     }
 
+    final class TrustCommitRequested : io.kuicksilver.quic/ConnectionEvent { // io.kuicksilver.quic/ConnectionEvent.TrustCommitRequested|null[0]
+        final val session // io.kuicksilver.quic/ConnectionEvent.TrustCommitRequested.session|{}session[0]
+            final fun <get-session>(): io.kuicksilver.tls/QuicTlsDecisions // io.kuicksilver.quic/ConnectionEvent.TrustCommitRequested.session.<get-session>|<get-session>(){}[0]
+    }
+
     final class VerifyRequested : io.kuicksilver.quic/ConnectionEvent { // io.kuicksilver.quic/ConnectionEvent.VerifyRequested|null[0]
         final val chain // io.kuicksilver.quic/ConnectionEvent.VerifyRequested.chain|{}chain[0]
             final fun <get-chain>(): kotlin.collections/List<io.kuicksilver.tls/Certificate> // io.kuicksilver.quic/ConnectionEvent.VerifyRequested.chain.<get-chain>|<get-chain>(){}[0]
         final val session // io.kuicksilver.quic/ConnectionEvent.VerifyRequested.session|{}session[0]
-            final fun <get-session>(): io.kuicksilver.tls/QuicTlsSession // io.kuicksilver.quic/ConnectionEvent.VerifyRequested.session.<get-session>|<get-session>(){}[0]
+            final fun <get-session>(): io.kuicksilver.tls/QuicTlsDecisions // io.kuicksilver.quic/ConnectionEvent.VerifyRequested.session.<get-session>|<get-session>(){}[0]
     }
 
     final object DatagramsReadable : io.kuicksilver.quic/ConnectionEvent // io.kuicksilver.quic/ConnectionEvent.DatagramsReadable|null[0]
@@ -827,9 +832,11 @@ final class io.kuicksilver.quic/ConnectionCore { // io.kuicksilver.quic/Connecti
     final fun probePath(io.kuicksilver.quic/PathId, io.kuicksilver.quic/TimeMark) // io.kuicksilver.quic/ConnectionCore.probePath|probePath(io.kuicksilver.quic.PathId;io.kuicksilver.quic.TimeMark){}[0]
     final fun readDatagram(kotlin/ByteArray, kotlin/Int): kotlin/Int // io.kuicksilver.quic/ConnectionCore.readDatagram|readDatagram(kotlin.ByteArray;kotlin.Int){}[0]
     final fun readStream(kotlin/Long, kotlin/ByteArray, kotlin/Int, kotlin/Int): kotlin/Int // io.kuicksilver.quic/ConnectionCore.readStream|readStream(kotlin.Long;kotlin.ByteArray;kotlin.Int;kotlin.Int){}[0]
+    final fun release() // io.kuicksilver.quic/ConnectionCore.release|release(){}[0]
     final fun resetStream(kotlin/Long, kotlin/Long) // io.kuicksilver.quic/ConnectionCore.resetStream|resetStream(kotlin.Long;kotlin.Long){}[0]
     final fun resetStreamAt(kotlin/Long, kotlin/Long, kotlin/Long) // io.kuicksilver.quic/ConnectionCore.resetStreamAt|resetStreamAt(kotlin.Long;kotlin.Long;kotlin.Long){}[0]
     final fun resumeSni(io.kuicksilver.tls/SniSelection, io.kuicksilver.quic/TimeMark) // io.kuicksilver.quic/ConnectionCore.resumeSni|resumeSni(io.kuicksilver.tls.SniSelection;io.kuicksilver.quic.TimeMark){}[0]
+    final fun resumeTrustCommit(kotlin/Throwable?, io.kuicksilver.quic/TimeMark) // io.kuicksilver.quic/ConnectionCore.resumeTrustCommit|resumeTrustCommit(kotlin.Throwable?;io.kuicksilver.quic.TimeMark){}[0]
     final fun resumeVerify(io.kuicksilver.tls/VerifyResult, io.kuicksilver.quic/TimeMark) // io.kuicksilver.quic/ConnectionCore.resumeVerify|resumeVerify(io.kuicksilver.tls.VerifyResult;io.kuicksilver.quic.TimeMark){}[0]
     final fun setPathCapabilities(io.kuicksilver.quic/PathId, io.kuicksilver.quic/IoCapabilities) // io.kuicksilver.quic/ConnectionCore.setPathCapabilities|setPathCapabilities(io.kuicksilver.quic.PathId;io.kuicksilver.quic.IoCapabilities){}[0]
     final fun setPriority(kotlin/Long, io.kuicksilver.quic/StreamPriority) // io.kuicksilver.quic/ConnectionCore.setPriority|setPriority(kotlin.Long;io.kuicksilver.quic.StreamPriority){}[0]
@@ -839,7 +846,7 @@ final class io.kuicksilver.quic/ConnectionCore { // io.kuicksilver.quic/Connecti
     final fun writeStream(kotlin/Long, kotlin/ByteArray, kotlin/Int, kotlin/Int, kotlin/Boolean): kotlin/Int // io.kuicksilver.quic/ConnectionCore.writeStream|writeStream(kotlin.Long;kotlin.ByteArray;kotlin.Int;kotlin.Int;kotlin.Boolean){}[0]
 
     final object Companion { // io.kuicksilver.quic/ConnectionCore.Companion|null[0]
-        final fun client(io.kuicksilver.quic/QuicConfig, io.kuicksilver.tls/TlsConfig, io.kuicksilver.tls/QuicCrypto, io.ktor.network.sockets/InetSocketAddress, kotlin.random/Random, io.kuicksilver.quic/TimeMark): io.kuicksilver.quic/ConnectionCore // io.kuicksilver.quic/ConnectionCore.Companion.client|client(io.kuicksilver.quic.QuicConfig;io.kuicksilver.tls.TlsConfig;io.kuicksilver.tls.QuicCrypto;io.ktor.network.sockets.InetSocketAddress;kotlin.random.Random;io.kuicksilver.quic.TimeMark){}[0]
+        final fun client(io.kuicksilver.quic/QuicConfig, io.kuicksilver.tls/TlsConfig, io.kuicksilver.tls/QuicCrypto, io.ktor.network.sockets/InetSocketAddress, kotlin.random/Random = ..., io.kuicksilver.quic/TimeMark): io.kuicksilver.quic/ConnectionCore // io.kuicksilver.quic/ConnectionCore.Companion.client|client(io.kuicksilver.quic.QuicConfig;io.kuicksilver.tls.TlsConfig;io.kuicksilver.tls.QuicCrypto;io.ktor.network.sockets.InetSocketAddress;kotlin.random.Random;io.kuicksilver.quic.TimeMark){}[0]
     }
 }
 
@@ -966,7 +973,7 @@ final class io.kuicksilver.quic/Datagram { // io.kuicksilver.quic/Datagram|null[
 }
 
 final class io.kuicksilver.quic/EndpointCore { // io.kuicksilver.quic/EndpointCore|null[0]
-    constructor <init>(io.kuicksilver.quic/QuicEndpointConfig, kotlin.random/Random, kotlin/Int = ...) // io.kuicksilver.quic/EndpointCore.<init>|<init>(io.kuicksilver.quic.QuicEndpointConfig;kotlin.random.Random;kotlin.Int){}[0]
+    constructor <init>(io.kuicksilver.quic/QuicEndpointConfig, kotlin.random/Random = ..., kotlin/Int = ...) // io.kuicksilver.quic/EndpointCore.<init>|<init>(io.kuicksilver.quic.QuicEndpointConfig;kotlin.random.Random;kotlin.Int){}[0]
 
     final val config // io.kuicksilver.quic/EndpointCore.config|{}config[0]
         final fun <get-config>(): io.kuicksilver.quic/QuicEndpointConfig // io.kuicksilver.quic/EndpointCore.config.<get-config>|<get-config>(){}[0]
@@ -982,10 +989,6 @@ final class io.kuicksilver.quic/EndpointCore { // io.kuicksilver.quic/EndpointCo
         final fun <get-pendingInitials>(): kotlin/Int // io.kuicksilver.quic/EndpointCore.pendingInitials.<get-pendingInitials>|<get-pendingInitials>(){}[0]
     final val stats // io.kuicksilver.quic/EndpointCore.stats|{}stats[0]
         final fun <get-stats>(): io.kuicksilver.quic/EndpointStats // io.kuicksilver.quic/EndpointCore.stats.<get-stats>|<get-stats>(){}[0]
-
-    final var acceptBacklog // io.kuicksilver.quic/EndpointCore.acceptBacklog|{}acceptBacklog[0]
-        final fun <get-acceptBacklog>(): kotlin/Function0<kotlin/Int> // io.kuicksilver.quic/EndpointCore.acceptBacklog.<get-acceptBacklog>|<get-acceptBacklog>(){}[0]
-        final fun <set-acceptBacklog>(kotlin/Function0<kotlin/Int>) // io.kuicksilver.quic/EndpointCore.acceptBacklog.<set-acceptBacklog>|<set-acceptBacklog>(kotlin.Function0<kotlin.Int>){}[0]
 
     final fun clearDirty() // io.kuicksilver.quic/EndpointCore.clearDirty|clearDirty(){}[0]
     final fun close() // io.kuicksilver.quic/EndpointCore.close|close(){}[0]
@@ -1842,7 +1845,7 @@ final val io.kuicksilver.quic/isClientInitiated // io.kuicksilver.quic/isClientI
 final val io.kuicksilver.quic/isUnidirectional // io.kuicksilver.quic/isUnidirectional|@io.kuicksilver.quic.QuicStream{}isUnidirectional[0]
     final fun (io.kuicksilver.quic/QuicStream).<get-isUnidirectional>(): kotlin/Boolean // io.kuicksilver.quic/isUnidirectional.<get-isUnidirectional>|<get-isUnidirectional>@io.kuicksilver.quic.QuicStream(){}[0]
 
-final fun (io.kuicksilver.quic/ConnectionCore.Companion).io.kuicksilver.quic/server(io.kuicksilver.quic/QuicConfig, io.kuicksilver.tls/TlsConfig, io.kuicksilver.tls/QuicCrypto, io.ktor.network.sockets/InetSocketAddress, kotlin.random/Random, io.kuicksilver.quic/TimeMark, io.kuicksilver.native/PacketBuffer, kotlin/Int, kotlin/ByteArray? = ...): io.kuicksilver.quic/ConnectionCore? // io.kuicksilver.quic/server|server@io.kuicksilver.quic.ConnectionCore.Companion(io.kuicksilver.quic.QuicConfig;io.kuicksilver.tls.TlsConfig;io.kuicksilver.tls.QuicCrypto;io.ktor.network.sockets.InetSocketAddress;kotlin.random.Random;io.kuicksilver.quic.TimeMark;io.kuicksilver.native.PacketBuffer;kotlin.Int;kotlin.ByteArray?){}[0]
+final fun (io.kuicksilver.quic/ConnectionCore.Companion).io.kuicksilver.quic/server(io.kuicksilver.quic/QuicConfig, io.kuicksilver.tls/TlsConfig, io.kuicksilver.tls/QuicCrypto, io.ktor.network.sockets/InetSocketAddress, kotlin.random/Random = ..., io.kuicksilver.quic/TimeMark, io.kuicksilver.native/PacketBuffer, kotlin/Int, kotlin/ByteArray? = ...): io.kuicksilver.quic/ConnectionCore? // io.kuicksilver.quic/server|server@io.kuicksilver.quic.ConnectionCore.Companion(io.kuicksilver.quic.QuicConfig;io.kuicksilver.tls.TlsConfig;io.kuicksilver.tls.QuicCrypto;io.ktor.network.sockets.InetSocketAddress;kotlin.random.Random;io.kuicksilver.quic.TimeMark;io.kuicksilver.native.PacketBuffer;kotlin.Int;kotlin.ByteArray?){}[0]
 final fun (io.kuicksilver.quic/QuicConnection).io.kuicksilver.quic/incomingStreams(): kotlinx.coroutines.flow/Flow<io.kuicksilver.quic/QuicStream> // io.kuicksilver.quic/incomingStreams|incomingStreams@io.kuicksilver.quic.QuicConnection(){}[0]
 final fun (io.kuicksilver.quic/QuicEndpoint).io.kuicksilver.quic/incomingConnections(): kotlinx.coroutines.flow/Flow<io.kuicksilver.quic/QuicConnection> // io.kuicksilver.quic/incomingConnections|incomingConnections@io.kuicksilver.quic.QuicEndpoint(){}[0]
 final inline fun io.kuicksilver.quic/quicClientConfig(io.kuicksilver.tls/TlsConfig, kotlin/Function1<io.kuicksilver.quic/QuicClientConfig.Builder, kotlin/Unit> = ...): io.kuicksilver.quic/QuicClientConfig // io.kuicksilver.quic/quicClientConfig|quicClientConfig(io.kuicksilver.tls.TlsConfig;kotlin.Function1<io.kuicksilver.quic.QuicClientConfig.Builder,kotlin.Unit>){}[0]

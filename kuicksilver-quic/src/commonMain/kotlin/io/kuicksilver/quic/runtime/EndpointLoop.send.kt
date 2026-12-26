@@ -397,7 +397,7 @@ private inline fun EndpointLoop.flushBody(
 ) {
     if (released) return // freed while this flush waited for the lock
     val now = timeAwake()
-    val dirty = core.dirtyConnections
+    val dirty = core.dirty // the live list: this round and the ones after see what is marked meanwhile
     if (dirty.isEmpty() && !core.hasStateless) return
     val head = timers.peek()?.heapDeadline ?: TimeMark.NEVER
     fullThisFlush.clear()
@@ -460,7 +460,7 @@ private inline fun EndpointLoop.flushBody(
     if (dirty.isNotEmpty()) wake.trySend(Unit) // still more after the bounded rounds: the timer coroutine flushes again
     outBatch.clear()
     if (core.pollStateless(outBatch) > 0) sendStateless(io, outBatch)
-    if (core.dirtyConnections.isNotEmpty()) flushesEndingDirtyForTest++
+    if (core.dirty.isNotEmpty()) flushesEndingDirtyForTest++
     val newHead = timers.peek()?.heapDeadline ?: TimeMark.NEVER
     if (signalTimer && newHead < head) wake.trySend(Unit)
 }

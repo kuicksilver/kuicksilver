@@ -24,6 +24,8 @@
 #   shows a few imports only, such as `guide:ktor:both-engines-aliases`, is named otherwise and compared as a subset.)
 # - Every ```kotlin (or ```kt) block of a guide carries a marker, unless the line before the fence is
 #   `<!-- guide-sync: not compiled (<why>) -->` (a build script, say).
+# - No guide line names `Random` (kotlin.random): where the library takes one, its default is OpenSSL's CSPRNG, and a sample
+#   that passes a predictable one teaches connection IDs an attacker can guess (RFC 9000 section 21.5 on).
 # - The modules' Module.md (the module pages of the API reference, which Dokka renders as they are) are read too. There
 #   the marker of a block is the line before its fence, `<!-- guide:<page>:<name> -->`, so the page shows no marker; it
 #   names the whole block (a `// guide:` line inside the block starts another one, as in a guide). The test side is
@@ -191,6 +193,11 @@ for key, glines in guides.items():
         for x in sorted(set(t) - set(g)): print(f'    only in the test:  {x}')
         for x in sorted(set(g) - set(t)): print(f'    only in the guide: {x}')
         if set(g) == set(t): print('    same imports, other order')
+for key, glines in guides.items():
+    for n, o in glines:
+        if re.search(r'\bRandom\b', n):
+            drifts += 1
+            print(f'DRIFT {key} ({guide_where[key]}): a sample names Random; leave the default, the library\'s CSPRNG: {o}')
 def optin_classes(lines):
     return {c for l in lines for c in re.findall(r'(\w+)::class', l)}
 for key, wanted in file_optins.items():

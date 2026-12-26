@@ -83,7 +83,7 @@ private inline fun ConnectionCore.eachDeadline(visit: (name: String, deadline: T
         visit("ack", loss.space(SpaceId.entries[i]).ack.timerDeadline(config.maxAckDelay))
     }
     visit("pacer", builder.pacerWakeup)
-    if (state == ConnectionState.Handshaking) timers.handshakeDeadline?.let { visit("handshake", it) }
+    if (state == ConnectionState.Handshaking || trustCommitAwaited) timers.handshakeDeadline?.let { visit("handshake", it) }
     handshakeFallback?.let { visit("handshake fallback", it.deadline) }
     visit("idle", idleDeadline())
     visit("keep-alive", keepAliveDeadline())
@@ -149,6 +149,10 @@ internal fun ConnectionCore.runDueTimers(now: TimeMark) {
                 return
             }
         }
+    }
+    if (trustCommitAwaited && timers.handshakeDeadline?.let { it <= now } == true) {
+        closeInternal(handshakeTimeout(), now) // the server has our Finished and serves the connection: it is told
+        return
     }
     if (idleDeadline() <=
         now
@@ -305,6 +309,10 @@ internal fun ConnectionCore.handshakeTimeout(): QuicException.ConnectionLost.Tim
         when {
             role == TlsRole.Server -> {
                 "with $peer, the handshake stalled ($packetsReceived packets received)"
+            }
+
+            trustCommitAwaited -> {
+                "to $peer, the handshake completed and ConnectionEvent.TrustCommitRequested was not answered: the server's key is not stored"
             }
 
             bytesReceived == 0L -> {
