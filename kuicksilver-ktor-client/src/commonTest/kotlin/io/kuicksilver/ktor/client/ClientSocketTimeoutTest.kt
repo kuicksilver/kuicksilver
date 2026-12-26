@@ -18,8 +18,10 @@ import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.setBody
 import io.ktor.client.request.url
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -34,16 +36,24 @@ import io.ktor.server.routing.routing
 import io.ktor.sse.ServerSentEvent
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.discard
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import io.kuicksilver.ktor.client.h3.Stall
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.SteppedTestScope
+import io.kuicksilver.testkit.steppedTest
+import io.kuicksilver.testkit.virtualTest
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -66,20 +76,41 @@ import io.ktor.server.websocket.webSocket as serverWebSocket
 /**
  * `engine { socketTimeout }`: 10 s by default, the time without progress in either direction (OkHttp's read and write
  * timeouts), over HTTP/1.1, HTTP/2 and HTTP/3; `HttpTimeout`'s value wins; WebSockets, SSE and event streams are left
- * alone. Real time: a stall has to last, and a slow stream has to keep moving for longer than the timeout.
+ * alone. The client's time is the test's: a stall lasts because the clock is moved, not because the test waits. The servers run
+ * on real time and hold what they send until the test lets it go ([Held]).
  */
-private const val SLOW_STEPS = 30
+private const val SLOW_STEPS = 6
 
 class ClientSocketTimeoutTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    // wide margins on the real clock: a progressing stream moves every short / 20, a stall lasts short * 2
     private val short = 2.seconds
+
+    /** The places where a server, or a request's body, waits for the test: each comes with what lets it go on. */
+    private class Held {
+        private val places = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)
+
+        suspend fun here() = CompletableDeferred<Unit>().also { places.send(it) }.await()
+
+        /** The next one that waits. */
+        suspend fun next(): CompletableDeferred<Unit> = places.receive()
+    }
+
+    /** One protocol's run: its server's [port], and where that waits. */
+    private class Run(
+        val scope: SteppedTestScope,
+        val proto: Proto,
+        val port: Int,
+        val held: Held,
+    ) {
+        val clock get() = scope.clock
+        val url = "https://127.0.0.1:$port"
+    }
 
     /** The protocols a scenario runs over: HTTP/1.1, HTTP/2, and HTTP/3 where a QUIC server can run. */
     private enum class Proto { H1, H2, H3 }
 
-    private suspend fun protos(): List<Proto> = listOf(Proto.H1, Proto.H2) + if (quicServerExpected) listOf(Proto.H3) else emptyList()
+    private fun protos(): List<Proto> = listOf(Proto.H1, Proto.H2) + if (quicServerExpected) listOf(Proto.H3) else emptyList()
 
     private suspend fun server(
         proto: Proto,
@@ -93,12 +124,12 @@ class ClientSocketTimeoutTest {
         routing(routes)
     }
 
-    private fun client(
-        proto: Proto,
+    private fun Run.client(
         socketTimeout: Duration? = short,
         block: HttpClientConfig<KuicksilverEngineConfig>.() -> Unit = {},
     ): HttpClient =
         testClient(if (proto == Proto.H3) Http3Discovery.H3Only else null, engine = {
+            seamsForTest = scope.seams
             this.socketTimeout = socketTimeout
             if (proto == Proto.H1) http2 { enabled = false }
         }, block = block)
@@ -125,61 +156,128 @@ class ClientSocketTimeoutTest {
         assertContains(timeout.message.orEmpty(), ", socket_timeout=$millis] ms", message = what)
     }
 
-    private suspend fun each(block: suspend (Proto, Int) -> Unit) {
-        for (proto in protos()) {
+    /** [block] over each protocol, with a server of its own. */
+    private fun each(
+        protos: List<Proto> = protos(),
+        block: suspend Run.() -> Unit,
+    ) = steppedTest {
+        for (proto in protos) {
+            val held = Held()
             val (server, port) =
                 server(proto) {
-                    get("/stall-head") { awaitCancellation() }
-                    get("/stall-body") {
-                        call.respondBytesWriter {
-                            writeStringUtf8("a")
-                            flush()
-                            awaitCancellation()
-                        }
-                    }
+                    get("/ok") { call.respondText("ok") }
                     get("/slow") {
                         call.respondBytesWriter {
                             repeat(SLOW_STEPS) {
                                 writeStringUtf8("x")
                                 flush()
-                                delay(short / 20)
+                                held.here()
                             }
                         }
                     }
                     get("/pause") {
-                        delay(short * 2)
+                        held.here()
                         call.respondText("late")
                     }
                     get("/events") {
                         call.respondBytesWriter(contentType = ContentType.Text.EventStream) {
                             writeStringUtf8("data: a\n\n")
                             flush()
-                            delay(short * 2)
+                            held.here()
                             writeStringUtf8("data: b\n\n")
                         }
                     }
                     serverSse("/sse") {
                         send(ServerSentEvent("a"))
-                        delay(short * 2)
+                        held.here()
                         send(ServerSentEvent("b"))
                     }
                     serverWebSocket("/ws") {
                         val f = incoming.receive() as Frame.Text
-                        delay(short * 2)
+                        held.here()
                         send(Frame.Text("late:" + f.readText()))
                     }
-                    post("/sink") { awaitCancellation() }
+                    post("/sink") { held.here() }
                     post("/count") {
                         val ch = call.receiveChannel()
                         call.respondText("${ch.discard()}")
                     }
                 }
             try {
-                block(proto, port)
+                Run(this, proto, port, held).block()
             } finally {
-                server.stop(100, 500)
+                server.stopSuspend(0, 0)
             }
         }
+    }
+
+    /**
+     * What [call] fails with, on the engine's threads, whose reads wait on the test's clock. The clock moves once the exchange has
+     * come to its [stall], and only by what a timer of [short] at most has left, until the call ends: progress seen late starts
+     * the timeout over, and over HTTP/2 and HTTP/3 the time since the last progress is the connection's own, real one. The call
+     * never fails before [short] passed.
+     */
+    private suspend fun Run.failure(
+        stall: suspend () -> Unit = { held.next() },
+        call: suspend () -> Unit,
+    ): Throwable {
+        val from = clock.time.markNow()
+        val running = scope.async(scope.seams.dispatcher) { runCatching { call() } }
+        stall()
+        val moves = scope.launch { while (true) clock.advanceOverSeveral(clock.awaitTimerWithin(short)) }
+        val e = running.await().exceptionOrNull()
+        moves.cancel()
+        assertNotNull(e, "$proto: the call did not fail")
+        assertTrue(from.elapsedNow() >= short, "$proto: failed after ${from.elapsedNow()}: $e")
+        return e
+    }
+
+    /** [failure] of a response body of [path] that stalls after its first piece, which the application has read by then. */
+    private suspend fun Run.bodyFailure(
+        c: HttpClient,
+        path: String,
+    ): Throwable {
+        val got = MutableStateFlow("")
+        return failure({ got.first { it.isNotEmpty() } }) { read(c, path, got) }
+    }
+
+    /** The response of [path] with its body piece by piece in [got]. */
+    private suspend fun Run.read(
+        c: HttpClient,
+        path: String,
+        got: MutableStateFlow<String>,
+    ): HttpProtocolVersion =
+        c.prepareGet("$url$path").execute { r ->
+            val body = r.bodyAsChannel()
+            val piece = ByteArray(64)
+            while (true) {
+                val n = body.readAvailable(piece, 0, piece.size)
+                if (n < 0) break
+                got.value += piece.decodeToString(0, n)
+            }
+            r.version
+        }
+
+    /**
+     * [call], whose server waits once: twice the timeout passes before that goes on, and it ends as if nothing had been. An
+     * ordinary request of the same client there and back before the clock moves, and after, gives the call the time to come to
+     * its wait, and to notice what passed.
+     */
+    private suspend fun <T> Run.unhurried(
+        c: HttpClient,
+        call: suspend () -> T,
+    ): T {
+        val running = scope.async(scope.seams.dispatcher) { call() }
+        val place = held.next()
+
+        suspend fun another() = assertEquals("ok", withContext(scope.seams.dispatcher) { c.get("$url/ok").bodyAsText() })
+        another()
+        clock.advanceOverSeveral(short * 2)
+        another()
+        place.complete(Unit)
+        // the end of a WebSocket over HTTP/1.1 asks the kernel every few milliseconds whether it took the last bytes
+        val asks = scope.launch { while (true) clock.advanceOverSeveral(clock.awaitTimerWithin(10.milliseconds)) }
+        return running.await().also { asks.cancel() }
     }
 
     @Test fun theDefaultIsTenSeconds() {
@@ -196,44 +294,28 @@ class ClientSocketTimeoutTest {
 
     /** A server that accepts and stays silent no longer holds a call forever: the default fails it, no `HttpTimeout` needed. */
     @Test fun negative_aSilentServerTimesOutBeforeTheHead() =
-        clientTest {
-            each { proto, port ->
-                client(proto).use { c ->
-                    assertSocketTimeout(assertFailsWith<Throwable> { c.get("https://127.0.0.1:$port/stall-head") }, "$proto")
-                }
-            }
+        each {
+            client().use { c -> assertSocketTimeout(failure { c.get("$url/pause") }, "$proto") }
         }
 
     @Test fun negative_aStalledResponseBodyTimesOut() =
-        clientTest {
-            each { proto, port ->
-                client(proto).use { c ->
-                    assertSocketTimeout(assertFailsWith<Throwable> { c.get("https://127.0.0.1:$port/stall-body").bodyAsText() }, "$proto")
-                }
+        each {
+            client().use { c -> assertSocketTimeout(bodyFailure(c, "/slow"), "$proto") }
+        }
+
+    /** 256 MiB: more than any buffer on the way. */
+    private fun endlessBody() =
+        object : OutgoingContent.WriteChannelContent() {
+            override suspend fun writeTo(channel: ByteWriteChannel) {
+                val chunk = ByteArray(64 * 1024)
+                repeat(4096) { channel.writeFully(chunk) }
             }
         }
 
     /** A peer that stops reading stalls the upload (flow control, full socket buffers): the write side times out too. */
     @Test fun negative_aStalledUploadTimesOut() =
-        clientTest {
-            each { proto, port ->
-                client(proto).use { c ->
-                    val e =
-                        assertFailsWith<Throwable> {
-                            c.post("https://127.0.0.1:$port/sink") {
-                                setBody(
-                                    object : OutgoingContent.WriteChannelContent() {
-                                        override suspend fun writeTo(channel: ByteWriteChannel) {
-                                            val chunk = ByteArray(64 * 1024)
-                                            repeat(4096) { channel.writeFully(chunk) } // 256 MiB: more than any buffer on the way
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                    assertSocketTimeout(e, "$proto")
-                }
-            }
+        each {
+            client().use { c -> assertSocketTimeout(failure { c.post("$url/sink") { setBody(endlessBody()) } }, "$proto") }
         }
 
     /**
@@ -243,86 +325,88 @@ class ClientSocketTimeoutTest {
      * with the socket timeout, not with the closed channel the timeout caused.
      */
     @Test fun negative_aStalledUploadTimesOutWhenItsBodyFailsFirst() =
-        clientTest {
-            each { proto, port ->
-                if (proto != Proto.H1) return@each
-                client(proto).use { c ->
-                    var bodyFailure: Throwable? = null
-                    (c.engine as KuicksilverEngine).h1.exchangeFailedForTest = { sender ->
-                        if (sender != null) {
-                            withTimeout(10.seconds) { sender.sent.await() }
-                            bodyFailure = sender.failure
-                        }
+        each(listOf(Proto.H1)) {
+            client().use { c ->
+                val bodyFailure = CompletableDeferred<Throwable?>()
+                (c.engine as KuicksilverEngine).h1.exchangeFailedForTest = { sender ->
+                    if (sender != null) {
+                        sender.sent.await()
+                        bodyFailure.complete(sender.failure)
                     }
-                    val e =
-                        assertFailsWith<Throwable> {
-                            c.post("https://127.0.0.1:$port/sink") {
+                }
+                val e = failure { c.post("$url/sink") { setBody(endlessBody()) } }
+                assertTrue(bodyFailure.isCompleted, "the exchange looked at its body: $e")
+                assertNotNull(bodyFailure.await(), "the body's write failed before the exchange looked: $e")
+                assertSocketTimeout(e, "$proto (the body failed with ${bodyFailure.await()})")
+            }
+        }
+
+    /**
+     * The timeout is inactivity: a download that keeps moving never trips it, though it takes several times as long. Each
+     * piece starts the timeout over: the reader waits with all of it before the next three quarters pass.
+     */
+    @Test fun aSlowButProgressingDownloadNeverTimesOut() =
+        each {
+            client().use { c ->
+                val got = MutableStateFlow("")
+                val call = scope.async(scope.seams.dispatcher) { read(c, "/slow", got) }
+                repeat(SLOW_STEPS) { i ->
+                    val place = held.next()
+                    got.first { it.length > i }
+                    clock.awaitTimer(short)
+                    clock.advanceOverSeveral(short * 3 / 4)
+                    place.complete(Unit)
+                }
+                assertEquals(version(proto), call.await())
+                assertEquals("x".repeat(SLOW_STEPS), got.value)
+            }
+        }
+
+    /** The same for a request's body. */
+    @Test fun aSlowButProgressingUploadNeverTimesOut() =
+        each {
+            client().use { c ->
+                val call =
+                    scope.async(scope.seams.dispatcher) {
+                        val r =
+                            c.post("$url/count") {
                                 setBody(
                                     object : OutgoingContent.WriteChannelContent() {
                                         override suspend fun writeTo(channel: ByteWriteChannel) {
-                                            val chunk = ByteArray(64 * 1024)
-                                            repeat(4096) { channel.writeFully(chunk) } // 256 MiB: more than any buffer on the way
+                                            repeat(SLOW_STEPS) {
+                                                channel.writeFully(ByteArray(1024))
+                                                channel.flush()
+                                                held.here()
+                                            }
                                         }
                                     },
                                 )
                             }
-                        }
-                    assertNotNull(bodyFailure, "the body's write failed before the exchange looked: $e")
-                    assertSocketTimeout(e, "$proto (the body failed with $bodyFailure)")
+                        r.bodyAsText()
+                    }
+                repeat(SLOW_STEPS) {
+                    val place = held.next()
+                    clock.awaitTimer(short)
+                    clock.advanceOverSeveral(short * 3 / 4)
+                    place.complete(Unit)
                 }
-            }
-        }
-
-    /** The timeout is inactivity: a download that keeps moving never trips it, though it takes 1.5 times as long. */
-    @Test fun aSlowButProgressingDownloadNeverTimesOut() =
-        clientTest {
-            each { proto, port ->
-                client(proto).use { c ->
-                    val r = c.get("https://127.0.0.1:$port/slow")
-                    assertEquals(version(proto), r.version)
-                    assertEquals("x".repeat(SLOW_STEPS), r.bodyAsText())
-                }
-            }
-        }
-
-    @Test fun aSlowButProgressingUploadNeverTimesOut() =
-        clientTest {
-            each { proto, port ->
-                client(proto).use { c ->
-                    val r =
-                        c.post("https://127.0.0.1:$port/count") {
-                            setBody(
-                                object : OutgoingContent.WriteChannelContent() {
-                                    override suspend fun writeTo(channel: ByteWriteChannel) {
-                                        repeat(SLOW_STEPS) {
-                                            channel.writeFully(ByteArray(1024))
-                                            channel.flush()
-                                            delay(short / 20)
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    assertEquals("${SLOW_STEPS * 1024}", r.bodyAsText(), "$proto")
-                }
+                assertEquals("${SLOW_STEPS * 1024}", call.await(), "$proto")
             }
         }
 
     /** SSE (the plugin's sessions, and any `text/event-stream` body) is long-lived by nature: the default leaves it alone. */
     @Test fun eventStreamsAreLeftAlone() =
-        clientTest {
-            each { proto, port ->
-                client(proto, block = { install(SSE) }).use { c ->
-                    // Ktor's SSE plugin over HTTP/2 and HTTP/3 gets no events from this engine whatever the timeout (a separate
-                    // bug, not the socket timeout's, which an SSE request never takes); the plain event stream below covers them
-                    if (proto == Proto.H1) {
-                        val got = ArrayList<String>()
-                        c.sse("https://127.0.0.1:$port/sse") { incoming.collect { e -> e.data?.let { got += it } } }
-                        assertEquals(listOf("a", "b"), got, "$proto")
-                    }
-                    val asked = c.get("https://127.0.0.1:$port/events") { header(HttpHeaders.Accept, "text/event-stream") }
-                    assertEquals("data: a\n\ndata: b\n\n", asked.bodyAsText(), "$proto")
+        each {
+            client(block = { install(SSE) }).use { c ->
+                // Ktor's SSE plugin over HTTP/2 and HTTP/3 gets no events from this engine whatever the timeout (a separate
+                // bug, not the socket timeout's, which an SSE request never takes); the plain event stream below covers them
+                if (proto == Proto.H1) {
+                    val got = ArrayList<String>()
+                    unhurried(c) { c.sse("$url/sse") { incoming.collect { e -> e.data?.let { got += it } } } }
+                    assertEquals(listOf("a", "b"), got, "$proto")
                 }
+                val asked = unhurried(c) { c.get("$url/events") { header(HttpHeaders.Accept, "text/event-stream") }.bodyAsText() }
+                assertEquals("data: a\n\ndata: b\n\n", asked, "$proto")
             }
         }
 
@@ -331,40 +415,33 @@ class ClientSocketTimeoutTest {
      * request that asked for an event stream is left alone.
      */
     @Test fun negative_anEventStreamNobodyAskedForKeepsTheTimeout() =
-        clientTest {
-            each { proto, port ->
-                client(proto).use { c ->
-                    assertSocketTimeout(assertFailsWith<Throwable> { c.get("https://127.0.0.1:$port/events").bodyAsText() }, "$proto")
-                }
-            }
+        each {
+            client().use { c -> assertSocketTimeout(bodyFailure(c, "/events"), "$proto") }
         }
 
     /** An explicit `HttpTimeout` still applies to them: the application asked for it. */
     @Test fun negative_anExplicitHttpTimeoutStillAppliesToEventStreams() =
-        clientTest {
-            each { proto, port ->
-                client(proto, socketTimeout = null, block = {
-                    install(HttpTimeout) { socketTimeoutMillis = short.inWholeMilliseconds }
-                }).use { c ->
-                    assertSocketTimeout(assertFailsWith<Throwable> { c.get("https://127.0.0.1:$port/events").bodyAsText() }, "$proto")
-                }
-            }
+        each {
+            client(socketTimeout = null, block = {
+                install(HttpTimeout) { socketTimeoutMillis = short.inWholeMilliseconds }
+            }).use { c -> assertSocketTimeout(bodyFailure(c, "/events"), "$proto") }
         }
 
-    /** A WebSocket session that is quiet for longer than the timeout is not cut (its pings are the session's own watch). */
-    @Test fun webSocketSessionsAreLeftAlone() =
-        clientTest {
-            each { proto, port ->
-                client(proto, block = { install(WebSockets) }).use { c ->
-                    var answer = ""
-                    c.webSocket("wss://127.0.0.1:$port/ws") {
-                        send(Frame.Text("hi"))
-                        answer = (incoming.receive() as Frame.Text).readText()
-                    }
-                    assertEquals("late:hi", answer, "$proto")
+    private suspend fun Run.quietWebSocket(c: HttpClient) {
+        val answer =
+            unhurried(c) {
+                var answer = ""
+                c.webSocket("wss://127.0.0.1:$port/ws") {
+                    send(Frame.Text("hi"))
+                    answer = (incoming.receive() as Frame.Text).readText()
                 }
+                answer
             }
-        }
+        assertEquals("late:hi", answer, "$proto")
+    }
+
+    /** A WebSocket session that is quiet for longer than the timeout is not cut (its pings are the session's own watch). */
+    @Test fun webSocketSessionsAreLeftAlone() = each { client(block = { install(WebSockets) }).use { c -> quietWebSocket(c) } }
 
     /**
      * Ktor's client-wide `HttpTimeout` copies its socket timeout to every request, WebSocket ones included (it leaves only
@@ -372,20 +449,11 @@ class ClientSocketTimeoutTest {
      * over HTTP/2 a frame's wait for the stream's window, never a quiet session (its pings watch it).
      */
     @Test fun aClientWideHttpTimeoutLeavesQuietWebSocketSessionsAlone() =
-        clientTest {
-            each { proto, port ->
-                client(proto, socketTimeout = null, block = {
-                    install(WebSockets)
-                    install(HttpTimeout) { socketTimeoutMillis = short.inWholeMilliseconds }
-                }).use { c ->
-                    var answer = ""
-                    c.webSocket("wss://127.0.0.1:$port/ws") {
-                        send(Frame.Text("hi"))
-                        answer = (incoming.receive() as Frame.Text).readText()
-                    }
-                    assertEquals("late:hi", answer, "$proto")
-                }
-            }
+        each {
+            client(socketTimeout = null, block = {
+                install(WebSockets)
+                install(HttpTimeout) { socketTimeoutMillis = short.inWholeMilliseconds }
+            }).use { c -> quietWebSocket(c) }
         }
 
     /**
@@ -393,61 +461,47 @@ class ClientSocketTimeoutTest {
      * request, and an explicit value applies to event streams): the guides say so, and how to turn it off for the session.
      */
     @Test fun negative_aClientWideHttpTimeoutReachesSseSessions() =
-        clientTest {
-            each { proto, port ->
-                // Ktor's SSE plugin over HTTP/2 and HTTP/3 gets no events from this engine (eventStreamsAreLeftAlone)
-                if (proto != Proto.H1) return@each
-                client(proto, socketTimeout = null, block = {
-                    install(SSE)
-                    install(HttpTimeout) { socketTimeoutMillis = short.inWholeMilliseconds }
-                }).use { c ->
-                    val e =
-                        assertFailsWith<Throwable>("$proto") {
-                            c.sse("https://127.0.0.1:$port/sse") { incoming.collect { } }
-                        }
-                    assertSocketTimeout(e, "$proto")
-                    val got = ArrayList<String>()
-                    c.sse("https://127.0.0.1:$port/sse", request = {
+        // Ktor's SSE plugin over HTTP/2 and HTTP/3 gets no events from this engine (eventStreamsAreLeftAlone)
+        each(listOf(Proto.H1)) {
+            client(socketTimeout = null, block = {
+                install(SSE)
+                install(HttpTimeout) { socketTimeoutMillis = short.inWholeMilliseconds }
+            }).use { c ->
+                assertSocketTimeout(failure { c.sse("$url/sse") { incoming.collect { } } }, "$proto")
+                val got = ArrayList<String>()
+                unhurried(c) {
+                    c.sse("$url/sse", request = {
                         timeout { socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
                     }) { incoming.collect { ev -> ev.data?.let { got += it } } }
-                    assertEquals(listOf("a", "b"), got, "$proto: off for the session")
                 }
+                assertEquals(listOf("a", "b"), got, "$proto: off for the session")
             }
         }
 
     /** `HttpTimeout` wins in both directions: a longer value, `INFINITE_TIMEOUT_MS` per request, and a shorter one. */
     @Test fun httpTimeoutTakesPrecedence() =
-        clientTest {
-            each { proto, port ->
-                client(proto, block = { install(HttpTimeout) { socketTimeoutMillis = 10_000 } }).use { c ->
-                    assertEquals("late", c.get("https://127.0.0.1:$port/pause").bodyAsText(), "$proto: HttpTimeout's 10 s")
-                }
-                client(proto).use { c ->
-                    assertSocketTimeout(assertFailsWith<Throwable> { c.get("https://127.0.0.1:$port/pause") }, "$proto: the default")
-                    val r =
-                        c.get("https://127.0.0.1:$port/pause") {
-                            timeout { socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
-                        }
-                    assertEquals("late", r.bodyAsText(), "$proto: off for one request")
-                }
-                client(proto, socketTimeout = 10.seconds, block = {
-                    install(HttpTimeout) { socketTimeoutMillis = short.inWholeMilliseconds }
-                }).use { c ->
-                    assertSocketTimeout(
-                        assertFailsWith<Throwable> { c.get("https://127.0.0.1:$port/pause") },
-                        "$proto: HttpTimeout's shorter",
-                    )
-                }
+        each {
+            client(block = { install(HttpTimeout) { socketTimeoutMillis = 10_000 } }).use { c ->
+                assertEquals("late", unhurried(c) { c.get("$url/pause").bodyAsText() }, "$proto: HttpTimeout's 10 s")
             }
+            client().use { c ->
+                assertSocketTimeout(failure { c.get("$url/pause") }, "$proto: the default")
+                val r =
+                    unhurried(c) {
+                        c.get("$url/pause") { timeout { socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS } }.bodyAsText()
+                    }
+                assertEquals("late", r, "$proto: off for one request")
+            }
+            client(socketTimeout = 10.seconds, block = {
+                install(HttpTimeout) { socketTimeoutMillis = short.inWholeMilliseconds }
+            }).use { c -> assertSocketTimeout(failure { c.get("$url/pause") }, "$proto: HttpTimeout's shorter") }
         }
 
     /** `null` is off (ADR-0026 principle 6). */
     @Test fun nullTurnsItOff() =
-        clientTest {
-            each { proto, port ->
-                client(proto, socketTimeout = null).use { c ->
-                    assertEquals("late", c.get("https://127.0.0.1:$port/pause").bodyAsText(), "$proto")
-                }
+        each {
+            client(socketTimeout = null).use { c ->
+                assertEquals("late", unhurried(c) { c.get("$url/pause").bodyAsText() }, "$proto")
             }
         }
 
@@ -504,7 +558,7 @@ class ClientSocketTimeoutTest {
      * negative_aStallThatLastsFailsAtAbandonAfterNotAtTheSocketTimeout).
      */
     @Test fun aTimeoutDuringAStallCarriesTheStall(): Unit =
-        runBlocking {
+        virtualTest {
             val request = HttpRequestBuilder().apply { url("https://a.test/") }.build()
             val stall = Stall(2.seconds, 3, handshakeComplete = true)
             val e =
@@ -520,7 +574,7 @@ class ClientSocketTimeoutTest {
 
     /** A body read that waits longer than the socket timeout names it too, with and without a stall's hold. */
     @Test fun negative_aStalledBodyReadNamesItsTimeout(): Unit =
-        runBlocking {
+        virtualTest {
             val request = HttpRequestBuilder().apply { url("https://a.test/") }.build()
             for (hold in listOf(null, kotlinx.coroutines.flow.MutableStateFlow(false))) {
                 val body =
