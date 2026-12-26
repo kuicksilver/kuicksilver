@@ -34,7 +34,7 @@ import io.kuicksilver.tls.LoadBalancerKey
  * @param nonceReservation Where the nonce counter of this key and nonce length (in clear: of this nonce length, with a
  * stored permutation secret) survives a restart; see [QuicLbNonceReservation]. Required: a configuration without one is
  * refused with IllegalArgumentException (the parameter keeps its default so that the refusal names the reason). Every
- * configuration that shares the nonce space must bring the same instance,
+ * configuration of this process that shares the nonce space, also one with another server ID, must bring the same instance,
  * and no configuration of another nonce space may:
  * an endpoint refuses an instance that the counter of another key or nonce length uses in this process.
  */
@@ -111,14 +111,15 @@ public class QuicLbConfig(
  * spaces keeps one mark for two counters, so each would skip the nonces the other reserved.
  *
  * **One store per server ID.** The servers of a pool share the key and differ in their server IDs, so each has a store of its
- * own: equal nonces make different connection IDs there. Every
+ * own: equal nonces make different connection IDs there. Server IDs that one process uses under one key share one store (they
+ * draw from one counter, and the endpoint refuses a second instance); after such a change, keep using that store. Every
  * process that runs under one server ID and key must use the same store. Those that overlap (the new process of a rolling
  * update starts before the old one ended) reserve different blocks, because [advance] is one atomic step.
  *
  * **The store belongs to the server ID and key.** The nonces follow from the key alone, so an empty store under a server ID and
  * key that were in use before repeats the connection IDs of then, one by one: an endpoint cannot see that. When a server ID
- * moves to another host, move its store too; when the store is lost, use
- * a new key or a server ID never used with this key.
+ * moves to another host, move its store too (a copy, when the old host goes on under the key with another server ID); when the
+ * store is lost, use a new key.
  */
 @ExperimentalKuicksilverApi
 public interface QuicLbNonceReservation {

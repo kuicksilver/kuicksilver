@@ -1097,9 +1097,12 @@ What a store must do:
 **One store per server.** The servers of a pool share the key and differ in their server IDs, and each server keeps a store of
 its own, which goes with its server ID and key:
 
-- When a server ID moves to another host, move its store with it. **An empty store under a server ID and key that were in use
+- Server IDs that one process uses under one key share one store: give their configurations the same instance (the endpoint
+  refuses another one). After such a change, keep using that store.
+- When a server ID moves to another host, move its store with it (a copy, when the old host goes on under the key with another
+  server ID). **An empty store under a server ID and key that were in use
   before repeats the connection IDs of then, one by one** (the nonces follow from the key), and the endpoint cannot notice it.
-- When a store is lost, use a new key, or a server ID never used with this key.
+- When a store is lost, use a new key.
 - Do not use one server ID first in clear and then encrypted, or the other way round (draft section 9.7): the endpoint
   refuses it only as long as the process runs.
 

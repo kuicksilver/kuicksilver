@@ -551,7 +551,7 @@ server](engine-tls.md#encrypted-client-hello-on-the-server)):
 
 Every server of the pool has the same key, a server ID of its own and a `nonceReservation` store of its own. The store goes
 with the server ID and key: move it when the server ID moves to another host. An empty store under a server ID and key that
-were in use before repeats old connection IDs. The old and the new process of a rolling
+were in use before repeats old connection IDs, so when a store is lost, use a new key. The old and the new process of a rolling
 update may share the store: its `advance` must be one atomic step ([QUIC: Behind a load balancer](quic.md#behind-a-load-balancer)).
 
 ### What is never shared

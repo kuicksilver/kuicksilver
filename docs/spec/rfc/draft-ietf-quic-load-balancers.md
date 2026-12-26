@@ -78,7 +78,7 @@ Stateless Resets.
   the stored mark only moves up. A write whose answer was lost skips its block (`QuicLbTest.negative_overlappingProcessesOnOneStoreRepeatNoNonce`,
   `.negative_anyInterleavingOfProcessesRepeatsNoNonce`, `.negative_concurrentLoopsOfOverlappingProcessesRepeatNoNonce`,
   `.negative_aLostAnswerOfAStoredMarkRepeatsNoNonce`). An empty store under a server ID and key used before cannot be
-  told from a new one: the guide and the KDoc say to move the store with the server ID. `load()` answering a mark below 0
+  told from a new one: the guide and the KDoc say to move the store with the server ID, and to use a new key when a store is lost. `load()` answering a mark below 0
   (a damaged store) is refused before anything is stored. The first block is
   stored when an update builds the configuration, on `Dispatchers.IO`, off the loops (one update at a time; a stale
   reuse is prepared again; a caller cancelled after the commit leaves it in force). A failed store is retried after a

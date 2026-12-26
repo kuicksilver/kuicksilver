@@ -233,7 +233,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   repeat connection IDs, and the stored mark never goes down, provided that the store's `advance(from, to)` is one atomic step
   and that both processes run this version (stop one of 0.3.0-rc1 before the new one starts). `load()` is read before each
   block is stored. The guide says that each server ID has a store of its own, which moves with it: an empty store repeats the
-  connection IDs of before.
+  connection IDs of before, so a lost one asks for a new key.
 - Ktor client: an HTTP/3 setup the server closes with `INVALID_TOKEN` (it could not open its Retry token: another instance
   behind the name sent the Retry, or the server restarted) no longer marks the alternative broken for 5 minutes. The call
   falls back to TCP once and the next one tries HTTP/3 again, as after `CONNECTION_REFUSED`.
@@ -2025,9 +2025,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
-- Explicit session ticket keys and QUIC-LB keys: a key that is zeros in whole or in part is refused when the configuration
+- Explicit session ticket keys and QUIC-LB keys: a key that has 16 zero bytes in a row at a multiple of 16 (a ticket
+  key's name, or either half of its AES or HMAC key; the whole of a QUIC-LB key) is refused when the configuration
   is built (`TlsException.Config` from `SessionTicketConfig`, `IllegalArgumentException` from `newLoadBalancerKey`), as is a
-  `QuicLbNonceReservation.secret()` of zeros. Both constructors zero the array they are given, so an array given twice was
+  `QuicLbNonceReservation.secret()` of 16 zero bytes. Both constructors zero the array they are given, so an array given twice was
   such a key. Share one `SessionTicketConfig` between servers and connectors, or read the key again for each.
 - Ktor client: a host's `tls { ech { configLists } }` entry is offered also when the HTTPS record its connection goes to has
   an `ech` parameter without an ECHConfig this client can use, over TCP and QUIC, for WebSockets and WebTransport sessions,
