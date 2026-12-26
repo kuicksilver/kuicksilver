@@ -218,6 +218,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3 client: after a rejected 0-RTT the `SETTINGS_MAX_FIELD_SECTION_SIZE` remembered from the earlier connection no
+  longer fails requests that go out before the server's new SETTINGS arrive.
 - HTTP/3 client: a request that waits for its stream while the server's SETTINGS arrive is held to their
   `SETTINGS_MAX_FIELD_SECTION_SIZE`, as one that starts later is.
 - HTTP/2, client and server: the bound on a peer that takes nothing of a body (the client's socket timeout, the server's

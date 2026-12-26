@@ -10,6 +10,7 @@ import io.kuicksilver.http3.H3Fixtures
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3EarlyDataPolicy
 import io.kuicksilver.http3.Http3Endpoint
+import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3Settings
 import io.kuicksilver.http3.MemoryNet
@@ -31,6 +32,7 @@ import io.kuicksilver.tls.KslQuicCrypto
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +53,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -1083,6 +1086,48 @@ class EarlyDataTest {
                     )
                     c.quic.awaitHandshake()
                     assertEquals(true, c.quic.earlyDataAccepted)
+                }
+            }
+        }
+
+    /**
+     * The stored SETTINGS bind the client "when attempting 0-RTT" (RFC 9114 section 7.2.4.2): while its answer is open and
+     * once the server accepted it, not after a rejection, when the server's new SETTINGS may be any and until they arrive
+     * the default holds, no limit. They are held back here after the handshake.
+     */
+    @Test fun negative_storedSettingsStopBindingWithTheRejection(): Unit =
+        runBlocking {
+            for (accept in listOf(true, false)) {
+                withTimeout(30.seconds) {
+                    val issuer = http3Settings { maxFieldSectionSize = 1_000 }
+                    val settingsMayApply = CompletableDeferred<Unit>()
+
+                    fun big(early: Boolean) =
+                        http3Request("GET", "server.test", "/") {
+                            headers = Http3Headers.of("x-big" to "v".repeat(2_000))
+                            allowEarlyData = early
+                        }
+                    val accepted =
+                        earlyAcceptedAfterResuming(
+                            issuer = issuer,
+                            resumer = if (accept) issuer else http3Settings {},
+                            clientSession = { it.beforePeerSettingsSetForTest = { settingsMayApply.await() } },
+                            beforeRequest = { c, release ->
+                                assertFailsWith<Http3Exception.FieldSectionTooLarge>("not answered yet") { c.request(big(early = true)) }
+                                release()
+                                c.quic.awaitHandshake()
+                                assertEquals(accept, c.quic.earlyDataAccepted)
+                                val r = runCatching { c.request(big(early = false)).status }
+                                assertEquals(null, c.peerSettings.value, "decided before the server's SETTINGS")
+                                if (accept) {
+                                    assertEquals(1_000L, assertIs<Http3Exception.FieldSectionTooLarge>(r.exceptionOrNull()).limit)
+                                } else {
+                                    assertEquals(204, r.getOrThrow())
+                                }
+                                settingsMayApply.complete(Unit)
+                            },
+                        )
+                    assertEquals(accept, accepted)
                 }
             }
         }
