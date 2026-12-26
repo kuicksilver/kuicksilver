@@ -395,6 +395,10 @@ public class VerificationContext internal constructor(
  * first contact only), a key found so decides as the address's own, and it is [put] under the address's name once a
  * handshake with it completed. A spelling that pads otherwise than the usual ones (every group, or the non-zero groups of a
  * prefix as in `2001:0db8::1`) is found only for a connection that spells it so: a store that may hold one should rename it to `HostName.normalize(name).value`.
+ * The engine deletes nothing, so the older entry stays beside the new one and decides again should that go: to rename an entry
+ * or to forget a host, delete the older spelling too. These lookups run one after another within the handshake, so their time
+ * counts in its timeout and in the Ktor client's connect timeout: a store that asks a disk or a network for each may keep
+ * its IPv6 names in memory.
  *
  * The name has no port: every service of a host shares its key, whatever port it is reached on, as the
  * pins the Ktor client has per host do. Hosts whose services have different keys on different ports need a store for each.
