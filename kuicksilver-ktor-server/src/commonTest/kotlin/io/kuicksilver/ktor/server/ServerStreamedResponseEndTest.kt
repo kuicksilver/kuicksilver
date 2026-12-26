@@ -30,6 +30,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -583,26 +584,34 @@ class ServerStreamedResponseEndTest {
         }
     }
 
-    /** A source that ends within the handler's own timeout: the timeout is what the handler sees, on every protocol. */
+    /**
+     * A source that ends within the handler's own timeout: the timeout is what the handler sees, on every protocol. The client
+     * stays until it has: the cut response can reach it first, and a client that leaves then cancels the call.
+     */
     @Test fun negative_aWritersOwnTimeoutStaysATimeout() =
         h3ServerTest {
-            val seen = CompletableDeferred<List<Throwable?>>()
+            val seen = Channel<Throwable?>(Channel.UNLIMITED)
+
+            suspend fun assertGaveUp(protocol: String) = assertIs<GaveUp>(withTimeout(10.seconds) { seen.receive() }, protocol)
             withServer(
                 module = {
-                    val all = ArrayList<Throwable?>()
                     routing {
                         get("/") {
-                            val e = runCatching { call.respondBytesWriter { throw GaveUp() } }.exceptionOrNull()
-                            all += e
-                            if (all.size == 3) seen.complete(all.toList())
+                            seen.trySend(runCatching { call.respondBytesWriter { throw GaveUp() } }.exceptionOrNull())
                         }
                     }
                 },
             ) { port ->
-                h2(port) { assertNotNull(it.await { f -> f.type == RawFrame.RST_STREAM }) }
-                h3(port) { st -> withTimeout(10.seconds) { st.receivedFinalSize!!.await() } }
+                h2(port) {
+                    assertNotNull(it.await { f -> f.type == RawFrame.RST_STREAM })
+                    assertGaveUp("HTTP/2")
+                }
+                h3(port) { st ->
+                    withTimeout(10.seconds) { st.receivedFinalSize!!.await() }
+                    assertGaveUp("HTTP/3")
+                }
                 runCatching { rawHttp(port, "GET / HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n") }
-                for (e in withTimeout(10.seconds) { seen.await() }) assertIs<GaveUp>(e)
+                assertGaveUp("HTTP/1.1")
             }
         }
 

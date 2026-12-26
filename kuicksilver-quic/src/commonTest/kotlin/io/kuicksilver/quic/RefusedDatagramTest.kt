@@ -275,6 +275,14 @@ class RefusedDatagramTest {
         runBlocking<Unit> {
             val log = CapturingLogger()
             (KslDatagramIo.open(lo) ?: return@runBlocking).close() // the portable socket counts refusals and names no errno
+            // where the kernel balances (Linux, Android) every loop has a socket of its own, elsewhere the loops share one
+            val sockets =
+                if (loops == 1) {
+                    1
+                } else {
+                    val probe = checkNotNull(KslDatagramIo.open(lo, reusePort = true))
+                    (if (probe.reusePortGranted) loops else 1).also { probe.close() }
+                }
             val server =
                 QuicEndpoint.bind(
                     lo,
@@ -316,9 +324,10 @@ class RefusedDatagramTest {
                     }
                     assertTrue(server.stats.datagramsDroppedSocket > 0, "and the endpoint's")
                     assertEquals(0, server.stats.sendFailures, "no send threw")
+                    server.closeAndJoin() // its loops have logged what they had to
                     val said = log.lines.map { it.message }.filter { "refused to send" in it }
-                    assertEquals(1, said.size, "$said")
-                    assertTrue("errno" in said[0] && "datagramsDroppedSocket" in said[0], said[0])
+                    assertEquals(sockets, said.size, "one line per socket: $said")
+                    for (line in said) assertTrue("errno" in line && "datagramsDroppedSocket" in line, line)
                 }
             } finally {
                 clients.forEach { it.close() }
