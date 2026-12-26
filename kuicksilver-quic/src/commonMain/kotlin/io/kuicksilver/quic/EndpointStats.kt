@@ -120,7 +120,11 @@ public class EndpointStats internal constructor(
      */
     @property:ExperimentalKuicksilverApi
     public val uncaughtFailures: Long = 0,
-    /** Socket sends that threw (a filter, an unreachable route); their datagrams count in [datagramsDroppedSocket][EndpointStats.datagramsDroppedSocket]. */
+    /**
+     * Socket sends that threw: a batch of which nothing left (a filter, an unreachable route), or a closed socket. Their datagrams
+     * count in [datagramsDroppedSocket][EndpointStats.datagramsDroppedSocket], as do single datagrams refused in a batch whose
+     * others left, which are not counted here.
+     */
     @property:ExperimentalKuicksilverApi
     public val sendFailures: Long = 0,
     /** Exceptions out of a [ConnectionListener] callback or a [KuicksilverLogger]. */

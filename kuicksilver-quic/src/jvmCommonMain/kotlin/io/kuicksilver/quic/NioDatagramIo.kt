@@ -411,7 +411,10 @@ internal class NioDatagramIo private constructor(
                     }
                 } catch (e: java.io.IOException) {
                     // a closed channel's ClosedChannelException is neither: it fails the call
-                    if (e !is java.net.SocketException && e !is PathMtuRefusedException) throw e
+                    if (e !is java.net.SocketException && e !is PathMtuRefusedException) {
+                        refused = 0
+                        throw e
+                    }
                     if (failure == null || (e is PathMtuRefusedException && failure !is PathMtuRefusedException)) failure = e
                     refused++
                     continue
