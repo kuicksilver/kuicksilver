@@ -6497,6 +6497,7 @@ kuicksilver-quic/src/appleTest	io.kuicksilver.quic.AppleNetworksTest.pathUpdates
 kuicksilver-quic/src/appleTest	io.kuicksilver.quic.NwPathIdentityTest.liveSourceAnswers
 kuicksilver-quic/src/appleTest	io.kuicksilver.quic.NwPathIdentityTest.negative_identityToStringRevealsNoAddress
 kuicksilver-quic/src/appleTest	io.kuicksilver.quic.NwPathIdentityTest.negative_sameInterfaceAnotherNetworkIsAnotherIdentity
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.AddressLookupTest.aLookupInVirtualTimeIsNotOvertakenByADeadline
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.AddressLookupTest.lookupsAreBoundedAndAWaitingOneCanBeGivenUp
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.AddressLookupTest.negative_aClosedEndpointEndsTheWaitAndAFailureComesAsItIs
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ApiLocationTest.versionProfileLivesInTheRootPackage

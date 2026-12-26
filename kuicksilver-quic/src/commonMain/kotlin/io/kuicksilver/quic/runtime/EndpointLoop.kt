@@ -726,7 +726,7 @@ internal class EndpointLoop private constructor(
         if (remote.ipBytesNoDns() != null) return remote.withLiteralHost()
         val bytes =
             try {
-                AddressLookup.find(remote, closed = drained, lookup = addressLookup)
+                AddressLookup.find(remote, closed = drained, seams = seams, lookup = addressLookup)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: QuicException.EndpointClosing) {

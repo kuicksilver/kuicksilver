@@ -5,6 +5,7 @@
 package io.kuicksilver.quic
 
 import io.ktor.network.sockets.InetSocketAddress
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -21,7 +22,10 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** [AddressLookup] over a lookup that blocks its thread until the test answers it. */
 class AddressLookupTest {
@@ -85,5 +89,20 @@ class AddressLookupTest {
                 val failure = IllegalStateException("no answer")
                 assertSame(failure, assertFailsWith<IllegalStateException> { AddressLookup.find(at) { throw failure } })
             }
+        }
+
+    /** In a virtual test no deadline passes while a lookup works, however long it takes. */
+    @Test fun aLookupInVirtualTimeIsNotOvertakenByADeadline() =
+        virtualTest {
+            val found =
+                withTimeout(10.seconds) {
+                    AddressLookup.find(at) {
+                        val from = TimeSource.Monotonic.markNow()
+                        while (from.elapsedNow() < 50.milliseconds) { }
+                        answered
+                    }
+                }
+            assertContentEquals(answered, found)
+            assertEquals(Duration.ZERO, elapsed)
         }
 }
