@@ -55,6 +55,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.joinAll
@@ -778,8 +780,8 @@ public class KuicksilverApplicationEngine(
      * [timeoutMillis]. When it returns, every listener is closed, also when the time ran out: its TCP and UDP ports can be
      * bound again, and the qlog traces of its connections are closed (an `AsyncQlogSink` has written them). A stop whose
      * time is up waits for that, at most 1 s longer than the larger of the two; what takes longer is logged as a warning. A
-     * second stop waits in the same way. Cancelling this function ends the grace period at once: the server is closed before
-     * the cancellation goes on.
+     * second stop waits in the same way, and can shorten the first. The stop is the engine's own work: cancelling this
+     * function ends the caller's wait, and the stop goes on to its end within its bounds, the calls in flight with it.
      */
     override suspend fun stopSuspend(
         gracePeriodMillis: Long,
@@ -788,22 +790,30 @@ public class KuicksilverApplicationEngine(
         stopGraceMillis = gracePeriodMillis
         val grace = gracePeriodMillis.coerceAtLeast(0).milliseconds
         stopRequest.complete(StopRequest(grace, goodbye = webSocketGoodbyeForTest ?: webSocketGoodbye(grace)))
-        var ended = false
+        stops.async { end(gracePeriodMillis, timeoutMillis) }.await()
+    }
+
+    /** Where stops run: not under the server job, which they wait for and cancel, nor under a caller, which may be a call. */
+    private val stops = CoroutineScope(SupervisorJob() + engineDispatcher)
+
+    /** The stop of [stopSuspend] once it is requested, in [stops]. */
+    private suspend fun end(
+        gracePeriodMillis: Long,
+        timeoutMillis: Long,
+    ) {
         try {
-            ended = endsWithin(gracePeriodMillis)
+            var ended = endsWithin(gracePeriodMillis)
             stopWasForcedForTest = !ended
             if (!ended) {
                 serverJob.cancel()
                 ended = endsWithin(timeoutMillis - gracePeriodMillis)
             }
-        } finally {
             if (!ended) {
-                // the time is up, or this stop was cancelled. Calls that do not end (blocked threads) are left to themselves;
-                // the listeners are not
-                serverJob.cancel()
+                // the time is up. Calls that do not end (blocked threads) are left to themselves; the listeners are not
                 val up = listening
                 releaseWithin(stopReleaseWait) { if (up != null) release(up) else serverJob.join() }
             }
+        } finally {
             // the ECH keys EngineMain read (`kuicksilver.tls.echKeys`) are the engine's own: their native set is freed with it
             @OptIn(ExperimentalKuicksilverApi::class)
             if (configuration.tls.closeEchKeysOnStop) configuration.tls.echKeys?.close()

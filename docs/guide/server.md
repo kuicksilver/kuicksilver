@@ -542,8 +542,10 @@ When the stop returns, every listener is closed, also when its time ran out and 
 period, as in the defaults of `ApplicationEngine.stop()` (500, 500): the same TCP and UDP ports can be bound at once, and
 the [qlog](quic.md#qlog) traces of the connections are complete, those an `AsyncQlogSink` still held included. A stop whose
 time is up waits for that for one more second at most (a disk that hangs under a qlog trace, say), so it ends within the
-larger of the two values plus 1 s, and logs a warning if something was still open then. A second `stop` waits for the same.
-Cancelling `engine.stopSuspend` ends the grace period at once and closes the server in the same way.
+larger of the two values plus 1 s, and logs a warning if something was still open then. A second `stop` waits for the same,
+and can end the first one earlier. The stop belongs to the engine, not to its caller: where the coroutine that called
+`engine.stopSuspend` is cancelled (a handler whose client went away), only its wait ends, and the calls in flight keep their
+grace period.
 
 Handlers that block all the threads calls run on do not hold up `EmbeddedServer.stop` or its deadlines. Ktor itself needs a
 thread of `Dispatchers.IO` before some stops reach the engine, though:

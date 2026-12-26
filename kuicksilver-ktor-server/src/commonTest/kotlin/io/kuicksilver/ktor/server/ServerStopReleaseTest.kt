@@ -22,7 +22,9 @@ import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -32,6 +34,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -188,16 +191,120 @@ class ServerStopReleaseTest {
             }
         }
 
-    @Test fun negative_aStopThatIsCancelledClosesTheServer() {
+    /** The caller of a stop may leave: the call that never ends is cut when the stop's time is up all the same. */
+    @Test fun negative_aStopWhoseCallerIsGoneStillEndsAtItsTimeout() {
         val preparing = Job()
         val sink = SlowSink()
         stopped(sink, preparing = { preparing.complete() }) { server ->
             coroutineScope {
-                val stop = launch { server.engine.stopSuspend(50_000, 50_000) }
+                val stop = launch { server.engine.stopSuspend(500, 1_000) }
                 preparing.join()
-                stop.cancel()
-                stop.join()
+                stop.cancelAndJoin()
+                // waits for the end the first stop makes; left to itself it would outlast the test
+                server.engine.stopSuspend(100_000, 100_000)
                 sink.assertClosed()
+            }
+        }
+    }
+
+    /** The same with a call over HTTP/1.1, which no HTTP/3 endpoint's own grace period ends. */
+    @Test fun negative_aStopWhoseCallerIsGoneCutsAnHttp1CallAtItsTimeout() =
+        h3ServerTest {
+            val preparing = Job()
+            val inHandler = Job()
+            val (server, port) =
+                tlsServer {
+                    monitor.subscribe(ApplicationStopPreparing) { preparing.complete() }
+                    routing {
+                        get("/endless") {
+                            inHandler.complete()
+                            awaitCancellation()
+                        }
+                    }
+                }
+            try {
+                coroutineScope {
+                    val call = launch(Dispatchers.Default) { rawHttpUntilCut(port, "GET /endless HTTP/1.1\r\nHost: server.test\r\n\r\n") }
+                    inHandler.join()
+                    val stop = launch { server.engine.stopSuspend(500, 1_000) }
+                    preparing.join()
+                    stop.cancelAndJoin()
+                    server.engine.stopSuspend(100_000, 100_000)
+                    call.join()
+                }
+                assertPortIsFree(port)
+            } finally {
+                server.stopSuspend(0, 5_000)
+            }
+        }
+
+    /**
+     * A handler that stops the server, over HTTP/3, and whose client leaves, which cancels the handler: the other calls in
+     * flight still have the grace period.
+     */
+    @Test fun aHandlerThatStopsTheServerAndIsCancelledCutsNoOtherCall() =
+        h3ServerTest {
+            val preparing = Job()
+            val stopperGone = Job()
+            val served = Job()
+            lateinit var engine: KuicksilverApplicationEngine
+            val (server, port) =
+                tlsServer {
+                    monitor.subscribe(ApplicationStopPreparing) { preparing.complete() }
+                    routing {
+                        get("/stop") {
+                            try {
+                                engine.stopSuspend(30_000, 40_000)
+                            } finally {
+                                stopperGone.complete()
+                            }
+                        }
+                        get("/served") {
+                            served.complete()
+                            stopperGone.join()
+                            call.respondText("served to its end")
+                        }
+                    }
+                }
+            engine = server.engine
+            val client = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+            try {
+                coroutineScope {
+                    val to = InetSocketAddress("127.0.0.1", port)
+                    val other = client.connect(to, ServerFixtures.clientTls(alpn = listOf("h3")))
+                    val answer =
+                        async {
+                            val r = other.request(http3Request("GET", "server.test", "/served"))
+                            r.status to r.body.readFullBody().decodeToString()
+                        }
+                    served.join()
+                    val stopper = client.connect(to, ServerFixtures.clientTls(alpn = listOf("h3")))
+                    val stop = launch { stopper.request(http3Request("GET", "server.test", "/stop")) }
+                    preparing.join()
+                    stop.cancelAndJoin()
+                    stopper.close()
+                    assertEquals(200 to "served to its end", answer.await())
+                    other.close()
+                }
+                engine.stopSuspend(30_000, 40_000)
+                assertFalse(engine.stopWasForcedForTest, "the stop ran out its grace period")
+                assertPortIsFree(port)
+            } finally {
+                client.closeAndJoin()
+                server.stopSuspend(0, 5_000)
+            }
+        }
+
+    @Test fun aSecondStopWithLessTimeEndsTheFirst() {
+        val preparing = Job()
+        val sink = SlowSink()
+        stopped(sink, preparing = { preparing.complete() }) { server ->
+            coroutineScope {
+                val first = launch { server.engine.stopSuspend(100_000, 100_000) }
+                preparing.join()
+                server.engine.stopSuspend(100, 200)
+                sink.assertClosed()
+                first.join()
             }
         }
     }
