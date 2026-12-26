@@ -290,7 +290,7 @@ unspecified address): `ksl_udp_recv_dst` reports each datagram's destination (`I
 has no room for it, and with index 0 the kernel routes from the named source. Slots with different sources never share a GSO
 run. Multicast, broadcast (subnet-directed: Linux `ipi_spec_dst`, Darwin a check against the interface addresses, read at most once a second, however many there are; an interface's own address counts as one even where it is also a broadcast address, as for an alias with a /32 netmask, Windows `MSG_BCAST`) and IPv6
 link-local destinations are reported as unknown. `KslDatagramIo` carries the address as `PacketBatch.localAddress`; the core fixes
-it per server path when the path is made (as quinn-proto and quic-go) and names it on every datagram of that path ([RFC 9000 details](../spec/rfc/9000.md#s9-local-address-of-a-server-path)). The portable sockets (NIO,
+it per server path once known, normally when the path is made (as quinn-proto and quic-go), and names it on every datagram of that path ([RFC 9000 details](../spec/rfc/9000.md#s9-local-address-of-a-server-path)). The portable sockets (NIO,
 ktor-network) have no such call: on a multi-address host a server there binds the address clients use. Tests: `test_udp.c`
 `udp_pktinfo_*`, `test_udp_win.c` `udp_win_pktinfo_*`, `KslDatagramIoTest.wildcardSocketReportsTheDestinationAndRepliesFromIt`,
 `wildcardServerHandshakesOnTheSecondAddress`.

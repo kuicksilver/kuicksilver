@@ -749,7 +749,8 @@ uint64_t ksl_udp_emsgsize(ksl_udp *, uint32_t *last_size);
 uint64_t ksl_udp_refused(ksl_udp *, uint32_t *last_errno);
 /* datagrams ksl_udp_send lost because the system refused them, every platform: those of ksl_udp_emsgsize and the ones a destination,
             a source that left the host, a filter, a missing route or an interface refused (each slot of a refused GSO run that goes one
-            by one counts on its own). *sent counts them as sent. A full send buffer (EAGAIN, ENOBUFS, WSAEWOULDBLOCK) is no refusal.
+            by one counts on its own). *sent counts them as sent. A full send buffer (EAGAIN, POSIX ENOBUFS, WSAEWOULDBLOCK) is no
+            refusal; WSAENOBUFS is one: on Windows it loses the slot.
             *last_errno: the errno (Winsock code) of the latest one, 0 when that was EMSGSIZE. Additive in ABI 7 */
 /* --- A UDP socket ksl did not open (additive under ABI 7): DF on the caller's descriptor (the JVM's portable socket) --- */
 #define KSL_FD_DF_V4                                                                                                   \

@@ -76,7 +76,10 @@ public class EndpointStats internal constructor(
     /** UDP datagrams received on the endpoint's sockets (a migrating client's extra sockets included). */
     @property:ExperimentalKuicksilverApi
     public val datagramsReceived: Long = 0,
-    /** UDP datagrams handed to the endpoint's sockets, stateless answers included. */
+    /**
+     * UDP datagrams the endpoint's sockets sent, stateless answers included; those the system refused are not among them but in
+     * [datagramsDroppedSocket][EndpointStats.datagramsDroppedSocket].
+     */
     @property:ExperimentalKuicksilverApi
     public val datagramsSent: Long = 0,
     /**
