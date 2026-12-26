@@ -537,6 +537,8 @@ private fun ConnectionCore.admitNewPath(
  * Server: the path of an authenticated packet that came from [from] on [socket] and reached our address [local] (null: the socket
  * did not say) takes that address when it has none yet: its first datagram's was unknown, and the route's choice of source, all it had
  * so far, need not be the address the client sends to. A known one never changes here ([Path.local]).
+ * "Authenticated" says little of an Initial, whose keys are public (RFC 9001 section 5.2): who saw the client's first one can forge one
+ * that teaches another address of this host, as they can end that handshake in other ways.
  * No new connection ID (section 9.5): a client takes packets from the address it sends to alone (section 9), so on a connection that got
  * this far the route's choice was that address, and what an earlier choice sent the client dropped.
  */

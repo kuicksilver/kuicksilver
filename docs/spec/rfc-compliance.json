@@ -3902,7 +3902,7 @@
        ]
       },
       {
-       "name": "negative_aForgedOrRepeatedDatagramDoesNotTeachTheLocalAddress",
+       "name": "negative_aForgedOrRepeatedOneRttDatagramDoesNotTeachTheLocalAddress",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathTest.kt"
        ]

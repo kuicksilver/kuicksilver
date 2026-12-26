@@ -544,10 +544,12 @@ class PathTest {
     }
 
     /**
-     * An unknown address is learned from an authenticated packet only, the first time it is seen: a forged datagram, and a copy of a
-     * packet the server already has (an attacker can send either from the client's address to any of ours), teach it nothing.
+     * An unknown address is learned from a packet that passes its AEAD only, the first time it is seen: a forged 1-RTT datagram, and a
+     * copy of a packet the server already has (an attacker can send either from the client's address to any of ours), teach it
+     * nothing. An Initial is another matter: its keys follow from the first one's connection ID (RFC 9001 section 5.2), so whoever saw
+     * that one can forge it.
      */
-    @Test fun negative_aForgedOrRepeatedDatagramDoesNotTeachTheLocalAddress() {
+    @Test fun negative_aForgedOrRepeatedOneRttDatagramDoesNotTeachTheLocalAddress() {
         val b = InetSocketAddress("192.0.2.11", 443)
         val p = EndpointPair()
         p.use { _ ->
