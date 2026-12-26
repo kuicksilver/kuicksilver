@@ -151,10 +151,10 @@ class InflateFuzzTest {
 /**
  * Fuzz target `wsGuard`: input = [mode byte][WebSocket frames]. The engines' frame guard with permessage-deflate
  * negotiated (RFC 7692 section 7.2.2) reads the frames as a client's (masked, mode bit 4) or a server's; the low bits
- * pick context takeover and the limit as in [InflateFuzzTest]. Every frame it hands on carries no RSV bit (RSV1 messages
- * are decompressed, other bits fail the connection); a message it hands on is no larger than the input (passed through)
- * or the limit plus one 64 KiB piece (decompressed); with masked input its own Close frames (unmasked, 1002 or 1009) are
- * the last thing it writes; and it ends.
+ * pick context takeover and the limit as in [InflateFuzzTest]. Every frame it hands on carries no mask and no RSV bit
+ * (RSV1 messages are decompressed, other bits fail the connection); a message it hands on is no larger than the input
+ * (passed through) or the limit plus one 64 KiB piece (decompressed); a Close frame of its own (1002, 1007 or 1009), which
+ * is one more than the peer's Close frames it reported, comes once and last; and it ends.
  */
 class WsGuardFuzzTest {
     @BeforeEach fun nameTheCase(case: TestInfo) = fuzzCase(case)
@@ -168,6 +168,7 @@ class WsGuardFuzzTest {
         runBlocking(Dispatchers.Unconfined) {
             val input = ByteChannel()
             val job = Job()
+            var peerCloses = 0
             val out =
                 guardWebSocketInput(
                     input,
@@ -176,13 +177,16 @@ class WsGuardFuzzTest {
                     peerMasks = peerMasks,
                     context = coroutineContext + job,
                     inflate = WebSocketInflate(noContextTakeover = mode and 1 != 0, maxMessageSize = limit),
+                    onClose = { peerCloses++ },
                 )
             launch {
                 input.writeFully(data, 1, data.size) // start and end index
                 input.flushAndClose()
             }
             var message = 0L
-            var closed = false
+            var closes = 0
+            var last = -1 // the last frame's opcode, and its status code when it is a Close
+            var lastCode = 0
             while (true) {
                 val b0 =
                     try {
@@ -190,16 +194,15 @@ class WsGuardFuzzTest {
                     } catch (_: EOFException) {
                         break
                     }
-                assertTrue(!closed, "nothing after the guard's own Close frame")
                 assertEquals(0, b0 and 0x70, "no RSV bit on a frame handed on")
                 val b1 = out.readByte().toInt() and 0xff
+                assertEquals(0, b1 and 0x80, "no mask on a frame handed on")
                 var length = (b1 and 0x7f).toLong()
                 if (length == 126L) {
                     length = out.readByteArray(2).fold(0L) { a, b -> (a shl 8) or (b.toLong() and 0xff) }
                 } else if (length == 127L) {
                     length = out.readByteArray(8).fold(0L) { a, b -> (a shl 8) or (b.toLong() and 0xff) }
                 }
-                if (b1 and 0x80 != 0) out.readByteArray(4)
                 // a passed-through header may claim more than the input has: the output then ends inside the payload
                 val payload =
                     try {
@@ -208,8 +211,12 @@ class WsGuardFuzzTest {
                         break
                     }
                 val opcode = b0 and 0x0f
+                last = opcode
                 if (opcode >= 8) {
-                    if (opcode == 8 && peerMasks && b1 and 0x80 == 0) closed = true // the guard's own: a client's is masked
+                    if (opcode == 8) {
+                        closes++
+                        lastCode = if (payload.size < 2) 0 else (payload[0].toInt() and 0xff shl 8) or (payload[1].toInt() and 0xff)
+                    }
                     continue
                 }
                 message += payload.size
@@ -218,6 +225,11 @@ class WsGuardFuzzTest {
             }
             job.cancel()
             assertTrue(out.isClosedForRead)
+            assertTrue(closes in peerCloses..peerCloses + 1, "$closes Close frames, $peerCloses of the peer's")
+            if (closes > peerCloses) {
+                assertEquals(8, last, "nothing after the guard's own Close frame")
+                assertTrue(lastCode in setOf(1002, 1007, 1009), "the guard's own Close code $lastCode")
+            }
         }
     }
 }

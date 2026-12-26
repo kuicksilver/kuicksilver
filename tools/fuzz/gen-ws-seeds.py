@@ -64,6 +64,8 @@ guard = {
     "fragmented-with-ping": mode() + frame(0x41, h("f248cd")) + frame(0x89, b"") + frame(0x80, h("c9c90700")),
     "client-frames-masked": mode(masked=True) + frame(0xC1, hello, k) + frame(0x41, h("f248cd"), k) + frame(0x80, h("c9c90700"), k)
     + frame(0x88, h("03e8"), k),
+    "frames-after-close": mode(masked=True) + frame(0x88, h("03e8"), k) + frame(0x81, b"after", k) + frame(0x88, h("03e8"), k),
+    "own-close-after-the-peers": mode(masked=True) + frame(0x88, h("03e8"), k) + frame(0x80, b"x", k) + frame(0x81, b"after", k),
     "large-message": mode() + frame(0xC2, big),
     "bomb": mode(limit=1) + frame(0xC2, bomb) + frame(0x81, b"after"),
     "malformed": mode() + frame(0xC1, h("ffffff")),
