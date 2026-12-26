@@ -376,10 +376,10 @@ internal suspend fun h2Exchange(
                                                 data.socketTimeoutException(socketMillis, null)
                                             }
                                         } catch (e: CancellationException) {
-                                            endSource(e)
+                                            runCatching { endSource(e) } // [release] ends it again and tells what it throws
                                             throw e
                                         } catch (e: Throwable) {
-                                            endSource(e)
+                                            runCatching { endSource(e) } // [release] ends it again and tells what it throws
                                             // the stream is reset with it, so the response read fails with it too (unless it was complete)
                                             runCatching {
                                                 if (events.logger.isEnabled(io.kuicksilver.quic.LogLevel.Debug)) {
@@ -392,7 +392,7 @@ internal suspend fun h2Exchange(
                                             }
                                         }
                                         // sent to its end (nothing left to end), or the stream takes no more of it
-                                        endSource(null)
+                                        runCatching { endSource(null) }
                                     }
                         }
                     }

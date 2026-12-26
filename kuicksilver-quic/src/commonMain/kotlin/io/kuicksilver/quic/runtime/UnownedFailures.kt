@@ -72,6 +72,10 @@ internal fun closeFailure(
 internal const val OWN_CODE_FAILED =
     ": the application's own code failed (a completion handler attached to a connection or a stream, or a request body's cancel): "
 
-/** The handler's own exception, which the coroutines library wraps: a reader of the log looks for it, not for the wrapper. */
+/**
+ * The handler's own exception, which the coroutines library wraps: a reader of the log looks for it, not for the wrapper. When
+ * several handlers threw, the others' are suppressed in the wrapper, which is then given as it is.
+ */
 @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
-internal fun handlerCause(e: Throwable): Throwable = if (e is kotlinx.coroutines.CompletionHandlerException) e.cause ?: e else e
+internal fun handlerCause(e: Throwable): Throwable =
+    if (e is kotlinx.coroutines.CompletionHandlerException && e.suppressedExceptions.isEmpty()) e.cause ?: e else e

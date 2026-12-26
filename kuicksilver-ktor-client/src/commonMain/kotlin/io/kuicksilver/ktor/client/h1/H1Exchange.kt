@@ -468,7 +468,7 @@ private suspend fun processOutgoingContent(
         if (copied == limit && source.awaitContent()) {
             // the rest is never read: a producer waiting for room in [source] ends with the failure instead of waiting for ever
             val e = bodyLengthMismatch(longer = true, limit)
-            source.cancel(e)
+            runCatching { source.cancel(e) }.exceptionOrNull()?.let { if (it !== e) e.addSuppressed(it) } // the application's channel
             throw e
         }
         return copied

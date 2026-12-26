@@ -6,6 +6,7 @@ package io.kuicksilver.ktor.client.h2
 
 import io.kuicksilver.http2.runtime.H2ClientConnection
 import io.kuicksilver.io.ConnectionEndedException
+import io.kuicksilver.ktor.client.CloseAll
 import io.kuicksilver.ktor.client.evictEldest
 import io.kuicksilver.ktor.client.h1.IdleElsewhere
 import io.kuicksilver.ktor.client.h1.PoolLimits
@@ -474,10 +475,12 @@ internal class H2Pool(
                 if (idleFor >= limits.idleTimeoutMillis) retire += c else at(limits.idleTimeoutMillis - idleFor)
             }
         }
+        val closes = CloseAll()
         for (c in retire) {
             remove(c)
-            c.client.shutdown() // GOAWAY (NO_ERROR); the transport closes when the last stream is done
+            closes.run { c.client.shutdown() } // GOAWAY (NO_ERROR); the transport closes when the last stream is done
         }
+        closes.rethrow()
         return next
     }
 

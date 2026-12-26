@@ -29,6 +29,7 @@ import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.client.Activity
 import io.kuicksilver.ktor.client.ActivityInput
 import io.kuicksilver.ktor.client.ActivityOutput
+import io.kuicksilver.ktor.client.CloseAll
 import io.kuicksilver.ktor.client.EchRoute
 import io.kuicksilver.ktor.client.EngineEvents
 import io.kuicksilver.ktor.client.KuicksilverEngineConfig
@@ -962,7 +963,14 @@ internal class H1Pool(
      * Closes idle connections past their idle timeout or lifetime, and retires HTTP/2 connections the same way; the
      * milliseconds until the next expiry, null when nothing waits for one.
      */
-    fun evictExpired(): Long? = listOfNotNull(pool.evictExpired(), h2.evictExpired()).minOrNull()
+    fun evictExpired(): Long? {
+        val closes = CloseAll()
+        val next = ArrayList<Long?>(2)
+        closes.run { next += pool.evictExpired() }
+        closes.run { next += h2.evictExpired() }
+        closes.rethrow()
+        return next.filterNotNull().minOrNull()
+    }
 
     /**
      * Closes every connection: GOAWAY (NO_ERROR) on every HTTP/2 connection, written and closed in order (RFC 9113 section

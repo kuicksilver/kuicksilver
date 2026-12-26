@@ -65,6 +65,18 @@ class UnownedFailuresTest {
         assertTrue("1 more" in lines[2], "$lines")
     }
 
+    /** One handler that threw is told by its own exception; of several none is lost. */
+    @Test fun noThrowingHandlerIsLostBehindAnother() {
+        fun thrownBy(vararg handlers: String): Throwable {
+            val d = CompletableDeferred<Unit>()
+            for (h in handlers) d.invokeOnCompletion { throw IllegalStateException(h) }
+            return handlerCause(runCatching { d.complete(Unit) }.exceptionOrNull()!!)
+        }
+        assertEquals("one", thrownBy("one").message)
+        val told = thrownBy("one", "two", "three").stackTraceToString()
+        for (h in listOf("one", "two", "three")) assertTrue("IllegalStateException: $h" in told, told)
+    }
+
     @Test fun aForeignConnectionReportsThereAndOursToItsEndpoint(): Unit =
         runBlocking {
             ApiPair.open().use { p ->
