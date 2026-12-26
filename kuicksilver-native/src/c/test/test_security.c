@@ -312,6 +312,12 @@ static void test_registered_ticket_keys(void) {
         CHECK(ksl_ctx_set_ticket_keys(direct, z, 2) == KSL_ERROR && !direct->ticket_keys,
               "negative: nor given to a context");
     }
+    uint8_t twins[160];
+    memcpy(twins, k, sizeof twins);
+    memcpy(twins + 80, k, 16);
+    CHECK(ksl_ticket_keys_register(twins, 2) == KSL_ERROR, "negative: two keys with one name are not registered");
+    CHECK(ksl_ctx_set_ticket_keys(direct, twins, 2) == KSL_ERROR && !direct->ticket_keys,
+          "negative: nor given to a context");
     uint8_t zeros[80] = {0};
     CHECK(ksl_ticket_keys_register(zeros, 1) == KSL_ERROR, "negative: a key of zeros is not registered");
     CHECK(ksl_key_lb(zeros) == NULL, "negative: nor is it a QUIC-LB key");

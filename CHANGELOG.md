@@ -223,6 +223,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- `SessionTicketConfig(keys = …)`: a list in which two keys have the same name (their first 16 bytes) is refused with
+  `TlsException.Config`. A ticket finds its key by name, so tickets of the second one resumed nothing.
 - QUIC server, `versions` with both QUIC versions: after a HelloRetryRequest the version and the client's transport
   parameters stay those of the first ClientHello. They were taken again from the second one; when that one led to another
   version, a packet protection key stayed allocated after the connection. A second ClientHello that differs from the first in

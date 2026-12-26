@@ -109,6 +109,7 @@ public class CipherSuites(
  *   So an array serves once: give one `SessionTicketConfig` object to every server and connector that shares the keys (a
  *   `tls { }` block used for two connectors must not build one inside), or a fresh copy of the bytes to each. An entry with
  *   16 zero bytes in a row at its name or in its keys (offsets 0, 16, 32, 48, 64) is an array used before, or filled in part, and is refused.
+ *   The names must differ: a ticket finds its key by name, so a list with one name twice is refused too.
  *   Explicit keys are not rotated by the library: construct a new configuration with the new key first and the old one after.
  *   Each distinct set stays in native memory for the life of the process (at most 1024 distinct sets).
  *   A QUIC server with explicit keys accepts no 0-RTT in its first 20 seconds (RFC 9846 section 8.2): what an earlier
@@ -153,6 +154,13 @@ public class SessionTicketConfig(
                     )
                 }
             }
+            keys?.forEachIndexed { i, key ->
+                val twin = (0 until i).firstOrNull { sameName(keys[it], key) } ?: return@forEachIndexed
+                throw TlsException.Config(
+                    "ticket keys ${twin + 1} and ${i + 1} have the same name (their first 16 bytes): a ticket finds its key by name, " +
+                        "so the second would never decrypt; make every key of 80 new random bytes",
+                )
+            }
             keysId =
                 if (keys == null) {
                     0
@@ -174,6 +182,11 @@ public class SessionTicketConfig(
         /** One of the 16-byte blocks of [key] (its name, the halves of its two keys) is all zeros, which no random key has. */
         private fun hasZeroBlock(key: ByteArray): Boolean =
             (0 until key.size / 16).any { b -> (b * 16 until b * 16 + 16).all { key[it] == 0.toByte() } }
+
+        private fun sameName(
+            a: ByteArray,
+            b: ByteArray,
+        ): Boolean = (0 until 16).all { a[it] == b[it] }
 
         /** Generated keys rotated daily, 12-hour tickets: the right choice unless several server processes must share keys. */
         public val Default: SessionTicketConfig = SessionTicketConfig()

@@ -396,7 +396,8 @@ int ksl_ctx_set_ticket_keys(ksl_ctx *, const uint8_t *keys,
 int ksl_ctx_use_default_ticket_keys(ksl_ctx *, uint32_t rotate_seconds);
 /* Explicit keys (n x 80 bytes, 1..64), copied once for the life of the process; the caller wipes its copy. Returns an id > 0 for
    ksl_ctx_use_ticket_keys (the same id for the same keys), KSL_ERROR when invalid or when 1024 distinct sets exist. A key with a
-   16-byte block of zeros is invalid, here and in ksl_ctx_set_ticket_keys: the array was wiped, or filled in part. */
+   16-byte block of zeros is invalid, here and in ksl_ctx_set_ticket_keys: the array was wiped, or filled in part. So is a
+   set with two keys of one name: a ticket finds its key by name. */
 int ksl_ticket_keys_register(const uint8_t *keys, size_t n);
 int ksl_ctx_use_ticket_keys(ksl_ctx *, int id);
 int ksl_ctx_set_session_context(

@@ -328,6 +328,8 @@ int ksl_default_ticket_key(uint32_t rotate_seconds, const uint8_t *name, uint8_t
 /* keys (ksl_key.c) */
 /* 1 when one of the 16-byte blocks of key[0..len) is all zeros: an array that was wiped, or filled in part, never a random key */
 int ksl_zero_block(const uint8_t *key, size_t len);
+/* n ticket keys of 80 bytes: none holds a block of zeros, and no two share the name a ticket finds its key by */
+int ksl_ticket_keys_usable(const uint8_t *keys, size_t n);
 ksl_key *ksl_key_from_secret(int aead, const uint8_t *secret, size_t slen, uint32_t version);
 int ksl_aead_of_cipher(const SSL_CIPHER *c);
 

@@ -73,6 +73,19 @@ class TicketKeysTest {
         SessionTicketConfig(keys = listOf(fine))
     }
 
+    /** A ticket names its key: of two keys with one name only the first would ever be tried. */
+    @Test fun negative_twoKeysWithOneNameAreRefused() {
+        val old = key(26)
+        val sameName = key(27).also { old.copyInto(it, 0, 0, 16) }
+        val e = assertFailsWith<TlsException.Config> { SessionTicketConfig(keys = listOf(key(28), sameName, old)) }
+        assertContains(e.message!!, "ticket keys 2 and 3 have the same name")
+        assertTrue(old.all { it == 0.toByte() } && sameName.all { it == 0.toByte() }, "refused keys are wiped as well")
+        assertFailsWith<TlsException.Config>("one key twice") { SessionTicketConfig(keys = listOf(key(29), key(29))) }
+        // one name in two sets is fine: they are two fleets', or one key under two configurations
+        SessionTicketConfig(keys = listOf(key(26).also { it[79] = 1 }))
+        SessionTicketConfig(keys = listOf(key(26)))
+    }
+
     /** One configuration object serves any number of servers, and a fresh copy of the bytes is the same registered key. */
     @Test fun aSharedConfigurationAndAFreshCopyServeSeveralServers() {
         val client = TcpFixtures.client()

@@ -6503,7 +6503,8 @@ The keys stay in native memory: generated keys never reach Kotlin, explicit keys
 is built and the given arrays are zeroed (keep the keys in your secret store, not in the arrays). An array therefore serves
 once: share one `SessionTicketConfig` object between servers and connectors, or read the key again for each. A key with 16
 zero bytes at its name, its AES key or its HMAC key (an array used before, or filled in part) is refused with
-`TlsException.Config`.
+`TlsException.Config`, and so is a list in which two keys have the same name (the first 16 bytes), of which the second
+would never decrypt a ticket.
 
 #### TrustConfig
 
