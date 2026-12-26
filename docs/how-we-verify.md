@@ -330,7 +330,7 @@ repository does these yet.
 Bug classes that came back after review are caught by scripts in `tools/check/`, each with negative controls that try
 to get past it (`<name>-test.sh`), in every gate and in the CI lint job. Among them: a test that no runner would run
 (`test-discovery.py`, and `test-bytecode.py` on the compiled classes), a drop in the number of tests (`test-count.py`),
-new sleeps in tests (`test-sleeps.py`), a deadline or a `select` whose race has no verdict (`deadline-sites.py`,
+new sleeps in tests (`test-sleeps.py`), a clock or a dispatcher no test can replace (`real-time.py`), a deadline or a `select` whose race has no verdict (`deadline-sites.py`,
 `select-races.py`), a race test without a seam that forces its order (`race-tests.py`), a ✅ RFC row whose tests are
 gone (`rfc-tests.py`), documentation that names a file, test, symbol or Gradle task that does not exist
 (`doc-refs.sh`, `code-refs.py`, `links.sh`), guide code that differs from the tests that compile it (`guide-sync.sh`),

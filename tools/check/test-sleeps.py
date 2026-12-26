@@ -200,7 +200,7 @@ def sources(root):
     return out
 
 
-def ratchet(now, lock, allow, first, pairs):
+def ratchet(now, lock, allow, first, pairs, group=group):
     """The new lock: each file at most its old count (all of it for an allowlisted file, or the first lock). A file Git
     takes for a rename or copy of a locked file of the same source set (a rename, a move, a split) may take what that
     file gave up, up to its old count; any other file has to be named in the allowlist."""
