@@ -109,10 +109,9 @@ class IdleFootprintTest {
         const val HTTP3_CEILING = 80_000L
         // 34 128 measured (2026-12-26, JVM 21, macOS arm64): +184 B over 33 944, state of fixes. Each of the four crypto SendStreams
         // (+32) and the stream manager (+16) keep when they last moved, which tells a stalled upload from one that waits its turn; the
-        // core has the flags of a told end and of
-        // an awaited trust commit (+8); the rest (+128) is in rows too small for the list: the parser that checks a client's
-        // first TLS messages and the pacer's flag and burst limit, which is made by its first use. The ceiling goes up by 180 B,
-        // the same 52 B above what is measured.
+        // core has the flags of a told end and of an awaited trust commit (+8); the rest (+128) is in rows too small for the list:
+        // the parser that checks a client's first TLS messages and the pacer's flag and burst limit, which is made by its first
+        // use. The ceiling goes up by 180 B, the same 52 B above what is measured.
         // 33 944 measured (2026-12-23, JVM 21, macOS arm64): +96 B over 33 848, state of fixes. The bound on the memory of all
         // send buffers: each crypto SendStream knows the budget it counts in (+32 for the four) and the connection has that
         // budget (+32); the stream manager's marks for STREAMS_BLOCKED sent at once and again (+16); the rest (+16) is spread
