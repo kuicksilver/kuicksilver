@@ -66,6 +66,18 @@ class WebTransportCreditStallTest {
         assertEquals(listOf("stalled"), seen)
     }
 
+    /** The report runs in the session's coroutine that completes the stall: a logger that throws there costs its line only. */
+    @Test fun aReportThatThrowsGoesNoFurther() {
+        val s = Stub()
+        var calls = 0
+        watchCreditStall(s) {
+            calls++
+            error("log fails")
+        }
+        s.creditStall.complete("stalled")
+        assertEquals(1, calls)
+    }
+
     @Test fun negative_nothingAfterTheHandlerEnded() {
         val s = Stub()
         val seen = ArrayList<String>()

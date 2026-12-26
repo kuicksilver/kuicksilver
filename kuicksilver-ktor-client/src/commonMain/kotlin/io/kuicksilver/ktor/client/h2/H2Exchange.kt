@@ -305,12 +305,15 @@ internal suspend fun h2Exchange(
     fun release(cause: Throwable? = null) {
         if (!released.compareAndSet(false, true)) return
         sender?.cancel()
-        endSource(cause) // also when the sender was cancelled before it ran
         try {
-            stream.release()
+            endSource(cause) // also when the sender was cancelled before it ran; the application's channel, which may throw
         } finally {
-            // a release that throws gave the stream back all the same: connectionReleased goes out for it too
-            onReleased(conn.client.isUsable)
+            try {
+                stream.release()
+            } finally {
+                // a release that throws gave the stream back all the same: connectionReleased goes out for it too
+                onReleased(conn.client.isUsable)
+            }
         }
     }
     val job = callContext[Job]

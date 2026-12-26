@@ -178,7 +178,7 @@ internal suspend fun H3Session.request(
         // was never read, RequestNotProcessed.neverSent promises it can be sent again, and the Ktor engine does so (on a
         // new connection, or over HTTP/1.1)
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-        if (!(e is Http3Exception.RequestNotProcessed && e.neverSent)) r.body?.releaseWith(e)
+        if (!(e is Http3Exception.RequestNotProcessed && e.neverSent)) releaseBody(r.body) { it.releaseWith(e) }
         throw e
     }
 
@@ -426,7 +426,7 @@ private suspend fun H3Session.exchange(
                 sender =
                     scope.launch { sendBody(st, r, callbacks, sendFailure) { responseReturned } }.also { j ->
                         // the application writing the request body is released, whether the sender started or not
-                        onCancelled(j) { e -> r.body?.cancel(keptCause(e)) }
+                        onCancelled(j) { e -> releaseBody(r.body) { it.cancel(keptCause(e)) } }
                     }
             }
         } catch (e: Throwable) {
@@ -434,7 +434,7 @@ private suspend fun H3Session.exchange(
             // abruptly with another code): the upload ends, and the response, when one comes, still counts (RFC 9114 section
             // 4.1: clients MUST NOT discard complete responses because their request was terminated abruptly)
             val stop = stoppedByPeer(e) ?: throw e // released by request(), which ends the body of a failed request
-            if (sender == null) r.body?.cancel(stop) // the application writing the request body is released
+            if (sender == null) releaseBody(r.body) { it.cancel(stop) } // the application writing the request body is released
         }
         val frames =
             RequestFrames(
@@ -640,7 +640,7 @@ private suspend fun H3Session.sendBody(
         // on its own turn whatever the order
         sendFailure.completeExceptionally(e)
         runCatching { st.stopSendingAndReset(Http3ErrorCode.REQUEST_CANCELLED) } // both directions, in one packet
-        r.body?.cancel(e)
+        releaseBody(r.body) { it.cancel(e) }
     }
     try {
         r.body?.let { body ->
@@ -707,7 +707,7 @@ private suspend fun H3Session.sendBody(
             runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
         }
         // the transport reason itself: ktor-io drops a cancel cause that is a ClosedWriteChannelException (its copy is null)
-        r.body?.cancel(q ?: e)
+        releaseBody(r.body) { it.cancel(q ?: e) }
     }
 }
 
@@ -777,19 +777,19 @@ internal class ResponseImpl(
         val dataRecvd =
             session.scope.launch {
                 st.awaitReceivedAll()
-                receivedDeferred.complete(Unit)
+                session.settle(receivedDeferred, Unit)
             }
         // the pump's end settles it too: at the FIN, or with the body's failure (a pump that failed the body, a reset or a
         // lost connection, returns normally: the body tells)
         pump.invokeOnCompletion { cause ->
             val failure = cause ?: bodyChannel.closedCause
-            if (failure == null) receivedDeferred.complete(Unit) else receivedDeferred.completeExceptionally(failure)
+            if (failure == null) session.settle(receivedDeferred, Unit) else session.settleFailed(receivedDeferred, failure)
             dataRecvd.cancel()
         }
         // a pump cancelled before it ran (launched after the connection ended) still ends the body: its reader never hangs
         session.onCancelled(pump) { e ->
             bodyChannel.cancel(keptCause(e))
-            trailersDeferred.completeExceptionally(e)
+            session.settleFailed(trailersDeferred, e)
         }
         // the request was abandoned after the response began: the body and trailers end with the sender's failure
         sendFailure?.invokeOnCompletion { cause ->
@@ -797,7 +797,7 @@ internal class ResponseImpl(
                 pump.cancel()
                 cancelSectionsAfterPump()
                 bodyChannel.cancel(keptCause(cause))
-                trailersDeferred.completeExceptionally(cause)
+                session.settleFailed(trailersDeferred, cause)
             }
         }
     }
@@ -843,7 +843,7 @@ internal class ResponseImpl(
         cancelSectionsAfterPump()
         val e = CancellationException("response cancelled with ${Http3ErrorCode.name(sent)}")
         bodyChannel.cancel(e)
-        trailersDeferred.cancel(e)
+        session.settleCancelled(trailersDeferred, e)
     }
 
     /** [cancel], then waits for the request body's sender to end: nothing reads the request body from here on. */

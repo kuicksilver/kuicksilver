@@ -111,7 +111,13 @@ public class EndpointStats internal constructor(
      */
     @property:ExperimentalKuicksilverApi
     public val pathValidationFailures: Long = 0,
-    /** Exceptions that escaped a coroutine of the endpoint loop (none is expected): counted instead of reaching the thread's uncaught-exception handler. */
+    /**
+     * Exceptions nobody was there to take, counted and logged at [LogLevel.Error] (at most one line a minute per loop and
+     * kind) instead of reaching the thread's uncaught-exception handler. Two kinds, and the log line says which: a task of
+     * the endpoint's loop or of a protocol on it that failed (none is expected; please report it), and the application's
+     * own code that threw where the library called it: a completion handler (`invokeOnCompletion`) on a `Deferred` of a
+     * connection, a stream, a message or a session, or the `cancel` of a request body's channel.
+     */
     @property:ExperimentalKuicksilverApi
     public val uncaughtFailures: Long = 0,
     /** Socket sends that threw (a filter, an unreachable route); their datagrams count in [datagramsDroppedSocket][EndpointStats.datagramsDroppedSocket]. */

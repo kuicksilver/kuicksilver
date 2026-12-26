@@ -106,9 +106,10 @@ internal class OcspFileWatcher(
 
     /** [checkOnce] every [interval] until cancelled. */
     suspend fun run(interval: Duration) {
+        val check = GuardedCheck(path, log) { checkOnce() }
         while (true) {
             delay(interval)
-            checkOnce()
+            check.run()
         }
     }
 

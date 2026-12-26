@@ -223,6 +223,7 @@ internal class QuicPair private constructor(
             dispatcher: kotlinx.coroutines.CoroutineDispatcher? = null,
             clock: (() -> Long)? = null,
             preferredAddress: io.kuicksilver.quic.PreferredAddress? = null,
+            serverLogger: io.kuicksilver.quic.KuicksilverLogger? = null,
         ): QuicPair {
             val net = MemoryNet()
             val caps = if (df) IoCapabilities(false, false, 1, false, true, 1) else IoCapabilities.Portable
@@ -247,6 +248,7 @@ internal class QuicPair private constructor(
                                 this.dispatcher = dispatcher
                             }
                             observability { qlog = serverQlog }
+                            if (serverLogger != null) observability { logger = serverLogger }
                         }.build(),
                 )
             val client =
@@ -295,8 +297,9 @@ internal class H3Pair(
             dispatcher: kotlinx.coroutines.CoroutineDispatcher? = null,
             clock: (() -> Long)? = null,
             preferredAddress: io.kuicksilver.quic.PreferredAddress? = null,
+            serverLogger: io.kuicksilver.quic.KuicksilverLogger? = null,
         ): H3Pair {
-            val q = QuicPair.open(serverQuic, df, serverQlog, clientQlog, dispatcher, clock, preferredAddress)
+            val q = QuicPair.open(serverQuic, df, serverQlog, clientQlog, dispatcher, clock, preferredAddress, serverLogger)
             val (c, s) = q.connect(clientQuic)
             return coroutineScope {
                 val server = async { Http3Connection.server(s, serverSettings) }

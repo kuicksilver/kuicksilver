@@ -1340,7 +1340,7 @@ few seconds from any thread (fields are read without a lock and may lag the loop
 | Stateless work | `initialsDropped` (new Initials discarded: a full Initial queue, reflective source ports, admission `Drop`, a connection that could not be set up), `retriesSent`, `invalidTokens`, `versionNegotiations`, `statelessResets`, `statelessRateLimited` |
 | Address tokens | `newTokensIssued`, `newTokensAccepted`, `newTokensRejected` (NEW_TOKEN; see [Admission and endpoint limits](#admission-and-endpoint-limits)) |
 | Paths | `pathValidations`, `pathValidationFailures` |
-| Internal failures | `uncaughtFailures`, `sendFailures`, `listenerFailures`, `admissionContractViolations` |
+| Failures the endpoint took itself | `uncaughtFailures` (a task of the endpoint, or a completion handler or body channel of the application), `sendFailures`, `listenerFailures`, `admissionContractViolations` |
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)

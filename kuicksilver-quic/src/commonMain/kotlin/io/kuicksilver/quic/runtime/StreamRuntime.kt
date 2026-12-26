@@ -155,14 +155,15 @@ internal class StreamRuntime(
         grow(w.sendReleased, sendReleasedTotal)
     }
 
+    /** Completes [d], which the application sees, once its outcome is known; its handlers' failures stay here ([ConnectionRuntime.settling]). */
     private fun settle(
         d: kotlinx.coroutines.CompletableDeferred<Long>,
         size: Long,
         lost: Throwable?,
     ) {
         when {
-            size >= 0 -> d.complete(size)
-            lost != null -> d.completeExceptionally(lost)
+            size >= 0 -> conn.settling { d.complete(size) }
+            lost != null -> conn.settling { d.completeExceptionally(lost) }
         }
     }
 
@@ -340,39 +341,46 @@ internal class StreamRuntime(
      * Waits until a write to this stream would take at least one byte ([sendCredit] above 0), and returns that room; 0 once
      * the stream takes no writes any more (reset, stopped, gone, or its connection ended), so the caller's write fails with
      * the reason. The core counts the waiter as a refused writer: it reports the stream blocked and wakes it with
-     * StreamWritable when credit or buffer room comes. A waiter cancelled before room came gives the writer up: unless the
-     * stream's output still holds bytes, the stream no longer counts as blocked (no STREAM_DATA_BLOCKED or DATA_BLOCKED is
-     * repeated for it).
+     * StreamWritable when credit or buffer room comes. The last waiter cancelled before room came gives the writer up: unless
+     * the stream's output still holds bytes, the stream no longer counts as blocked (no STREAM_DATA_BLOCKED or DATA_BLOCKED is
+     * repeated for it). The core knows one refused writer per stream, so an earlier one leaves it to the others
+     * ([creditWaiters]).
      */
     internal suspend fun awaitSendCredit(): Long {
-        var answered = false
+        var waiting = false // counted in [creditWaiters]; set on the loop
         try {
             while (true) {
                 val seen = creditTicks.value
                 val room =
                     kotlinx.coroutines.withContext(loop.dispatcher) {
-                        if (live() && outChannel?.isClosedForWrite != true) {
-                            val r = conn.core.streamWriteRoom(id, register = true)
-                            if (r == 0L && conn.core.blockedReportOwed) loop.flush(conn.core) // the report, on a quiet connection too
-                            r
-                        } else {
-                            -1L
+                        val r =
+                            if (live() && outChannel?.isClosedForWrite != true) {
+                                conn.core.streamWriteRoom(id, register = true)
+                            } else {
+                                -1L
+                            }
+                        if (waiting != (r == 0L)) {
+                            waiting = !waiting
+                            creditWaiters += if (waiting) 1 else -1
                         }
+                        if (r == 0L && conn.core.blockedReportOwed) loop.flush(conn.core) // the report, on a quiet connection too
+                        r
                     }
-                if (room != 0L) {
-                    answered = true
-                    return maxOf(room, 0L)
-                }
+                if (room != 0L) return maxOf(room, 0L)
                 creditTicks.first { it != seen }
             }
         } finally {
-            if (!answered) {
+            if (waiting) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + loop.dispatcher) {
-                    if (live() && outChannel?.holdsUnsent != true) conn.core.streamWriterGone(id)
+                    if (--creditWaiters == 0 && live() && outChannel?.holdsUnsent != true) conn.core.streamWriterGone(id)
                 }
             }
         }
     }
+
+    /** Calls of [awaitSendCredit] the core refused that have not ended yet. Loop dispatcher only. */
+    private var creditWaiters = 0
+    internal val creditWaitersForTest: Int get() = creditWaiters
 
     /** On the loop: notes whether the core holds the whole stream now; once true it stays true. */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -468,7 +476,7 @@ internal class StreamRuntime(
     private fun settleReceiveAbort(e: Throwable) {
         if (receiveAbortCause != null) return
         receiveAbortCause = e
-        receiveAbortWaiter.load()?.complete(e)
+        receiveAbortWaiter.load()?.let { w -> conn.settling { w.complete(e) } }
     }
 
     /**
@@ -483,8 +491,8 @@ internal class StreamRuntime(
             receiveAbortWaiter.load()?.let { return it }
             val made = kotlinx.coroutines.CompletableDeferred<Throwable>()
             if (!receiveAbortWaiter.compareAndSet(null, made)) return receiveAbortWaiter.load()!!
-            receiveAbortCause?.let { made.complete(it) }
-            confirmOnLoop { receiveAbortCause?.let { made.complete(it) } }
+            receiveAbortCause?.let { conn.settling { made.complete(it) } }
+            confirmOnLoop { receiveAbortCause?.let { conn.settling { made.complete(it) } } }
             return made
         }
 

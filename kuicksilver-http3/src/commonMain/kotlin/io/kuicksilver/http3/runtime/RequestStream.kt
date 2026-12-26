@@ -225,7 +225,7 @@ internal suspend fun H3Session.pumpBody(
                         )
                     }
                     out.finish() // no wait: what the consumer has not read yet is bounded already, and the stream's work is over
-                    trailers.complete(trailerFields)
+                    settle(trailers, trailerFields)
                     return
                 }
             }
@@ -238,12 +238,12 @@ internal suspend fun H3Session.pumpBody(
         if (closed.isCompleted) {
             val reason = closed.getCompleted()
             out.cancel(reason)
-            trailers.completeExceptionally(reason)
+            settleFailed(trailers, reason)
         } else {
             // kept: the pump's own cancellation is a JobCancellationException, which ktor-io drops outside the coroutines
             // debug mode, and the body read as complete (keptCancellation)
             out.cancel(keptCancellation(e))
-            trailers.cancel(e)
+            settleCancelled(trailers, e)
         }
         throw e
     } catch (
@@ -251,7 +251,7 @@ internal suspend fun H3Session.pumpBody(
     ) {
         onStreamFailure(e)
         out.cancel(e.error)
-        trailers.completeExceptionally(e.error)
+        settleFailed(trailers, e.error)
         // server: a request handed to the application that the client made us reset (content-length broken, trailers too
         // large) is a glitch, as a malformed head is (RFC 9114 section 10.5; MadeYouReset, CVE-2025-8671); trailers past
         // their deadline are not (our clock cancelled them; a lossy link delays them too). Last: an empty budget ends the
@@ -265,7 +265,7 @@ internal suspend fun H3Session.pumpBody(
         e: H3ProtocolError,
     ) {
         out.cancel(Http3Exception.Protocol(e.code, Initiator.Local, null, e.message))
-        trailers.completeExceptionally(e)
+        settleFailed(trailers, e)
         fail(
             e.code,
             e.message ?: "",
@@ -274,7 +274,7 @@ internal suspend fun H3Session.pumpBody(
         e: QpackError,
     ) {
         out.cancel(Http3Exception.Qpack(e.code, e.message))
-        trailers.completeExceptionally(e)
+        settleFailed(trailers, e)
         fail(
             e.code,
             e.message ?: "",
@@ -286,14 +286,14 @@ internal suspend fun H3Session.pumpBody(
         // the Stream Cancellation was already sent (RFC 9204 section 4.4.2)
         val mapped = map(st.input.closedCause ?: if (noMoreInserts()) connectionError() else e)
         out.cancel(mapped)
-        trailers.completeExceptionally(mapped)
+        settleFailed(trailers, mapped)
         // last: an empty budget ends the connection; one that met our final flush is judged by its outcome
         countClientResetAfterFinalFlush(st.input.closedCause, responseComplete, abandoned)
     } catch (e: BodyAbandoned) {
         // the consumer cancelled the body, or the exchange ended without it: nothing more is read (what ended the exchange
         // stopped the stream with its own code first, and this stop then sends nothing)
         runCatching { st.stopSending(if (isServer) Http3ErrorCode.NO_ERROR else Http3ErrorCode.REQUEST_CANCELLED) }
-        trailers.completeExceptionally(e.reason?.let { if (it is CancellationException) it else ownFailure(it, "the body") } ?: e)
+        settleFailed(trailers, e.reason?.let { if (it is CancellationException) it else ownFailure(it, "the body") } ?: e)
         runCatching { cancelSections(st) } // as below
         // the peer may have reset the stream first
         countClientResetAfterFinalFlush(st.input.closedCause, responseComplete, abandoned)
@@ -307,7 +307,7 @@ internal suspend fun H3Session.pumpBody(
         } else {
             out.cancel(mapped)
         }
-        trailers.completeExceptionally(mapped)
+        settleFailed(trailers, mapped)
         // trailers may still have been on the way: the peer's encoder must not wait for their acknowledgment (RFC 9204 section 2.2.2.2)
         runCatching { cancelSections(st) }
         // last: an empty budget ends the connection; one that met our final flush is judged by its outcome
@@ -402,7 +402,7 @@ internal suspend fun H3Session.truncated(
     val reason = "stream ${st.id} ended inside a frame"
     val x = Http3Exception.Protocol(Http3ErrorCode.FRAME_ERROR, Initiator.Local, null, reason)
     out?.cancel(x)
-    trailers?.completeExceptionally(x)
+    trailers?.let { settleFailed(it, x) }
     fail(Http3ErrorCode.FRAME_ERROR, reason)
 }
 

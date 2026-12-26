@@ -6,7 +6,11 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.ktor.client.h1.H1Pool
 import io.kuicksilver.ktor.client.h1.toMillisOrMax
 import io.kuicksilver.ktor.client.h3.H3Pool
+import io.kuicksilver.quic.KuicksilverLogger
+import io.kuicksilver.quic.LogLevel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 /** The longest the reaper sleeps: connections the peer closed and entries of ended HTTP/3 connections go within this. */
 internal const val REAPER_MAX_SLEEP_MILLIS: Long = 60_000
@@ -24,10 +28,78 @@ internal suspend fun reapIdleConnections(
     h1: H1Pool,
     h3: H3Pool,
     config: KuicksilverEngineConfig,
+    logger: KuicksilverLogger,
+): Unit =
+    reapIdle(
+        listOf(PoolSweep("HTTP/1.1 and HTTP/2", logger) { h1.evictExpired() }, PoolSweep("HTTP/3", logger) { h3.evictExpired() }),
+        config.pool.idleTimeout.toMillisOrMax(),
+    )
+
+/** [reapIdleConnections] for any [pools] with this [idle] timeout in milliseconds. */
+internal suspend fun reapIdle(
+    pools: List<PoolSweep>,
+    idle: Long,
 ) {
-    val idle = config.pool.idleTimeout.toMillisOrMax()
     while (true) {
-        val next = listOfNotNull(h1.evictExpired(), h3.evictExpired()).minOrNull() ?: idle
+        val next = pools.mapNotNull { it.sweep() }.minOrNull() ?: idle
         delay(next.coerceIn(REAPER_MIN_SLEEP_MILLIS, minOf(idle, REAPER_MAX_SLEEP_MILLIS).coerceAtLeast(REAPER_MIN_SLEEP_MILLIS)))
     }
+}
+
+/** Several closes of which each must run: what one throws waits until all did ([rethrow]). */
+internal class CloseAll {
+    private var failure: Throwable? = null
+
+    inline fun run(close: () -> Unit) {
+        try {
+            close()
+        } catch (e: Throwable) {
+            failed(e)
+        }
+    }
+
+    fun failed(e: Throwable) {
+        val first = failure
+        if (first == null) {
+            failure = e
+        } else if (first !== e) {
+            first.addSuppressed(e)
+        }
+    }
+
+    /** Throws the first failure, with the others suppressed in it, if there was one. */
+    fun rethrow() {
+        failure?.let { throw it }
+    }
+}
+
+/**
+ * One pool's part of a pass: [evictExpired] returns the milliseconds until its next expiry. A pass that throws is logged,
+ * the first of a row of them, and the next one follows after the longest sleep; the other pool and the later passes do not
+ * depend on it.
+ */
+@OptIn(ExperimentalKuicksilverApi::class)
+internal class PoolSweep(
+    private val pool: String,
+    private val logger: KuicksilverLogger,
+    private val evictExpired: suspend () -> Long?,
+) {
+    private var failing = false
+
+    suspend fun sweep(): Long? =
+        try {
+            evictExpired().also { failing = false }
+        } catch (e: Throwable) {
+            currentCoroutineContext().ensureActive() // the reaper's own end
+            if (!failing) {
+                failing = true
+                runCatching {
+                    if (logger.isEnabled(LogLevel.Warn)) {
+                        // the pools finish a pass whatever one close of it throws ([CloseAll])
+                        logger.log(LogLevel.Warn, "closing an idle $pool connection failed, the others were closed: $e", e)
+                    }
+                }
+            }
+            null
+        }
 }

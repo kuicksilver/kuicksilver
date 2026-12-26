@@ -248,8 +248,11 @@ public class NetworkMigrator<N : Any>(
             // not cancelled midway: a socket opened by a cancelled openIo (withContext drops its result) would leak
             val io = withContext(NonCancellable) { openIo(n) }
             if (!currentCoroutineContext().isActive) {
-                io.close() // superseded or closed while the socket was being opened
-                currentCoroutineContext().ensureActive()
+                try {
+                    io.close() // superseded or closed while the socket was being opened
+                } finally {
+                    currentCoroutineContext().ensureActive() // also when the close throws: this migration is over, not failed
+                }
             }
             // addPath owns io from here and closes it on any failure of its own
             withContext(NonCancellable) { p = connection.addPath(io) }

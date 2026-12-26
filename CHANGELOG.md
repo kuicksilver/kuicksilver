@@ -236,6 +236,37 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: in a build without ECH (a system OpenSSL) the `ech` parameter of HTTPS records is ignored: a request whose
   endpoints all have one falls back to the origin, and does not wait for the records longer than
   `network { httpsRecordWait }` (RFC 9848 section 5.1 is for ECH-capable clients).
+- QUIC: an exception that ends a task of the endpoint's loop is logged at `Error` with its stack trace, at most one line a
+  minute per loop. It was only counted in `EndpointStats.uncaughtFailures`, so a report could not say what had failed. That
+  counter now also has the completion handlers of the application that threw; the line says which of the two it was.
+- QUIC: a socket whose `close()` throws, or a completion handler the application attached to `QuicConnection.closed` or to a
+  stream's final size that does, is logged and affects nothing else (a handler is also counted, with at most one line a minute
+  per loop). After a path's socket failed to close, the endpoint ran no timer any more, so connects and connections on it
+  waited without end, and a handler that threw could end the connection, or keep its streams and waiting calls from learning of
+  its end. An endpoint loop that dies now always closes the endpoint and tells every connection and every connect under way.
+- HTTP/3: a completion handler the application attached to `Http3Connection.closed`, to a message's `trailers` or
+  `bodyReceived` or to `WebTransportSession.closed` may throw without effect on the connection; the endpoint logs and counts
+  it (`EndpointStats.uncaughtFailures`). The close that tells the peer of a connection error, and the end of a WebTransport
+  session's streams, could be skipped. The Ktor server's warning of a peer without WebTransport credit is covered too.
+- HTTP/3: a request body whose channel throws from `cancel` no longer replaces the request's own failure; it is logged and
+  counted like a completion handler that throws. In `kuicksilver-ktor-client` such a body kept an HTTP/2 stream from being given
+  back.
+- HTTP/3: a CONNECT-UDP proxy's socket whose `close()` throws is logged by the endpoint, at most one line a minute. The failure
+  was dropped without a trace.
+- `kuicksilver-ktor-client`: a logger that throws no longer fails a request at the warning of a proxy resolver or of a failed
+  network check, and on Apple platforms a failure inside a native function of a proxy auto-configuration script is the
+  script's error; it ended the process.
+- `kuicksilver-ktor-client`: the warning for a failed background task names the task; it said "connection migration failed"
+  whatever had failed.
+- TLS on Apple platforms: a failure while the answer of the platform's trust evaluation is read rejects the certificate chain.
+  It ended the process.
+- `kuicksilver-ktor-client`: an error while an expired idle connection is closed is logged, the other expired ones are closed
+  and the next pass goes on. It ended the engine's background eviction, and idle connections of both pools then stayed open
+  until the client closed.
+- `kuicksilver-ktor-server`: an application log (`environment.log`) that throws no longer fails the engine's start, ends a
+  listener's accept loop or ends the watch of the certificate, client CA and OCSP files; its exception is dropped, as that of
+  an `observability { logger }` already was. A check of those files that fails in a way the watcher does not expect is logged
+  as a warning, once for a row of the same failure, and tried again.
 - `kuicksilver-ktor-server`: the version check at startup covers `ktor-http` too, whose internals the engine uses; another
   minor version of it was not reported at startup and could fail while a request was served.
 - TLS, Apple platforms: the platform verifier could crash the process (a segmentation fault inside Security.framework)

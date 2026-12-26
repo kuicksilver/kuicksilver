@@ -167,6 +167,42 @@ class AppleTrustAsyncTest {
         }
 
     /**
+     * What throws on the evaluation's queue, where there is no caller to take it, is a rejection, never an acceptance and
+     * never the end of the process; the objects are released once, and an answer after the first changes nothing.
+     */
+    @Test fun negative_anEvaluationThatThrowsIsARejection() =
+        runBlocking<Unit> {
+            val released = AtomicInt(0)
+            val evaluators =
+                listOf<(platform.Security.SecTrustRef, dispatch_queue_t, String, (Boolean, CFErrorRef?) -> Unit) -> Unit>(
+                    { _, _, _, _ -> error("no evaluation") },
+                    { _, _, _, _ -> throw kotlinx.coroutines.CancellationException("not the caller's") },
+                    { _, _, _, done ->
+                        done(false, null)
+                        done(true, null)
+                        error("after the answer")
+                    },
+                )
+            PlatformVerifier.releasedForTest = { released.incrementAndFetch() }
+            try {
+                for ((i, e) in evaluators.withIndex()) {
+                    PlatformVerifier.evaluator = e
+                    val r = withTimeout(20.seconds) { PlatformVerifier.verify(chain, HostName.normalize("server.test"), TlsRole.Client) }
+                    val reason = assertIs<VerifyResult.Rejected>(r).reason
+                    if (i < 2) assertIs<VerifyReason.Custom>(reason) else assertIs<VerifyReason.UnknownIssuer>(reason)
+                    assertEquals(i + 1, released.load(), "released once")
+                }
+                // SecTrust said yes, and reading its answer throws (here as it is released): still no
+                PlatformVerifier.evaluator = { _, _, _, done -> done(true, null) }
+                PlatformVerifier.releasedForTest = { error("the answer cannot be read") }
+                val r = withTimeout(20.seconds) { PlatformVerifier.verify(chain, HostName.normalize("server.test"), TlsRole.Client) }
+                assertIs<VerifyReason.Custom>(assertIs<VerifyResult.Rejected>(r).reason)
+            } finally {
+                PlatformVerifier.releasedForTest = null
+            }
+        }
+
+    /**
      * RFC 9849 section 10.7: for a name ECH hid (`offline`) SecTrust may fetch nothing over the network (OCSP, CRL, AIA);
      * otherwise its default (fetching allowed) stays. Read from the SecTrust each evaluation is given.
      */

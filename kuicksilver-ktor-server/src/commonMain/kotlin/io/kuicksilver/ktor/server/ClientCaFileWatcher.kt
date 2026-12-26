@@ -86,7 +86,14 @@ internal class ClientCaFileWatcher(
     }
 
     /** Checks every [interval] until cancelled, as [IdentityFileWatcher.run] does. */
-    suspend fun run(interval: Duration): Unit = pollFiles(interval, settle) { checkOnce().let { lastOutcome } }
+    suspend fun run(interval: Duration) {
+        val check =
+            GuardedCheck(path, log) {
+                checkOnce()
+                lastOutcome
+            }
+        pollFiles(interval, settle, check)
+    }
 }
 
 /** What the client CA file must hold, in the message that refuses a file with a private key. */

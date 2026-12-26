@@ -191,9 +191,11 @@ internal class KuicksilverEngine(
         // a socket closed on it is released at once (EngineSelector.kt); a death of its selection loop fails every TCP
         // connection of the engine from then on (connects and the sockets on it fail with an IOException): an error
         engineSelector(dispatcher) { e ->
-            val logger = events.logger
-            if (logger.isEnabled(LogLevel.Error)) {
-                logger.log(LogLevel.Error, "the TCP selector died, the engine's TCP connections fail from now on: $e", e)
+            runCatching {
+                val logger = events.logger
+                if (logger.isEnabled(LogLevel.Error)) {
+                    logger.log(LogLevel.Error, "the TCP selector died, the engine's TCP connections fail from now on: $e", e)
+                }
             }
         }
     private val engineJob = SupervisorJob(requests)
@@ -284,15 +286,13 @@ internal class KuicksilverEngine(
      */
     internal val migrationJob = SupervisorJob()
 
-    /** Where [migrationJob]'s work runs; a failure that escapes a migrator is logged, never thrown at the application. */
+    /**
+     * Where [migrationJob]'s work runs, and the pool's other work that outlives a call (stall monitors, entries put back,
+     * handshakes watched); a failure that escapes it is logged ([backgroundFailures]), never thrown at the application.
+     */
     private val migrationScope =
         CoroutineScope(
-            dispatcher + migrationJob + CoroutineName("kuicksilver-h3-migration") +
-                CoroutineExceptionHandler { _, e ->
-                    runCatching {
-                        if (events.logger.isEnabled(LogLevel.Warn)) events.logger.log(LogLevel.Warn, "connection migration failed", e)
-                    }
-                },
+            dispatcher + migrationJob + CoroutineName("kuicksilver-h3-background") + backgroundFailures(events.logger),
         )
 
     /** `proxies { resolver }`'s answers per route ([proxyFor]). */
@@ -430,7 +430,10 @@ internal class KuicksilverEngine(
     internal val cleanup: Job
 
     /** Closes expired idle connections of both pools and prunes their bookkeeping; cancelled by [close]. */
-    private val reaper: Job = engineScope.launch(CoroutineName("kuicksilver-pool-reaper")) { reapIdleConnections(h1, h3, config) }
+    private val reaper: Job =
+        engineScope.launch(CoroutineName("kuicksilver-pool-reaper")) {
+            reapIdleConnections(h1, h3, config, events.logger)
+        }
 
     /**
      * Serializes [checkNetwork]'s update of the network and its clears; declared before the network follower, which
@@ -1110,19 +1113,21 @@ internal class KuicksilverEngine(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (networkCheckWarning.tryAcquire() && events.logger.isEnabled(LogLevel.Warn)) {
-                events.logger.log(
-                    LogLevel.Warn,
-                    if (e is AltSvcStoreBehindException) {
-                        "the network could not be checked: the Alt-Svc store threw while it was recorded; requests go on " +
-                            "without Alt-Svc (over TCP, or to the endpoints of HTTPS records) until it works (H3Only, Preferred " +
-                            "and hinted requests and a WebTransport session go on over HTTP/3); reported at most once per 5 minutes"
-                    } else {
-                        "the network could not be checked: networkId threw; a request over TCP goes on, one over HTTP/3 or " +
-                            "through HTTPS records fails; reported at most once per 5 minutes"
-                    },
-                    e,
-                )
+            runCatching {
+                if (networkCheckWarning.tryAcquire() && events.logger.isEnabled(LogLevel.Warn)) {
+                    events.logger.log(
+                        LogLevel.Warn,
+                        if (e is AltSvcStoreBehindException) {
+                            "the network could not be checked: the Alt-Svc store threw while it was recorded; requests go on " +
+                                "without Alt-Svc (over TCP, or to the endpoints of HTTPS records) until it works (H3Only, Preferred " +
+                                "and hinted requests and a WebTransport session go on over HTTP/3); reported at most once per 5 minutes"
+                        } else {
+                            "the network could not be checked: networkId threw; a request over TCP goes on, one over HTTP/3 or " +
+                                "through HTTPS records fails; reported at most once per 5 minutes"
+                        },
+                        e,
+                    )
+                }
             }
             Result.failure(e)
         }
@@ -3340,3 +3345,17 @@ private fun HttpResponseData.drop(data: HttpRequestData) {
     data.attributes.remove(AbandonResponseKey)
     if (abandon != null) abandon(cause) else (body as? io.ktor.utils.io.ByteReadChannel)?.cancel(cause)
 }
+
+/**
+ * The last resort of the engine's background work: what leaves a coroutine is logged at Warn with that coroutine's name,
+ * since the scope runs unrelated tasks; a logger that throws is ignored.
+ */
+@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+internal fun backgroundFailures(logger: io.kuicksilver.quic.KuicksilverLogger): CoroutineExceptionHandler =
+    CoroutineExceptionHandler { context, e ->
+        runCatching {
+            if (logger.isEnabled(LogLevel.Warn)) {
+                logger.log(LogLevel.Warn, "a background task of the client failed (${context[CoroutineName]?.name}): $e", e)
+            }
+        }
+    }

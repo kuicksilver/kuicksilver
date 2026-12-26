@@ -118,7 +118,7 @@ internal typealias Server = EmbeddedServer<KuicksilverApplicationEngine, Kuicksi
  * takes them there and asserts them, instead of printing them. Without it the engine's own log prints, as before.
  */
 internal fun kuicksilverServer(
-    log: CapturedLog?,
+    log: io.ktor.util.logging.Logger?,
     configure: KuicksilverApplicationEngine.Configuration.() -> Unit,
     module: Application.() -> Unit,
 ): Server =
@@ -132,7 +132,7 @@ internal fun kuicksilverServer(
 internal suspend fun tlsServer(
     configure: KuicksilverApplicationEngine.Configuration.() -> Unit = {},
     connector: KuicksilverTlsConnector.Builder.() -> Unit = {},
-    log: CapturedLog? = null,
+    log: io.ktor.util.logging.Logger? = null,
     module: Application.() -> Unit,
 ): Pair<Server, Int> {
     val server =

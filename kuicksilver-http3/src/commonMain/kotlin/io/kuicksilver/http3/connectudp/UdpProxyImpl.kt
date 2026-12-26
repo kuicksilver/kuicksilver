@@ -32,11 +32,13 @@ import io.kuicksilver.quic.EmsgsizeReports
 import io.kuicksilver.quic.IpFamily
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PacketTooBigSender
+import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.ReceiveGroup
 import io.kuicksilver.quic.UnreachableReports
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.quic.isRefusedAsTooLarge
+import io.kuicksilver.quic.reportFailedClose
 import io.kuicksilver.quic.sameIpAs
 import io.kuicksilver.quic.specificIpOrNull
 import io.kuicksilver.quic.withUnmappedIp
@@ -345,9 +347,12 @@ internal class UdpProxyImpl(
     /** Factory calls of [opening] not finished yet, given up on or not (tests wait for 0). */
     internal val openingCallsForTest: Int get() = opening.coroutineContext[Job]!!.children.count()
 
-    /** Closes a socket no one owns any more; a throwing `close` is no reason to fail anything else. */
-    private fun closeUnowned(io: DatagramIo?) {
-        if (io != null) runCatching { io.close() }
+    /** Closes a socket no one owns any more, opened for a request on [quic]; a throwing `close` is no reason to fail anything else. */
+    private fun closeUnowned(
+        io: DatagramIo?,
+        quic: QuicConnection?,
+    ) {
+        if (io != null) OnceClosed(io, quic).close()
     }
 
     /**
@@ -357,7 +362,10 @@ internal class UdpProxyImpl(
      * closes the socket itself; a waiter that gives up (the deadline, or its own cancellation) cancels a call still running
      * and closes a socket that came as it gave up. A socket is never both handed over and closed, nor left open.
      */
-    private suspend fun openSocket(bind: InetSocketAddress): DatagramIo {
+    private suspend fun openSocket(
+        bind: InetSocketAddress,
+        quic: QuicConnection?,
+    ): DatagramIo {
         val slot = AtomicReference(OPENING)
         val call =
             opening.launch {
@@ -368,12 +376,12 @@ internal class UdpProxyImpl(
                     } catch (e: Throwable) {
                         e
                     }
-                if (!slot.compareAndSet(OPENING, outcome)) closeUnowned(outcome as? DatagramIo) // the waiter gave up: no one owns it
+                if (!slot.compareAndSet(OPENING, outcome)) closeUnowned(outcome as? DatagramIo, quic) // the waiter gave up: no one owns it
             }
 
         fun giveUp() {
             // the cancellation the waiter rethrows stays the exception: a throwing close does not replace it
-            if (slot.compareAndSet(OPENING, GIVEN_UP)) call.cancel() else closeUnowned(slot.load() as? DatagramIo)
+            if (slot.compareAndSet(OPENING, GIVEN_UP)) call.cancel() else closeUnowned(slot.load() as? DatagramIo, quic)
         }
         try {
             withTimeoutOrNull(config.socketOpenTimeout) { call.join() } // only waits: the outcome is kept in slot
@@ -466,6 +474,7 @@ internal class UdpProxyImpl(
         // only when no candidate of a family with DF is left is the request refused
         var address: ByteArray? = null
         var io: OnceClosed? = null
+        val quic = (request as? ServerRequestImpl)?.quic // its endpoint's log has a socket's failed close
         val lacking = LinkedHashSet<IpFamily>() // the families found without DF for this request, for the refusal's details
         val failed = HashSet<IpFamily>() // the families whose socket failed to open for another reason in this request
         var timedOut = false // one of them did not open within socketOpenTimeout (the refusal's details say so)
@@ -478,7 +487,7 @@ internal class UdpProxyImpl(
             if (family in lacking || family in failed) continue // already tried in this request (not cached: maybe transient)
             val opened =
                 try {
-                    OnceClosed(openSocket(InetSocketAddress(if (family == IpFamily.V4) "0.0.0.0" else "::", 0)))
+                    OnceClosed(openSocket(InetSocketAddress(if (family == IpFamily.V4) "0.0.0.0" else "::", 0), quic), quic)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: QuicException.DontFragmentUnavailable) {
@@ -1084,14 +1093,23 @@ private class RawPtbSink(
     override fun close() = s.close()
 }
 
-/** A tunnel's socket, closed at most once whoever ends the tunnel first. */
+/**
+ * A tunnel's socket, closed at most once whoever ends the tunnel first; a `close` that throws does not change how the tunnel
+ * ends, and is logged by the endpoint of [quic], the connection of the tunnel's request.
+ */
 internal class OnceClosed(
     val io: DatagramIo,
+    private val quic: QuicConnection?,
 ) {
     private val closed = AtomicBoolean(false)
 
     fun close() {
-        if (closed.compareAndSet(expectedValue = false, newValue = true)) io.close()
+        if (!closed.compareAndSet(expectedValue = false, newValue = true)) return
+        try {
+            io.close()
+        } catch (e: Throwable) {
+            quic.reportFailedClose(io, e)
+        }
     }
 }
 

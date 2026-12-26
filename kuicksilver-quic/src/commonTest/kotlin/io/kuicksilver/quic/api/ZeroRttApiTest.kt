@@ -18,6 +18,7 @@ import io.kuicksilver.quic.Ecn
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.ZeroRttOutcome
 import io.kuicksilver.quic.awaitFinished
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
@@ -727,6 +728,64 @@ class ZeroRttApiTest {
                         assertEquals("three!", second.echo("three"), "a new stream after the rejection")
                         serving.await()
                         assertEquals(listOf("three"), seen, "nothing of the rejected stream reached the server")
+                        second.close()
+                    } finally {
+                        server.close()
+                    }
+                }
+            }
+        }
+
+    /** The rejection reaches every early stream, `earlyDataAccepted` and the listener, whatever the application's handlers throw. */
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, kotlinx.coroutines.InternalCoroutinesApi::class)
+    @Test
+    fun negative_rejectionWithHandlersThatThrowReachesEveryStream(): Unit =
+        runBlocking {
+            val told = CompletableDeferred<ZeroRttOutcome>()
+            val listener =
+                object : io.kuicksilver.quic.ConnectionListener {
+                    override fun onZeroRtt(
+                        connection: io.kuicksilver.quic.ConnectionInfo,
+                        outcome: ZeroRttOutcome,
+                    ) {
+                        told.complete(outcome)
+                    }
+                }
+            ApiPair.open(crypto = KslQuicCrypto, serverEarlyData = true, clientListener = listener).use { p ->
+                withTimeout(20.seconds) {
+                    ticketFrom(p)
+                    val server = p.restartServer(quicConfig { flowControl { initialConnectionWindow = 700_000 } }, KslQuicCrypto)
+                    try {
+                        launch {
+                            runCatching {
+                                val s = server.accept().acceptStream()
+                                s.output.writeFully(s.input.readAll().encodeToByteArray())
+                                s.output.flushAndClose()
+                            }
+                        }
+                        p.net.hold(p.clientIo.localAddress)
+                        val second = p.client.connectEarly(server.localAddress, clientConfig())
+                        val streams = List(3) { second.openBidi() }
+                        for (st in streams.take(2)) {
+                            for (d in listOf(st.sentFinalSize!!, st.receivedFinalSize!!, st.receiveAborted!!)) {
+                                d.invokeOnCompletion { throw IllegalStateException("handler (test)") }
+                            }
+                        }
+                        for (st in streams) {
+                            st.output.writeFully("early".encodeToByteArray())
+                            st.output.flush()
+                        }
+                        p.net.release(p.clientIo.localAddress)
+                        for (st in streams) {
+                            assertFailsWith<QuicException.StreamError.EarlyDataRejected> { st.sentFinalSize!!.await() }
+                            assertFailsWith<QuicException.StreamError.EarlyDataRejected> { st.receivedFinalSize!!.await() }
+                            assertFailsWith<QuicException.StreamError.EarlyDataRejected> { st.awaitSendStopped() }
+                            st.awaitFinished()
+                        }
+                        assertEquals(ZeroRttOutcome.Rejected, told.await())
+                        second.awaitHandshake()
+                        assertEquals(false, second.earlyDataAccepted)
+                        assertEquals("three", second.echo("three"), "a new stream after the rejection")
                         second.close()
                     } finally {
                         server.close()

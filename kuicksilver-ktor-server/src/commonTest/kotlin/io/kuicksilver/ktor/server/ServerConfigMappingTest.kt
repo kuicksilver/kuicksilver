@@ -354,7 +354,10 @@ class ServerConfigMappingTest {
         assertTrue(bridge is KtorLogBridge)
         bridge.log(io.kuicksilver.quic.LogLevel.Warn, "endpoint warning")
         log.assertLogged("WARN", "endpoint warning")
-        assertSame(log, engine.log, "the engine's own lines go to environment.log too")
+        engine.log.warn("engine warning") // the engine's own lines go to environment.log too
+        log.assertLogged("WARN", "engine warning")
+        engine.log.debug("engine detail") // a logger decides itself which debug lines it takes
+        assertTrue("engine detail" in log.debugs, "${log.debugs}")
         val own = KuicksilverLogger.None
         assertSame(own, kuicksilverServer(log, configure = { observability { logger = own } }) {}.engine.quicLogger)
     }

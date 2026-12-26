@@ -25,6 +25,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -39,11 +40,13 @@ class ConnectionPoolTest {
     ) : PooledConnection(route, createdAt) {
         val transportCloses = AtomicInt(0)
         var peerClosed = false
+        var closeFails = false
 
         override val isOpen: Boolean get() = !closed && !peerClosed
 
         override fun closeTransport() {
             transportCloses.addAndFetch(1)
+            if (closeFails) throw IllegalStateException("close fails (test): $route")
         }
     }
 
@@ -210,6 +213,21 @@ class ConnectionPoolTest {
             assertEquals(0, p.liveCount)
             assertEquals(0, p.routeCount)
             assertEquals(1, c.transportCloses.load())
+        }
+
+    /** One close that throws leaves no other expired connection open; the failure still reaches the reaper, which logs it. */
+    @Test fun aFailingCloseLeavesNoOtherExpiredConnectionOpen() =
+        test {
+            val p = pool(idle = 1000)
+            val all = listOf("a", "b", "c").map { p.get(it) }
+            all[0].closeFails = true
+            all[1].closeFails = true
+            for (c in all) p.release(c)
+            now = 1000
+            val e = assertFailsWith<IllegalStateException> { p.evictExpired() }
+            assertEquals(listOf(1, 1, 1), all.map { it.transportCloses.load() })
+            assertEquals(1, e.suppressedExceptions.size, "the second failure goes with the first")
+            assertEquals(0, p.liveCount)
         }
 
     @Test fun connectionsPastTheirLifetimeAreNotReused() =

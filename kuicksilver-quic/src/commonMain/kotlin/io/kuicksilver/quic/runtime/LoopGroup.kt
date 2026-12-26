@@ -351,7 +351,7 @@ internal class LoopGroup private constructor(
                 val port = first.io.localAddress.port
                 while (ios.size < config.loops) ios += open(local.withLiteralHost(port)).io
             } catch (e: Throwable) {
-                for (io in ios) io.close()
+                closeSockets(Releaser(e), ios, emptyList())
                 throw e
             }
             // every loop listens on the preferred addresses too, sharing each port as it shares the main one (SO_REUSEPORT): the kernel
@@ -363,15 +363,13 @@ internal class LoopGroup private constructor(
                         EndpointLoop.openPreferred(config, first.io.localAddress) { at ->
                             val s = open(at)
                             if (!s.reusePort) {
-                                s.io.close()
-                                throw UnsupportedOperationException(NO_REUSEPORT)
+                                throw UnsupportedOperationException(NO_REUSEPORT).also { e -> Releaser(e).release { s.io.close() } }
                             }
                             s.io
                         }
                 }
             } catch (e: Throwable) {
-                for (l in preferred) for (p in l) p.close()
-                for (io in ios) io.close()
+                closeSockets(Releaser(e), ios, preferred)
                 throw e
             }
             return create(config, ios, preferred = preferred)

@@ -36,6 +36,7 @@ import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.activePath
 import io.kuicksilver.quic.awaitFinished
 import io.kuicksilver.quic.holdPeerStreamCredit
+import io.kuicksilver.quic.lastResort
 import io.kuicksilver.quic.qlogRecorder
 import io.kuicksilver.quic.receiveAborted
 import io.kuicksilver.quic.receivedAll
@@ -75,6 +76,10 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
+// one object each for every session
+private val SESSION_NAME = CoroutineName("http3")
+private val DRAIN_NAME = CoroutineName("http3-drain")
+
 /**
  * The runtime of one HTTP/3 connection (RFC 9114 section 6): our control and QPACK streams, the peer's unidirectional
  * streams (read greedily, RFC 9308 section 4.4), SETTINGS, and connection errors. Every coroutine runs on one
@@ -91,7 +96,13 @@ internal class H3Session(
     val isServer: Boolean get() = role == Http3Role.Server
     val dispatcher: kotlinx.coroutines.CoroutineDispatcher = dispatcherForTest ?: Dispatchers.Default.limitedParallelism(1)
     internal val job = SupervisorJob()
-    val scope = CoroutineScope(job + dispatcher + CoroutineName("http3"))
+
+    /**
+     * [lastResort] here and in [afterEnd]: what leaves one of their coroutines is counted and logged by the endpoint, never
+     * handed to the thread's uncaught handler, which on Android and Kotlin/Native ends the process. Before the job in both:
+     * what stands before it is shared by the contexts of all coroutines, what follows it is copied into each.
+     */
+    val scope = CoroutineScope(SESSION_NAME + quic.lastResort + job + dispatcher)
 
     init {
         // the leak sentinel's record of this session (off in production: one read): it ends with the session's coroutines
@@ -100,7 +111,7 @@ internal class H3Session(
     }
 
     /** Where [launchDrainer] readers run: outside [scope], so one started after the connection ended still runs. */
-    internal val afterEnd = CoroutineScope(SupervisorJob() + dispatcher + CoroutineName("http3-drain"))
+    internal val afterEnd = CoroutineScope(DRAIN_NAME + quic.lastResort + SupervisorJob() + dispatcher)
 
     /** How [DRAIN_GRACE] is measured; a test replaces it to end the grace without real time passing. */
     internal var drainTimer: suspend (Duration) -> Unit = { delay(it) }

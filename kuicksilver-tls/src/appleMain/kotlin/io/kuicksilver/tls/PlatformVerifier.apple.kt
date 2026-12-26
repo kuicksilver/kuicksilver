@@ -58,6 +58,8 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_queue_t
 import platform.posix.memcpy
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.resume
 
 internal actual val platformTrustViaOpenSsl: Boolean = false
@@ -111,6 +113,7 @@ internal actual object PlatformVerifier {
     /** Test hook: evaluate as of this time (seconds since 1970, `SecTrustSetVerifyDate`) instead of now, so a fixture never expires. */
     internal var verifyDateForTest: Long? = null
 
+    @OptIn(ExperimentalAtomicApi::class)
     actual suspend fun evaluate(
         chain: List<Certificate>,
         host: HostName,
@@ -136,27 +139,43 @@ internal actual object PlatformVerifier {
                 val q = queue
                 started = true
                 dispatch_async(q) {
+                    // Runs on the queue, where nothing may be thrown (no caller: Kotlin/Native ends the process): the first
+                    // answer reads the outcome, releases everything and resumes; whatever fails on the way is a rejection.
+                    // A cancelled caller's resume is ignored
+                    val answered = AtomicInt(0)
+
+                    fun answer(outcome: () -> PlatformVerdict) {
+                        if (!answered.compareAndSet(0, 1)) return
+                        val r =
+                            try {
+                                try {
+                                    outcome()
+                                } finally {
+                                    release(owned)
+                                }
+                            } catch (e: Throwable) {
+                                evaluationFailed(e)
+                            }
+                        cont.resume(r)
+                    }
                     // SecTrustEvaluateAsyncWithError still uses the trust after it handed the answer to another thread of the
                     // queue, and its own hold ends with that answer: without this one the answer frees it under the call
                     CFRetain(trust)
                     try {
                         evaluator(trust, q, host.value) { ok, error ->
-                            // runs on the queue: read the outcome, then release everything; a cancelled caller's resume is ignored
-                            val r =
-                                try {
-                                    // the chain SecTrust built, leaf first and its anchor last; when it cannot be read, pins see the
-                                    // leaf alone (as on the JDK) and the level holds on the presented chain (platformLevel)
-                                    if (ok) {
-                                        val built = validatedChain(trust)
-                                        PlatformVerdict(VerifyResult.Accepted(built ?: chain.take(1)), built)
-                                    } else {
-                                        PlatformVerdict(rejection(error, host, chain), null)
-                                    }
-                                } finally {
-                                    release(owned)
+                            answer {
+                                // the chain SecTrust built, leaf first and its anchor last; when it cannot be read, pins see the
+                                // leaf alone (as on the JDK) and the level holds on the presented chain (platformLevel)
+                                if (ok) {
+                                    val built = validatedChain(trust)
+                                    PlatformVerdict(VerifyResult.Accepted(built ?: chain.take(1)), built)
+                                } else {
+                                    PlatformVerdict(rejection(error, host, chain), null)
                                 }
-                            cont.resume(r)
+                            }
                         }
+                    } catch (e: Throwable) {
+                        answer { evaluationFailed(e) }
                     } finally {
                         CFRelease(trust)
                     }
@@ -166,6 +185,10 @@ internal actual object PlatformVerifier {
             if (!started) release(owned)
         }
     }
+
+    /** [e] kept the evaluation from an answer: the chain was not found trusted, so it is not. */
+    private fun evaluationFailed(e: Throwable): PlatformVerdict =
+        PlatformVerdict(VerifyResult.Rejected(VerifyReason.Custom("the platform's evaluation failed: ${e::class.simpleName}")), null)
 
     /** The SecTrust for [chain] and [host], or null when a certificate does not parse; every created object goes to [owned]. */
     private fun createTrust(

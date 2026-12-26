@@ -314,6 +314,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.UnreadContentCreditTe
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.UnreadContentCreditTest.negative_unreadContentStaysWithinTheLargestConnectionWindow
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.UnreadContentCreditTest.negative_unreadResponsesLeaveTheConnectionCreditForOthers
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.UnreadContentCreditTest.oneUnreadResponseMovesNoWindow
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.core.WriterWakeModelTest.everyRefusedWriterIsWoken
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.frame.FrameCodecTest.errorCodesOfSection7
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.frame.FrameCodecTest.negative_dataOnStreamZero
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.frame.FrameCodecTest.negative_frameAboveMaxFrameSizeIsFrameSizeError
@@ -598,6 +599,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.MemoryNetTest.withoutADela
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.aNameIsServedThroughTheFamilyWithDontFragment
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.aPayloadIsCountedAsSentWhenItsSendReturnsNotWhenTheTargetHasIt
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.aReportReadBeforeTheSendReturnsClosesTheTunnel
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.aTunnelWhoseSocketFailsToCloseEndsAsAnyOther
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.anIpv4SocketReportingIpv6DoesNotRefuseIpv6Targets
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.capsuleProtocolFieldNotRequiredWhenConfigured
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.clientKeys
@@ -631,6 +633,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_clientThatDisappearsFreesTheTunnel
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_datagramFromAnotherSourceIsDiscarded
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_dnsFailureAndTimeoutAreRefusedWithProxyStatus
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_failingClosesOfTunnelSocketsAreOneLine
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_forbiddenTargetsAreRefusedByDefault
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_invalidTargetValuesAndPathsAreRefused
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_localhostNamesAreLoopbackAndNeverLookedUp
@@ -901,6 +904,13 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.qpack.QpackStaticGapTest.n
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.qpack.RfcAppendixBTest.appendixBInSequence
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.qpack.StaticTableTest.entriesMatchRfc
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.qpack.StaticTableTest.findExactAndName
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ApplicationHandlerTest.aBodyWhoseCancelThrowsLeavesTheEarlyResponse
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ApplicationHandlerTest.aThrowingHandlerOfAWebTransportSessionsEndStillEndsItsStreams
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ApplicationHandlerTest.aThrowingHandlerOfClosedDoesNotHoldTheSessionsEnd
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ApplicationHandlerTest.negative_aBodyWhoseCancelThrowsDoesNotReplaceTheRequestsFailure
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ApplicationHandlerTest.negative_aThrowingHandlerOfClosedDoesNotKeepTheConnectionErrorFromThePeer
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ApplicationHandlerTest.throwingHandlersOfAMessageLeaveTheConnectionServing
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ApplicationHandlerTest.whatLeavesACoroutineOfTheSessionIsCounted
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyCancelTest.cancelledRequestBodyStopsTheStreamAtOnce
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyCancelTest.cancelledResponseBodyStopsTheStreamAtOnce
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyCancelTest.negative_aCancelledResponsePumpFailsTheBodyWithAKeptCause
@@ -1494,6 +1504,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportF
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportFlowControlTest.negative_aFlowControlCloseLeavesNoReaderOfTheSessionInTheDrainers
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportFlowControlTest.negative_aSlotGivenBackWakesTheNextOpen
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportFlowControlTest.negative_aStreamStoppedBeforeItsReaderRanGivesItsCreditBack
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportFlowControlTest.negative_aThrowingHandlerOfTheStallEndsNothing
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportFlowControlTest.negative_awaitContentOfIdleOpenStreamsGivesCreditBack
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportFlowControlTest.negative_bidiStreamBeyondTheLimitClosesTheSession
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WebTransportFlowControlTest.negative_cancelledReadsLoseNoBytes
@@ -1914,6 +1925,7 @@ kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAp
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aLookupQueuedBehindARunWithoutACallerIsServed
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aLookupQueuedBehindAnOverrunRunsOnTheNextThread
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aLookupsHangingDownloadIsRemembered
+kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aNativeFunctionThatFailsIsTheScriptsException
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aNetworkChangeDuringADownloadLeavesItsConnectionBehind
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aNetworkChangeForgetsTheLastNetworksScripts
 kuicksilver-ktor-client/src/appleTest	io.kuicksilver.ktor.client.pac.PacEngineAppleTest.negative_aNetworkThatComesBackIsTheSameOne
@@ -2023,6 +2035,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.AltSvcTest.quo
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.AltSvcTest.removeAlternativeKeepsTheOthers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.AltSvcTest.replacesAllEntriesOfOrigin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.AltSvcTest.status421LeavesEntries
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BackgroundFailuresTest.theLineNamesTheTaskAndTheFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BindOnSamePortTest.aFailingReleaseDoesNotHideTheBindFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BindOnSamePortTest.aFailureThatIsNoTakenPortIsThrownAtOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.BindOnSamePortTest.aTakenPortIsRetried
@@ -2374,6 +2387,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.preferredAndH3OnlyGoThroughAnEchRecordEndpoint
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.rejectionIsRetriedOnceOverHttp3
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEchTest.rejectionIsRetriedOnceWithTheRetryConfigurationsOverTcp
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.aBodyWhoseCancelThrowsStillReleasesItsHttp2Stream
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.aDeadAlternativeReportsAltSvcRaceAndBrokenMark
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.aFailedExchangeStillReleasesItsConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.aListenerThrowingCancellationNeverFailsTheCall
@@ -2617,6 +2631,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3Endpoi
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3EndpointChoiceTest.negative_aCloseDuringTheBindLeavesNoEndpoint
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3EndpointChoiceTest.negative_aServerElsewhereIsReachedFromTheWildcard
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3EndpointCloseTest.closeClosesEveryEndpoint
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3LostEndpointTest.aFailingCloseInAnEvictionPassLeavesNothingElseOpen
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3LostEndpointTest.negative_aClosedClientBindsNoReplacement
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3LostEndpointTest.negative_aLostEndpointSocketIsReplacedForTheNextConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH3LostEndpointTest.negative_aLostSocketDoesNotMarkTheAlternativeBroken
@@ -3251,6 +3266,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectTimeoutMessageTest.httpTimeoutsConnectTimeoutIsTheOneNamed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPlanTest.everyRowOfThePlan
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPlanTest.negative_aTakenTcpTwinGetsAnotherPair
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.aFailingCloseLeavesNoOtherExpiredConnectionOpen
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.aFullRouteDoesNotHoldUpOthers
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.aReleaseWithManyRoutesWaitingLooksAtFewOfThem
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ConnectionPoolTest.aRouteWhoseOwnConnectionMakesRoomIsStillCounted
@@ -3373,6 +3389,9 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsTest.n
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsTest.oneStarIsExactlyOneLabel
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsTest.textPinsAreOkHttpsForm
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.HostPinsTest.twoStarsAreAnyNumberOfLabelsNoneIncluded
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.IdleReaperTest.aForeignCancellationAndAFailingLoggerDoNotEndIt
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.IdleReaperTest.aPassThatThrowsEndsNeitherLaterPassesNorTheOtherPool
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.IdleReaperTest.cancelledInsideAPassItEnds
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.aBlockThatEndsDuringAHoldIsNoTimeout
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.aBodyThatKeepsMovingNeverTimesOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.InactivityTest.aHoldOutlastsTheTransportsProgress
@@ -3484,6 +3503,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aLookupFromTheOldNetworkIsNotJoinedNorKeptAfterAChange
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aMappedHostMeetsItsIpv4Entries
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aStandInForAScriptNotRunNowIsNotKept
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aThrowingLoggerDoesNotFailTheLookup
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aWpadDetectionFromTheOldNetworkMarksNoFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_brokenPercentEncodingInUserInfoKeepsTheSecretOutOfTheMessage
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_failedPacFallsToTheNextEntryWithAWarning
@@ -4896,6 +4916,8 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3HeaderDea
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3HeaderDeadlineTest.negative_aLongerFieldSectionDeadlineIsCutToTheRequestHeadDeadline
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3IdleCloseTest.openRequestHoldsTheGoAwayOff
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.Http3IdleCloseTest.requestAtTheDeadlineRestartsTheIdleTime
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.aPassThatFailsUnexpectedlyIsNamedInTheLog
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.aPassThatThrowsDoesNotEndTheWatcher
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.chainCompletedAfterReloadIsAppliedOneSettleLater
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.chainCutBetweenCertificatesIsNotServed
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.chainWrittenBeforeKeyRetriesUntilPairMatches
@@ -4905,6 +4927,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWa
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.pollingOnVirtualTime
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.IdentityFileWatcherTest.unchangedFilesNeverReload
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.changedFileIsStapledAfterTheReload
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.negative_aThrowingLoggerFailsNeitherTheStartNorTheWatcher
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.negative_engineWarnsAtStartupAboutAResponseItCannotStaple
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.negative_reloadedResponseTooLargeForTls13IsNamed
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.OcspFileWatcherTest.negative_responseThatStopsBeingStapledIsLoggedOnce
@@ -5168,6 +5191,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.h
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.identityTurnsPortConnectorIntoTls
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.keepAliveTwoRequests
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_aResponseCutByTheStopDoesNotEndAsComplete
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_aThrowingApplicationLogDoesNotStopTheListener
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_aThrowingLoggerDoesNotStopTheListener
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_gracefulStopWaitsForALargeResponseInFlight
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH1Test.negative_ipv6ConnectorListensOnItsAddressOnly
@@ -5677,6 +5701,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.UpgradeDispatc
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.UpgradeDispatcherTest.whateverElseThereIsGoesToTheCalls
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.UpgradeDispatcherTest.withoutARelayTheApplicationsCoroutinesStayOnTheCalls
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.WebSocketHeldEndTest.negative_noPongIsWrittenBesideTheEnginesEnd
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.WebTransportCreditStallTest.aReportThatThrowsGoesNoFurther
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.WebTransportCreditStallTest.aStallIsReportedOnce
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.WebTransportCreditStallTest.negative_aSessionThatCannotSayIsNotWatched
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.WebTransportCreditStallTest.negative_nothingAfterTheHandlerEnded
@@ -6488,8 +6513,11 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.aGroupOnAPort
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.aPortableSocketReceivesWhileTheIoThreadsAreBlocked
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.anEndpointReceivesWhileTheIoThreadsAreBlocked
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.UdpThreadsTest.onlyAnEndpointsSocketHasAThreadOfItsOwn
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.aWaiterIsWokenByCreditAfterAnotherOneWasCancelled
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.bothWaitersAreWokenByCredit
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.negative_localResetEndsTheWait
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.negative_peerStopEndsTheWait
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.theLastWaiterCancelledGivesTheWriterUp
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.BlockedReportSendTest.aWaitForConnectionCreditIsReported
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.BlockedReportSendTest.aWaitForStreamCreditIsReported
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.BlockedReportSendTest.aWriteWithoutConnectionCreditIsReported
@@ -6866,6 +6894,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_earlyStreamResetThroughARetryThenARejectionFailsItsSize
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_everyStreamWithEarlyDataSaysSo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_rejectedEarlyStreamsResetAndNeverAcknowledgedFailAndGo
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_rejectionWithHandlersThatThrowReachesEveryStream
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.negative_sendStoppedWatcherOfARejectedStreamEnds
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.rejectedZeroRttFailsEarlyStreamsAndTheConnectionGoesOn
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.requiredWithoutTicketFails
@@ -7729,6 +7758,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.SecondClientHelloTest.n
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.SecondClientHelloTest.theSameTransportParametersAgainChangeNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.SecondClientHelloTest.theUpgradeGoesThroughAHelloRetryRequest
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.SendContinuationTest.quantumLimitedPollArmsTheNextSend
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.SenderWakeModelTest.everyRefusedWriterIsWoken
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.StreamFinalSizeTest.finOnAStoppedHalfIsReported
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.StreamFinalSizeTest.negative_resetAfterEverythingWasAcknowledgedSendsNothing
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.StreamFinalSizeTest.negative_resetAfterResetAtIsReportedOnce
@@ -8479,6 +8509,16 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.EndpointLoopCleanupT
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.EndpointLoopCleanupTest.aLoopThatFailsToStartIsClosedWhole
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.EndpointLoopCleanupTest.aLoopWhoseLastBatchCannotBeAllocatedFreesTheOthers
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.EndpointLoopCleanupTest.aSocketWhoseCloseThrowsDoesNotKeepTheEndpointFromFreeingTheRest
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.FailingSocketCloseTest.aConnectionThatFailsTwiceInOneFlushEndsAlone
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.FailingSocketCloseTest.aConnectionWhoseEndHandlerThrowsStillEndsWhole
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.FailingSocketCloseTest.aConnectionWhosePathSocketFailsToCloseLeavesTheTimersRunning
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.FailingSocketCloseTest.aFinalSizeHandlerThatThrowsLeavesItsConnectionUp
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.FailingSocketCloseTest.aPathWhoseSocketFailsToCloseIsGone
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.FailingSocketCloseTest.aPreferredAddressSocketThatFailsToCloseDoesNotKeepTheOtherOpen
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.FailingSocketCloseTest.aSocketTheConnectionCannotTakeKeepsTheReasonWhenItsCloseFails
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.FailingSocketCloseTest.anEndpointThatDiesTellsEveryConnectionAndConnectWhateverThrows
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.FailingSocketCloseTest.anEndpointWhoseSocketFailsToCloseIsClosedWhole
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.FailingSocketCloseTest.twoFinalSizeHandlersThatThrowInOneTurnLeaveTheEndpointUp
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.IdleDrainTest.aConnectionMadeAfterASleepIsNotChargedForIt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.IdleDrainTest.aPacketReadAfterASleepKeepsTheConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.IdleDrainTest.aPacketThatWaitedThroughASleepKeepsTheConnection
@@ -8557,6 +8597,13 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UnacceptedStreamLimi
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UnacceptedStreamLimitTest.negative_anAcceptorCancelledWhileTheResetIsConsumedLosesNoStream
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UnacceptedStreamLimitTest.negative_resetBidiStreamsDoNotBypassTheLimitOfUnacceptedStreams
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UnacceptedStreamLimitTest.negative_resetUniStreamsDoNotBypassTheLimitOfUnacceptedStreams
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UncaughtFailureLogTest.aCancelledTaskIsNoFailure
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UncaughtFailureLogTest.aLoggerThatThrowsThereChangesNothing
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UncaughtFailureLogTest.oneKindDoesNotKeepBackTheOthersLine
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UncaughtFailureLogTest.theFirstOneIsNamedAndABurstIsOneLineAMinute
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UncaughtFailureLogTest.theLineSaysWhoseFailureItWas
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UnownedFailuresTest.aForeignConnectionReportsThereAndOursToItsEndpoint
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.runtime.UnownedFailuresTest.eachKindHasALineAMinute
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.blockedReportsAreRepeatedOnlyWhileTheyHold
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.blockedSenderReportsDataBlockedOncePerLimit
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.BlockedFramesTest.lostDataBlockedIsSentAgainWhileStillBlocked
@@ -9254,6 +9301,7 @@ kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleBuiltPathTest.negative_cus
 kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleBuiltPathTest.negative_secTrustRefusalOfAWeakChainIsBadCertificate
 kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleBuiltPathTest.platformAcceptsAWeakCrossCertificateOffItsPath
 kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleTrustAsyncTest.negative_anAnswerInsideTheEvaluatorDoesNotFreeTheTrust
+kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleTrustAsyncTest.negative_anEvaluationThatThrowsIsARejection
 kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleTrustAsyncTest.negative_pinsNeverReplaceThePlatformBase
 kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleTrustAsyncTest.offlineEvaluationAllowsNoNetworkFetch
 kuicksilver-tls/src/appleTest	io.kuicksilver.tls.AppleTrustAsyncTest.pinsOnTopOfThePlatformBase

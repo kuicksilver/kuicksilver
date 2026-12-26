@@ -8,15 +8,22 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.awaitSendCredit
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.runtime.ConnectionRuntime
+import io.kuicksilver.quic.runtime.StreamRuntime
 import io.kuicksilver.quic.sendCredit
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -54,4 +61,74 @@ class AwaitSendCreditTest {
     @Test fun negative_peerStopEndsTheWait() = assertEquals(0L, waitThenEnd(stop = true))
 
     @Test fun negative_localResetEndsTheWait() = assertEquals(0L, waitThenEnd(stop = false))
+
+    /**
+     * Two calls wait on one stream and one is cancelled. The core knows one refused writer per stream: the cancelled call gave
+     * it up for both, and the other slept with credit there until the connection ended.
+     */
+    private fun withTwoWaiters(test: suspend TwoWaiters.() -> Unit) =
+        runBlocking {
+            withTimeout(30.seconds) {
+                ApiPair.open(serverQuic = quicConfig { flowControl { initialStreamWindow = 16_384 } }).use { p ->
+                    val (c, s) = p.connect()
+                    val st = c.openBidi()
+                    st.output.writeFully(ByteArray(16_384), 0, 16_384)
+                    st.output.flush()
+                    val loop = (c as ConnectionRuntime).loopDispatcherForTest
+                    while (st.sendCredit() > 0) yield()
+                    val kept = async(start = CoroutineStart.UNDISPATCHED) { st.awaitSendCredit() }
+                    val other = async(start = CoroutineStart.UNDISPATCHED) { st.awaitSendCredit() }
+                    val waits = TwoWaiters(c, s, st, kept, other)
+                    while (withContext(loop) { waits.registered } < 2) yield()
+                    while (!waits.blocked()) yield() // the stream counts as blocked once the last credited byte was sent
+                    waits.test()
+                }
+            }
+        }
+
+    private class TwoWaiters(
+        val connection: ConnectionRuntime,
+        val peer: io.kuicksilver.quic.QuicConnection,
+        val stream: io.kuicksilver.quic.QuicStream,
+        val kept: kotlinx.coroutines.Deferred<Long>,
+        val other: kotlinx.coroutines.Deferred<Long>,
+    ) {
+        /** Read on the loop. */
+        val registered: Int get() = (stream as StreamRuntime).creditWaitersForTest
+
+        /** The peer reads all it got, which raises the stream's limit. */
+        suspend fun grantCredit() {
+            peer.acceptStream().input.readExactly(16_384)
+        }
+
+        suspend fun blocked(): Boolean = withContext(connection.loopDispatcherForTest) { connection.core.streams.flowBlocked() }
+    }
+
+    @Test fun aWaiterIsWokenByCreditAfterAnotherOneWasCancelled() =
+        withTwoWaiters {
+            other.cancelAndJoin()
+            grantCredit()
+            assertTrue(withTimeoutOrNull(10.seconds) { kept.await() }.let { it != null && it > 0 }, "credit came, the waiter sleeps on")
+        }
+
+    @Test fun bothWaitersAreWokenByCredit() =
+        withTwoWaiters {
+            grantCredit()
+            assertTrue(kept.await() > 0)
+            assertTrue(other.await() > 0)
+            assertEquals(0, withContext(connection.loopDispatcherForTest) { registered }, "no wait is left counted")
+        }
+
+    @Test fun theLastWaiterCancelledGivesTheWriterUp() =
+        withTwoWaiters {
+            kept.cancelAndJoin()
+            assertTrue(blocked(), "one still waits")
+            other.cancelAndJoin()
+            assertTrue(!blocked(), "nobody waits: the stream is not blocked any more")
+            // and a wait that starts after that is registered anew
+            val again = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async { stream.awaitSendCredit() }
+            while (!blocked()) yield()
+            grantCredit()
+            assertTrue(again.await() > 0)
+        }
 }

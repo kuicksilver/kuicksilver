@@ -9,10 +9,13 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.network.sockets.openReadChannel
+import io.ktor.server.request.receiveText
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.LineEnding
 import io.ktor.utils.io.readLine
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
@@ -25,6 +28,7 @@ import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.TlsRole
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -281,6 +285,48 @@ class ClientEventListenerTest {
             val e = events.events
             assertEquals(e.count { it.startsWith("acquired") }, e.count { it.startsWith("released") }, "$e")
             assertTrue(e.any { it.startsWith("released") }, "$e")
+        }
+
+    /** The channel of an HTTP/2 request's body is the application's: one whose `cancel` throws still gives the stream back. */
+    @Test fun aBodyWhoseCancelThrowsStillReleasesItsHttp2Stream() =
+        clientTest {
+            val (server, port) =
+                testServer(
+                    configure = { http2 { enabled = true } },
+                ) { routing { post("/") { call.respondText(call.receiveText()) } } }
+            val released = CompletableDeferred<HttpProtocolVersion>()
+            val events =
+                object : KuicksilverEventListener() {
+                    override fun connectionReleased(
+                        request: HttpRequestData,
+                        protocol: HttpProtocolVersion,
+                        kept: Boolean,
+                    ) {
+                        released.complete(protocol)
+                    }
+                }
+
+            class ThrowingCancel(
+                private val inner: ByteReadChannel,
+            ) : ByteReadChannel by inner {
+                override fun cancel(cause: Throwable?) = throw IllegalStateException("cancel fails (test)")
+            }
+            try {
+                testClient(engine = { observability { eventListener = events } }).use { c ->
+                    val r =
+                        c.post("https://127.0.0.1:$port/") {
+                            setBody(
+                                object : io.ktor.http.content.OutgoingContent.ReadChannelContent() {
+                                    override fun readFrom(): ByteReadChannel = ThrowingCancel(ByteReadChannel("hello".encodeToByteArray()))
+                                },
+                            )
+                        }
+                    assertEquals("hello", r.bodyAsText())
+                    assertEquals(HttpProtocolVersion.HTTP_2_0, withTimeout(5.seconds) { released.await() })
+                }
+            } finally {
+                server.stop(100, 500)
+            }
         }
 
     @Test fun aThrowingListenerNeverFailsTheCall() =

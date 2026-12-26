@@ -35,6 +35,7 @@ import io.kuicksilver.http3.runtime.connect
 import io.kuicksilver.http3.runtime.drains
 import io.kuicksilver.http3.runtime.handOver
 import io.kuicksilver.http3.runtime.qlog
+import io.kuicksilver.http3.runtime.settle
 import io.kuicksilver.native.LeakRegistry
 import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.QuicException
@@ -176,7 +177,8 @@ internal class WtSessionImpl(
         h3.scope.launch {
             h3.wtTimer(STALL_AFTER)
             if (flow?.blockedAtZero() == true && !closedInfo.isCompleted) {
-                creditStall.complete(
+                h3.settle(
+                    creditStall,
                     "WebTransport session $sessionId: the draft-14 peer declared flow control by SETTINGS_WT_MAX_SESSIONS " +
                         "alone, so its initial limits are 0, and has sent no WT_MAX_STREAMS or WT_MAX_DATA in $STALL_AFTER: " +
                         "our streams and data wait for it (draft-14 sections 5.1, 5.5)",
@@ -274,7 +276,7 @@ internal class WtSessionImpl(
             h3.closed.invokeOnCompletion {
                 val cause = if (h3.closed.isCompleted && !h3.closed.isCancelled) h3.closed.getCompleted() else it
                 reader.invokeOnCompletion {
-                    if (closedInfo.complete(WebTransportCloseInfo(0, "", cause ?: sessionClosed()))) {
+                    if (h3.settle(closedInfo, WebTransportCloseInfo(0, "", cause ?: sessionClosed()))) {
                         bidiIn.close()
                         uniIn.close()
                         datagramsIn.close()
@@ -405,7 +407,7 @@ internal class WtSessionImpl(
         /** A local close waits for the CONNECT stream's end here; [close] waits outside its non-cancellable part instead. */
         awaitLocalEnd: Boolean = true,
     ): Boolean {
-        if (!closedInfo.complete(info)) return false
+        if (!h3.settle(closedInfo, info)) return false
         connectionEnd?.dispose()
         val caller = currentCoroutineContext()[Job] // the capsule reader when the peer ended the session: it reads on to the FIN
         // not cancellable: [closed] is already complete, so a caller cancelled from here on must not leave the rest
@@ -555,7 +557,7 @@ internal class WtSessionImpl(
         h3.scope.launch { end() }.invokeOnCompletion { cause ->
             if (cause == null) return@invokeOnCompletion
             val lost = if (h3.closed.isCompleted && !h3.closed.isCancelled) h3.closed.getCompleted() else null
-            if (closedInfo.complete(if (lost != null) WebTransportCloseInfo(0, "", lost) else info)) {
+            if (h3.settle(closedInfo, if (lost != null) WebTransportCloseInfo(0, "", lost) else info)) {
                 connectionEnd?.dispose()
                 bidiIn.close()
                 uniIn.close()

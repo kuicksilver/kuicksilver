@@ -716,6 +716,19 @@ class PacEngineAppleTest {
             assertEquals(0, PacRunner.abandonedThreads)
         }
 
+    /** A native function that fails is the script's exception: one that catches it goes on, else there is no answer; nothing else ends. */
+    @Test fun negative_aNativeFunctionThatFailsIsTheScriptsException() =
+        runBlocking {
+            host.onMyAddressEx = { error("no address") }
+            val catching =
+                "function FindProxyForURL(url, host) { " +
+                    "try { myIpAddressEx(); } catch (e) { return 'PROXY caught.test:1'; } return 'DIRECT'; }"
+            assertEquals("PROXY caught.test:1", PacRunner.findProxy("catching", catching, "https://a/", "a", 5_000))
+            val plain = "function FindProxyForURL(url, host) { myIpAddressEx(); return 'DIRECT'; }"
+            assertEquals(null, PacRunner.findProxy("plain", plain, "https://a/", "a", 5_000), "a script that throws has no answer")
+            assertEquals("PROXY ok.test:1", PacRunner.findProxy("ok", ok, "https://b/", "b", 5_000))
+        }
+
     /** A run is over its own limit, not over the shorter one a later run has left: that one waits for its turn. */
     @Test fun negative_aRunWithLessTimeLeftDoesNotGiveUpTheOneBeforeIt() =
         runBlocking {

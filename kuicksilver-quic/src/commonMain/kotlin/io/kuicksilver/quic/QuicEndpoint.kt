@@ -9,6 +9,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.quic.runtime.LoopGroup
+import io.kuicksilver.quic.runtime.UnownedFailures
 import kotlin.time.Duration
 
 /**
@@ -399,6 +400,39 @@ public suspend fun QuicStream.sendMovedAt(): TimeMark = (this as? io.kuicksilver
 @InternalKuicksilverApi
 public fun QuicStream.sinceSendMoved(mark: TimeMark): kotlin.time.Duration =
     (this as? io.kuicksilver.quic.runtime.StreamRuntime)?.let { it.loop.now() - mark } ?: kotlin.time.Duration.INFINITE
+
+/**
+ * [e] came out of the application's own code, called by a protocol on [this] connection where no caller takes it (a completion
+ * handler attached to a Deferred, the cancel of a request body): counted in
+ * [EndpointStats.uncaughtFailures] and logged by the endpoint as the application's failure. Any thread; never throws. A
+ * connection of another implementation has no endpoint that counts: its failures are logged to [KuicksilverLogger.Default].
+ */
+@InternalKuicksilverApi
+public fun QuicConnection.reportHandlerFailure(e: Throwable) {
+    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.reportHandlerFailure(e) ?: UnownedFailures.shared.handlerFailed(e)
+}
+
+/**
+ * The close of [socket], one a protocol on [this] connection opened, threw [e]: a warning in the endpoint's log, as for a
+ * socket of its own, at most one line a minute; for null and connections of other implementations in
+ * [KuicksilverLogger.Default]. Any thread; never throws.
+ */
+@InternalKuicksilverApi
+public fun QuicConnection?.reportFailedClose(
+    socket: DatagramIo,
+    e: Throwable,
+) {
+    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.reportFailedClose(socket, e) ?: UnownedFailures.shared.closeFailed(socket, e)
+}
+
+/**
+ * The last resort of a protocol's own coroutines on [this] connection: a failure no caller takes is counted in
+ * [EndpointStats.uncaughtFailures] and logged by the endpoint, as one of its own coroutines. One object for every connection of
+ * an endpoint's loop. For connections of other implementations it logs the failure to [KuicksilverLogger.Default].
+ */
+@InternalKuicksilverApi
+public val QuicConnection.lastResort: kotlinx.coroutines.CoroutineExceptionHandler
+    get() = (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.lastResort ?: UnownedFailures.shared.lastResort
 
 /**
  * Waits until a write to [this] stream takes at least one byte without waiting ([sendCredit] above 0) and returns that

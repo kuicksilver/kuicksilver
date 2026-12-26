@@ -256,6 +256,58 @@ class IdentityFileWatcherTest {
             r.close()
         }
 
+    /** A pass that throws (here the logger, at the line of a damaged file) is a failed one: the file is looked at again. */
+    @Test fun aPassThatThrowsDoesNotEndTheWatcher() =
+        runTest {
+            val r = servingA()
+            var thrown = 0
+            val log =
+                object : Logger by KtorSimpleLogger("io.kuicksilver.test") {
+                    override fun warn(message: String) {
+                        thrown++
+                        throw IllegalStateException("log fails")
+                    }
+                }
+            val w = watcher(r, log)
+            files["chain.pem"] = "damaged"
+            val job = launch { w.run(1.hours) }
+            runCurrent()
+            assertEquals(1, thrown)
+            files["key.pem"] = keyB
+            files["chain.pem"] = chainB
+            advanceTimeBy(2.seconds + 1.milliseconds) // the retry after a second, then the second read one settle later
+            assertEquals(leafB, r.current.chain[0])
+            job.cancel()
+            job.join() // cancelled, not failed: a watcher still ends with its scope
+            assertTrue(job.isCancelled)
+            r.close()
+        }
+
+    /** What a check does not take itself, a cancellation of another job or an Error, is logged once for a row of them and tried again. */
+    @Test fun aPassThatFailsUnexpectedlyIsNamedInTheLog() =
+        runTest {
+            val r = servingA()
+            val log = AllLines()
+            var failure: Throwable? = kotlinx.coroutines.CancellationException("another job's (test)")
+            val w = IdentityFileWatcher("chain.pem", "key.pem", r, log, readText = { failure?.let { throw it } ?: chainA })
+            val job = launch { w.run(1.seconds) }
+            runCurrent()
+            assertEquals(1, log.count("WARN"), "${log.lines}")
+            val line = log.lines.single { it.first == "WARN" }.second
+            assertTrue("chain.pem" in line && "another job's (test)" in line, line)
+            advanceTimeBy(5.seconds)
+            assertEquals(1, log.count("WARN"), "a row of the same failures is one line: ${log.lines}")
+            failure = null
+            advanceTimeBy(5.seconds)
+            failure = kotlinx.coroutines.CancellationException("again (test)")
+            advanceTimeBy(5.seconds)
+            assertEquals(2, log.count("WARN"), "a new row is a new line: ${log.lines}")
+            job.cancel()
+            job.join()
+            assertEquals(2, log.count("WARN"), "the watcher's own end is no failure")
+            r.close()
+        }
+
     @Test fun pollingOnVirtualTime() =
         runTest {
             val r = servingA()

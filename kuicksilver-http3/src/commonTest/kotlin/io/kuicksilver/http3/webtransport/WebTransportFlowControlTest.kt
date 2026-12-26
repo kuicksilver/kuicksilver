@@ -991,6 +991,28 @@ class WebTransportFlowControlTest {
             }
         }
 
+    /** A completion handler of the application on creditStall that throws is reported by the endpoint; the session goes on. */
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+    @Test
+    fun negative_aThrowingHandlerOfTheStallEndsNothing() =
+        h3Test {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val (c, s) = q.connect(H3Fixtures.quic)
+                val server = Http3Connection.server(s, wtOn)
+                val raw = RawPeer(c)
+                raw.openControl(draft14Client)
+                val (_, session) = rawSession(c, server, raw, WtTokens.LEGACY)
+                server.session.wtTimer = {}
+                val stall = (session as io.kuicksilver.http3.WebTransportDiagnostics).creditStall
+                stall.invokeOnCompletion { error("the application's handler") }
+                val opening = launch { runCatching { session.openUni() } }
+                withTimeout(5.seconds) { stall.await() }
+                awaitCondition("the handler's failure is counted") { q.server.stats.uncaughtFailures == 1L }
+                assertFalse(session.closed.isCompleted || server.closed.isCompleted)
+                opening.cancel()
+            }
+        }
+
     /**
      * Credit for exact reads on streams that stay open and idle: two streams of 1000 bytes without FIN are read exactly
      * and left alone; a third that needs 3000 more of a 4000-byte window still gets them.

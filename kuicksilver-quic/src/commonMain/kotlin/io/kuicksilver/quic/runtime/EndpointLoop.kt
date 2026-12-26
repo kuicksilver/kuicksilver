@@ -109,12 +109,12 @@ internal class EndpointLoop private constructor(
     /** Allocates the batches' buffers (a test seam: a failing allocator). */
     allocate: (Int) -> PacketBuffer = PacketBuffer::allocate,
 ) : QuicEndpoint {
-    /** Last-resort failures of coroutines the loop launched (none is expected to throw): counted, never handed to the thread's uncaught handler, which on Android kills the process. */
+    /** Last-resort failures of coroutines the loop launched (none is expected to throw) and of the application's completion handlers: counted and logged ([uncaught], [handlerFailed]), never handed to the thread's uncaught handler, which on Android kills the process. */
     internal val uncaughtFailures = AtomicLong(0)
-    internal val scope =
-        CoroutineScope(
-            SupervisorJob() + dispatcher + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> uncaughtFailures.incrementAndFetch() },
-        )
+
+    /** Gives them to [uncaught]; one for the loop and the protocols on its connections ([io.kuicksilver.quic.lastResort]). */
+    internal val lastResort = kotlinx.coroutines.CoroutineExceptionHandler { _, e -> uncaught(e) }
+    internal val scope = CoroutineScope(SupervisorJob() + dispatcher + lastResort)
 
     /** The preferred-address sockets; emptied when the preferred address goes down ([dropPreferred]). Loop dispatcher only. */
     internal var preferredIos: List<DatagramIo> = preferredIos
@@ -127,6 +127,34 @@ internal class EndpointLoop private constructor(
 
     /** Lifecycle counters, the connection listener and the logger of this loop (docs/guide/quic.md, "Observability"). */
     internal val observer = LoopObserver(config.logger, config.listener)
+
+    // a limiter for each kind: an application's handler that fails often never keeps back the line of a failure of ours, nor the reverse
+    private val uncaughtLines = LineLimiter(UNCAUGHT_LINE_EVERY) { now().nanos }
+    private val handlerLines = LineLimiter(UNCAUGHT_LINE_EVERY) { now().nanos }
+    private val closeLines = LineLimiter(UNCAUGHT_LINE_EVERY) { now().nanos }
+
+    /** [e] left a coroutine of the loop, or of a protocol on one of its connections: counted, and named in the log, one line per [UNCAUGHT_LINE_EVERY] at most. Any thread; never throws. */
+    internal fun uncaught(e: Throwable) = dropped(": a task of the loop failed and was dropped: ", e, uncaughtLines)
+
+    /**
+     * [e] came out of the application's own code where the loop or a protocol called it (a completion handler it attached to
+     * a Deferred, which runs in the call that completes it): reported as [uncaught] is, and the line says whose failure it is.
+     * Any thread; never throws.
+     */
+    internal fun handlerFailed(e: Throwable) = dropped(OWN_CODE_FAILED, handlerCause(e), handlerLines)
+
+    private fun dropped(
+        what: String,
+        e: Throwable,
+        lines: LineLimiter,
+    ) {
+        uncaughtFailures.incrementAndFetch()
+        val kept = lines.take()
+        if (kept < 0) return
+        observer.logger.emit(LogLevel.Error, e) {
+            "endpoint ${io.localAddress} loop $index$what$e" + if (kept > 0) " ($kept more since the last such line)" else ""
+        }
+    }
 
     // one unsynchronised CSPRNG stream per loop: every call into the core stays on this loop's thread
     internal val core: EndpointCore
@@ -191,6 +219,9 @@ internal class EndpointLoop private constructor(
 
     /** Test hook: called on the loop each time [stuckDeadlinesForTest] counts. */
     @Volatile internal var onStuckDeadlineForTest: (() -> Unit)? = null
+
+    /** Test hook: called with the connection before its events are taken; what it throws is that drain's failure. Loop dispatcher only. */
+    internal var beforeDrainForTest: ((ConnectionRuntime) -> Unit)? = null
 
     /** Drain rounds asked of the receivers before an idle close (test hook). */
     @Volatile internal var idleDrainRoundsForTest = 0L
@@ -411,19 +442,55 @@ internal class EndpointLoop private constructor(
         }
     }
 
-    /** A loop whose socket or forwarding died ends its endpoint; in a group, the whole group (its accept queue is shared). */
+    /**
+     * Closes [socket], which nothing uses any more. What its close throws (an OS error, a caller's own [DatagramIo]) is logged and
+     * goes no further: whatever the loop does next (the other sockets, the other connections, its timers) does not depend on it.
+     */
+    internal fun closeSocket(socket: DatagramIo) =
+        try {
+            socket.close()
+        } catch (e: Throwable) {
+            closeFailed(socket, e)
+        }
+
+    /** Logs that [socket]'s close threw [e], one line per [UNCAUGHT_LINE_EVERY] at most: a peer decides when a protocol closes its sockets. Any thread; never throws. */
+    internal fun closeFailed(
+        socket: DatagramIo,
+        e: Throwable,
+    ) {
+        val kept = closeLines.take()
+        if (kept < 0) return
+        observer.logger.emit(LogLevel.Warn, e) { "endpoint ${io.localAddress} loop $index: ${closeFailure(socket, kept)}" }
+    }
+
+    /**
+     * Runs [step], one of several that must all happen; what it throws is logged under [what] and goes no further. For steps
+     * that do not suspend: a CancellationException out of one is the step's own failure, never this coroutine's cancellation.
+     */
+    internal inline fun logged(
+        what: () -> String,
+        step: () -> Unit,
+    ) {
+        try {
+            step()
+        } catch (e: Throwable) {
+            observer.logger.emit(LogLevel.Warn, e) { "endpoint ${io.localAddress} loop $index: ${what()}" }
+        }
+    }
+
+    /**
+     * A loop whose socket or forwarding died ends its endpoint; in a group, the whole group (its accept queue is shared). Every
+     * connection and every connect under way is told, and the endpoint closes, whatever one of them throws at its end.
+     */
     internal fun fatal(
         what: String,
         e: Throwable,
     ) {
         observer.logger.emit(LogLevel.Error, e) { "endpoint ${io.localAddress} loop $index: $what; closing the endpoint" }
-        failAll(QuicException.ConnectionLost.Internal("$what: ${e.message}", e))
-        if (group !=
-            null
-        ) {
-            group.close()
-        } else {
-            close()
+        try {
+            failAll(QuicException.ConnectionLost.Internal("$what: ${e.message}", e))
+        } finally {
+            if (group != null) group.close() else close()
         }
     }
 
@@ -619,8 +686,10 @@ internal class EndpointLoop private constructor(
     }
 
     private fun failAll(reason: QuicException.ConnectionLost) {
-        for (rt in runtimes.values) rt.retire(reason)
-        for (rt in runtimes.values) rt.forgotten()
+        for (rt in runtimes.values.toList()) {
+            logged({ "ending connection ${rt.info.id} failed" }) { rt.retire(reason) }
+            logged({ "ending connection ${rt.info.id} failed" }) { rt.forgotten() }
+        }
         runtimes.clear()
         handshaking = 0
     }
@@ -900,8 +969,11 @@ internal class EndpointLoop private constructor(
                     if (ownsSessions) sessions.close()
                     val now = now()
                     for (c in core.connections().toList()) {
-                        runtimes[c]?.closeCore(code, reason, now) ?: c.close(code, reason, now)
-                        core.markDirty(c)
+                        // one connection that fails to close does not keep the others from their CONNECTION_CLOSE
+                        r.release {
+                            runtimes[c]?.closeCore(code, reason, now) ?: c.close(code, reason, now)
+                            core.markDirty(c)
+                        }
                     }
                     flush(signalTimer = false)
                 } catch (e: Throwable) {
@@ -916,11 +988,11 @@ internal class EndpointLoop private constructor(
                             )
                         }
                     }
-                    for (rt in runtimes.values) rt.forgotten()
+                    for (rt in runtimes.values) r.release { rt.forgotten() }
                     runtimes.clear()
                     // the socket first: it wakes a receiver blocked inside the socket call; its batch is freed only once that call returned (a native receive writes into the batch's memory)
-                    r.release { io.close() }
-                    for (p in preferredIos) r.release { p.close() }
+                    closeSocket(io)
+                    for (p in preferredIos) closeSocket(p)
                     // every coroutine that writes into the core or the batches stops before they are freed: the receivers, the
                     // forwarder, the timer (its flush polls into the out batch) and the preferred-address receivers
                     val writers = listOfNotNull(receiveJob, forwardJob, timerJob) + preferredJobs
@@ -958,6 +1030,9 @@ internal class EndpointLoop private constructor(
         /** Bytes per datagram slot of the runtime's batches: the largest UDP payload it sends or receives. */
         const val SLOT_SIZE: Int = 1500
         const val FORWARD_MAX: Int = SLOT_SIZE
+
+        /** At most one line per this time names an exception that left a coroutine of the loop; the counter counts them all. */
+        internal val UNCAUGHT_LINE_EVERY: Duration = Duration.parse("1m")
 
         /** How long `connect` waits for `QuicTokenStore.take` (and a stored token for `put`) before going on without it. */
         val STORE_CALL_TIMEOUT: Duration = Duration.parse("250ms")
@@ -1071,7 +1146,7 @@ internal class EndpointLoop private constructor(
                             ?: openDatagramIo(at, IoPreference.Accelerated, config.logger, config.wildcardIpv4Only)
                     }
                 } catch (e: Throwable) {
-                    io.close()
+                    Releaser(e).release { io.close() }
                     throw e
                 }
             val loop =
@@ -1146,7 +1221,8 @@ internal class EndpointLoop private constructor(
             try {
                 for (a in listOfNotNull(pa.ipv4, pa.ipv6)) out += open(a)
             } catch (e: Throwable) {
-                for (p in out) p.close()
+                val r = Releaser(e) // the failure stays the caller's, and every socket closes
+                for (p in out) r.release { p.close() }
                 throw e
             }
             return out

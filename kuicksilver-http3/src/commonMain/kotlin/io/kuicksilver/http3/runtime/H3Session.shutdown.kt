@@ -194,7 +194,7 @@ internal suspend fun H3Session.fail(
     code: Long,
     reason: String,
 ) {
-    if (!closed.complete(Http3Exception.Protocol(code, Initiator.Local, null, "${Http3ErrorCode.name(code)}: $reason"))) return
+    if (!settle(closed, Http3Exception.Protocol(code, Initiator.Local, null, "${Http3ErrorCode.name(code)}: $reason"))) return
     requests.close(closed.getCompleted())
     closeTransport(code, reason.take(200), beforeFailTransportCloseForTest)
 }
@@ -222,7 +222,8 @@ internal suspend fun H3Session.close(
     code: Long,
     reason: String,
 ) {
-    if (closed.complete(
+    if (settle(
+            closed,
             Http3Exception.Protocol(code, Initiator.Local, null, "closed locally with ${Http3ErrorCode.name(code)}"),
         )
     ) {
@@ -298,7 +299,7 @@ private fun without(
  * up with is cut there, never holding the session for a message that cannot complete).
  */
 internal fun H3Session.onTransportClosed(e: QuicException.ConnectionLost) {
-    if (closed.complete(Http3Exception.fromQuic(e))) requests.close(closed.getCompleted())
+    if (settle(closed, Http3Exception.fromQuic(e))) requests.close(closed.getCompleted())
     // a server request whose handler never answered (it failed before respond, or its engine cancelled it) has nothing
     // left that would end it: it ends once the session's coroutines are gone, its readers included. Its handler may
     // still run (it runs in the application's or the engine's scope, not the session's): it can no longer answer, and

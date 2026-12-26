@@ -47,6 +47,18 @@ internal class PathRuntime(
     /** Set before [PathEvent.SocketLost][io.kuicksilver.quic.PathEvent.SocketLost] is reported for this path, once. Written on the loop, read anywhere. */
     @Volatile internal var socketLost = false
 
+    /** [closeIo] ran. Loop dispatcher only. */
+    private var ioClosed = false
+
+    /** Closes [io], once, if this path has its own socket; a close that throws changes nothing ([EndpointLoop.closeSocket]). Loop dispatcher only. */
+    internal fun closeIo() {
+        val socket = io ?: return
+        if (ioClosed) return
+        ioClosed = true
+        loop.closeSocket(socket)
+        loop.forgetDefunct(socket) // a lost path socket is not remembered past its path
+    }
+
     /** The receive coroutine of [io]; null for the endpoint's own socket. */
     internal var receiver: Job? = null
 

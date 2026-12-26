@@ -1212,11 +1212,16 @@ internal class LoggerGuard(
     override fun toString(): String = logger.toString()
 }
 
-/** [log] (Ktor's `environment.log`) as a [KuicksilverLogger]: the QUIC endpoints' lines go where the application's go. */
+/**
+ * [log] (Ktor's `environment.log`) as a [KuicksilverLogger]: the QUIC endpoints' lines go where the application's go. They
+ * ask first whether it takes debug lines; the engine's own ([asks] false) are handed over as they come, and [log] drops
+ * what it does not take.
+ */
 internal class KtorLogBridge(
     private val log: Logger,
+    private val asks: Boolean = true,
 ) : KuicksilverLogger {
-    override fun isEnabled(level: LogLevel): Boolean = level != LogLevel.Debug || log.isDebugEnabled
+    override fun isEnabled(level: LogLevel): Boolean = !asks || level != LogLevel.Debug || log.isDebugEnabled
 
     override fun log(
         level: LogLevel,

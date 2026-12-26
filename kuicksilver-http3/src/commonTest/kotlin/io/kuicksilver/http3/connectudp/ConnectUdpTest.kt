@@ -1530,6 +1530,56 @@ class ConnectUdpTest {
             }
         }
 
+    /** The end of a tunnel is the client's to choose, so its socket's failing `close` is one line of the endpoint's log, not one each. */
+    @Test fun negative_failingClosesOfTunnelSocketsAreOneLine() =
+        h3Test {
+            val lines = Channel<String>(Channel.UNLIMITED)
+            val logger =
+                object : io.kuicksilver.quic.KuicksilverLogger {
+                    override fun isEnabled(level: io.kuicksilver.quic.LogLevel) = level >= io.kuicksilver.quic.LogLevel.Warn
+
+                    override fun log(
+                        level: io.kuicksilver.quic.LogLevel,
+                        message: String,
+                        cause: Throwable?,
+                    ) {
+                        lines.trySend("$level $message ($cause)")
+                    }
+                }
+            val config = { f: suspend (InetSocketAddress) -> io.kuicksilver.quic.DatagramIo ->
+                UdpProxyConfig(targetFilter = UdpTargetFilter.AllowAll, socketFactory = { a -> ThrowingClose(f(a)) {} })
+            }
+            ProxyRig(H3Pair.open(serverSettings = proxySettings, serverLogger = logger), config).use { r ->
+                repeat(3) {
+                    val served = async { r.proxy.serve(r.pair.server.acceptRequest()) }
+                    r.pair.client
+                        .connectUdp(template, "192.0.2.50", 5000)
+                        .close()
+                    withTimeout(10.seconds) { served.await() }
+                }
+                val got = generateSequence { lines.tryReceive().getOrNull() }.toList()
+                assertEquals(1, got.size, "$got")
+                assertTrue(got[0].startsWith("Warn") && "closing the socket on" in got[0] && "injected: close failed" in got[0], got[0])
+            }
+        }
+
+    /** A tunnel that ends as the client closed it, on a socket whose `close` throws: `serve` returns, the client sees a clean end. */
+    @Test fun aTunnelWhoseSocketFailsToCloseEndsAsAnyOther() =
+        h3Test {
+            var closed = 0
+            val config = { f: suspend (InetSocketAddress) -> io.kuicksilver.quic.DatagramIo ->
+                UdpProxyConfig(targetFilter = UdpTargetFilter.AllowAll, socketFactory = { a -> ThrowingClose(f(a)) { closed++ } })
+            }
+            ProxyRig(H3Pair.open(serverSettings = proxySettings), config).use { r ->
+                val served = async { runCatching { r.proxy.serve(r.pair.server.acceptRequest()) } }
+                val t = r.pair.client.connectUdp(template, "192.0.2.50", 5000)
+                t.close()
+                val outcome = withTimeout(10.seconds) { served.await() }
+                assertEquals(null, outcome.exceptionOrNull(), "serve ends as with a socket that closes well")
+                assertEquals(1, closed, "closed once")
+            }
+        }
+
     /**
      * A late socket whose `close` throws stays the proxy's business: the throw does not escape the factory's call (on
      * Android and Kotlin/Native an uncaught coroutine exception ends the process), and the proxy serves on.

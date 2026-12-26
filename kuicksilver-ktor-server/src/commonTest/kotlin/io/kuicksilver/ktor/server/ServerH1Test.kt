@@ -692,6 +692,46 @@ class ServerH1Test {
         }
 
     /**
+     * The same for `environment.log`, where the engine's lines go by default: one that throws at the engine's lines of the
+     * start and at the refusals the accept loop logs fails no start and ends no listener.
+     */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    @Test
+    fun negative_aThrowingApplicationLogDoesNotStopTheListener() =
+        serverTest {
+            val calls = kotlin.concurrent.atomics.AtomicInt(0)
+            val failing =
+                object : io.ktor.util.logging.Logger by io.ktor.util.logging
+                    .KtorSimpleLogger("io.kuicksilver.test") {
+                    override fun warn(message: String) = fail()
+
+                    // Ktor's own lines of a start are not the engine's
+                    override fun info(message: String) = if ("HTTP/3" in message) fail() else Unit
+
+                    private fun fail() {
+                        calls.incrementAndFetch()
+                        throw IllegalStateException("log fails")
+                    }
+                }
+            val (server, port) =
+                tlsServer({ tcp { maxConnectionsPerIp = 1 } }, log = failing) { routing { get("/") { call.respondText("ok") } } }
+            val selector = SelectorManager(Dispatchers.IO)
+            try {
+                val held = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                withTimeout(10.seconds) { server.engine.openTcpSockets.first { it == 1 } }
+                assertTrue(withTimeout(10.seconds) { runCatching { rawHttp(port, get) } }.isFailure, "refused")
+                withTimeout(10.seconds) { server.engine.refusedPerIp.first { it == 1L } }
+                assertTrue(calls.load() > 0, "the logger was called")
+                held.close()
+                server.engine.awaitTcpConnections(0)
+                assertTrue(rawHttp(port, get).startsWith("HTTP/1.1 200"), "the listener still serves")
+            } finally {
+                selector.close()
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * A call whose client dropped the connection under it ends quietly: no warning or error in the application log (never
      * Ktor's "Unhandled server error"), and the call still ends with a cause. HTTP/1.1 tells a handler that neither reads
      * nor writes nothing of the drop, so it runs on until the server's stop cancels it: the cancelled call takes the
