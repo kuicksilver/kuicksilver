@@ -23,6 +23,7 @@ kotlin {
             implementation(libs.ktor.server.websockets)
             implementation(libs.ktor.websockets)
             // the vendored Ktor 3.6.0 engine contract suites: our client engine as the test client, and the plugins they install
+            implementation(project(":kuicksilver-testkit"))
             implementation(project(":kuicksilver-ktor-client"))
             implementation(libs.ktor.server.sse)
             implementation(libs.ktor.server.status.pages)

@@ -18,6 +18,8 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.quic.qlog.AsyncQlogSink
+import io.kuicksilver.testkit.steppedTest
+import io.kuicksilver.tls.RuntimeSeams
 import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -100,10 +102,23 @@ class ServerStopReleaseTest {
         preparing: () -> Unit = {},
         releaseWait: Duration = 20.seconds,
         stop: suspend (Server) -> Unit,
-    ) = h3ServerTest {
+    ) = h3ServerTest { stoppedServer(slow, sink, loops, log, preparing, releaseWait, null, stop) }
+
+    /** [stopped], in a test of its own; with [seams] the server's deadlines are the test's to pass. */
+    private suspend fun stoppedServer(
+        slow: SlowSink,
+        sink: QlogSink = slow,
+        loops: Int = 1,
+        log: CapturedLog? = null,
+        preparing: () -> Unit = {},
+        releaseWait: Duration = 20.seconds,
+        seams: RuntimeSeams?,
+        stop: suspend (Server) -> Unit,
+    ) {
         val inHandler = CompletableDeferred<Unit>()
         val (server, port) =
             tlsServer(configure = {
+                seamsForTest = seams
                 http3 { endpoint { this.loops = loops } }
                 observability { qlog = sink }
             }, log = log) {
@@ -149,11 +164,17 @@ class ServerStopReleaseTest {
     }
 
     @Test fun aStopThatRanOutHasReleasedThePort() =
-        SlowSink().let { sink ->
-            stopped(sink) {
-                it.stopSuspend(100, 5_000)
-                sink.assertClosed()
-                assertTrue(it.engine.stopWasForcedForTest)
+        steppedTest {
+            val sink = SlowSink()
+            stoppedServer(sink, seams = seams) {
+                coroutineScope {
+                    val stop = async { it.engine.stopSuspend(10_000, 50_000) }
+                    clock.awaitTimer(10.seconds, count = 2) // the stop's own grace period, and its HTTP/3 endpoint's
+                    clock.advance(10.seconds)
+                    stop.await() // with the other 40 s of its timeout to come: the clock stands still
+                    sink.assertClosed()
+                    assertTrue(it.engine.stopWasForcedForTest)
+                }
             }
         }
 

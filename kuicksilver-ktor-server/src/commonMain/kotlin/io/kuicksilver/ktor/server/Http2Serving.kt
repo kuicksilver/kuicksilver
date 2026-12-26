@@ -132,7 +132,7 @@ internal suspend fun KuicksilverApplicationEngine.serveH2(
                     closeTransport = { sock.close() },
                     clock =
                         configuration.h2ClockForTest
-                            ?: kotlin.time.TimeSource.Monotonic
+                            ?: time
                                 .markNow()
                                 .let { m -> { m.elapsedNow().inWholeNanoseconds } },
                     ownResponseFields = { listOf("date" to httpDateNow()) }, // RFC 9110 section 6.6.1, on the 431
