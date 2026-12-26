@@ -59,7 +59,7 @@ class TcpSocketsTest {
     /** The system's own refusal of a loopback port nobody listens on, whatever its text (Windows has another one). */
     @Test fun aRefusedConnectIsAnAnswer() =
         tcpTest { selector ->
-            val closed = bindTcp(selector, "127.0.0.1", 0).let { s -> s.boundPort.also { s.close() } }
+            val closed = bindTcp(selector, "127.0.0.1", 0).let { s -> s.boundPort.also { s.closeAndJoin() } }
             val e = assertFailsWith<IOException> { connectTcpAddress(selector, TcpAddress(byteArrayOf(127, 0, 0, 1), closed)).close() }
             assertTrue(refusedByPeer(e), "$e, caused by ${e.cause}")
         }

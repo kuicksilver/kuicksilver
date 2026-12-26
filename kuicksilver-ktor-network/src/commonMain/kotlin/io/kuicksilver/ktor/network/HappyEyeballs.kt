@@ -93,9 +93,10 @@ public fun parseIpv4Literal(name: String): ByteArray? {
 }
 
 /**
- * Whether a failed TCP connect ([connectTcpAddress]) says that the address was reached: a refusal (RFC 9293 section 3.10.7.3, a
- * RST in answer to the SYN). By the system's error code on Kotlin/Native, whose text for it is the system's own (Windows has
- * another one); by the message on the JVM, which has no code: "Connection refused" on every system. Anything else is no answer.
+ * Whether a failed TCP connect ([connectTcpAddress]) says that the address was reached: a refusal, "receipt of a RST segment
+ * or an ICMP Port Unreachable" (RFC 9293 section 3.8.3). By the system's error code on Kotlin/Native, whose text for it is the
+ * system's own (Windows has another one); by the message on the JVM, which has no code: "Connection refused", which a system
+ * with another language may translate. Anything else is no answer.
  */
 @InternalKuicksilverApi
 public fun refusedByPeer(e: Throwable): Boolean =
