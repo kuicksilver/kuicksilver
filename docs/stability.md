@@ -30,7 +30,7 @@ above it).
 | **Experimental** | `@ExperimentalKuicksilverApi` (opt-in, warning: "This API is experimental and may change.") | kept compatible unless a defect needs a change, which the CHANGELOG then lists | may change or be removed without a deprecation cycle |
 | **Delicate** | `@DelicateKuicksilverApi` (opt-in, warning: "This API is delicate; read its documentation before use.") | as its stability level | as its stability level |
 | **Internal** | `@InternalKuicksilverApi` (opt-in, **error**: "This API is internal to Kuicksilver.") | no promise | no promise |
-| **Unpublished** | modules `kuicksilver-testing`, `kuicksilver-interop`, `kuicksilver-bench`, `kuicksilver-soak`, `kuicksilver-engine-interop`, `kuicksilver-dokka`; `samples/` | not released | not released |
+| **Unpublished** | modules `kuicksilver-testing`, `kuicksilver-testkit`, `kuicksilver-interop`, `kuicksilver-bench`, `kuicksilver-soak`, `kuicksilver-engine-interop`, `kuicksilver-dokka`; `samples/` | not released | not released |
 
 - **Stable** is the default for public API. `explicitApi()` is on in every module, so nothing becomes public by
   accident, and every public declaration carries KDoc that states its contract.

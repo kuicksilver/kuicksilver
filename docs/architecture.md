@@ -217,7 +217,15 @@ What the tests of the other modules run a component's time on, used from test so
 is in memory, no deadline waits for the wall clock, and a loaded machine changes nothing. `steppedTest` gives a component
 real threads and a clock that moves only when the test moves it: for the engines, whose sockets are real. Both hand the
 dispatcher and the clock over as one object, `RuntimeSeams` (`kuicksilver-tls`, internal), so a component never waits by
-one time and measures by another. A `virtualTest` whose component ran a coroutine on another dispatcher fails.
+one time and measures by another. Two traps have a check that is a help, not a proof:
+
+- Virtual time does not wait for work on another thread, so a deadline can pass at once while it runs. A `virtualTest` fails
+  when it sees a coroutine of the test on another dispatcher: on every platform one that comes back to the test's, on the JVM
+  and Android also one that only has the `RuntimeSeams` in its context. What runs in a scope that has nothing of the test (a
+  process-wide object's, `GlobalScope`'s) is not seen, nor on Kotlin/Native a coroutine that never comes back. Such a place
+  takes the `RuntimeSeams` itself, as the name lookup of an endpoint does.
+- Work the test leaves behind runs to its end in virtual time. One that has none, such as a periodic timer, is cancelled after
+  ten minutes of it and fails the test.
 
 ### `kuicksilver-interop`, `kuicksilver-bench`, `samples/`
 

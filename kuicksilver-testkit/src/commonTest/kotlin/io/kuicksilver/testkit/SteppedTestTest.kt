@@ -4,10 +4,14 @@ package io.kuicksilver.testkit
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -40,15 +44,71 @@ class SteppedTestTest {
             assertEquals(emptyList(), clock.armed())
         }
 
-    @Test fun timersFireInOrderEachAtItsOwnTime() =
+    @Test fun severalDeadlinesArePassedInOrderAndByName() =
         steppedTest {
-            val fired = Channel<Duration>(Channel.UNLIMITED)
+            val fired = Channel<Pair<Int, Duration>>(Channel.UNLIMITED)
             val from = seams.time.markNow()
-            for (t in listOf(3, 1, 2)) clock.arm(t * 1000L) { fired.trySend(from.elapsedNow()) }
-            clock.advance(10.seconds)
-            assertEquals(listOf(1.seconds, 2.seconds, 3.seconds), List(3) { fired.receive() })
-            assertEquals(10.seconds, from.elapsedNow())
+            for (t in listOf(3, 1, 2)) clock.arm(t * 1000L) { fired.trySend(t to from.elapsedNow()) }
+            clock.advanceOverSeveral(10.seconds)
+            assertEquals(listOf(1, 2, 3).map { it to 10.seconds }, List(3) { fired.receive() })
         }
+
+    /** A jump over two waits of the components at once is refused, and nothing has moved. */
+    @Test fun negative_anAdvanceOverSeveralDeadlinesIsRefused() =
+        steppedTest {
+            val component = CoroutineScope(Job() + seams.dispatcher)
+            val waits = listOf(1.seconds, 2.seconds).map { component.launch { delay(it) } }
+            for (t in listOf(1.seconds, 2.seconds)) clock.awaitTimer(t)
+            val e = assertFailsWith<AssertionError> { clock.advance(2.seconds) }
+            assertTrue("[1s, 2s]" in e.message.orEmpty(), e.message)
+            assertEquals(listOf(1.seconds, 2.seconds), clock.armed())
+            clock.advanceOverSeveral(2.seconds)
+            waits.joinAll()
+        }
+
+    /** The work of a fired timer finds the clock where the advance ends, every time: the wait it goes on to counts from there. */
+    @Test fun aTimerArmedByAFiredOneCountsFromTheEndOfTheAdvance() =
+        steppedTest {
+            repeat(200) {
+                val chain =
+                    CoroutineScope(Job() + seams.dispatcher).launch {
+                        delay(1.seconds)
+                        delay(5.seconds)
+                    }
+                clock.awaitTimer(1.seconds)
+                clock.advance(10.seconds)
+                clock.awaitTimer(5.seconds)
+                chain.cancelAndJoin()
+            }
+        }
+
+    @Test fun awaitTimerSeesATimerAnAdvanceBringsThere() =
+        steppedTest(timeout = 20.seconds) {
+            val waits = CoroutineScope(Job() + seams.dispatcher).launch { delay(5.seconds) }
+            clock.awaitTimer(5.seconds)
+            val seen = async(start = CoroutineStart.UNDISPATCHED) { clock.awaitTimer(3.seconds) } // looks once, then waits
+            clock.advance(2.seconds)
+            seen.await()
+            waits.cancel()
+        }
+
+    @Test fun advancesAtTheSameTimeAddUp() =
+        steppedTest {
+            val movers = List(8) { launch(Dispatchers.Default) { repeat(1_000) { clock.advance(1.milliseconds) } } }
+            movers.joinAll()
+            assertEquals(8.seconds.inWholeNanoseconds, seams.nanos())
+        }
+
+    /** A component's coroutine that dies fails this test, not the next one that asks for uncaught exceptions. */
+    @Test fun negative_aComponentsUncaughtExceptionFailsTheTest() {
+        val e =
+            assertFailsWith<IllegalStateException> {
+                steppedTest { CoroutineScope(Job() + seams.dispatcher).launch { error("component bug") }.join() }
+            }
+        assertEquals("component bug", e.message)
+        steppedTest { }
+        virtualTest { }
+    }
 
     /** The views a loop is confined to keep both the time and the confinement: a timer's work does not run beside the view's own. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // onTimeout

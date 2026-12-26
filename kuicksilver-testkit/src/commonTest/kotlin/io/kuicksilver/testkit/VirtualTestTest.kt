@@ -5,16 +5,24 @@
 package io.kuicksilver.testkit
 
 import io.kuicksilver.tls.RuntimeSeams
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -90,6 +98,96 @@ class VirtualTestTest {
                 }
             }
         assertEquals("the test's own", e.message)
+    }
+
+    /** A periodic timer that outlives the test would run in virtual time for ever: the test ends, with its own failure first. */
+    @Test fun negative_aPeriodicTimerLeftBehindDoesNotHideTheTestsFailure() {
+        val e =
+            assertFailsWith<IllegalStateException> {
+                virtualTest {
+                    CoroutineScope(Job() + seams.dispatcher + CoroutineName("left ticking")).launch { while (true) delay(1.seconds) }
+                    error("the test's own")
+                }
+            }
+        assertEquals("the test's own", e.message)
+        assertTrue(e.suppressedExceptions.any { "left ticking, for a delay of 1s" in it.message.orEmpty() }, "${e.suppressedExceptions}")
+    }
+
+    @Test fun negative_aPeriodicTimerLeftBehindFailsATestThatPassed() {
+        var ended = false
+        val e =
+            assertFailsWith<AssertionError> {
+                virtualTest {
+                    CoroutineScope(Job() + seams.dispatcher + CoroutineName("left ticking")).launch {
+                        try {
+                            while (true) withTimeoutOrNull(1.seconds) { CompletableDeferred<Unit>().await() }
+                        } finally {
+                            ended = true
+                        }
+                    }
+                }
+            }
+        assertTrue("left ticking, for a timeout of 1s" in e.message.orEmpty(), e.message)
+        assertTrue(ended, "cancelled, not only left where it was")
+    }
+
+    /** A body that waits for an event that never comes, beside a periodic timer: the real timeout ends both. */
+    @Test fun negative_aHungBodyEndsAtItsTimeoutThoughATimerTicks() {
+        val e =
+            assertFailsWith<AssertionError> {
+                virtualTest(timeout = 300.milliseconds) {
+                    CoroutineScope(Job() + seams.dispatcher + CoroutineName("left ticking")).launch { while (true) delay(1.seconds) }
+                    CompletableDeferred<Unit>().await()
+                }
+            }
+        assertTrue("300ms" in e.message.orEmpty(), e.message)
+        assertTrue(e.suppressedExceptions.any { "left ticking" in it.message.orEmpty() }, "${e.suppressedExceptions}")
+    }
+
+    /** What takes its cancellation for a failure and goes on, by any kind of wait, is left where it is. */
+    @OptIn(ExperimentalCoroutinesApi::class) // onTimeout
+    @Test
+    fun negative_workLeftBehindThatIgnoresItsCancellationEndsTheTestToo() {
+        val never = CompletableDeferred<Unit>()
+        val steps =
+            listOf<suspend () -> Unit>(
+                { delay(1.seconds) },
+                { yield() },
+                { withTimeoutOrNull(1.seconds) { never.await() } },
+                { select { onTimeout(1.seconds) { } } },
+            )
+        for (step in steps) {
+            val e =
+                assertFailsWith<AssertionError> {
+                    virtualTest(timeout = 500.milliseconds) {
+                        CoroutineScope(Job() + seams.dispatcher + CoroutineName("stubborn")).launch {
+                            withContext(NonCancellable) {
+                                while (true) {
+                                    try {
+                                        step()
+                                    } catch (_: CancellationException) {
+                                        // goes on
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            assertTrue("stubborn, for" in e.message.orEmpty(), e.message)
+        }
+    }
+
+    /** The last bound: a thread that never comes back to a scheduler, here until the test lets it go. */
+    @OptIn(ExperimentalAtomicApi::class)
+    @Test
+    fun negative_aTestWhoseThreadDoesNotComeBackIsGivenUp() {
+        val go = AtomicBoolean(true)
+        try {
+            val e = assertFailsWith<AssertionError> { withinRealTime(200.milliseconds) { while (go.load()) { } } }
+            assertTrue("did not come back within 200ms" in e.message.orEmpty(), e.message)
+        } finally {
+            go.store(false)
+        }
     }
 
     @Test fun workLeftBehindRunsToItsEndAndIsLookedAtToo() {

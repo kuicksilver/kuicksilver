@@ -15,6 +15,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -34,36 +35,55 @@ import kotlin.time.Duration.Companion.seconds
  * The test's own coroutines and whatever it does not give [SteppedTestScope.seams] (the server a client under test talks to)
  * stay on real time: a `delay` in [test] is a real one. After [test] the clock goes on by itself, so that components close.
  *
- * [timeout] is real time, for a test that hangs; the failure lists the timers that were armed.
+ * An exception that no one catches in a coroutine of a component, or anywhere in the process, while the test runs fails it. One
+ * that comes after the end is reported by the next test that listens (`runTest`), as with any test: a test ends its components.
+ *
+ * [timeout] is real time, for a test that hangs; the failure lists the timers that were armed. A test whose own thread is blocked
+ * is given up after twice that and ten seconds, and fails with its stack (the test runs on a thread of its own).
  */
 public fun steppedTest(
     timeout: Duration = 60.seconds,
+    test: suspend SteppedTestScope.() -> Unit,
+): Unit = withinRealTime(realLimit(timeout)) { runStepped(timeout, test) }
+
+private fun runStepped(
+    timeout: Duration,
     test: suspend SteppedTestScope.() -> Unit,
 ) {
     val clock = SteppedClock()
     // a view of its own size, as the components' blocking work must not wait for threads other tests' leftovers hold
     val dispatcher = SteppedDispatcher(clock, Dispatchers.IO.limitedParallelism(THREADS, "stepped-test"))
     val seams = RuntimeSeams(dispatcher, clock.time)
-    runBlocking {
-        var stuck: List<Duration>? = null
-        try {
-            coroutineScope {
-                val body = async { SteppedTestScope(this, clock, seams).test() }
-                val watchdog =
-                    launch {
-                        delay(timeout)
-                        stuck = clock.armed()
-                        clock.letGo() // the test's own `finally` blocks close components, which may wait for a timer
-                        body.cancel()
-                    }
-                body.await()
-                watchdog.cancel()
-            }
-        } catch (e: CancellationException) {
-            throw AssertionError("the test did not end within $timeout; timers armed: ${stuck ?: throw e}", e)
-        } finally {
-            clock.letGo()
+    // runTest for what it hears of: the uncaught exceptions of every coroutine. Its virtual time is not used, as nothing runs on it
+    runTest(timeout = Duration.INFINITE) {
+        runBlocking { stepped(clock, seams, timeout, test) }
+    }
+}
+
+private suspend fun stepped(
+    clock: SteppedClock,
+    seams: RuntimeSeams,
+    timeout: Duration,
+    test: suspend SteppedTestScope.() -> Unit,
+) {
+    var stuck: List<Duration>? = null
+    try {
+        coroutineScope {
+            val body = async { SteppedTestScope(this, clock, seams).test() }
+            val watchdog =
+                launch {
+                    delay(timeout)
+                    stuck = clock.armed()
+                    clock.letGo() // the test's own `finally` blocks close components, which may wait for a timer
+                    body.cancel()
+                }
+            body.await()
+            watchdog.cancel()
         }
+    } catch (e: CancellationException) {
+        throw AssertionError("the test did not end within $timeout; timers armed: ${stuck ?: throw e}", e)
+    } finally {
+        clock.letGo()
     }
 }
 

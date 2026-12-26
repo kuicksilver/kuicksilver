@@ -46,8 +46,8 @@ public class SteppedClock internal constructor() {
     /** Set once the test is over: the time goes on by itself from then, so that what the test left behind can end. */
     private var freeSince: TimeMark? = null
 
-    /** Counts the timers armed: [awaitTimer] looks again at each. */
-    private val armings = MutableStateFlow(0L)
+    /** Counts the timers armed and the moves of the clock: [awaitTimer] looks again at each. */
+    private val changes = MutableStateFlow(0L)
 
     /** The clock the components read. */
     public val time: TimeSource.WithComparableMarks =
@@ -58,31 +58,44 @@ public class SteppedClock internal constructor() {
     private fun read0(): Long = now + (freeSince?.elapsedNow()?.inWholeNanoseconds ?: 0)
 
     /**
-     * Moves the clock on by [time]. Every timer due by then fires, in order, each with the clock at its own time. Their work runs
-     * on the components' threads and may still run when this returns, with the clock at its end: a timer such work arms counts
-     * from there. To step through a chain of timers, wait for each ([awaitTimer]) and advance by it.
+     * Moves the clock on by [time] at once, then fires the timers due by then. Their work runs on the components' threads, sees
+     * the clock at its new time, may still run when this returns, and a timer it arms counts from the new time: a host whose
+     * threads were late by the rest of [time]. Fails when timers of more than one deadline are due, as a component seldom waits
+     * for two at once and a test that jumps both does not say which it means: wait for each ([awaitTimer]) and advance by it,
+     * or say so ([advanceOverSeveral]). Two calls at the same time add up.
      */
-    public fun advance(time: Duration) {
+    public fun advance(time: Duration): Unit = move(time, several = false)
+
+    /** [advance] over timers of several deadlines: they fire in order, all of them with the clock at its new time. */
+    public fun advanceOverSeveral(time: Duration): Unit = move(time, several = true)
+
+    private fun move(
+        time: Duration,
+        several: Boolean,
+    ) {
         require(!time.isNegative()) { "a clock does not go back: $time" }
-        val to = lock.withLock { now + time.inWholeNanoseconds }
-        while (true) {
-            val due =
-                lock.withLock {
-                    val t = timers.minByOrNull { it.at }?.takeIf { it.at <= to }
-                    if (t != null) timers -= t
-                    now = maxOf(now, t?.at ?: to)
-                    t
-                } ?: return
-            due.fire()
-        }
+        val due =
+            lock.withLock {
+                val to = now + time.inWholeNanoseconds
+                val due = timers.filter { it.at <= to }.sortedBy { it.at }
+                val deadlines = due.map { (it.at - now).nanoseconds }.distinct()
+                if (deadlines.size > 1 && !several) {
+                    throw AssertionError("advance($time) passes several deadlines, $deadlines: advance to each, or advanceOverSeveral")
+                }
+                now = to
+                timers.removeAll(due)
+                due
+            }
+        changes.update { it + 1 }
+        for (t in due) t.fire()
     }
 
-    /** Returns once [count] timers are armed that end in exactly [remaining]: the components have come to that wait. */
+    /** Returns once [count] timers are armed that end in exactly [remaining]: the components, or an [advance], have come to that. */
     public suspend fun awaitTimer(
         remaining: Duration,
         count: Int = 1,
     ) {
-        armings.first { lock.withLock { timers.count { it.at - now == remaining.inWholeNanoseconds } } >= count }
+        changes.first { lock.withLock { timers.count { it.at - now == remaining.inWholeNanoseconds } } >= count }
     }
 
     /** What each armed timer has left, the next one first. */
@@ -101,7 +114,7 @@ public class SteppedClock internal constructor() {
                     null
                 }
             } ?: return real(millis.milliseconds, fire)
-        armings.update { it + 1 }
+        changes.update { it + 1 }
         return DisposableHandle { lock.withLock { timers -= timer } }
     }
 

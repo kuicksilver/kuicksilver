@@ -1,5 +1,6 @@
 public final class io/kuicksilver/testkit/SteppedClock {
 	public final fun advance-LRDsOJo (J)V
+	public final fun advanceOverSeveral-LRDsOJo (J)V
 	public final fun armed ()Ljava/util/List;
 	public final fun awaitTimer-KLykuaI (JILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun awaitTimer-KLykuaI$default (Lio/kuicksilver/testkit/SteppedClock;JILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;

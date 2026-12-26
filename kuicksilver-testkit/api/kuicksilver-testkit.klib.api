@@ -11,6 +11,7 @@ final class io.kuicksilver.testkit/SteppedClock { // io.kuicksilver.testkit/Step
         final fun <get-time>(): kotlin.time/TimeSource.WithComparableMarks // io.kuicksilver.testkit/SteppedClock.time.<get-time>|<get-time>(){}[0]
 
     final fun advance(kotlin.time/Duration) // io.kuicksilver.testkit/SteppedClock.advance|advance(kotlin.time.Duration){}[0]
+    final fun advanceOverSeveral(kotlin.time/Duration) // io.kuicksilver.testkit/SteppedClock.advanceOverSeveral|advanceOverSeveral(kotlin.time.Duration){}[0]
     final fun armed(): kotlin.collections/List<kotlin.time/Duration> // io.kuicksilver.testkit/SteppedClock.armed|armed(){}[0]
     final suspend fun awaitTimer(kotlin.time/Duration, kotlin/Int = ...) // io.kuicksilver.testkit/SteppedClock.awaitTimer|awaitTimer(kotlin.time.Duration;kotlin.Int){}[0]
 }
