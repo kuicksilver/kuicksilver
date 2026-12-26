@@ -827,6 +827,7 @@ final class io.kuicksilver.quic/ConnectionCore { // io.kuicksilver.quic/Connecti
     final fun probePath(io.kuicksilver.quic/PathId, io.kuicksilver.quic/TimeMark) // io.kuicksilver.quic/ConnectionCore.probePath|probePath(io.kuicksilver.quic.PathId;io.kuicksilver.quic.TimeMark){}[0]
     final fun readDatagram(kotlin/ByteArray, kotlin/Int): kotlin/Int // io.kuicksilver.quic/ConnectionCore.readDatagram|readDatagram(kotlin.ByteArray;kotlin.Int){}[0]
     final fun readStream(kotlin/Long, kotlin/ByteArray, kotlin/Int, kotlin/Int): kotlin/Int // io.kuicksilver.quic/ConnectionCore.readStream|readStream(kotlin.Long;kotlin.ByteArray;kotlin.Int;kotlin.Int){}[0]
+    final fun release() // io.kuicksilver.quic/ConnectionCore.release|release(){}[0]
     final fun resetStream(kotlin/Long, kotlin/Long) // io.kuicksilver.quic/ConnectionCore.resetStream|resetStream(kotlin.Long;kotlin.Long){}[0]
     final fun resetStreamAt(kotlin/Long, kotlin/Long, kotlin/Long) // io.kuicksilver.quic/ConnectionCore.resetStreamAt|resetStreamAt(kotlin.Long;kotlin.Long;kotlin.Long){}[0]
     final fun resumeSni(io.kuicksilver.tls/SniSelection, io.kuicksilver.quic/TimeMark) // io.kuicksilver.quic/ConnectionCore.resumeSni|resumeSni(io.kuicksilver.tls.SniSelection;io.kuicksilver.quic.TimeMark){}[0]

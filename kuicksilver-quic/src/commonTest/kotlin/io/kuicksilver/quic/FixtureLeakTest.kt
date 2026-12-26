@@ -8,7 +8,6 @@ import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.PacketBuffer
-import io.kuicksilver.quic.core.release
 import io.kuicksilver.quic.endpoint.EndpointPair
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlin.test.BeforeTest
@@ -76,19 +75,23 @@ class FixtureLeakTest {
         }
     }
 
-    /** A connection taken out of its endpoint without its release keeps its TLS session and keys: the endpoints' close fails. */
-    @Test fun negative_aRemovedConnectionNotReleasedFailsTheEndpointsClose() {
+    /** A connection no endpoint holds keeps its TLS session and keys until its release: the endpoints' close fails. */
+    @Test fun negative_aConnectionNotReleasedFailsTheEndpointsClose() {
         val p = EndpointPair(crypto = KslQuicCrypto)
-        val c = p.connect()
-        assertTrue(p.confirmed(c))
-        val s = p.server.connections().single()
-        s.close(0, "", p.now)
-        p.server.remove(s)
+        val c =
+            ConnectionCore.client(
+                QuicConfig.Default,
+                CoreFixtures.client(),
+                p.leaks,
+                CoreFixtures.serverAddr,
+                kotlin.random.Random(1),
+                p.now,
+            )
         try {
             val e = assertFailsWith<AssertionError> { p.close() }
-            assertContains(e.message.orEmpty(), "session Server")
+            assertContains(e.message.orEmpty(), "session Client")
         } finally {
-            s.release()
+            c.release()
         }
     }
 

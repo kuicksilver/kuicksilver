@@ -10,7 +10,6 @@ import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.quic.EndpointCore.Stateless
 import io.kuicksilver.quic.core.AddressClass
 import io.kuicksilver.quic.core.refreshLocalTp
-import io.kuicksilver.quic.core.release
 import io.kuicksilver.quic.core.serverWithKeys
 import io.kuicksilver.quic.endpoint.AdmissionQueue
 import io.kuicksilver.quic.endpoint.CidIssuance
@@ -335,7 +334,6 @@ private fun EndpointCore.admitValidated(
         deliver(core, data, length, from, e.ecn, now)
         if (!core.anyPeerPacket) {
             remove(core)
-            core.release()
             droppedUndecryptable++
             return false
         } // the Initial did not decrypt: no state for a datagram anyone can forge (threat-model 3.2)
@@ -345,7 +343,6 @@ private fun EndpointCore.admitValidated(
     } catch (t: Throwable) {
         // not set up whole: nothing of it stays, attached or not (its IDs, its slot, its TLS session and keys)
         remove(core)
-        core.release()
         throw t
     }
     return true

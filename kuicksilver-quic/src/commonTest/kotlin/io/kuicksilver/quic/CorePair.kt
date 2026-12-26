@@ -11,7 +11,6 @@ import io.kuicksilver.native.packetBuffersOpenOnThisThread
 import io.kuicksilver.native.toByteArray
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.core.earliestDeadlineName
-import io.kuicksilver.quic.core.release
 import io.kuicksilver.quic.core.serverWithKeys
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.KslQuicCrypto

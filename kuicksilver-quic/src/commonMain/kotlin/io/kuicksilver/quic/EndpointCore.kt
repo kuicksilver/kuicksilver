@@ -17,7 +17,6 @@ import io.kuicksilver.quic.core.checkStatelessReset
 import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.pto
 import io.kuicksilver.quic.core.refreshLocalTp
-import io.kuicksilver.quic.core.release
 import io.kuicksilver.quic.core.useTicket
 import io.kuicksilver.quic.endpoint.AddressTokens
 import io.kuicksilver.quic.endpoint.AdmissionQueue
@@ -1273,8 +1272,20 @@ public class EndpointCore internal constructor(
         if (rttMemory.size > RTT_MEMORY) rttMemory.remove(rttMemory.keys.first())
     }
 
-    /** Forgets a closed connection, every ID that routed to it and its per-IP slot. */
+    /**
+     * Forgets [core], every ID that routed to it and its per-IP slot, and [releases][ConnectionCore.release] it: nothing it holds outside
+     * the heap is left. For a connection whose state is [ConnectionState.Closed]; one removed earlier ends without a word to its peer, whose
+     * later packets this endpoint answers as those of a connection it does not know.
+     */
     public fun remove(core: ConnectionCore) {
+        try {
+            forget(core)
+        } finally {
+            core.release()
+        }
+    }
+
+    private fun forget(core: ConnectionCore) {
         rememberRtt(core)
         core.cids.forEachLocal { route.release(it) }
         core.cids.peerTokens?.let { sink ->

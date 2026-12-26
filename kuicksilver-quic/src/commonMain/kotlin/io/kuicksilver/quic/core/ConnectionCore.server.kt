@@ -75,7 +75,7 @@ internal fun ConnectionCore.Companion.serverWithKeys(
         core.adoptServerState(tokenValidated, packetDcid, retryScid, profile)
     } catch (t: Throwable) {
         // the core is not returned, so nobody else can close it: its TLS session and keys go now
-        core.release()
+        core.releaseNative()
         throw t
     }
     return core

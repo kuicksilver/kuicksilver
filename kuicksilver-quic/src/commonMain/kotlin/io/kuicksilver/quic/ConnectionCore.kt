@@ -51,14 +51,15 @@ import io.kuicksilver.quic.core.idleDeadline
 import io.kuicksilver.quic.core.installInitialKeys
 import io.kuicksilver.quic.core.largestDatagramPayload
 import io.kuicksilver.quic.core.localTpForTls
+import io.kuicksilver.quic.core.markClosed
 import io.kuicksilver.quic.core.memoryCeiling
 import io.kuicksilver.quic.core.newPmtud
 import io.kuicksilver.quic.core.noteUnservedAcks
 import io.kuicksilver.quic.core.probePreferredFrom
 import io.kuicksilver.quic.core.pto
 import io.kuicksilver.quic.core.refreshLocalTp
-import io.kuicksilver.quic.core.release
 import io.kuicksilver.quic.core.releaseCryptoIfDraining
+import io.kuicksilver.quic.core.releaseNative
 import io.kuicksilver.quic.core.releasePathCid
 import io.kuicksilver.quic.core.revertHandshakeMove
 import io.kuicksilver.quic.core.runDueTimers
@@ -1090,7 +1091,7 @@ public class ConnectionCore internal constructor(
             } // the first poll drives TLS to produce the ClientHello
         } catch (t: Throwable) {
             // the constructor fails, so nobody can close this core: its TLS session (made above) and keys go now
-            release()
+            releaseNative()
             throw t
         }
         timers.handshakeDeadline = now + config.handshakeTimeout
@@ -1399,6 +1400,26 @@ public class ConnectionCore internal constructor(
         val e = events.removeFirstOrNull()
         if (e is ConnectionEvent.Closed) endTold = true
         return e
+    }
+
+    /**
+     * Frees what the connection holds outside the heap, in any state: its TLS session, its packet keys and the session tickets of
+     * [ConnectionEvent.SessionTicket]s nobody took. The state is [ConnectionState.Closed] afterwards; a second call does nothing.
+     *
+     * A connection that reached [ConnectionState.Closed] freed its session and keys itself, so a loop that serves it to the end needs this
+     * only for untaken tickets; one that drops it earlier (a cancelled handshake, a loop that stops) must call it, or that memory stays
+     * allocated until the process ends. It says nothing to the peer and raises no [ConnectionEvent.Closed]: call [close] and [poll] first
+     * for that. Events queued before stay readable, and so do the certificates and the ALPN. [EndpointCore.remove] and
+     * [EndpointCore.close] call it. Never call it from inside a callback of the connection, nor for a [QuicEndpoint]'s connection.
+     */
+    public fun release() {
+        endTold = true
+        try {
+            for (e in events) if (e is ConnectionEvent.SessionTicket) e.ticket.close()
+            events.removeAll { it is ConnectionEvent.SessionTicket }
+        } finally {
+            markClosed()
+        }
     }
 
     /** The connection carries no application data any more: it is closing, draining or closed. */

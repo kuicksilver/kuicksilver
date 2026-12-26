@@ -125,6 +125,7 @@ public final class io/kuicksilver/quic/ConnectionCore {
 	public final fun probePath-e8CJ3RU (IJ)V
 	public final fun readDatagram ([BI)I
 	public final fun readStream (J[BII)I
+	public final fun release ()V
 	public final fun resetStream (JJ)V
 	public final fun resetStreamAt (JJJ)V
 	public final fun resumeSni-R7_EaNg (Lio/kuicksilver/tls/SniSelection;J)V

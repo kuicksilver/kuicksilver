@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- QUIC: `ConnectionCore.release()` frees what a connection holds in native memory (its TLS session, its keys, session
+  tickets nobody took) in any state. An event loop of your own that gave up a connection before it was closed, such as a
+  cancelled handshake, had no way to do it, and the memory stayed allocated until the process ended.
 - Server guide: "Signals and exit codes", what a Kotlin/Native process does on SIGTERM, Ctrl-C and SIGHUP where it differs
   from the JVM (several servers, `start(wait = false)`, during the start, exit codes, `exitProcess`).
 - Server guide: a module that has to give up throws; `exitProcess` in it hangs the process on the JVM, with any Ktor engine.
@@ -152,6 +155,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
     `QuicEndpoint` for 0-RTT, or set `Enabled` or `Disabled`.
   - After `EndpointCore.close()`, `connect` and `updateLoadBalancer` throw `IllegalStateException` and datagrams are dropped.
   - `poll` and `pollStateless` refuse a `PacketBatch` whose slots hold less than 1200 bytes.
+  - `EndpointCore.remove` releases the connection it takes out, one that is not closed yet too. Drop a call that freed it
+    another way; to go on with a connection, do not remove it.
   - `EndpointCore.acceptBacklog` is internal: remove the assignment; `nextAccepted()` keeps the count.
 - QUIC (breaking): `ConnectionCore.resumeVerify` and `ConnectionCore.resumeSni` take the time of the call, `now`, as every
   other entry point of the core does. Only code that drives a `ConnectionCore` itself calls them.
