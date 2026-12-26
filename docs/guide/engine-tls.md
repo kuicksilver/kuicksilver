@@ -466,12 +466,12 @@ The engine offers Encrypted Client Hello (RFC 9849) on every `https://` connecti
 the network names only the configuration's `public_name`, and the origin's name travels encrypted. Where the
 configuration comes from, for each connection:
 
-1. the `ech` parameter of the HTTPS record whose endpoint the connection goes to (RFC 9848), when it holds an ECHConfig this
+1. `tls { ech { configLists } }` for the request's host, given out of band (keys compared as host names: case and a trailing dot
+   do not matter; two keys for one host, an IP address, and a key no request's host can equal, fail the engine's creation);
+2. else the `ech` parameter of the HTTPS record whose endpoint the connection goes to (RFC 9848), when it holds an ECHConfig this
    client can use, `network { httpsRecords }`
    looks records up (in every discovery mode, and for WebTransport sessions) and `tls { ech { fromHttpsRecords } }` is on (the default; it does nothing
    while `httpsRecords` is `Off`, the default);
-2. else `tls { ech { configLists } }` for the request's host, given out of band (keys compared as host names: case and a trailing dot
-   do not matter; two keys for one host, an IP address, and a key no request's host can equal, fail the engine's creation);
 3. else none, and the connection sends GREASE ECH (`tls { ech { grease } }`, on by default, RFC 9849 section 6.2.1), so that it
    looks like one with ECH.
 
@@ -488,14 +488,21 @@ val client =
     }
 ```
 
-- **Forged records.** The record's `ech` goes first, so an entry in `configLists` does not protect the name from whoever
-  forges the HTTPS record with a key of its own (RFC 9849 section 10.2), unless the records come over a protected resolver
-  (`Exchange(secure = true)`). `tls { ech { fromHttpsRecords = false } }` makes the entries the only source, for every host of the client.
+- **Your entry goes first.** Whoever forges an unprotected DNS answer can put a key of its own into the record's `ech` and
+  read the origin's name (RFC 9849 section 10.2). An entry protects the name against that: the host is offered the entry at every
+  endpoint, and its records' `ech` keys are not used (which endpoints there are, and whether the request may fall back to the
+  origin, the records still say). A host without an entry has only its records' `ech`, which is as trustworthy as the
+  resolver they come from: use a protected one (`Exchange(secure = true)`), or turn the records' `ech` off for the whole
+  client with `tls { ech { fromHttpsRecords = false } }`, which leaves hosts without an entry without ECH.
+- **Keep an entry up to date**, or leave it out where the records are enough. An outdated entry costs one more connection for each new connection to the host, as long as the
+  server still has a certificate for the entry's `public_name`: it answers with its current configurations, or
+  says that it has no ECH any more (next point). Without such a certificate the connection fails, as RFC 9849 section 6.1.6
+  requires, also when the record's `ech` would have served: it is not tried instead.
 - **Rejection.** A server that cannot decrypt the configuration (it rotated its keys) answers with its retry
   configurations after the client authenticated it for the `public_name`: the engine retries once, on a new connection
   to the addresses the request already resolved (over HTTP/3 the same address; over TCP the race of those addresses
   again), with them (RFC 9849 section 6.1.6), or without ECH when the server sent none, or none of a version this client
-  supports ("securely disabled"). Retry configurations of the supported version of which none is usable fail the
+  supports ("securely disabled"; the record's `ech` is not tried in between when the offer was your entry). Retry configurations of the supported version of which none is usable fail the
   request instead: never a retry with the name in the clear. A retry that is rejected again fails the request with
   `TlsException.EchRejected` in its causes. No request is processed on a rejected connection: a 0-RTT request the server
   ignored there is sent again on the retry. Retry configurations are used for that retry only, never stored. The QUIC and
@@ -537,12 +544,13 @@ val client =
   a host only as its A-label, `xn--...`); and so does an IP address, since a ClientHello names no address (RFC 6066 section 3) and there is nothing to hide. `proxies { tls { ech { configLists } } }` is held to the same rules. The engine builds each entry's client
   configuration when it is created, for that check: a `TlsException.Config` from that build becomes the entry's
   `IllegalArgumentException`, whose message names the host. An HTTPS record's `ech` with nothing usable
-  is different: the connection to its endpoint offers the host's `configLists` entry. Without an entry the endpoint is left
+  is different: with a `configLists` entry for the host it changes nothing, the entry is offered. Without an entry the endpoint is left
   out when another of the records has an `ech` this client can use, also one for a protocol the request does not use (`h2`
   for `H3Only` or a WebTransport session), and when none has, the connection sends
   GREASE, as RFC 9849 section 6.1 allows ("If no compatible configuration is found, then the client SHOULD proceed as
-  described in Section 6.2"); a record whose `mandatory` names `ech` is skipped then, with an entry or without, since it
-  must not be reached without ECH (RFC 9848 section 5).
+  described in Section 6.2"); a record whose `mandatory` names `ech` is skipped then: without an entry it must not be
+  reached (RFC 9848 section 5), and with one its endpoint is left out too, though the entry could be offered there; the
+  request goes to the next endpoint or the origin, with the entry.
 - **What it does not hide.** The DNS queries for the origin's records and addresses (protect them with DNS over HTTPS),
   the server's address, and the traffic's sizes and timing.
 

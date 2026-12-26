@@ -52,6 +52,8 @@ internal suspend fun echServer(
     wtSeen: (origin: String?, authority: String) -> Unit = { _, _ -> },
     // the responses over TCP announce this server's HTTP/3
     altSvc: Boolean = true,
+    // what the server proves itself with; the default covers the origin's name and the public_name
+    identity: () -> io.kuicksilver.tls.TlsIdentity = ClientFixtures::identity,
 ): Pair<TestServer, Int> {
     val server =
         embeddedServer(KuicksilverServer, configure = {
@@ -62,7 +64,7 @@ internal suspend fun echServer(
             }
             webSockets { this.overHttp3 = overHttp3 }
             tlsConnector {
-                tls { identity = ClientFixtures.identity() }
+                tls { this.identity = identity() }
                 host = "127.0.0.1"
                 port = 0
                 tls { echKeys = keys }
@@ -71,7 +73,7 @@ internal suspend fun echServer(
                         names.add(hello.serverName)
                         onHello(hello.serverName)
                         // the one certificate covers the inner name and the public_name (RFC 9849 section 6.1.7)
-                        io.kuicksilver.tls.ServerTlsOverride(ClientFixtures.identity())
+                        io.kuicksilver.tls.ServerTlsOverride(identity())
                     }
                 }
             }

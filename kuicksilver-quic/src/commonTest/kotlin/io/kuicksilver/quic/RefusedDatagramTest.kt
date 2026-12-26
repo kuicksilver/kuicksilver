@@ -3,6 +3,7 @@
 package io.kuicksilver.quic
 
 import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.utils.io.discard
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
@@ -13,6 +14,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -243,13 +245,16 @@ class RefusedDatagramTest {
                 try {
                     withTimeout(30.seconds) {
                         val accepted = async { server.accept() }
-                        client.connect(server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build())
+                        val c = client.connect(server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build())
                         val out = accepted.await().openUni().output
+                        // the client reads: on a slow host the writes run ahead and would fill its window, then wait for ever
+                        val reading = launch { c.acceptStream().input.discard() }
                         while (io.total < 5) {
                             out.writeFully(ByteArray(20_000), 0, 20_000)
                             out.flush()
                             yield()
                         }
+                        reading.cancel()
                     }
                 } finally {
                     client.closeAndJoin()
@@ -282,13 +287,17 @@ class RefusedDatagramTest {
                             runtime { crypto = KslQuicCrypto }
                         }.build(),
                 )
-            val client = QuicEndpoint.bind(lo, QuicEndpointConfig.Builder().apply { runtime { crypto = KslQuicCrypto } }.build())
+            val clientConfig = QuicEndpointConfig.Builder().apply { runtime { crypto = KslQuicCrypto } }.build()
+            val clients = ArrayList<QuicEndpoint>()
             try {
                 withTimeout(30.seconds) {
-                    // until every loop had a refusal of its own (a new connection goes to any of them): the line is the socket's, not the loop's
+                    // until every loop had a refusal of its own (a new connection goes to any of them): the line is the socket's, not the
+                    // loop's. Each connection has a socket of its own: on Linux the kernel gives all of one address and port to one loop
                     val met = HashSet<CoroutineDispatcher>()
                     while (met.size < loops) {
                         val accepted = async { server.accept() }
+                        val client = QuicEndpoint.bind(lo, clientConfig)
+                        clients += client
                         client.connect(
                             InetSocketAddress("127.0.0.1", server.localAddress.port),
                             QuicClientConfig.Builder(CoreFixtures.client()).build(),
@@ -312,7 +321,7 @@ class RefusedDatagramTest {
                     assertTrue("errno" in said[0] && "datagramsDroppedSocket" in said[0], said[0])
                 }
             } finally {
-                client.close()
+                clients.forEach { it.close() }
                 server.close()
             }
         }

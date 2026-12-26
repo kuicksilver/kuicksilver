@@ -56,7 +56,7 @@ internal class RequestDns private constructor(
     private val endpoint: Pair<String, Int>?,
     /** The request's DNS events of each lookup of one family ([resolveFamily] reports a lookup of both itself); null: none. */
     private val familyEvents: DnsObserver?,
-    /** The ECH offer of connections made through this view: an HTTPS record endpoint's ([connectTo]); null: the origin's. */
+    /** The ECH offer of connections made through this view: an HTTPS record's ([EchRoutesOfEndpoints.of]); null: the origin's. */
     private val echOfEndpoint: EchRoute?,
     /**
      * The destination a proxy that takes names is given instead of the origin's: an HTTPS record endpoint's TargetName and

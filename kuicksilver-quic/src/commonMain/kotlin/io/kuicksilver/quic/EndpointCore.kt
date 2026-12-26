@@ -74,7 +74,7 @@ public class EndpointCore internal constructor(
 ) {
     /**
      * An endpoint with its own Retry, NEW_TOKEN and reset keys; [loopIndex][EndpointCore.loopIndex] is its routing byte in a group (0 alone).
-     * [random] supplies what nobody may predict, the connection IDs of every connection among it: leave the default, a CSPRNG stream of the
+     * `random` supplies what nobody may predict, the connection IDs of every connection among it: leave the default, a CSPRNG stream of the
      * endpoint's own (OpenSSL's `RAND_bytes`). Pass another one only in a test, to repeat a run.
      */
     public constructor(

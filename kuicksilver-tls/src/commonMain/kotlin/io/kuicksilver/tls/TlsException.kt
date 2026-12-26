@@ -158,7 +158,8 @@ private fun verifyHint(reason: VerifyReason): String? =
 
         is VerifyReason.HostnameMismatch -> {
             "the certificate's names do not include the server name: an IP address must be in the certificate; " +
-                "behind a proxy TrustConfig.ExpectedName names the host to check"
+                "behind a proxy TrustConfig.ExpectedName names the host to check; when the server rejected Encrypted Client Hello, " +
+                "the name is the public_name of the offered configuration, which may be out of date"
         }
 
         is VerifyReason.PinMismatch -> {

@@ -174,7 +174,7 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   endpoint or the origin), and not for a TargetName that did not resolve, a transient refusal, a refused request, one
   stream's error, a close after GOAWAY or SETTINGS without Extended CONNECT, nor under the origin's own name and port; a marked one is skipped, or tried last when the request has no other way (every endpoint has `ech`;
   in `H3Only` too, the origin over HTTP/3 is another way), and a pooled connection to it is used first. The address hints are not used; the `ech` parameter is
-  offered with `tls { ech { fromHttpsRecords } }` (on by default; without it a record that requires `ech` is skipped,
+  offered with `tls { ech { fromHttpsRecords } }` to a host without a `configLists` entry, which goes first (on by default; without it a record that requires `ech` is skipped,
   [Encrypted Client Hello](engine-tls.md#encrypted-client-hello-experimental)), and a malformed record makes the whole answer unusable (section 2.2);
 - `Preferred` and the hosts in `http3 { hints }` try the records' endpoints as `Auto` does and, when none can be
   reached, race HTTP/3 to the origin as without records; `H3Only` and WebTransport sessions try only the endpoints whose

@@ -15,9 +15,10 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
  * Encrypted Client Hello of the client engine (RFC 9849; docs/guide/engine-tls.md, "Encrypted Client Hello"); change it with
- * `tls { ech { } }` ([ClientTlsConfig.ech]). The configuration a connection offers comes from, in this order: the `ech` parameter of
- * the HTTPS record whose endpoint it goes to ([fromHttpsRecords], RFC 9848) when it holds an ECHConfig this client can use,
- * the [configLists] entry of the request's host, else none, and then GREASE ECH ([grease]). Over TCP and QUIC alike; a
+ * `tls { ech { } }` ([ClientTlsConfig.ech]). The configuration a connection offers comes from, in this order: the [configLists]
+ * entry of the request's host, the `ech` parameter of the HTTPS record whose endpoint it goes to ([fromHttpsRecords], RFC
+ * 9848) when it holds an ECHConfig this client can use, else none, and then GREASE ECH ([grease]). The entry goes first
+ * because an unprotected DNS answer can be forged: the forger's key in it would open the server name. Over TCP and QUIC alike; a
  * connection that offers a configuration is TLS 1.3 only, whatever `tls { versions }` says (RFC 9849 section 6.1), so a
  * server with TLS 1.2 alone fails it.
  */
@@ -27,16 +28,19 @@ public class EchClientConfig {
     /**
      * ECHConfigLists given out of band, by the request's host, compared as host names (without case or
      * a trailing dot; two keys for one host fail the engine's creation): every connection for that origin
-     * offers it (directly, to an `Alt-Svc` alternative, and inside a proxy's CONNECT, SOCKS5 or CONNECT-UDP tunnel), unless
-     * an HTTPS record's endpoint brings its own that this client can use; those connections are TLS 1.3 only (ECH is TLS 1.3,
+     * offers it (directly, to an `Alt-Svc` alternative, and inside a proxy's CONNECT, SOCKS5 or CONNECT-UDP tunnel), also
+     * when the host's HTTPS records have an `ech` of their own; those connections are TLS 1.3 only (ECH is TLS 1.3,
      * RFC 9849 section 6.1), also under the default `tls { versions = Tls12And13 }`, so a server of the host that has TLS 1.2 alone fails
-     * the request instead of getting the name in the clear. Empty by default. The engine refuses an entry when the list
+     * the request instead of getting the name in the clear. Keep an entry up to date: when its key is outdated, a server that
+     * still authenticates for its `public_name` answers with retry configurations, or that it has no ECH any more, and the
+     * request takes one more connection (RFC 9849 section 6.1.6); without that authentication the connection fails, and the
+     * record's `ech` is not tried instead. Empty by default. The engine refuses an entry when the list
      * holds no usable ECHConfig, in a build without ECH, when its key is an IP address (a ClientHello names no address, RFC
      * 6066 section 3, so there is nothing for ECH to hide), and when no request's host can equal its key (a port, a scheme, a
      * wildcard, a space, a name that is not in its A-label form `xn--...`: the engine takes no such host), with
      * IllegalArgumentException when it is created (each with its own message): a list given here never turns into GREASE
-     * with the host's name in the clear. An HTTPS record's `ech` without a usable ECHConfig is different: the connection
-     * offers the entry given here, and only without one sends GREASE, as RFC 9849 section 6.1 allows. The same rules hold
+     * with the host's name in the clear. An HTTPS record's `ech` without a usable ECHConfig is different: without an
+     * entry here the connection sends GREASE, as RFC 9849 section 6.1 allows. The same rules hold
      * for the entries of `proxies { tls { ech { configLists } } }` and the proxies' hosts.
      *
      * The engine builds each entry's client configuration when it is created, for the check: a `TlsException.Config` from
@@ -64,7 +68,8 @@ public class EchClientConfig {
 
     /**
      * Use the `ech` parameter of the origin's HTTPS records (RFC 9848; [ClientNetworkConfig.httpsRecords] must look them
-     * up, which happens in every discovery mode and for WebTransport sessions); default true. Then, as RFC 9848 requires of a client that supports ECH:
+     * up, which happens in every discovery mode and for WebTransport sessions); default true. A host with a [configLists]
+     * entry is offered the entry instead, and the rest holds for it too. Then, as RFC 9848 requires of a client that supports ECH:
      * no ClientHello goes out before the origin's SVCB resolution completed (section 5.3, MUST; within the connect timeout,
      * a resolution that fails counting as no records), and when every endpoint of the records has an `ech` parameter the
      * request never falls back to a connection without them (section 5.1, SVCB-reliant), so a failure is reported instead.
@@ -171,7 +176,7 @@ internal class EchRoute(
 }
 
 /**
- * The ECH routes of one request's HTTPS record endpoints ([of]): one per target and `ech` value, so the QUIC and TCP sides
+ * The ECH routes of one request's HTTPS record endpoints ([of]), for a host without a configured list: one per target and `ech` value, so the QUIC and TCP sides
  * of one record share a route (one retry for both), while two records for the same host and port with different `ech`
  * values each offer their own configuration. [configured] is the [EchClientConfig.configLists] entry of the request's
  * host. Used by one request's coroutine only.
@@ -182,11 +187,14 @@ internal class EchRoutesOfEndpoints(
     private val routes = HashMap<String, EchRoute>()
 
     /**
-     * The route of [e], made on first use; null for an endpoint without an `ech` this client can use, whose connections take
-     * the request's own route: [configured], else none (`RequestDns.echRoute`). This is the one place that orders the two
-     * sources: a record's usable list goes before [configured].
+     * The route of [e], made on first use; null when its connections take the request's own route for that target
+     * (`RequestDns.echRoute`), which offers [configured], else nothing: for every endpoint when there is a configured list,
+     * and else for one without an `ech` this client can use. This is the one place that orders the two sources: [configured]
+     * goes before a record's list, whose source, a DNS answer, may be forged (RFC 9849 section 10.2). The record's list is
+     * not a second try either: a rejection of [configured] is answered as [EchRoute.rejected] says.
      */
     fun of(e: HttpsEndpoint?): EchRoute? {
+        if (configured != null) return null
         val list = usable(e) ?: return null
         val key = "${e?.host}:${e?.port}|${kotlin.io.encoding.Base64.encode(list.bytes)}"
         return routes.getOrPut(key) { EchRoute(list) }
