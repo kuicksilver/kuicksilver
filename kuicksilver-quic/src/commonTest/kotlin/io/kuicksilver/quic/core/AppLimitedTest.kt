@@ -420,6 +420,84 @@ class AppLimitedTest {
         }
     }
 
+    /** A controller with room for 100 000 bytes that paces them at 100 kB/s in bursts of 12 000. */
+    private class SlowPacing(
+        val inner: NewReno = NewReno(1200),
+    ) : io.kuicksilver.quic.CongestionController by inner {
+        override val cwnd: Long = 100_000
+
+        override fun pacingRate(smoothedRtt: kotlin.time.Duration): Long = 100_000
+
+        override val sendQuantum: Int = 12_000
+    }
+
+    /** A confirmed client with [SlowPacing] and nothing in flight, polled once after [prepare]. */
+    private fun afterOnePoll(
+        prepare: (ConnectionCore) -> Unit,
+        check: (ConnectionCore) -> Unit,
+    ) {
+        val p =
+            io.kuicksilver.quic
+                .CorePair(clientQuic = io.kuicksilver.quic.quicConfig { congestionController = { SlowPacing() } })
+        val batch = io.kuicksilver.quic.PacketBatch(64)
+        try {
+            assertTrue(p.handshake())
+            p.runUntil(2000.milliseconds) { p.client.state == io.kuicksilver.quic.ConnectionState.Confirmed }
+            p.runUntil(1000.milliseconds) { false }
+            assertEquals(0L, p.client.cc.bytesInFlight)
+            prepare(p.client)
+            assertTrue(p.client.poll(batch, p.now) in 1..12, "one burst")
+            check(p.client)
+        } finally {
+            batch.close()
+            p.close()
+        }
+    }
+
+    private fun write(
+        c: ConnectionCore,
+        bytes: Int,
+    ) = assertEquals(bytes, c.writeStream(c.openStream(true), ByteArray(bytes), 0, bytes, false))
+
+    /**
+     * The other side of "would have fully utilized the congestion window without pacing delay": what the pacer holds counts only when
+     * it would have filled the window. 30 000 bytes in a window of 100 000 do not, whether the pacer lets them go at once or not.
+     */
+    @Test fun aPacerWaitOfTooLittleDataForTheWindowIsApplicationLimited() {
+        afterOnePoll({ write(it, 30_000) }) { c ->
+            assertTrue(c.streams.unsentBytes > 10_000, "the pacer holds the rest: ${c.streams.unsentBytes}")
+            assertTrue(c.builder.appLimited, "in flight and waiting, a third of the window")
+        }
+        afterOnePoll({ write(it, 120_000) }) { c ->
+            assertFalse(c.builder.appLimited, "without the pacer the window would be full")
+        }
+    }
+
+    @Test fun aWaitOfDataForTheWindowToWithinADatagramUsesIt() {
+        // section 7 lets a window be used to within one datagram: 99 000 of 100 000 bytes (with the packets' own overhead)
+        afterOnePoll({ write(it, 99_000) }) { c -> assertFalse(c.builder.appLimited) }
+        afterOnePoll({ write(it, 80_000) }) { c -> assertTrue(c.builder.appLimited) }
+    }
+
+    /** A sender with [bytes] of DATAGRAMs queued, as the connection's own queue reports them. */
+    private class Queued(
+        var bytes: Int,
+    ) : io.kuicksilver.quic.DatagramSender,
+        DatagramBacklog {
+        override val queuedDatagramBytes: Long get() = bytes.toLong()
+
+        override fun hasPending(): Boolean = bytes > 0
+
+        override fun onTransmit(packet: io.kuicksilver.quic.DatagramPacketWriter) {
+            if (bytes > 0 && packet.remaining >= 1000 && packet.write(ByteArray(1000), 0, 1000, 1L)) bytes -= 1000
+        }
+    }
+
+    @Test fun datagramsWaitingForThePacerCountTowardsTheWindow() {
+        afterOnePoll({ it.datagramSender = Queued(30_000) }) { c -> assertTrue(c.builder.appLimited) }
+        afterOnePoll({ it.datagramSender = Queued(120_000) }) { c -> assertFalse(c.builder.appLimited) }
+    }
+
     @Test fun dataWaitingForApplicationKeysIsApplicationLimited() {
         // before 1-RTT (or 0-RTT) keys, Application data cannot use the window: handshake ACKs must not grow it on its account
         val p = io.kuicksilver.quic.CorePair()

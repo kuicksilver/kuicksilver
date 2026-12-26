@@ -21,8 +21,8 @@ public interface CongestionController {
     )
 
     /**
-     * [bytes] sent at [sentTime] were acknowledged at [now]; [appLimited] means the sender had nothing more to send then, so the window
-     * must not grow on it (RFC 9002 section 7.8).
+     * [bytes] sent at [sentTime] were acknowledged at [now]; [appLimited] means the window was not in use and the sender had less
+     * to send than it had room for, so the window must not grow on it (RFC 9002 section 7.8).
      */
     public fun onAck(
         now: TimeMark,

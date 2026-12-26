@@ -13,6 +13,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -94,6 +95,33 @@ class LateTimerScenarioTest {
         println("BBR per 5 s: ${per5s.map { it / 1000 }} kbit/s")
         assertTrue(per5s.drop(1).all { it > rate * 8 / 10 }, "per 5 s: $per5s")
         assertTrue(per5s.last() > per5s[1] * 95 / 100, "no decay: $per5s")
+    }
+
+    /**
+     * RFC 9002 section 7.8: "When bytes in flight is smaller than the congestion window and sending is not pacing limited, the congestion
+     * window is underutilized". An application that writes 60 kB every 40 ms has never more than that in flight; each burst waits for the
+     * pacer, and each ACK then grew the window: 2.2 MB after 10 s, all of it free to go at the application's next bulk write.
+     */
+    @Test fun aSteadyWriterPacedBurstByBurstDoesNotGrowTheWindow() {
+        for ((name, cc) in controllers.take(2)) {
+            var controller: CongestionController? = null
+            val net = net(4, 50_000_000L, 40.milliseconds, 100.microseconds, upToOneMsLate)
+            val flow = net.addFlow(quicConfig { congestionController = { cc().also { if (controller == null) controller = it } } })
+            flow.budget = 0
+            net.run(200.milliseconds)
+            var largest = 0L
+            repeat(250) {
+                flow.budget = 60_000
+                repeat(8) {
+                    net.run(5.milliseconds)
+                    largest = maxOf(largest, controller!!.bytesInFlight)
+                }
+            }
+            val cwnd = controller!!.cwnd
+            println("$name: window $cwnd, at most $largest in flight")
+            assertTrue(largest > 20_000, "$name: the writer used the path: $largest")
+            assertTrue(cwnd < 4 * largest, "$name: window $cwnd with at most $largest in flight")
+        }
     }
 
     /** The bound at the start and after a pause (RFC 9002 section 7.7): the initial window at once, 12 000 bytes, until the path answers. */

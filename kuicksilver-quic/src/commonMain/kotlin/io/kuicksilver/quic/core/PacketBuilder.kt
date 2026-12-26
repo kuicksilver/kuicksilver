@@ -37,9 +37,10 @@ internal class PacketBuilder(
     var pacerWakeup: TimeMark = TimeMark.NEVER
 
     /**
-     * The last poll left nothing to send on the active path (no data, flow control holds it, or no keys to send it with yet):
-     * with room in the window, the window is under-used (RFC 9002 section 7.8). False when a poll stopped with data left, for the window, the pacer, the send
-     * quantum or a full batch: the sender "would have fully utilized the congestion window without pacing delay".
+     * The last poll left too little to send on the active path (no data, flow control holds it, or no keys to send it with yet) to
+     * fill the window: with room in it, the window is under-used (RFC 9002 section 7.8). False when a poll stopped, for the window,
+     * the pacer, the send quantum or a full batch, with enough data left ([fillsWindow]): the sender "would have fully utilized the
+     * congestion window without pacing delay".
      */
     var appLimited: Boolean = true
     private var writer: WireWriter? = null
@@ -391,7 +392,7 @@ internal class PacketBuilder(
             return count // the application's datagram source is not asked again: it may be what the close is for
         }
         val nothingLeft = (c.writeKeys[3] == null && !zeroRtt) || !hasData(SpaceId.Application)
-        appLimited = nothingLeft
+        appLimited = nothingLeft || !fillsWindow()
         // a full batch with data and window left is a stop of the same kind: the next poll is due at once, and may come late
         c.pacer.holdsData = !nothingLeft && (pacerWakeup != TimeMark.NEVER || (count == out.capacity && windowLeft))
         // the sender ran out of data with room in the window and no pacing delay: the next rate samples show the application's pace
@@ -626,6 +627,21 @@ internal class PacketBuilder(
             if (pending[i] > 0 && !c.spaceDiscarded[i] && c.writeKeys[spaceLevel(SpaceId.entries[i])] != null) return true
         }
         return false
+    }
+
+    /**
+     * What waits for a packet would leave less room than a datagram in the window, had it been sent at once (RFC 9002 section 7.8:
+     * "would have fully utilized the congestion window without pacing delay"): stream data within the peer's credit and
+     * DATAGRAMs. Data queued again after a loss counts as enough whatever its size, which nothing here knows without a walk: a loss
+     * ended slow start, so the window can only grow back to where the loss put it, or by a datagram per RTT.
+     */
+    private fun fillsWindow(): Boolean {
+        if (c.streams.hasRetransmitData()) return true
+        var waiting = c.streams.unsentBytes
+        if (hasDatagram()) {
+            waiting += (c.datagramSender as? DatagramBacklog)?.queuedDatagramBytes ?: c.datagramPayloadLimit.toLong()
+        }
+        return c.cc.bytesInFlight + waiting + MIN_WINDOW_DATAGRAM > c.cc.cwnd
     }
 
     private fun pacer(now: TimeMark) {

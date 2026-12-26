@@ -235,6 +235,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   at a round trip of 100 ms took 3 min 35 s with one slot, 0.9 s with 64), and the KDoc of `poll` states the rule.
 - QUIC: a `CongestionController` of your own whose `sendQuantum` is smaller than one datagram (1200 on a path that carries 1452,
   or 0) stopped the connection. At least one datagram goes now, and the KDoc states the minimum.
+- QUIC: an application that writes a little at a time, say 60 kB every 40 ms, no longer grows its congestion window without
+  using it. In 0.3.0-rc1 a wait for the pacer counted as a full window however little data waited, so the window reached
+  megabytes and the next large write could overrun the network (RFC 9002 section 7.8). 0.2.1 did not have this.
 - QUIC server, `versions` with both QUIC versions: after a HelloRetryRequest the version and the client's transport
   parameters stay those of the first ClientHello. They were taken again from the second one; when that one led to another
   version, a packet protection key stayed allocated after the connection. A second ClientHello that differs from the first in

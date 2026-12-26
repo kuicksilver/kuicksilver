@@ -529,9 +529,10 @@ internal class ConnectionLossListener(
      * bytes, the smallest the sender cuts one to, [MIN_WINDOW_DATAGRAM]) in the
      * window before the frame (an ACK of a whole window otherwise looks under-used halfway through, as the window grows with
      * it; section 7 lets a window be used to within one datagram), or
-     * when the active path's sender still had data at the end of its last poll: it stopped for the window, the pacer or a burst
-     * limit ("A sender SHOULD NOT consider itself application limited if it would have fully utilized the congestion window
-     * without pacing delay"). Only the active path sends data, so another path's controller is judged by its bytes alone.
+     * when the active path's sender still had enough data for the rest of the window at the end of its last poll: it stopped for
+     * the window, the pacer or a burst limit ("A sender SHOULD NOT consider itself application limited if it would have fully
+     * utilized the congestion window without pacing delay"). Only the active path sends data, so another path's controller is
+     * judged by its bytes alone.
      */
     private fun cwndLimited(
         cc: io.kuicksilver.quic.CongestionController,
