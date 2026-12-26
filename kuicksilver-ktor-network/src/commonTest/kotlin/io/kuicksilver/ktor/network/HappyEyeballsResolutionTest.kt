@@ -186,6 +186,50 @@ class HappyEyeballsResolutionTest {
             }
         }
 
+    /**
+     * As the 250 ms end, a route to an address counts though none was found at first: its attempt goes on like any other, here
+     * to a connection after 5 s, or to its failure, with which the race ends: no attempt is asked about twice, and the one
+     * still without a route gets no second wait.
+     */
+    @Test fun anAttemptWhoseRouteIsFoundLaterGoesOn() =
+        runTest {
+            for (connects in listOf(true, false)) {
+                val r = Fake()
+                val asked = mutableListOf<Pair<TcpAddress, Long>>()
+                val answered = CompletableDeferred<Unit>()
+                val from = currentTime
+                val end =
+                    backgroundScope.async {
+                        val end =
+                            runCatching {
+                                raceAddresses("example.test", r, 250.milliseconds, order, connect = { a ->
+                                    if (!a.isIpv6) throw IOException("refused")
+                                    if (a == v6b) awaitCancellation()
+                                    answered.await()
+                                    if (!connects) throw IOException("bad certificate")
+                                    a
+                                }, close = {}, noRoute = { it.isIpv6 }, routeFound = { a ->
+                                    asked += a to currentTime - from
+                                    a == v6a
+                                })
+                            }
+                        end to currentTime - from
+                    }
+                r.aaaa.complete(listOf(v6a, v6b))
+                r.a.complete(listOf(v4a))
+                testScheduler.advanceTimeBy(5_000.milliseconds)
+                testScheduler.runCurrent()
+                assertTrue(end.isActive, "the attempt has a route now")
+                answered.complete(Unit)
+                val (result, after) = end.await()
+                assertEquals(5_000L, after)
+                if (connects) assertSame(v6a, result.getOrNull()) else assertEquals("bad certificate", result.exceptionOrNull()?.message)
+                // v6a at 0, v4a at 10 ms, v6b at 20 ms
+                assertEquals(setOf(v6a to 270L, v6b to 270L), asked.toSet())
+                assertEquals(2, asked.size, "asked once for each")
+            }
+        }
+
     /** Whichever fails last, the race's failure is that of an address with a route. */
     @Test fun negative_theFailureIsThatOfAnAddressWithARoute() =
         runTest {

@@ -178,6 +178,51 @@ class ClientHappyEyeballsTest {
             }
         }
 
+    /**
+     * The one address with a route refuses, the other one is silent. A source found for it by the end of the 250 ms keeps its
+     * attempt running, here to the connect timeout; without one the call ends with the refusal. The source is asked of the
+     * system anew then, not of what the race's sort remembers.
+     */
+    @Test fun aSourceThatComesUpKeepsTheAttemptRunning() =
+        h3Test {
+            if (!ipv6LoopbackAvailable()) return@h3Test println("aSourceThatComesUpKeepsTheAttemptRunning: no IPv6 loopback, skipped")
+            val refuse = ConnectionAdmission { AdmissionDecision.Close(TransportError.CONNECTION_REFUSED) }
+            val (refuses, silent, port) =
+                bindOnSamePort(
+                    { p -> quicServer("h3", refuse, port = p).let { it to it.localAddress.port } },
+                    { it.close() },
+                    { p -> DatagramIo.open(InetSocketAddress("::1", p)).let { it to it.localAddress.port } },
+                    { it.close() },
+                )
+            try {
+                for (comesUp in listOf(true, false)) {
+                    val refused = MutableStateFlow(false)
+                    testClient(Http3Discovery.H3Only, engine = {
+                        connectTimeout = if (comesUp) 3.seconds else 60.seconds
+                        observability {
+                            eventListener =
+                                object : KuicksilverEventListener() {
+                                    override fun connectFailed(
+                                        request: io.ktor.client.request.HttpRequestData,
+                                        failure: ConnectFailure,
+                                    ) {
+                                        refused.value = true
+                                    }
+                                }
+                        }
+                        sourceForTest = { if (it.isIpv6 && !(comesUp && refused.value)) null else it }
+                        familyResolverForTest = { _, v6 -> listOf(if (v6) loopback6 else loopback4) }
+                    }).use { c ->
+                        val e = runCatching { c.get("https://server.test:$port/") }.exceptionOrNull()
+                        assertEquals(comesUp, e is ConnectTimeoutException, "comesUp=$comesUp: $e")
+                    }
+                }
+            } finally {
+                silent.close()
+                refuses.close()
+            }
+        }
+
     /** The refused certificate in [e] or its causes. */
     private fun certificateFailure(e: Throwable?): TlsException.Verify? =
         generateSequence(e) { it.cause }.take(10).firstNotNullOfOrNull { it as? TlsException.Verify }

@@ -154,11 +154,9 @@ public val MIN_ATTEMPT_GAP: Duration = 10.milliseconds
 public val LAST_RESORT_SYNTHESIS_DELAY: Duration = 2.seconds
 
 /**
- * How long a race whose addresses with a route all failed still waits for the attempts without one: a source that was not
- * found may be a wrong reading. The probe ([sourceAddressFor]) connects a UDP socket of its own to the discard port, which a
- * packet filter or a sandbox may refuse, or the process's descriptor limit, while the connection's own socket gets through,
- * and an address or route may come up just after the probe (IPv6 autoconfiguration, a VPN). The wait is the default
- * Connection Attempt Delay of RFC 8305 section 8, what any address gets before the next one is tried.
+ * How long a race whose addresses with a route all failed still waits for the attempts without one, before it asks once more
+ * whether they have one ([raceAddresses], `routeFound`): the default Connection Attempt Delay of RFC 8305 section 8, what any
+ * address gets before the next one is tried.
  */
 internal val NO_ROUTE_GRACE: Duration = 250.milliseconds
 
@@ -234,12 +232,14 @@ private enum class FamilyState { NotAsked, Pending, Positive, Negative }
  *
  * [noRoute] tells an address the system has no route to, asked once as its attempt starts. TCP says so by failing the
  * attempt; a QUIC handshake does not, as its lost packets are sent again. So the next address does not wait for such an
- * attempt, with any [attemptDelay]: it starts [MIN_ATTEMPT_GAP] after it, or as it comes. The attempt itself goes on: a
- * route may appear, and no source found is not proof of no route ([sourceAddressFor] also has none when the probe's own
- * socket could not be opened or was refused). But it does not hold back the outcome of the others: once an address with a
- * route has failed, no attempt at one is running and none is left to try or to wait for, the attempts without a route get
- * [NO_ROUTE_GRACE] more, and then the race fails. While no address with a route has failed, they are all there is, and go
- * on to their own end.
+ * attempt, with any [attemptDelay]: it starts [MIN_ATTEMPT_GAP] after it, or as it comes. The attempt itself goes on: no
+ * source found is not proof of no route ([sourceAddressFor] also has none when the probe's own socket could not be opened or
+ * was refused), and one may come up. But it does not hold back the outcome of the others: once an address that could be
+ * reached has failed, no attempt at one is running and none is left to try or to wait for, the attempts without a route get
+ * [NO_ROUTE_GRACE] more. Then [routeFound] is asked about each of them, once per attempt: one that has a route by now counts
+ * as any other attempt from there on, and the race goes on until it ends; when there is none, or none any more, the race
+ * fails. While no address that could be reached has failed, attempts without a route are all there is, and go on to their
+ * own end.
  *
  * [saysNothing] tells a failure that says nothing about the host, only that the system could not send; it is asked as an
  * attempt fails, with the failure and whether the attempt was without a route. By default every failure without a route is
@@ -268,6 +268,7 @@ public suspend fun <S> raceAddresses(
     chooseFailure: (List<Throwable>) -> Throwable = { it.last() },
     unreachable: (TcpAddress) -> Boolean = { false },
     noRoute: (TcpAddress) -> Boolean = { false },
+    routeFound: (TcpAddress) -> Boolean = { false },
     saysNothing: (TcpAddress, Throwable, withoutRoute: Boolean) -> Boolean = { _, _, withoutRoute -> withoutRoute },
 ): S {
     require(attemptDelay.isPositive()) { "attemptDelay must be positive, was $attemptDelay" }
@@ -282,7 +283,8 @@ public suspend fun <S> raceAddresses(
             val attempted = HashSet<TcpAddress>()
             val errors = ArrayList<Throwable>()
             val telling = ArrayList<Throwable>() // those of [errors] that say something of the host
-            val routeless = HashSet<TcpAddress>() // attempted, without a route as the attempt started
+            val routeless = HashSet<TcpAddress>() // attempts that run without a route
+            val askedAgain = HashSet<TcpAddress>() // those of them [routeFound] was asked about
             val lookupErrors = ArrayList<Throwable>()
             val ipv6Only = resolution?.ipv6Only == true
             var v6 = if (resolution == null) FamilyState.Positive else FamilyState.Pending
@@ -426,7 +428,13 @@ public suspend fun <S> raceAddresses(
                     graceTimer?.cancel()
                     graceTimer = null
                     graceOver = false
-                } else if (graceOver) {
+                } else if (graceOver || askedAgain.containsAll(routeless)) {
+                    val found = routeless.filter { askedAgain.add(it) && routeFound(it) }
+                    if (found.isNotEmpty()) {
+                        routeless -= found.toSet()
+                        routedInFlight += found.size
+                        continue
+                    }
                     throw raceFailure(host, errors, telling, lookupErrors, chooseFailure)
                 } else if (graceTimer == null) {
                     graceTimer = timer(NO_ROUTE_GRACE, RaceEvent.GraceOver)
@@ -482,7 +490,7 @@ public suspend fun <S> raceAddresses(
                                 errors += e.cause
                                 failures?.add(e.cause)
                                 inFlight--
-                                val withoutRoute = e.address in routeless
+                                val withoutRoute = routeless.remove(e.address)
                                 if (!withoutRoute) routedInFlight--
                                 if (!saysNothing(e.address, e.cause, withoutRoute)) telling += e.cause
                                 maybeStart(due = true)

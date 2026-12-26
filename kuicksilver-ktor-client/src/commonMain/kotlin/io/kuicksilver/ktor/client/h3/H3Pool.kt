@@ -1761,6 +1761,9 @@ internal class H3Pool(
             chooseFailure = chooseFailure,
             unreachable = { a -> paths?.unreachable(a) == true },
             noRoute = { a -> sort.sourceOf(a) == null },
+            // asked afresh, not of the sort's memo: the first probe was wrong, or an address or route came up since; an answer of
+            // the server's shows that there is one
+            routeFound = { a -> attempts.load()[a]?.heard() == true || dns.sort().sourceOf(a) != null },
             // the source probe can be wrong: a failure after an answer of the server's (its refused certificate) counts
             saysNothing = { a, e, withoutRoute -> withoutRoute && attempts.load()[a]?.answered(e) != true },
         )
@@ -4927,9 +4930,11 @@ internal class QuicAttemptProgress(
         info.store(connection)
     }
 
+    /** Whether a packet of the server's came. */
+    fun heard(): Boolean = earlierAnswered || progress() == io.kuicksilver.ktor.client.QuicHandshakeProgress.HandshakeStarted
+
     /** Whether the server at the address answered this attempt, which failed with [e]: a packet of its came, or [e] is an answer. */
-    fun answered(e: Throwable): Boolean =
-        earlierAnswered || progress() == io.kuicksilver.ktor.client.QuicHandshakeProgress.HandshakeStarted || provesAnAnswer(e)
+    fun answered(e: Throwable): Boolean = heard() || provesAnAnswer(e)
 
     /** How far the handshake got: a packet decrypted from the server or not; null when no connection was opened. */
     fun progress(): io.kuicksilver.ktor.client.QuicHandshakeProgress? =
