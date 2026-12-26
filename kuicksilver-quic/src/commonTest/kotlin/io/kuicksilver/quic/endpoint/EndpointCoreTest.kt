@@ -1704,7 +1704,7 @@ class EndpointCoreTest {
             this.mark = mark
         }
 
-        override fun secret(): ByteArray = ByteArray(16)
+        override fun secret(): ByteArray = ByteArray(16) { (it + 1).toByte() }
     }
 
     /** A configuration change that met a failed reservation store goes out once the store works again. */

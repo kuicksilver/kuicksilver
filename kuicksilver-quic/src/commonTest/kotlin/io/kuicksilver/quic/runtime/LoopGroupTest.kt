@@ -1281,7 +1281,7 @@ class LoopGroupTest {
             this.mark = mark
         }
 
-        override fun secret(): ByteArray = ByteArray(16)
+        override fun secret(): ByteArray = ByteArray(16) { (it + 1).toByte() }
     }
 
     /** Two loops, 9-byte QUIC-LB IDs (an 8-byte client DCID is never one of ours: a connection stays where its Initial lands). */

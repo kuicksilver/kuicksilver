@@ -130,7 +130,7 @@ static ksl_key *lb_build(const uint8_t key[16]) {
     return k;
 }
 ksl_key *ksl_key_lb(const uint8_t key[16]) {
-    return key ? lb_build(key) : NULL;
+    return key && !ksl_zero_block(key, 16) ? lb_build(key) : NULL;
 }
 int ksl_key_ecb16(ksl_key *k, int decrypt, const uint8_t in[16], uint8_t out[16]) {
     if (!k || k->kind != KSL_EKEY_LB || !in || !out)

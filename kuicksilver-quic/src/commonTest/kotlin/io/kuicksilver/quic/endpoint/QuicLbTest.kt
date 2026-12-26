@@ -524,6 +524,14 @@ class QuicLbTest {
         }
     }
 
+    /** In clear the stored secret is all that makes nonces unpredictable: zeros are a store that was never filled. */
+    @Test fun negative_aSecretOfZerosIsRefused() {
+        QuicLbNonceSpaces.forgetForTest()
+        val config = QuicLbConfig(1, hex("0a0b0c"), 4, null, MemoryReservation(ByteArray(16)))
+        val e = assertFailsWith<IllegalArgumentException> { QuicLbState(LbNullCrypto, kotlin.random.Random(1), config, 1, 8) }
+        assertTrue("secret() gave 16 zero bytes" in e.message!!, e.message)
+    }
+
     /** Section 9.6 in clear across processes: the stored secret keys the permutation, the mark moves the counter on. */
     @Test fun plaintextReservationSurvivesARestart() {
         val store = MemoryReservation()

@@ -910,7 +910,10 @@ drives QUIC, TLS over TCP and `Socket.tls()`; its properties stay readable (a `T
 | `ticketLifetime` | `Duration` | 12 hours | 0.2.0 | stable | | how long a ticket stays valid, at least 1 s, at most `rotateEvery / 2` |
 
 The keys stay in native memory: generated keys never reach Kotlin, explicit keys are copied there when the configuration
-is built and the given arrays are zeroed (keep the keys in your secret store, not in the arrays).
+is built and the given arrays are zeroed (keep the keys in your secret store, not in the arrays). An array therefore serves
+once: share one `SessionTicketConfig` object between servers and connectors, or read the key again for each. A key with 16
+zero bytes at its name, its AES key or its HMAC key (an array used before, or filled in part) is refused with
+`TlsException.Config`.
 
 ### TrustConfig
 

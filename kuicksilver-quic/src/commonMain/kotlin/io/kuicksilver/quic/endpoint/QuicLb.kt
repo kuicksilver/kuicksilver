@@ -492,6 +492,9 @@ internal object QuicLbNonceSpaces {
                     } else {
                         val secret = r.secret()
                         require(secret.size == 16) { "QuicLbNonceReservation.secret() must give 16 bytes" }
+                        require(secret.any { it != 0.toByte() }) {
+                            "QuicLbNonceReservation.secret() gave 16 zero bytes: give the random bytes stored with the mark"
+                        }
                         crypto.newLoadBalancerKey(secret.copyOf()) // the copy is wiped
                     }
                 try {

@@ -395,7 +395,8 @@ int ksl_ctx_set_ticket_keys(ksl_ctx *, const uint8_t *keys,
    process-wide: contexts with different periods share them, and the shortest period in use sets the pace. */
 int ksl_ctx_use_default_ticket_keys(ksl_ctx *, uint32_t rotate_seconds);
 /* Explicit keys (n x 80 bytes, 1..64), copied once for the life of the process; the caller wipes its copy. Returns an id > 0 for
-   ksl_ctx_use_ticket_keys (the same id for the same keys), KSL_ERROR when invalid or when 1024 distinct sets exist. */
+   ksl_ctx_use_ticket_keys (the same id for the same keys), KSL_ERROR when invalid or when 1024 distinct sets exist. A key with a
+   16-byte block of zeros is invalid, here and in ksl_ctx_set_ticket_keys: the array was wiped, or filled in part. */
 int ksl_ticket_keys_register(const uint8_t *keys, size_t n);
 int ksl_ctx_use_ticket_keys(ksl_ctx *, int id);
 int ksl_ctx_set_session_context(
@@ -604,7 +605,9 @@ int ksl_key_mac16(
 #define KSL_EKEY_LB 3 /* AES-128 block key for QUIC-LB connection IDs (draft-ietf-quic-load-balancers-21 section 5.4): ksl_key_lb, or random
          via ksl_key_random; used only with ksl_key_ecb16. Additive in ABI 7 */
 /* clang-format on */
-ksl_key *ksl_key_lb(const uint8_t key[16]); /* copies the 16 key bytes in (the caller wipes its copy); NULL on NULL */
+ksl_key *ksl_key_lb(
+    const uint8_t key
+        [16]); /* copies the 16 key bytes in (the caller wipes its copy); NULL on NULL and on 16 zeros (a wiped array) */
 ksl_key *
 ksl_key_lb_dup(ksl_key *); /* KSL_EKEY_LB only: an independent copy (its own lifetime); NULL otherwise. Additive in
                                      ABI 7 */

@@ -2006,6 +2006,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- Explicit session ticket keys and QUIC-LB keys: a key that is zeros in whole or in part is refused when the configuration
+  is built (`TlsException.Config` from `SessionTicketConfig`, `IllegalArgumentException` from `newLoadBalancerKey`), as is a
+  `QuicLbNonceReservation.secret()` of zeros. Both constructors zero the array they are given, so an array given twice was
+  such a key. Share one `SessionTicketConfig` between servers and connectors, or read the key again for each.
 - Ktor client: a host's `tls { ech { configLists } }` entry is offered also when the HTTPS record its connection goes to has
   an `ech` parameter without an ECHConfig this client can use, over TCP and QUIC, for WebSockets and WebTransport sessions,
   through proxies and in 0-RTT. Such a record's `ech` counts as none; a usable one still goes before the entry.

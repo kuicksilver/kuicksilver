@@ -4999,6 +4999,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMa
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_h2cOnAPortTheIdentityTurnsIntoTlsFailsTheStart
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_http1HeadLimitsOutOfRangeAreRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_oneIdentityOneSource
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_oneTlsBlockForTwoConnectorsDoesNotReuseTheKeyArray
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_outOfRangeValuesNameTheirPath
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_quicBelowTheRfc9114FloorsIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerConfigMappingTest.negative_reloadIntervalWithoutPemFilesIsRefused
@@ -7966,6 +7967,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.encrypti
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.everyLengthRoundTrips
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.expandMatchesExample
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_aRestartRepeatsNoNonceOfAnyLength
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_aSecretOfZerosIsRefused
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_aStoredMarkBelowZeroIsRefused
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_configIdSevenRejected
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_configNeverPrintsTheKey
@@ -9639,9 +9641,13 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.SpkiSha256Test.equalsByContent
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.SpkiSha256Test.matchesOpenSslCli
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.SpkiSha256Test.needs32Bytes
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.SpkiSha256Test.parseOkHttpFormatRoundTrip
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TicketKeysTest.aSharedConfigurationAndAFreshCopyServeSeveralServers
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TicketKeysTest.explicitKeysAreZeroedOnConstruction
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TicketKeysTest.explicitKeysResumeAcrossConfigurations
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TicketKeysTest.generatedKeysResumeAcrossConnections
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TicketKeysTest.negative_aLoadBalancerKeyArrayUsedTwiceIsRefused
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TicketKeysTest.negative_aPartlyFilledKeyIsRefused
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TicketKeysTest.negative_anArrayUsedTwiceIsRefused
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TicketKeysTest.negative_malformedKeysAreZeroedToo
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TicketKeysTest.negative_otherExplicitKeysDoNotResume
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.Tls12ResumptionWindowTest.negative_tls12SessionNotResumedPastTheFirstTicketsLifetime

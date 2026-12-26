@@ -10,6 +10,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -43,6 +44,52 @@ class TicketKeysTest {
         assertFailsWith<TlsException.Config> { SessionTicketConfig(keys = listOf(bad), rotateEvery = 8.seconds * 86400) }
         assertTrue(bad.all { it == 0.toByte() }, "keys of an otherwise invalid configuration are zeroed")
         assertFailsWith<TlsException.Config> { SessionTicketConfig(keys = emptyList()) }
+    }
+
+    /** An array is wiped by its first configuration: a second one from it would seal tickets under a key of zeros. */
+    @Test fun negative_anArrayUsedTwiceIsRefused() {
+        val key = key(21)
+        TcpFixtures.server { sessionTickets = SessionTicketConfig(keys = listOf(key)) }
+        val tcp =
+            assertFailsWith<TlsException.Config> { TcpFixtures.server { sessionTickets = SessionTicketConfig(keys = listOf(key)) } }
+        assertContains(tcp.message!!, "already given to a SessionTicketConfig")
+        assertFailsWith<TlsException.Config>("a QUIC server") {
+            Fixtures.server { sessionTickets = SessionTicketConfig(keys = listOf(key)) }
+        }
+        // a rotation: the new key first, the used array of the old one after it
+        val rotated = assertFailsWith<TlsException.Config> { SessionTicketConfig(keys = listOf(key(22), key)) }
+        assertContains(rotated.message!!, "ticket key 2 of 2")
+    }
+
+    /** An array filled in part (a short read of the secret store): each 16-byte block of the name and the two keys counts. */
+    @Test fun negative_aPartlyFilledKeyIsRefused() {
+        for (block in 0 until 5) {
+            val partly = key(30 + block).also { it.fill(0, block * 16, block * 16 + 16) }
+            assertFailsWith<TlsException.Config>("block $block of zeros") { SessionTicketConfig(keys = listOf(partly)) }
+            assertTrue(partly.all { it == 0.toByte() }, "a refused key is wiped as well")
+        }
+        // zeros across a block border are no zero block: a random key holds single zero bytes
+        val fine = key(36).also { it.fill(0, 17, 47) }
+        SessionTicketConfig(keys = listOf(fine))
+    }
+
+    /** One configuration object serves any number of servers, and a fresh copy of the bytes is the same registered key. */
+    @Test fun aSharedConfigurationAndAFreshCopyServeSeveralServers() {
+        val client = TcpFixtures.client()
+        val shared = SessionTicketConfig(keys = listOf(key(24)))
+        assertFalse(once(client, TcpFixtures.server { sessionTickets = shared }))
+        assertTrue(once(client, TcpFixtures.server { sessionTickets = shared }), "the same object in two servers")
+        assertTrue(
+            once(client, TcpFixtures.server { sessionTickets = SessionTicketConfig(keys = listOf(key(25), key(24))) }),
+            "the new key first and a fresh copy of the old one after",
+        )
+    }
+
+    @Test fun negative_aLoadBalancerKeyArrayUsedTwiceIsRefused() {
+        val key = ByteArray(16) { (it + 1).toByte() }
+        KslQuicCrypto.newLoadBalancerKey(key).close()
+        val e = assertFailsWith<IllegalArgumentException> { KslQuicCrypto.newLoadBalancerKey(key) }
+        assertContains(e.message!!, "wiped")
     }
 
     /** Two processes (here: two configurations) with the same explicit keys resume each other's tickets. */

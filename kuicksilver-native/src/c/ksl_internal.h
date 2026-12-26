@@ -326,6 +326,8 @@ int ksl_default_ticket_key(uint32_t rotate_seconds, const uint8_t *name, uint8_t
 #define KSL_RELAXED(x) __atomic_load_n(&(x), __ATOMIC_RELAXED)
 
 /* keys (ksl_key.c) */
+/* 1 when one of the 16-byte blocks of key[0..len) is all zeros: an array that was wiped, or filled in part, never a random key */
+int ksl_zero_block(const uint8_t *key, size_t len);
 ksl_key *ksl_key_from_secret(int aead, const uint8_t *secret, size_t slen, uint32_t version);
 int ksl_aead_of_cipher(const SSL_CIPHER *c);
 

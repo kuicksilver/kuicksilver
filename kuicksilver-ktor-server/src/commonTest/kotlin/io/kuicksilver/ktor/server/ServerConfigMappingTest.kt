@@ -460,6 +460,34 @@ class ServerConfigMappingTest {
         assertEquals(listOf(warn to "w", warn to "w", error to "e", error to "e"), lines.load())
     }
 
+    /** A block that builds its ticket keys from one array runs once per connector: the second run is refused, not served with zeros. */
+    @Test fun negative_oneTlsBlockForTwoConnectorsDoesNotReuseTheKeyArray() {
+        val base =
+            config { tls { identity = ServerFixtures.identity() } }.tls.resolve("tls")
+        val key = ByteArray(80) { (it * 3 + 1).toByte() }
+        val block: ServerTlsConfig.() -> Unit = { sessionTickets = SessionTicketConfig(keys = listOf(key)) }
+        KuicksilverTlsConnector
+            .Builder()
+            .apply { tls(block) }
+            .build()
+            .resolved(base)
+        val second = KuicksilverTlsConnector.Builder().apply { tls(block) }.build()
+        val e = assertFailsWith<io.kuicksilver.tls.TlsException.Config> { second.resolved(base) }
+        assertTrue("already given to a SessionTicketConfig" in e.message!!, e.message)
+        // the object made once serves both
+        val tickets = SessionTicketConfig(keys = listOf(ByteArray(80) { (it * 3 + 1).toByte() }))
+        val shared: ServerTlsConfig.() -> Unit = { sessionTickets = tickets }
+        repeat(2) {
+            val r =
+                KuicksilverTlsConnector
+                    .Builder()
+                    .apply { tls(shared) }
+                    .build()
+                    .resolved(base)
+            assertEquals(tickets, r.tls.sessionTickets)
+        }
+    }
+
     @Test fun tlsBlockResolves() {
         val id = ServerFixtures.identity()
         val trust = TrustConfig.AnchoredCa(listOf(ServerFixtures.testCa))

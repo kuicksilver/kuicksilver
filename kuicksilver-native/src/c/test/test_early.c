@@ -5,7 +5,8 @@
 #include "ksl_internal.h" /* the session copy a 0-RTT client offers (early_session) */
 #include <openssl/ssl.h>
 
-static const uint8_t TICKET_KEY[80] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 0x11, 0x22, 0x33};
+static const uint8_t TICKET_KEY[80] = {1,  2,  3,  4,  5,  6,    7,    8,    9,        10,       11,
+                                       12, 13, 14, 15, 16, 0x11, 0x22, 0x33, [32] = 1, [48] = 2, [64] = 3};
 static int set_str(ksl_ssl *s, int what, const char *v) {
     return ksl_ssl_set(s, what, (const uint8_t *)v, strlen(v));
 }
