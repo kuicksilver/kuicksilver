@@ -225,13 +225,14 @@ int ksl_udp_send_src(ksl_udp *u, uint8_t *const *bufs, const uint32_t *lens, con
                     return KSL_OK;
                 if (e == EINTR)
                     continue; /* the run again, unchanged */
-                if (pending_icmp(
-                        u,
-                        e)) { /* sk_err of an ICMP message about another datagram (a forged PTB included): the run goes one by one, GSO stays */
-                } else if (
-                    (e == EINVAL || e == EMSGSIZE) &&
-                    lens[i] >
-                        1200) { /* the segment size, not GSO itself, was refused (a narrow link): the run goes out one by one, GSO stays */
+                /* the segment size, not GSO itself, was refused (a link narrower than the path MTU estimate): a shorter run would be
+                   refused the same way, so this one goes one by one and GSO stays for the next, as ksl_udp_win.c. EMSGSIZE may also be
+                   sk_err of an ICMP message (pending_icmp): the same then, at the cost of one run without GSO */
+                if ((e == EINVAL || e == EMSGSIZE) && lens[i] > 1200) {
+                    solo_to = i + run;
+                } else if (pending_icmp(u, e)) {
+                    /* sk_err of an ICMP message about another datagram (a forged PTB included), which this send cleared: one datagram
+                       goes alone, the rest as a run again */
                 } else if (e == EINVAL)
                     gso_probe = 1; /* GSO, the TOS cmsg or the destination: decided by the single send below */
                 else if (e == EIO || e == ENOTSUP || e == EOPNOTSUPP)

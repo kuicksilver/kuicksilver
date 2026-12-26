@@ -236,6 +236,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC on Linux and Android: when the system refuses a group of datagrams for their size (a link narrower than expected), the
+  group is sent one datagram at a time. It was tried again as an ever shorter group before each datagram, which cost up to
+  twice the system calls.
 - QUIC server: a download no longer dies when the client's network address changes and one datagram is lost. The server
   checks a new address with a PATH_CHALLENGE; if that one datagram was lost while the client only acknowledged, the data
   used up everything the server may send to an unchecked address (three times what it received) and the check was never
