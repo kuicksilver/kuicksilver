@@ -3434,6 +3434,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolDiagno
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolDiagnosticsTest.h3LineIsShortAndDefaultPortIsLeftOut
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolDiagnosticsTest.h3NotSentUnwrapsCause
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolDiagnosticsTest.handshakeTimeoutIsHandshakeTimeout
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolDiagnosticsTest.invalidTokenIsTransient
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolDiagnosticsTest.negative_diagnosticsLogHasNoQuery
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolDiagnosticsTest.negative_logLineEscapesHostCharacters
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProtocolDiagnosticsTest.negative_otherSetupFailuresAreNotTransient

@@ -311,7 +311,8 @@ class ClientFallbackTest {
      * 10.2.3 and 20.1): each refused call falls back to HTTP/1.1 once with `fallback = Refused`, the alternative stays
      * cached and is never marked broken (RFC 7838 sections 2.2 and 3) however often the refusal repeats, and the first call
      * after the server takes clients again goes over HTTP/3. Before 0.3.0 the first refusal marked the alternative broken
-     * for 5 minutes, doubling up to 2 days. `RaceHeadStart.NoRace`: HTTP/1.1 starts only once HTTP/3 failed, so the
+     * for 5 minutes, doubling up to 2 days. INVALID_TOKEN (a Retry token of another instance, section 8.1.2) is the same: the
+     * next connection brings no such token. `RaceHeadStart.NoRace`: HTTP/1.1 starts only once HTTP/3 failed, so the
      * winner of each race does not depend on timing.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -342,15 +343,17 @@ class ClientFallbackTest {
                         val engine = c.engine as KuicksilverEngine
                         engine.raceLoserSettledForTest = { settled.trySend(Unit) }
                         assertEquals(FallbackReason.NoAlternative, c.get("$origin/").kuicksilverDiagnostics?.fallback) // learns h3
-                        refuseWith.store(TransportError.CONNECTION_REFUSED)
                         // repeated refusals: every call tries HTTP/3 again and falls back once; nothing escalates
-                        repeat(3) { i ->
+                        val codes =
+                            listOf(TransportError.CONNECTION_REFUSED, TransportError.INVALID_TOKEN, TransportError.CONNECTION_REFUSED)
+                        for ((i, code) in codes.withIndex()) {
+                            refuseWith.store(code)
                             val r = c.get("$origin/")
                             val d = assertNotNull(r.kuicksilverDiagnostics)
                             assertEquals(HttpProtocolVersion.HTTP_1_1, r.version, "call $i")
                             assertEquals(FallbackReason.Refused, d.fallback, "call $i: ${d.h3Failure}")
                             assertEquals(
-                                TransportError.CONNECTION_REFUSED,
+                                code,
                                 (d.h3Failure as? io.kuicksilver.quic.QuicException.ConnectionLost.TransportClosed)?.code,
                                 "call $i: ${d.h3Failure}",
                             )

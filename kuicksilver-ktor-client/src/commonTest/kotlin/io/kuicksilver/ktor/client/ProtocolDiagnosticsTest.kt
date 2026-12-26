@@ -62,6 +62,20 @@ class ProtocolDiagnosticsTest {
         assertEquals(FallbackReason.Refused, classifyH3Failure(H3NotSent(refused)))
     }
 
+    /**
+     * INVALID_TOKEN from the server (RFC 9000 section 8.1.2: a Retry token it cannot open, of another instance behind the
+     * same name or from before a restart) is about that token, which the next connection does not carry.
+     */
+    @Test fun invalidTokenIsTransient() {
+        val refused = closed(TransportError.INVALID_TOKEN)
+        assertTrue(isTransientRefusal(refused))
+        assertTrue(isTransientRefusal(H3NotSent(refused)))
+        assertFalse(marksAlternativeBroken(refused))
+        assertFalse(marksAlternativeBroken(H3NotSent(refused)))
+        assertEquals(FallbackReason.Refused, classifyH3Failure(H3NotSent(refused)))
+        assertFalse(isTransientRefusal(closed(TransportError.INVALID_TOKEN, Initiator.Local)), "never sent by the server")
+    }
+
     /** Every other setup failure still marks the alternative broken: a TLS alert, another peer close, version negotiation, a timeout. */
     @Test fun negative_otherSetupFailuresAreNotTransient() {
         val failures =

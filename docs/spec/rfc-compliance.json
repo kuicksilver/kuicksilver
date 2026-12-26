@@ -413,7 +413,7 @@
      "heading": "§2.2, §2.4, §3; RFC 9000 §5.2.2, §10.2.3, §20.1 — CONNECTION_REFUSED is no broken alternative",
      "status": "✅",
      "since": "0.3.0",
-     "summary": "A QUIC setup the server refuses with CONNECTION_REFUSED falls back to HTTP/1.1 for that call only and leaves the alternative cached and unmarked."
+     "summary": "A QUIC setup the server refuses with CONNECTION_REFUSED falls back to HTTP/1.1 for that call only and leaves the alternative cached and unmarked; INVALID_TOKEN counts the same."
     },
     {
      "anchor": "s2-4-close-after-goaway",
@@ -1331,6 +1331,12 @@
       },
       {
        "name": "ProtocolDiagnosticsTest.connectionRefusedIsTransient",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ProtocolDiagnosticsTest.kt"
+       ]
+      },
+      {
+       "name": "ProtocolDiagnosticsTest.invalidTokenIsTransient",
        "files": [
         "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ProtocolDiagnosticsTest.kt"
        ]

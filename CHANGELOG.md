@@ -223,6 +223,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: an HTTP/3 setup the server closes with `INVALID_TOKEN` (it could not open its Retry token: another instance
+  behind the name sent the Retry, or the server restarted) no longer marks the alternative broken for 5 minutes. The call
+  falls back to TCP once and the next one tries HTTP/3 again, as after `CONNECTION_REFUSED`.
 - QUIC server: Stateless Resets have a rate budget of their own, under the same limits (`expert { statelessPerAddressPerSecond }`,
   `{ statelessTotalPerSecond }`). They shared one with Retry, Version Negotiation and refusals, so after a crash the packets of
   the lost connections could use it up and a new client waited for its Retry until it sent its Initial again.
