@@ -218,6 +218,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3 client: a request that waits for its stream while the server's SETTINGS arrive is held to their
+  `SETTINGS_MAX_FIELD_SECTION_SIZE`, as one that starts later is.
 - HTTP/2, client and server: the bound on a peer that takes nothing of a body (the client's socket timeout, the server's
   send-stall deadline) no longer starts again when the peer raises its window and takes it back in one SETTINGS frame; only
   window the body can use counts as progress.

@@ -282,6 +282,7 @@ private suspend fun H3Session.requestOnDispatcher(
             val declared = r.headers["content-length"]?.let(::parseContentLength)
             require(declared == null || declared == 0L) { "invalid request: content-length $declared without a body" }
         }
+        val known = peerSettings.value
         checkPeerFieldLimit(-1, fields)
         val st =
             try {
@@ -303,6 +304,16 @@ private suspend fun H3Session.requestOnDispatcher(
             // (in one packet, as every abort of a request)
             st.stopSendingAndReset(Http3ErrorCode.REQUEST_CANCELLED)
             throw it
+        }
+        // the peer's SETTINGS arrived while the request waited for its stream: nothing of it left yet, and what goes out now
+        // keeps to them (RFC 9114 section 4.2.2)
+        if (peerSettings.value !== known) {
+            try {
+                checkPeerFieldLimit(st.id, fields)
+            } catch (e: Http3Exception.FieldSectionTooLarge) {
+                st.stopSendingAndReset(Http3ErrorCode.REQUEST_CANCELLED)
+                throw e
+            }
         }
         // a CONNECT carries a tunnel: some of its data goes out even behind more urgent streams (RFC 9218 section 10.1)
         if (r.method == "CONNECT") st.markTunnel()

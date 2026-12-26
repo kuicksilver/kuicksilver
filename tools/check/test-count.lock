@@ -1093,6 +1093,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ExtendedConnectTes
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ExtendedConnectTest.rejectedConnectWithStopBeforeTheClientsFlush
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ExtendedConnectTest.serverHalfCloseKeepsClientDirection
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ExtendedConnectTest.streamCarriesThePeersFields
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.FieldLimitGapTest.negative_aLimitThatArrivesWhileTheRequestWaitsForItsStreamBindsIt
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.FieldLimitGapTest.negative_requestOfExactlyThePeersLimitIsSent
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.FieldTextWireTest.negative_aSectionIsMeasuredInOctets
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.FieldTextWireTest.negative_interimResponsesAreMeasuredInOctets
