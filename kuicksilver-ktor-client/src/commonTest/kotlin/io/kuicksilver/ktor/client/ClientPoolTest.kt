@@ -828,7 +828,7 @@ class ClientPoolTest {
                         val first = async { client.get("https://127.0.0.1:$port/").bodyAsText() }
                         inSetup.await()
                         val second = async { client.get("https://127.0.0.1:$port/").bodyAsText() }
-                        eventually { engine.h3.setupWaitersForTest.load() == 1 } // the second call waits for the first's setup
+                        eventually { engine.h3.setupWaitersForTest.value == 1 } // the second call waits for the first's setup
                         first.cancel()
                         assertEquals("ok", withTimeout(10.seconds) { second.await() })
                     }

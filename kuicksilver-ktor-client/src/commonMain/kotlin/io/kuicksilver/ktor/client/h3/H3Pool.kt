@@ -1575,7 +1575,7 @@ internal class H3Pool(
             }
         }
         if (!made) {
-            extraWaitersForTest.addAndFetch(1)
+            extraWaitersForTest.update { it + 1 }
             try {
                 // the joiner rule, as for the pool's connection: the setup's failure is this session's too
                 return e to joinSetup(e.deferred, data, deadline)
@@ -1599,8 +1599,7 @@ internal class H3Pool(
     internal var extraConnectForTest: (suspend () -> Unit)? = null
 
     /** Test hook: WebTransport sessions that took an extra connection another session opened, one being set up included. */
-    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    internal val extraWaitersForTest = kotlin.concurrent.atomics.AtomicInt(0)
+    internal val extraWaitersForTest = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     /** Runs [block] under [lock] from a completion handler (which cannot suspend). */
     private fun launchUnderLock(block: () -> Unit) {
@@ -2655,8 +2654,7 @@ internal class H3Pool(
     internal val echEarlyRetriesForTest = kotlin.concurrent.atomics.AtomicInt(0)
 
     /** Test hook: callers that waited for a setup another caller started. */
-    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    internal val setupWaitersForTest = kotlin.concurrent.atomics.AtomicInt(0)
+    internal val setupWaitersForTest = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class, io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private suspend fun connectionEntryOnce(
@@ -2865,7 +2863,7 @@ internal class H3Pool(
             val failure = if (replaces != null) d.getCompletionExceptionOrNull() else null
             if (failure != null) throw LookAgain(failure, config.markAt(from) + limit)
         } else {
-            setupWaitersForTest.addAndFetch(1)
+            setupWaitersForTest.update { it + 1 }
             // set up already: nothing to wait for, whatever the connect timeout has left
             d.getCompletedOrNull()?.let {
                 attempt.tag = e.network

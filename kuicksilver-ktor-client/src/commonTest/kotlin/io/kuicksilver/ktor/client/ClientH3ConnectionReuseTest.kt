@@ -388,7 +388,7 @@ class ClientH3ConnectionReuseTest {
                         val j = async { h3.connection(alias, data, attempt = joiner) }
                         val conn = a.await()
                         firstDone.complete(Unit)
-                        while (h3.setupWaitersForTest.load() < 1) kotlinx.coroutines.yield()
+                        while (h3.setupWaitersForTest.value < 1) kotlinx.coroutines.yield()
                         joined.complete(Unit)
                         assertTrue(conn === b.await() && conn === j.await(), "one connection, kept")
                     }
