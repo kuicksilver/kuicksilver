@@ -192,14 +192,14 @@ verify another name with `TrustConfig.ExpectedName`) and the handshake deadline 
 ### `engine { tls { ech { } } }`
 
 `EchClientConfig`, *experimental* (guide: [Encrypted Client Hello](engine-tls.md#encrypted-client-hello-experimental)). A
-connection offers the `ech` of the HTTPS record of its endpoint when this client can use it, else the `configLists` entry of its host, else GREASE ECH;
+connection offers the `configLists` entry of its host, else the `ech` of the HTTPS record of its endpoint when this client can use it, else GREASE ECH;
 over TCP and QUIC alike, TLS 1.3 only.
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `configLists` | `Map<String, EchConfigList>` | empty | 0.3.0 | experimental | | ECHConfigLists given out of band, by request host: every connection for that origin offers it (directly, to an `Alt-Svc` alternative, inside a proxy tunnel) unless an HTTPS record's endpoint brings its own that this client can use; a key no request's host can equal (a port, a scheme, a wildcard, a Unicode name), or an IP address, fails the engine's creation; those connections are TLS 1.3 only whatever `tls { versions }` says (RFC 9849 section 6.1) |
+| `configLists` | `Map<String, EchConfigList>` | empty | 0.3.0 | experimental | | ECHConfigLists given out of band, by request host: every connection for that origin offers it (directly, to an `Alt-Svc` alternative, inside a proxy tunnel), also when the host's HTTPS records have an `ech` of their own; a key no request's host can equal (a port, a scheme, a wildcard, a Unicode name), or an IP address, fails the engine's creation; those connections are TLS 1.3 only whatever `tls { versions }` says (RFC 9849 section 6.1) |
 | `grease` | `Boolean` | `true` | 0.3.0 | experimental | | GREASE ECH on every TLS connection that offers no configuration (RFC 9849 section 6.2.1) |
-| `fromHttpsRecords` | `Boolean` | `true` | 0.3.0 | experimental | | offer the `ech` parameter of the origin's HTTPS records (RFC 9848), which `network { httpsRecords }` must look up: no ClientHello before the records resolved (section 5.3), and no fallback to a connection without them when every endpoint has `ech` (section 5.1, SVCB-reliant); an endpoint whose `ech` cannot be used is left out when another of the records has a usable one, also one for a protocol the request does not use (with no `configLists` entry for the host); no effect in a build without ECH; those connections are TLS 1.3 only |
+| `fromHttpsRecords` | `Boolean` | `true` | 0.3.0 | experimental | | offer the `ech` parameter of the origin's HTTPS records (RFC 9848) for a host without a `configLists` entry; `network { httpsRecords }` must look them up. With or without an entry: no ClientHello before the records resolved (section 5.3), and no fallback to a connection without them when every endpoint has `ech` (section 5.1, SVCB-reliant); an endpoint whose `ech` cannot be used is left out when another of the records has a usable one, also one for a protocol the request does not use (with no `configLists` entry for the host); no effect in a build without ECH; those connections are TLS 1.3 only |
 
 ### `engine { tls { pins { } } }`
 
@@ -1137,7 +1137,7 @@ above under the new name only. Behaviour that changed with the defaults is in th
 | `tls { … }` (a `TlsConfig.Builder` lambda) | `tls { … }` (`ClientTlsConfig`: `versions`, `cipherSuites`, `keyExchangeGroups`, `revocation`, `certificateCompression`, `keylog`, `ech { }`) | ALPN, the server name and the handshake deadline are derived |
 | `tls { handshakeTimeout }` | `connectTimeout` | it bounds the TLS handshake with the rest of the connection's setup |
 | `tls { sessionTickets }`, `tls { genericAlerts }` | no replacement | ticket keys are a server's; the client sends the specific alert (`tlsConfig(role) { expert { genericAlerts } }` stays for the low-level API) |
-| `tls { echConfigList }` | `tls { ech { configLists = mapOf(host to list) } }` | per host; else the HTTPS record's |
+| `tls { echConfigList }` | `tls { ech { configLists = mapOf(host to list) } }` | per host, before the HTTPS record's |
 | `quic = quicConfig { … }` | `http3 { quic { … } }` | `handshakeTimeout` (= `connectTimeout`), `expert { resetStreamAt; cancelErrorCode }` are derived |
 | `quic = quicConfig { handshakeTimeout }` | `connectTimeout` | `http3 { quic { handshakeTimeout } }` is refused |
 | `maxConnectionsCount` | `pool { maxConnections }` | |

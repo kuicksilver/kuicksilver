@@ -1794,6 +1794,32 @@ class ClientEchTest {
         assertNull(routes.of(null))
     }
 
+    /**
+     * With a configured list the connections to a record's endpoint take the request's own route for that endpoint: one for
+     * its QUIC side, its TCP side and a tunnel to it, whatever `ech` the records have, and another for another endpoint.
+     */
+    @Test fun negative_aConfiguredListsRoutesAreOnePerEndpoint() {
+        val listB = listOf(EchTestKeys.B)
+        val dns = KuicksilverEngineConfig().newRequestDns()
+        val routes = EchRoutesOfEndpoints(listA)
+        val quic = HttpsEndpoint("svc.test", 443, quic = true, tcp = false, ech = listB.bytes)
+        val tcp = HttpsEndpoint("SVC.test.", 443, quic = false, tcp = true, ech = null)
+
+        // as the engine: QUIC through the request's resolution, TCP and a tunnel through the endpoint's view of it
+        fun quicRoute(e: HttpsEndpoint) = routes.of(e) ?: dns.echRoute("server.test", e.host, e.port) { listA }
+
+        fun tcpRoute(e: HttpsEndpoint) = dns.connectTo(e.host, e.port, routes.of(e)).echRoute("server.test", "server.test", 443) { listA }
+        val route = quicRoute(quic)
+        assertEquals(listA, route.offer.list)
+        assertTrue(route === tcpRoute(tcp), "both sides share the retry")
+        assertTrue(route === dns.tunnelTo(tcp.host, tcp.port, routes.of(tcp)).echRoute("server.test", "server.test", 443) { listA })
+        assertNotNull(route.rejected(route.offer, TlsException.EchRejected(listB)))
+        val other = tcpRoute(HttpsEndpoint("other.test", 443, quic = false, tcp = true, ech = listB.bytes))
+        assertEquals(listA, other.offer.list, "the retry configurations stay with the server that sent them")
+        assertFalse(other.offer.retry)
+        assertEquals(listA, dns.echRoute("server.test", "server.test", 443) { listA }.offer.list, "the origin itself")
+    }
+
     @Test fun echRouteRetriesOnceAndSharesTheRetryBetweenSiblings() {
         val route = EchRoute(listA)
         val first = route.offer

@@ -26,6 +26,7 @@ import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.tls.EchConfigList
 import io.kuicksilver.tls.EchKey
 import io.kuicksilver.tls.EchServerKeys
+import io.kuicksilver.tls.TlsIdentity
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -99,7 +100,7 @@ class EchOfferTest {
     }
 
     /**
-     * The names a server with key B sees while [use] runs on a client whose origin `server.test` has [records]
+     * The names a server with key B ([keys]) sees while [use] runs on a client whose origin `server.test` has [records]
      * ([altRecords]: the records of `alt.test`, the authority of a cached `Alt-Svc` entry when they are given). The records'
      * query of a host in [stalled] is never answered.
      */
@@ -110,11 +111,13 @@ class EchOfferTest {
         private: Boolean = false,
         secure: Boolean = false,
         stalled: Set<String> = emptySet(),
+        // null: a server without ECH
+        keys: EchServerKeys? = EchServerKeys(listOf(EchKey(EchTestKeys.B))),
         engine: KuicksilverEngineConfig.() -> Unit = {},
         use: suspend (HttpClient, Int) -> Unit,
     ): List<String?> {
         val names = Names()
-        val (server, port) = echServer(EchServerKeys(listOf(EchKey(EchTestKeys.B))), names, webTransport = true, webSocket = true)
+        val (server, port) = echServer(keys, names, webTransport = true, webSocket = true)
         try {
             testClient(discovery, engine = {
                 resolverForTest = resolver
@@ -210,7 +213,10 @@ class EchOfferTest {
             assertEquals(offered, seen)
         }
 
-    @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchInsideAConnectTunnel() =
+    @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchInsideAConnectTunnel() = offeredInsideAConnectTunnel(otherVersion)
+
+    /** The configured list A goes to the server inside a CONNECT tunnel to a record's endpoint with [recordEch]. */
+    private fun offeredInsideAConnectTunnel(recordEch: ByteArray) =
         clientTest {
             val names = Names()
             val (server, port) = echServer(EchServerKeys(listOf(EchKey(EchTestKeys.B))), names)
@@ -222,7 +228,7 @@ class EchOfferTest {
                         proxies { this.resolver = ProxyResolver { ResolvedProxy.https("proxy.internal", proxyPort) } }
                         network {
                             httpsRecords =
-                                HttpsRecordsForTest(private = true) { n -> listOf(rec("ep.test", "http/1.1", ech = otherVersion)(n)) }
+                                HttpsRecordsForTest(private = true) { n -> listOf(rec("ep.test", "http/1.1", ech = recordEch)(n)) }
                         }
                         offers(listA)
                     }).use { c -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
@@ -235,6 +241,12 @@ class EchOfferTest {
         }
 
     @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchInsideAConnectUdpTunnel() =
+        offeredInsideAConnectUdpTunnel(
+            otherVersion,
+        )
+
+    /** The same inside a CONNECT-UDP tunnel. */
+    private fun offeredInsideAConnectUdpTunnel(recordEch: ByteArray) =
         h3Test {
             val proxy =
                 UdpProxy(
@@ -250,7 +262,7 @@ class EchOfferTest {
                 testServer(configure = { http3 { connectUdp = true } }) { routing { route("/") { connectUdp(proxy) } } }
             try {
                 val seen =
-                    names(listOf(rec("ep.test", "h3", ech = otherVersion)), private = true, engine = {
+                    names(listOf(rec("ep.test", "h3", ech = recordEch)), private = true, engine = {
                         offers(listA)
                         proxies { connectUdp = ConnectUdpProxy(UdpProxyTemplate.wellKnown("127.0.0.1:$proxyPort")) }
                     }) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_3_0) }
@@ -261,7 +273,9 @@ class EchOfferTest {
         }
 
     /** A resumption in 0-RTT: the early request's connection offers the configured list, and so does the one it is retried on. */
-    @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchIn0Rtt() =
+    @Test fun negative_aConfiguredListIsOfferedBesideAnUnusableRecordEchIn0Rtt() = offeredIn0Rtt(otherVersion)
+
+    private fun offeredIn0Rtt(recordEch: ByteArray) =
         h3Test {
             val names = Names()
             val keys = EchServerKeys(listOf(EchKey(EchTestKeys.A)))
@@ -271,7 +285,7 @@ class EchOfferTest {
                     resolverForTest = resolver
                     connectTimeout = 20.seconds
                     http3 { earlyData { enabled = true } }
-                    network { httpsRecords = HttpsRecordsForTest { n -> listOf(rec("server.test", "h3", ech = otherVersion)(n)) } }
+                    network { httpsRecords = HttpsRecordsForTest { n -> listOf(rec("server.test", "h3", ech = recordEch)(n)) } }
                     offers(listA)
                 }).use { c ->
                     val h3 = (c.engine as KuicksilverEngine).h3
@@ -287,37 +301,167 @@ class EchOfferTest {
             }
         }
 
-    // ---- a configured list and a record's `ech` that can be used
+    // ---- a configured list and a record's `ech` that can be used: the configured one, on every path. The record's list is
+    // the one the server's key opens, so a client that offered it would show the origin's name at once, without a retry
 
-    /** The record's list goes first: the server's key opens it, so the origin's name comes at once, without a rejection of the entry. */
-    @Test fun aRecordsUsableEchGoesBeforeAConfiguredListOverTcp() =
+    @Test fun negative_aConfiguredListGoesBeforeARecordsOverTcp() =
         clientTest {
             val seen =
                 names(listOf(rec("server.test", "http/1.1", ech = listB.bytes)), engine = { offers(listA) }) { c, port ->
                     ok(c, port, HttpProtocolVersion.HTTP_2_0)
                 }
-            assertEquals(listOf<String?>("server.test"), seen)
+            assertEquals(offered, seen)
         }
 
-    @Test fun aRecordsUsableEchGoesBeforeAConfiguredListOverQuic() =
+    @Test fun negative_aConfiguredListGoesBeforeARecordsOverQuic() =
         h3Test {
-            val seen =
-                names(listOf(rec("server.test", "h3", ech = listB.bytes)), engine = { offers(listA) }) { c, port ->
-                    ok(c, port, HttpProtocolVersion.HTTP_3_0)
-                }
-            assertEquals(listOf<String?>("server.test"), seen)
+            for (mode in listOf(Http3Discovery.Auto, Http3Discovery.Preferred, Http3Discovery.H3Only)) {
+                val seen =
+                    names(listOf(rec("server.test", "h3", ech = listB.bytes)), mode, engine = { offers(listA) }) { c, port ->
+                        ok(c, port, HttpProtocolVersion.HTTP_3_0)
+                    }
+                assertEquals(offered, seen, "$mode")
+            }
         }
 
-    /** `fromHttpsRecords = false`: the entry is the only source, whatever the record has (RFC 9849 section 10.2: it may be forged). */
-    @Test fun negative_withoutTheRecordsEchTheConfiguredListIsOffered() =
+    @Test fun negative_aConfiguredListGoesBeforeARecordsByAWebSocket() =
         h3Test {
             for (alpn in listOf("http/1.1", "h3")) {
                 val seen =
-                    names(listOf(rec("server.test", alpn, ech = listB.bytes)), engine = {
-                        offers(listA)
-                        tls { ech { fromHttpsRecords = false } }
-                    }) { c, port -> ok(c, port, if (alpn == "h3") HttpProtocolVersion.HTTP_3_0 else HttpProtocolVersion.HTTP_2_0) }
+                    names(listOf(rec("server.test", alpn, ech = listB.bytes)), engine = { offers(listA) }) { c, port ->
+                        c.webSocket("wss://server.test:$port/ws") {
+                            send(Frame.Text("x"))
+                            assertEquals("x", (withTimeout(10.seconds) { incoming.receive() } as Frame.Text).readText())
+                        }
+                    }
                 assertEquals(offered, seen, alpn)
+            }
+        }
+
+    @Test fun negative_aConfiguredListGoesBeforeARecordsByAWebTransportSession() =
+        h3Test {
+            val seen =
+                names(listOf(rec("server.test", "h3", ech = listB.bytes)), engine = { offers(listA) }) { c, port ->
+                    c.webTransport("https://server.test:$port/wt").close(0, "")
+                }
+            assertEquals(offered, seen)
+        }
+
+    @Test fun negative_aConfiguredListGoesBeforeAnAlternativesRecord() =
+        h3Test {
+            val seen =
+                names(emptyList(), altRecords = listOf(rec("alt.test", "h3", ech = listB.bytes)), engine = { offers(listA) }) { c, port ->
+                    ok(c, port, HttpProtocolVersion.HTTP_3_0)
+                }
+            assertEquals(offered, seen)
+        }
+
+    @Test fun negative_aConfiguredListGoesBeforeARecordsInsideAConnectTunnel() = offeredInsideAConnectTunnel(listB.bytes)
+
+    @Test fun negative_aConfiguredListGoesBeforeARecordsInsideAConnectUdpTunnel() = offeredInsideAConnectUdpTunnel(listB.bytes)
+
+    @Test fun negative_aConfiguredListGoesBeforeARecordsIn0Rtt() = offeredIn0Rtt(listB.bytes)
+
+    /**
+     * Who forges the DNS answer: the record's `ech` is a key of the forger's, and the address is the forger's server, which
+     * has no certificate for the origin or the public_name. It sees the configured list's public_name alone, whatever the
+     * request does next, and the request fails (RFC 9849 section 6.1.6: a rejection that is not authenticated "MUST NOT" be
+     * taken as "a secure signal to disable ECH", nor its retry configurations used).
+     */
+    @Test fun negative_aForgedRecordDoesNotLearnTheNameBesideAConfiguredList() =
+        h3Test {
+            for (alpn in listOf("http/1.1", "h3")) {
+                for (keys in listOf(EchServerKeys(listOf(EchKey(EchTestKeys.B))), null)) {
+                    val names = Names()
+                    val (forger, port) =
+                        echServer(keys, names, identity = {
+                            TlsIdentity.fromDer(listOf(TestCerts.serverOtherCa), TestCerts.serverOtherCaKey.copyOf())
+                        })
+                    try {
+                        testClient(Http3Discovery.Auto, engine = {
+                            resolverForTest = resolver
+                            connectTimeout = 20.seconds
+                            network { httpsRecords = HttpsRecordsForTest { n -> listOf(rec("server.test", alpn, ech = listB.bytes)(n)) } }
+                            offers(listA)
+                        }).use { c -> assertFailsWith<Throwable> { c.get("https://server.test:$port/") } }
+                        assertEquals(listOf<String?>(EchTestKeys.PUBLIC_NAME), names.all().distinct(), "$alpn, ECH keys: ${keys != null}")
+                    } finally {
+                        forger.stopSuspend(0, 0)
+                    }
+                }
+            }
+        }
+
+    /**
+     * RFC 9849 section 6.1.6: a server that authenticated for the configured list's public_name and sent no retry
+     * configurations "securely disabled" ECH, and the client "SHOULD retry the handshake with a new transport connection and
+     * ECH disabled". That is the next connection: the record's list, whose source is not authenticated, is not tried first.
+     */
+    @Test fun negative_aServerThatDisabledEchIsNotOfferedTheRecordsList() =
+        h3Test {
+            for (alpn in listOf("http/1.1", "h3")) {
+                val seen =
+                    names(listOf(rec("server.test", alpn, ech = listB.bytes)), keys = null, engine = { offers(listA) }) { c, port ->
+                        ok(c, port, if (alpn == "h3") HttpProtocolVersion.HTTP_3_0 else HttpProtocolVersion.HTTP_2_0)
+                    }
+                assertEquals(offered, seen, alpn)
+            }
+        }
+
+    /**
+     * What one server answered stays with it: the first endpoint gives retry configurations (key B) and fails the retry; the
+     * next record's endpoint, and the origin itself after an SVCB-optional set, are offered the configured list, not those.
+     */
+    @Test fun negative_oneEndpointsRetryConfigurationsAreNotOfferedToTheNext() =
+        h3Test {
+            for (alpn in listOf("http/1.1", "h3")) {
+                for (origin in listOf(false, true)) {
+                    val first = Names()
+                    val (failing, otherPort) =
+                        echServer(EchServerKeys(listOf(EchKey(EchTestKeys.B))), first, onHello = {
+                            if (it ==
+                                "server.test"
+                            ) {
+                                error("refused")
+                            }
+                        })
+                    try {
+                        val next =
+                            if (origin) {
+                                rec(
+                                    "gone.test",
+                                    alpn,
+                                    ech = null,
+                                    priority = 2,
+                                )
+                            } else {
+                                rec("server.test", alpn, ech = listB.bytes, priority = 2)
+                            }
+                        val seen =
+                            names(
+                                listOf(rec("server.test", alpn, ech = listB.bytes, port = otherPort), next),
+                                engine = { offers(listA) },
+                            ) { c, port ->
+                                ok(c, port, if (alpn == "h3" && !origin) HttpProtocolVersion.HTTP_3_0 else HttpProtocolVersion.HTTP_2_0)
+                            }
+                        assertEquals(offered, first.all().distinct(), "$alpn, origin: $origin: the first endpoint")
+                        assertEquals(offered, seen, "$alpn, origin: $origin")
+                    } finally {
+                        failing.stopSuspend(0, 0)
+                    }
+                }
+            }
+        }
+
+    /** `fromHttpsRecords = false`: a host without an entry is offered no list of its records, and may fall back to the origin. */
+    @Test fun negative_withoutTheRecordsEchAHostWithoutAnEntryIsOfferedNone() =
+        clientTest {
+            for (target in listOf("server.test", "gone.test")) {
+                val seen =
+                    names(listOf(rec(target, "http/1.1", ech = listA.bytes)), engine = {
+                        tls { ech { fromHttpsRecords = false } }
+                    }) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_2_0) }
+                assertEquals(listOf<String?>("server.test"), seen, target)
             }
         }
 

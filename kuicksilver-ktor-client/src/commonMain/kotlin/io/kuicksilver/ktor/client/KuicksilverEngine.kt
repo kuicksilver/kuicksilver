@@ -2191,7 +2191,8 @@ internal class KuicksilverEngine(
         // ECH, neither the endpoint appended after AliasMode records (no SvcParams), nor the origin itself, nor an Alt-Svc
         // alternative whose own records give no `ech` (section 6: consistent with ECH, and the name stays hidden)
         val echReliant = origin is HttpsResolution.Endpoints && origin.echReliant
-        // one ECH route per endpoint with `ech` (RFC 9848), shared by its QUIC and TCP sides: one retry for both
+        // one ECH route per endpoint (the host's configured list, else the record's `ech`, RFC 9848), shared by its QUIC and
+        // TCP sides: one retry for both
         val echRoutes = echRoutesFor(url.host)
         val originEndpoints =
             when (origin) {
@@ -3211,7 +3212,7 @@ internal fun isTransientRefusal(e: Throwable): Boolean {
 
 /**
  * The ECHConfigList of an HTTPS record's `ech` value (RFC 9848; framing checked by the codec), or null when none of its
- * configurations is usable or this build has no ECH: the connection then offers the host's `configLists` entry, else it sends
+ * configurations is usable or this build has no ECH: a connection without a `configLists` entry for its host then sends
  * GREASE (RFC 9849 section 6.1: "If no compatible configuration is found, then the client SHOULD proceed as described in
  * Section 6.2").
  */

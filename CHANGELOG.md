@@ -2257,9 +2257,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   is built (`TlsException.Config` from `SessionTicketConfig`, `IllegalArgumentException` from `newLoadBalancerKey`), as is a
   `QuicLbNonceReservation.secret()` of 16 zero bytes. Both constructors zero the array they are given, so an array given twice was
   such a key. Share one `SessionTicketConfig` between servers and connectors, or read the key again for each.
-- Ktor client: a host's `tls { ech { configLists } }` entry is offered also when the HTTPS record its connection goes to has
-  an `ech` parameter without an ECHConfig this client can use, over TCP and QUIC, for WebSockets and WebTransport sessions,
-  through proxies and in 0-RTT. Such a record's `ech` counts as none; a usable one still goes before the entry.
+- Ktor client (breaking): a host's `tls { ech { configLists } }` entry now goes before the `ech` parameter of its HTTPS records,
+  over TCP and QUIC, to every endpoint and `Alt-Svc` alternative, for WebSockets and WebTransport sessions, through proxies and in
+  0-RTT. Before, a record's went first, so whoever forged an unprotected DNS answer could put in a key of its own and read
+  the server name the entry was there to hide. If your entry is outdated, a server that still has a certificate for its
+  `public_name` answers with its current configurations, which costs one more connection; without that certificate the
+  connection fails, where a record's `ech` used to make up for it. Update such an entry, or remove it to use the records.
 - Ktor client: a `tls { ech { configLists } }` key that no request's host can equal (a port, a URL, a wildcard, a space, an
   empty key, a Unicode name instead of its A-label) fails the engine's creation with an `IllegalArgumentException` that
   names the key and the reason. The keys and lists of `proxies { tls { ech { configLists } } }` are checked the same way.
@@ -2701,7 +2704,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `VerificationContext` (`CertificateVerifier.verify` overload, experimental) with `hiddenName` and `echPublicName`.
 - Ktor client: Encrypted Client Hello (experimental, `ech { }`, `EchClientConfig`; docs/guide/ktor.md, "Encrypted Client
   Hello"). Each connection offers the `ech` parameter of the HTTPS record of its endpoint (RFC 9848, `fromHttpsRecords`,
-  on by default with `http3.httpsRecords` in `Auto`), else `configLists` for the host, else GREASE (`grease`, on by
+  on by default with `http3.httpsRecords` in `Auto`), else `configLists` for the host (since rc1 `configLists` goes first), else GREASE (`grease`, on by
   default), over TCP and HTTP/3 and inside a proxy's tunnel; a `configLists` entry with nothing usable (or any, in a build
   without ECH) fails the engine's creation. A rejection is retried once on a new connection with the
   server's retry configurations, or without ECH when it sent none; a rejected retry fails the request
