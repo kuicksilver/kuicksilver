@@ -30,6 +30,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -140,17 +141,23 @@ class BlockedReportSendTest {
             waiter.join()
         }
 
-    /** Waits that come and go at one limit send one report; every further one is the repeat timer's. */
+    /**
+     * Waits that come and go at one limit make one report. Every further frame is the repeat timer's, or the same report again
+     * because no acknowledgement came in time (RFC 9000 section 13.3), as on a host that stood still: a few, never one a wait.
+     */
     @Test fun negative_waitsThatComeAndGoSendOneReport() =
         spent(connection = false) { t ->
-            repeat(200) {
+            val before = t.onLoop { t.client.core.streams.blockedEpoch }
+            repeat(WAITS) {
                 val waiter = launch(start = CoroutineStart.UNDISPATCHED) { t.stream.awaitSendCredit() }
                 t.onLoop { } // the waiter's turn on the loop is over
                 waiter.cancel()
                 waiter.join()
             }
-            val (sent, repeats) = t.onLoop { t.reports.value to t.client.core.timers.blockedRepeats }
-            assertEquals(1 + repeats, sent)
+            val (made, sent, repeats) =
+                t.onLoop { Triple(t.client.core.streams.blockedEpoch - before, t.reports.value, t.client.core.timers.blockedRepeats) }
+            assertEquals(1, made, "one new report")
+            assertTrue(sent - repeats in 1..WAITS / 10, "$sent sent, $repeats of them repeats")
         }
 
     /** A writer cancelled while its report is being sent keeps its bytes: they follow, once, when credit comes. */
@@ -176,5 +183,6 @@ class BlockedReportSendTest {
 
     private companion object {
         const val WINDOW = 16_384
+        const val WAITS = 200
     }
 }
