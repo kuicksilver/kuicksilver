@@ -496,6 +496,8 @@ class ServerH1FramingTest {
                     "HTTP://A.example:8080/echo-host" to "A.example|8080|/echo-host|null",
                     "http://a.example?q=2" to null, // empty path: "/" (RFC 9110 section 4.2.3)
                     "http://a.example:/echo-host" to "a.example|80|/echo-host|null", // empty port: the default one
+                    "ws://a.example:8080/echo-host?q=3" to "a.example|8080|/echo-host?q=3|3",
+                    "ftp://u:p@a.example/echo-host" to "a.example|80|/echo-host|null", // the port of the connection's scheme
                 )) {
                     val resp =
                         withTimeout(10.seconds) {
@@ -518,6 +520,11 @@ class ServerH1FramingTest {
                 for (head in listOf(
                     "GET http:///echo-host HTTP/1.1\r\nHost: b.example\r\n",
                     "GET http://u:p@a.example/echo-host HTTP/1.1\r\nHost: b.example\r\n",
+                    "GET http:/echo-host HTTP/1.1\r\nHost: b.example\r\n",
+                    "GET HTTPS:b.example/echo-host HTTP/1.1\r\nHost: b.example\r\n",
+                    "GET ws:///echo-host HTTP/1.1\r\nHost: b.example\r\n",
+                    "GET ws:/echo-host HTTP/1.1\r\nHost: b.example\r\n",
+                    "GET WS://u:p@a.example/echo-host HTTP/1.1\r\nHost: b.example\r\n",
                     "GET http://a.example/echo-host HTTP/1.1\r\n",
                     "GET http://a%zz/echo-host HTTP/1.1\r\nHost: b.example\r\n",
                 )) {

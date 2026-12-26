@@ -997,8 +997,10 @@
 3.2 negative_groupingLostPacketsOfDistinctControllersIsLinear
 3.9 negative_groups_without_overlap_handshake_failure
 3.20 negative_h1A417ToAnotherExpectationIsTheAnswer
+3.23.2 negative_h1AbsoluteFormOfAnySchemeIsForItsAuthority
 3.23.2 negative_h1CertificateChosenBySniIsTheOneChecked
 3.23.2 negative_h1ConnectForAnotherSniPolicyGets421
+3.23.2 negative_h1ConnectIsForItsTargetAndNotForItsHost
 3.23.2 negative_h1HostTheCertificateDoesNotNameGets421
 3.23.2 negative_h1HostsTheCertificateDoesNotName
 3.23.2 negative_h1HttpTargetForStricterSniPolicyGets421
@@ -1009,6 +1011,7 @@
 3.23.2 negative_h1PolicyOfANameHoldsForEverySpellingOfTheSni
 3.23.2 negative_h1RequestForAnotherSniPolicyOnStrictConnectionGets421
 3.23.2 negative_h1RequestForStricterSniPolicyOnLaxConnectionGets421
+3.23.2 negative_h1TargetUriWithoutAHostGets421
 3.20 negative_h2A417ToAnotherExpectationIsTheAnswer
 3.20.1 negative_h2BytesAfterTheServersCloseAreDropped
 3.23.2 negative_h2CoalescedRequestGets421AndConnectionStaysUsable

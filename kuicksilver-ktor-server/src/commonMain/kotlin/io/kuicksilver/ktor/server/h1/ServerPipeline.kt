@@ -560,9 +560,10 @@ internal class RequestFraming private constructor(
                 return faulty("No Host field in an HTTP/1.1 request")
             }
             hosts.firstOrNull()?.let { if (!isValidHostField(it)) return faulty("Invalid Host field") }
-            splitAbsoluteForm(target)?.let { (authority, _) ->
+            splitAbsoluteForm(target)?.takeIf { isWebScheme(target.substringBefore(':').lowercase()) }?.let { (authority, _) ->
                 // RFC 9110 section 4.2.1: an "http" URI with an empty host MUST be rejected as invalid; section 4.2.4:
-                // userinfo SHOULD be treated as an error (it is likely used to obscure the authority)
+                // userinfo SHOULD be treated as an error (it is likely used to obscure the authority). A ws or wss URI has a
+                // host and no userinfo either (RFC 6455 section 3)
                 if (splitHostField(authority).first.isEmpty()) return faulty("Empty host in an absolute-form target")
                 if ('@' in authority) return faulty("Userinfo in an absolute-form target")
                 if (!isValidHostField(authority)) return faulty("Invalid authority in an absolute-form target")

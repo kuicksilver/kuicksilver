@@ -1013,7 +1013,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
 `.negative_aChainTheTrustDoesNotAnchorIsRefused`, `.pinsHoldOnTheValidatedChain`, `.negative_tofuNeverAcceptsAnotherOriginsConnection`,
 `.negative_aMissingOrStaleStapleIsRefused`, `.negative_aMustStapleLeafWithoutItsStapleIsRefused`, `.aHiddenNameIsVerifiedOffline`.
 
-- **Negative controls by name:** 25 further controls: see [controls §3.23.2](threat-model-controls.md#s3-23-2).
+- **Negative controls by name:** 28 further controls: see [controls §3.23.2](threat-model-controls.md#s3-23-2).
 
 ### 3.24 NAT64 prefix discovery (RFC 8305 §7, RFC 7050 §3.1)
 

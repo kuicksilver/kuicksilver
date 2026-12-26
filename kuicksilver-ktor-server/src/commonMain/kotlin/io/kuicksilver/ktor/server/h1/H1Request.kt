@@ -22,6 +22,7 @@ import io.ktor.server.request.encodeParameters
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
 import io.kuicksilver.ktor.server.failureIsNoEnd
+import io.kuicksilver.ktor.server.h3.hostField
 import io.kuicksilver.ktor.server.uriHost
 
 internal class H1Request(
@@ -46,8 +47,7 @@ internal class H1Request(
         encodeParameters(rawQueryParameters).withEmptyStringForValuelessKeys()
     }
 
-    /** The absolute-form's authority and origin-form, or null for another form of the request-target. */
-    private val absoluteForm: Pair<String, String>? = splitAbsoluteForm(request.uri.toString())
+    private val target: H1Target = h1Target(request.method.value, request.uri.toString(), fields[HttpHeaders.Host])
 
     override val rawQueryParameters: Parameters by lazy {
         val uri = local.uri
@@ -61,9 +61,9 @@ internal class H1Request(
             localAddress,
             request.version.toString(),
             // absolute-form: routing sees its path and query, and the authority replaces Host, which the server MUST
-            // ignore (RFC 9112 section 3.2.2)
-            absoluteForm?.second ?: request.uri.toString(),
-            absoluteForm?.first ?: fields[HttpHeaders.Host],
+            // ignore (RFC 9112 section 3.2.2); CONNECT: the authority is the target (section 3.3)
+            target.uri,
+            target.authority,
             HttpMethod.parse(request.method.value),
             scheme,
         )
@@ -78,14 +78,14 @@ internal class H1ConnectionPoint(
     private val localEnd: H1Address?,
     override val version: String,
     override val uri: String,
-    private val hostHeaderValue: String?,
+    private val authority: String?,
     override val method: HttpMethod,
     override val scheme: String,
 ) : RequestConnectionPoint {
     private val defaultPort = URLProtocol.createOrDefault(scheme).defaultPort
 
-    /** The Host field split into `uri-host` and the port text after it, if any (RFC 9110 section 7.2). */
-    private val hostAndPort: Pair<String, String?>? = hostHeaderValue?.let(::splitHostField)
+    /** The target URI's authority ([H1Target]) split into `uri-host` and the port text after it, if any (RFC 9110 section 7.2). */
+    private val hostAndPort: Pair<String, String?>? = authority?.let(::splitHostField)
 
     // as over HTTP/2 and HTTP/3 (and as Ktor's deprecation says): the server's name and port the request asked for
     @Deprecated("Use localHost or serverHost instead")
@@ -108,7 +108,7 @@ internal class H1ConnectionPoint(
     override val localHost: String
         get() = localEnd?.host ?: "localhost"
 
-    // without a Host field the connection's address, an IPv6 one in brackets as a Host field writes it
+    // without an authority the connection's address, an IPv6 one in brackets as a Host field writes it
     override val serverHost: String
         get() = hostAndPort?.first ?: uriHost(localHost)
 
@@ -146,20 +146,59 @@ internal fun splitHostField(value: String): Pair<String, String?> {
 }
 
 /**
- * Splits an "http" or "https" request-target in absolute-form (RFC 9112 section 3.2.2; the scheme is case-insensitive,
- * RFC 3986 section 3.1) into its authority, as is (it may be empty or carry userinfo: [RequestFraming] refuses both), and
- * its origin-form `absolute-path [ "?" query ]`, an empty path as "/" (RFC 9110 section 4.2.3). Null for an origin-form,
- * authority-form or asterisk-form target and for other schemes.
+ * The target URI of an HTTP/1.1 request (RFC 9112 section 3.3), as its request-target and Host field name it: what the
+ * check for misdirected requests, the replay check and the application's `call.request.local` are given alike.
+ */
+internal class H1Target(
+    /** The absolute-form's scheme, in lower case; null for the other forms, whose scheme is the connection's. */
+    val scheme: String?,
+    /** `uri-host [ ":" port ]`, or null when the request names none: the target URI takes the connection's address then. */
+    val authority: String?,
+    /** What routing sees: the origin-form of an absolute-form target, else the request-target as sent. */
+    val uri: String,
+    /** An absolute URI that names no host (`urn:x`, `ftp:///x`): no resource of an HTTP server, whatever Host says. */
+    val withoutHost: Boolean = false,
+)
+
+/**
+ * The [H1Target] of a [method] request to [target] with [host] in its Host field. An absolute-form target of any scheme is
+ * the target URI itself and Host is ignored (sections 3.2.2 and 3.3); CONNECT's authority-form is the authority, Host or
+ * not (section 3.3); any other target takes Host's. The userinfo a scheme other than http, https, ws and wss may carry
+ * ([RequestFraming] refuses it for these) is no part of the authority, as over HTTP/2 and HTTP/3.
+ */
+internal fun h1Target(
+    method: String,
+    target: String,
+    host: String?,
+): H1Target {
+    if (method == "CONNECT") return H1Target(null, target, target)
+    if (target.startsWith("/") || target == "*") return H1Target(null, host, target)
+    val scheme = target.substringBefore(':').lowercase()
+    val (authority, originForm) = splitAbsoluteForm(target) ?: return H1Target(scheme, null, target, withoutHost = true)
+    val named = hostField(authority)
+    if (splitHostField(named).first.isEmpty()) return H1Target(scheme, null, target, withoutHost = true)
+    return H1Target(scheme, named, originForm)
+}
+
+/**
+ * Splits a request-target in absolute-form with an authority, `scheme://authority…` (RFC 9112 section 3.2.2), into that
+ * authority, as is (it may be empty or carry userinfo), and its origin-form `absolute-path [ "?" query ]`, an empty path as
+ * "/" (RFC 9110 section 4.2.3). Null for an origin-form, authority-form or asterisk-form target and for a URI without an
+ * authority (`urn:x`).
  */
 internal fun splitAbsoluteForm(target: String): Pair<String, String>? {
-    val start =
-        when {
-            target.startsWith("http://", ignoreCase = true) -> 7
-            target.startsWith("https://", ignoreCase = true) -> 8
-            else -> return null
-        }
+    if (target.startsWith("/")) return null
+    val colon = target.indexOf(':')
+    if (colon < 1 || !target.startsWith("://", colon)) return null
+    val start = colon + 3
     val end = target.indexOfAny(charArrayOf('/', '?', '#'), start).let { if (it < 0) target.length else it }
     val rest = target.substring(end)
     val originForm = if (rest.startsWith("/")) rest else "/$rest"
     return target.substring(start, end) to originForm
 }
+
+/**
+ * Whether [scheme], in lower case, is http or https, or the WebSocket scheme that stands for one (RFC 6455 section 3:
+ * `"ws:" "//" host [ ":" port ] path [ "?" query ]`): its URIs have a host and no userinfo.
+ */
+internal fun isWebScheme(scheme: String): Boolean = scheme == "http" || scheme == "https" || scheme == "ws" || scheme == "wss"

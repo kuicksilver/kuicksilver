@@ -1989,6 +1989,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- Ktor server over HTTP/1.1: a request is for its request-target, whatever its Host field says (RFC 9112 sections 3.2.2
+  and 3.3). A CONNECT is judged by the authority it names, with or without a Host field, and so is an absolute-form target
+  of any scheme (before, only `http` and `https`): the 421 check, the replay check and the application's
+  `call.request.local` host, port and uri use the same authority. An absolute URI that names no host (`urn:x`) gets 421,
+  `http:/x`, and `ws` and `wss` targets with userinfo or without a host, get 400, and `wss` over a plain connection gets
+  421 as `https` does.
 - TLS and Ktor client: `HostName.normalize` writes an IPv6 address in the text RFC 5952 recommends (`[2001:DB8:0::1]` is
   `2001:db8::1`; an IPv4-mapped address stays an IPv6 one), so `TrustConfig.Tofu`, cached TLS sessions and a verifier's
   `serverName` know an address by one name however a URL spells it. A key a `TofuStore` has under another regular
@@ -2000,8 +2006,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - TLS servers with an `sniSelector`: `ClientHelloInfo.serverName` is the client's server name in lower case and without a
   final dot (RFC 6066 section 3: "DNS hostnames are case-insensitive"), over TCP and QUIC, so the settings a selector gives
   a name, a client certificate included, apply however the client spells it. The check that answers 421 to a request for
-  another name compares the same text, session tickets are bound to it, and the check covers an HTTP/1.1 `CONNECT` by its
-  `Host` field. A selector whose `else` branch answers `null` was not affected.
+  another name compares the same text, session tickets are bound to it, and the check covers an HTTP/1.1 `CONNECT`. A
+  selector whose `else` branch answers `null` was not affected.
 - Ktor client: a host's `tls { ech { configLists } }` entry is offered also when the HTTPS record its connection goes to has
   an `ech` parameter without an ECHConfig this client can use, over TCP and QUIC, for WebSockets and WebTransport sessions,
   through proxies and in 0-RTT. Such a record's `ech` counts as none; a usable one still goes before the entry.

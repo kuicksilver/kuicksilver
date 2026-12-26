@@ -283,7 +283,7 @@ class ServerMisdirectedRequestTest {
         serverTest {
             val (server, port, seen) = plainCountingServer()
             try {
-                for (target in listOf("https://server.test/", "HTTPS://other.test:8443/")) {
+                for (target in listOf("https://server.test/", "HTTPS://other.test:8443/", "wss://server.test/", "WSS://other.test")) {
                     val r = rawHttp(port, "GET $target HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n", tls = null)
                     assertEquals("421", status(r), "$target\n$r")
                 }
@@ -641,6 +641,79 @@ class ServerMisdirectedRequestTest {
                 assertTrue(seen.toString().startsWith("[127.0.0.1:"), "$seen")
             } finally {
                 server.stopSuspend(0, 1000)
+            }
+        }
+
+    /**
+     * CONNECT's request-target is the authority of its target URI (RFC 9112 section 3.3) whatever its Host field says, and
+     * without one (HTTP/1.0): the check and the application take the name from there.
+     */
+    @Test fun negative_h1ConnectIsForItsTargetAndNotForItsHost() =
+        serverTest {
+            val (server, port, seen) = sniPolicyServer()
+            try {
+                for (head in listOf(
+                    "CONNECT a.wild.test:443 HTTP/1.1\r\nHost: server.test",
+                    "CONNECT A.Wild.Test.:443 HTTP/1.1\r\nHost: server.test",
+                    "CONNECT a.wild.test:443 HTTP/1.1\r\nHost:",
+                    "CONNECT a.wild.test:443 HTTP/1.0",
+                )) {
+                    val r = rawHttp(port, "$head\r\n\r\n", via("server.test"))
+                    assertEquals("421", status(r), "$head: $r")
+                    assertCalls(0, seen)
+                }
+                val r = rawHttp(port, "CONNECT server.test:8443 HTTP/1.1\r\nHost: a.wild.test\r\n\r\n", via("server.test"))
+                assertEquals("404", status(r), r) // no route takes it
+                assertTrue(seen.toString().startsWith("[server.test:8443 "), "$seen")
+            } finally {
+                server.stopSuspend(0, 1000)
+            }
+        }
+
+    /**
+     * An absolute-form target of any scheme is the target URI, and a server ignores Host with it (RFC 9112 sections 3.2.2 and
+     * 3.3): `ws`, `wss` and a scheme the server does not know name their host as `http` and `https` do.
+     */
+    @Test fun negative_h1AbsoluteFormOfAnySchemeIsForItsAuthority() =
+        serverTest {
+            val (server, port, seen) = sniPolicyServer()
+            try {
+                for (target in listOf("ws://a.wild.test/", "WSS://a.wild.test", "ftp://a.wild.test/", "x+y.z-1://u:p@a.wild.test:21/?q")) {
+                    for (head in listOf("GET $target HTTP/1.1\r\nHost: server.test", "GET $target HTTP/1.0")) {
+                        val r = rawHttp(port, "$head\r\nConnection: close\r\n\r\n", via("server.test"))
+                        assertEquals("421", status(r), "$head: $r")
+                        assertCalls(0, seen)
+                    }
+                }
+                for (target in listOf("ws://server.test:8443/", "wss://server.test:8443", "ftp://u:p@server.test:8443/?q=ws://a/")) {
+                    val head = "GET $target HTTP/1.1\r\nHost: a.wild.test\r\nConnection: close\r\n\r\n"
+                    val r = rawHttp(port, head, via("server.test"))
+                    assertEquals("200", status(r), "$target: $r")
+                }
+                assertCalls(3, seen)
+                assertEquals(3, Regex("server\\.test:8443 ").findAll(seen.toString()).count(), "$seen")
+            } finally {
+                server.stopSuspend(0, 1000)
+            }
+        }
+
+    /**
+     * An absolute URI that names no host (`urn:x`, `ftp:///x`) is no resource of this server, and Host does not give it one: 421
+     * on every connection, a trusted gateway's too, whose exemption is for the names of hosts.
+     */
+    @Test fun negative_h1TargetUriWithoutAHostGets421() =
+        serverTest {
+            for (trusted in listOf(false, true)) {
+                val (server, port, seen) = sniPolicyServer(trustedGateway = trusted)
+                try {
+                    for (target in listOf("urn:example:a%41", "mailto:u@server.test", "ftp:///x", "ftp://u@:21/x", "x:/y")) {
+                        val r = rawHttp(port, "GET $target HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n", via("server.test"))
+                        assertEquals("421", status(r), "$target: $r")
+                    }
+                    assertCalls(0, seen)
+                } finally {
+                    server.stopSuspend(0, 1000)
+                }
             }
         }
 

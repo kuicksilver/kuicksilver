@@ -16,6 +16,9 @@ internal const val MISDIRECTED_REQUEST = 421
 /** [MISDIRECTED_REQUEST] for a Ktor call. */
 internal val MisdirectedRequestStatus = HttpStatusCode(MISDIRECTED_REQUEST, "Misdirected Request")
 
+/** The schemes whose resources need a secured connection: `wss` is `https` for a WebSocket (RFC 6455 section 3, RFC 8441 section 5). */
+private val SECURED_SCHEMES = setOf("https", "wss")
+
 /**
  * The RFC 9110 section 7.4 check of one connection: [local] is the chain it presented (empty for a plain connection: no
  * https request is valid over it), [trustedGateway] the connector's exemption.
@@ -32,12 +35,12 @@ internal class AuthorityCheck(
     ): String? = misdirected(local, scheme, authority, trustedGateway, sni)
 
     /**
-     * As [rejection] for a CONNECT over HTTP/1.1 with [host] in its Host field, which names a tunnel's destination and no
-     * origin, so the certificate says nothing about it. The application's handlers see the request all the same (only a 2xx
-     * is replaced by a 501), and Ktor's `host()` matches its Host: on a connection an `sniSelector` set up, it must not reach
+     * As [rejection] for a CONNECT over HTTP/1.1 to [target] (RFC 9112 section 3.3: the request-target is the authority,
+     * whatever Host says), which names a tunnel's destination and no origin, so the certificate says nothing about it. The application's handlers see the request all the same (only a 2xx
+     * is replaced by a 501), and Ktor's `host()` matches that authority: on a connection an `sniSelector` set up, it must not reach
      * the handlers of another name.
      */
-    fun connectRejection(host: String?): String? = if (sni == null) null else misdirected(local, "https", host, trustedGateway, sni)
+    fun connectRejection(target: String?): String? = if (sni == null) null else misdirected(local, "https", target, trustedGateway, sni)
 }
 
 /**
@@ -71,7 +74,7 @@ internal class SniChoice(
  *
  * The host is matched against the leaf's subjectAltName as a client checks it (RFC 9110 section 4.3.4, RFC 9525:
  * [matchesHost]); the port plays no part, a certificate names none. Not rejected: on a plain connection a scheme other
- * than `https`, a request
+ * than `https` and `wss`, a request
  * without an authority (its target URI takes the server's own, RFC 9112 section 3.3), and a connection from a trusted
  * gateway ([KuicksilverTlsConnector.Builder.allowMisdirectedHosts], the exception section 7.4 makes). An authority whose host is no valid
  * reference identifier (not ASCII, malformed) cannot be valid for the certificate and is rejected. On a connection an
@@ -87,10 +90,10 @@ internal fun misdirected(
     if (trustedGateway || authority.isNullOrEmpty()) return null
     // logged: without the userinfo a scheme other than http and https may carry (credentials stay out of logs)
     val prefix = "421 Misdirected Request for ${hostField(authority)}"
-    // a plain connection: only an https target is misdirected (no certificate secures it); http targets are its own
+    // a plain connection: only an https (or wss) target is misdirected (no certificate secures it); http targets are its own
     val leaf =
         local.firstOrNull()
-            ?: return if (scheme.equals("https", ignoreCase = true)) "$prefix: an https request over a plain connection" else null
+            ?: return if (scheme?.lowercase() in SECURED_SCHEMES) "$prefix: an https request over a plain connection" else null
     val text = authorityHost(authority)
     val host =
         try {
