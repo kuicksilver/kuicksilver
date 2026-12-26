@@ -14,6 +14,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.http3Request
+import io.kuicksilver.ktor.server.contract.skipTest
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
@@ -163,20 +164,22 @@ class ServerStopReleaseTest {
         assertEquals(opened.value, closed.value, "the traces closed when the stop returned")
     }
 
-    @Test fun aStopThatRanOutHasReleasedThePort() =
+    @Test fun aStopThatRanOutHasReleasedThePort() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
         steppedTest {
             val sink = SlowSink()
             stoppedServer(sink, seams = seams) {
                 coroutineScope {
                     val stop = async { it.engine.stopSuspend(10_000, 50_000) }
                     clock.awaitTimer(10.seconds, count = 2) // the stop's own grace period, and its HTTP/3 endpoint's
-                    clock.advance(10.seconds)
+                    clock.advanceOverSeveral(10.seconds) // over a 5 s one of the server's too
                     stop.await() // with the other 40 s of its timeout to come: the clock stands still
                     sink.assertClosed()
                     assertTrue(it.engine.stopWasForcedForTest)
                 }
             }
         }
+    }
 
     @Test fun aStopThatRanOutHasReleasedThePortOfSeveralLoops() =
         SlowSink().let { sink ->
