@@ -847,12 +847,16 @@ public class ServerEndpointExpert internal constructor(
 
     /**
      * Default 8 per second, at least 1: stateless answers (Retry, Version Negotiation, Stateless Reset, INVALID_TOKEN close)
-     * per client address per second (RFC 9000 section 8: amplification).
+     * per client address per second (RFC 9000 section 8: amplification). Stateless Resets are counted apart from the others,
+     * under the same limit.
      */
     @SecuritySensitive
     public var statelessPerAddressPerSecond: Int by endpoint::statelessPerAddressPerSecond
 
-    /** Default 1000 per second, at least 1: stateless answers per second over all addresses. */
+    /**
+     * Default 1000 per second, at least 1: stateless answers per second over all addresses. Stateless Resets are counted apart
+     * from the others, under the same limit.
+     */
     @SecuritySensitive
     public var statelessTotalPerSecond: Int by endpoint::statelessTotalPerSecond
 }

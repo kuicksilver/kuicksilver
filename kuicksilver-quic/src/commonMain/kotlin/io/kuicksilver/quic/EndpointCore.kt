@@ -100,7 +100,15 @@ public class EndpointCore internal constructor(
 
     /** One reset key per endpoint (loop), random for the life of the process (RFC 9000 section 10.3; ADR-0003). */
     internal val resetKey: ResetKey
+
+    /** Retry, Version Negotiation and refusals, per address and in total, a second. */
     internal val limiter: StatelessRateLimiter
+
+    /**
+     * Stateless Resets, under the same limits but counted apart: after a restart the packets of every connection of the process
+     * before draw a reset (RFC 9000 section 10.3), and these must not leave new clients without their Retry.
+     */
+    internal val resetLimiter: StatelessRateLimiter
 
     /** QUIC-LB decryptions of unknown IDs for the Stateless Reset gate, per address and in total, a second (the reset limits). */
     private val decryptLimiter: StatelessRateLimiter
@@ -140,6 +148,7 @@ public class EndpointCore internal constructor(
             rk = config.crypto.newResetKey()
             resetKey = rk
             limiter = StatelessRateLimiter(config.statelessPerAddressPerSecond, config.statelessTotalPerSecond)
+            resetLimiter = StatelessRateLimiter(config.statelessPerAddressPerSecond, config.statelessTotalPerSecond)
             decryptLimiter = StatelessRateLimiter(config.statelessPerAddressPerSecond, config.statelessTotalPerSecond)
             tokens =
                 if (config.server == null) {
@@ -822,12 +831,12 @@ public class EndpointCore internal constructor(
             // decryptions of its own (per address and in total, a second)
             if (config.server != null && length > StatelessReset.MIN_SIZE && route.resetCandidate(data, hv.dcidOff, hv.dcidLen)) {
                 val gate =
-                    if (limiter.wouldAllow(from, now)) {
+                    if (resetLimiter.wouldAllow(from, now)) {
                         route.mayReset(data, hv.dcidOff, hv.dcidLen) { decryptLimiter.allow(from, now) }
                     } else {
                         ResetGate.RateLimited
                     }
-                if (gate == ResetGate.RateLimited || (gate == ResetGate.Yes && !limiter.allow(from, now))) {
+                if (gate == ResetGate.RateLimited || (gate == ResetGate.Yes && !resetLimiter.allow(from, now))) {
                     statelessRateLimited++
                     droppedStateless++
                     return null

@@ -223,6 +223,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC server: Stateless Resets have a rate budget of their own, under the same limits (`expert { statelessPerAddressPerSecond }`,
+  `{ statelessTotalPerSecond }`). They shared one with Retry, Version Negotiation and refusals, so after a crash the packets of
+  the lost connections could use it up and a new client waited for its Retry until it sent its Initial again.
 - `SessionTicketConfig(keys = …)`: a list in which two keys have the same name (their first 16 bytes) is refused with
   `TlsException.Config`. A ticket finds its key by name, so tickets of the second one resumed nothing.
 - QUIC server, `versions` with both QUIC versions: after a HelloRetryRequest the version and the client's transport

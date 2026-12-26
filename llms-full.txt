@@ -5039,7 +5039,7 @@ The HTTP/3 listener runs the QUIC endpoint's protections ([QUIC: Admission and e
   Retry under handshake load; `ConnectionAdmission.AlwaysRetry` always does. Clients that bring a valid address token skip
   it.
 - **Hard limits.** `http3 { endpoint { maxConnections } }` 10 000, `maxConnectionsPerIp` 256 and `acceptQueue` 128 per
-  listener ([QUIC connection limits](#quic-connection-limits)), and stateless answers (Retry, refusals, Version Negotiation, Stateless Reset) rate-limited to 8 per second per
+  listener ([QUIC connection limits](#quic-connection-limits)), and stateless answers (Retry, refusals, Version Negotiation; Stateless Reset apart, under the same limits) rate-limited to 8 per second per
   address and 1000 in total (`http3 { endpoint { expert { statelessPerAddressPerSecond, statelessTotalPerSecond } } }`,
   experimental). A client beyond a hard limit is refused at once with CONNECTION_REFUSED; past the rate limits it gets no
   answer and sees a handshake timeout. This is why a source NAT in front
@@ -6145,8 +6145,8 @@ RESET_STREAM_AT and needs QUIC datagrams.
 | `connectionIdLength` | `Int` (bytes) | 8 | 0.3.0 | experimental | | length (4..20) of the connection IDs the listeners issue; with `loadBalancer` the QUIC-LB configuration's, and setting it fails the start (`... is derived by the engine`) |
 | `initialAdmissionQueue` | `Int` | 1024 | 0.3.0 | experimental | | new Initials queued for admission per receive batch, at least 1; more are dropped |
 | `rejectInitialFromReflectivePorts` | `Boolean` | `true` | 0.3.0 | experimental, delicate | 🔒 | drop Initials from source ports 53, 123, 1900, 5353 and 11211 (reflection attacks) |
-| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1 |
-| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1 |
+| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1; Stateless Resets are counted apart, under the same limit |
+| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1; Stateless Resets are counted apart, under the same limit |
 
 #### `configure { webSockets { } }`
 
@@ -6425,8 +6425,8 @@ client-only endpoint), `toBuilder()`. The one place for the connection ID length
 |---|---|---|---|---|---|---|
 | `initialAdmissionQueue` | `Int` | 1024 | 0.3.0 | experimental | | new Initials queued for admission per receive batch, at least 1; more are dropped |
 | `rejectInitialFromReflectivePorts` | `Boolean` | `true` | 0.3.0 | experimental, delicate | 🔒 | drop Initials from source ports 53, 123, 1900, 5353 and 11211 (reflection attacks) |
-| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1 |
-| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1 |
+| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1; Stateless Resets are counted apart, under the same limit |
+| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1; Stateless Resets are counted apart, under the same limit |
 
 #### Other QUIC options
 
@@ -9252,7 +9252,8 @@ address is a contract violation: the endpoint drops the Initial and counts it in
 instead of sending a second Retry. An exception out of `admit` is treated as `Drop` and counted the same way. Stateless
 answers (Retry, Version Negotiation, Stateless Reset, INVALID_TOKEN close) are rate limited per address
 (`expert { statelessPerAddressPerSecond }`, 8) and in total (`expert { statelessTotalPerSecond }`, 1000), both in
-`quicEndpointConfig { }`. `QuicEndpoint.stats` exposes every
+`quicEndpointConfig { }`; Stateless Resets have a budget of their own under the same two limits, so the packets of
+connections lost in a crash do not hold up the Retry of new clients. `QuicEndpoint.stats` exposes every
 counter, summed over the loops (see [Observability](#observability)).
 
 **NEW_TOKEN.** Once a connection's handshake is confirmed, the server sends the client one address-validation token

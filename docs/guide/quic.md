@@ -1128,7 +1128,8 @@ address is a contract violation: the endpoint drops the Initial and counts it in
 instead of sending a second Retry. An exception out of `admit` is treated as `Drop` and counted the same way. Stateless
 answers (Retry, Version Negotiation, Stateless Reset, INVALID_TOKEN close) are rate limited per address
 (`expert { statelessPerAddressPerSecond }`, 8) and in total (`expert { statelessTotalPerSecond }`, 1000), both in
-`quicEndpointConfig { }`. `QuicEndpoint.stats` exposes every
+`quicEndpointConfig { }`; Stateless Resets have a budget of their own under the same two limits, so the packets of
+connections lost in a crash do not hold up the Retry of new clients. `QuicEndpoint.stats` exposes every
 counter, summed over the loops (see [Observability](#observability)).
 
 **NEW_TOKEN.** Once a connection's handshake is confirmed, the server sends the client one address-validation token

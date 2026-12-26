@@ -348,6 +348,45 @@ class AdmissionTest {
         }
     }
 
+    /**
+     * After a crash the clients of the process before it still send to their old connection IDs: the resets they get (which
+     * no longer match, the key being new) spend a budget of their own, so the Retry of a new client goes out at once.
+     */
+    @Test fun negative_resetsDoNotSpendTheRetryBudget() {
+        EndpointPair { admission = io.kuicksilver.quic.ConnectionAdmission.AlwaysRetry }.use { p ->
+            fun oldPacket(i: Int) = QuicLbFixtures.shortTo(byteArrayOf(1, 0, 9, 9, 9, 9, (i shr 8).toByte(), i.toByte()), 60)
+
+            fun flood() {
+                for (i in 0 until 3000) {
+                    p.feedNoAdmit(p.server, oldPacket(i), InetSocketAddress("10.1.${i / 250}.${i % 250}", 5000))
+                    p.stateless(p.server)
+                }
+            }
+            flood()
+            assertEquals(1000L, p.server.stats.statelessResets, "the resets keep a limit: 1000 in this second")
+            assertEquals(2000L, p.server.stats.statelessRateLimited)
+            val c = p.connect()
+            p.step()
+            assertTrue(p.server.stats.retriesSent > 0, "the Retry goes out in the same second")
+            assertEquals(2000L, p.server.stats.statelessRateLimited, "nothing of the new client was withheld")
+            assertTrue(p.confirmed(c))
+        }
+    }
+
+    /** The other way round: spent Retry and refusal budgets leave the resets of this process's own IDs their own. */
+    @Test fun negative_retriesDoNotSpendTheResetBudget() {
+        EndpointPair {
+            admission = io.kuicksilver.quic.ConnectionAdmission.AlwaysRetry
+            expert { statelessTotalPerSecond = 3 }
+        }.use { p ->
+            for (i in 0 until 8) p.feed(p.server, firstInitial(p), addr(i + 1))
+            assertEquals(3, p.stateless(p.server).size)
+            val own = QuicLbFixtures.shortTo(byteArrayOf(1, 0, 9, 9, 9, 9, 9, 9), 60)
+            for (i in 0 until 8) p.feedNoAdmit(p.server, own, addr(20 + i))
+            assertEquals(3L, p.server.stats.statelessResets)
+        }
+    }
+
     @Test fun negative_refusalIsAmplificationLimited() {
         // threat-model 3.1, RFC 9000 section 8.1: a refusal answers a spoofable datagram, so it is small (far below 3x the
         // Initial) and goes through the stateless rate limits like Retry, Version Negotiation and INVALID_TOKEN
