@@ -550,7 +550,8 @@ When the socket refuses datagrams (a send that fails, or a full send buffer that
 JVM socket waits up to 5 ms once for room), the rest of the batch is lost: loss recovery repairs it and
 `stats.datagramsDroppedSocket` counts it per connection, and with it every single datagram the system refused (a firewall, a
 missing route, a local address that left the host, a size above the MTU the system knows). A steady rise there means the
-host, not the network, loses them. The first refusal of a socket other than for the size is logged at `Warn` with its errno.
+host, not the network, loses them. Refusals other than for the size are logged at `Warn`, each errno once per socket and at
+most eight per socket.
 
 ## Path MTU
 
@@ -761,7 +762,7 @@ The server's own address does not migrate: apart from the move to its preferred 
 address (RFC 9000 section 9). A connection keeps the server address it was opened on for its whole life. When that address
 leaves the host (a renumbered container, a floating IP that moved) the connection ends by its idle timeout, also when the
 client's packets still arrive at another address of the host, and the client connects anew. The refused datagrams show in
-`stats.datagramsDroppedSocket` and once in the log ([Reply addresses](deployment.md#reply-addresses)).
+`stats.datagramsDroppedSocket` and in the log ([Reply addresses](deployment.md#reply-addresses)).
 
 A client moves on its own with a second socket:
 

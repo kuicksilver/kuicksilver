@@ -4886,7 +4886,7 @@ client migrates, and it does so by changing its own address).
 
 So a server address that goes away takes its connections with it. After a container was renumbered, a floating IP moved to
 another host or a DNAT target changed, the system refuses to send from the old address: `datagramsDroppedSocket` rises (per
-connection and in the endpoint's stats), the log says once per socket "the system refused to send a datagram on the UDP
+connection and in the endpoint's stats), the log says once per errno and socket "the system refused to send a datagram on the UDP
 socket ...", and each connection ends by its idle timeout, after which its client connects to the address it finds then.
 (macOS lets some datagrams from an address that is gone out, so there the count can stay low.) To take an address out of
 service, stop accepting on it and drain its connections first.
@@ -7326,8 +7326,9 @@ search for 60 s, unless one probe of the old size gets through once the peer ans
 - **The socket refuses datagrams**: a rising `ConnectionStats.datagramsDroppedSocket` (or `EndpointStats.datagramsDroppedSocket`)
   means the host, not the network, loses them: the send buffer is full, or the system refuses single datagrams (a firewall,
   a missing route, a local address that left the host after a renumbering, a size above the MTU the system knows, which a
-  few path MTU probes may meet). For a refusal other than the size the logger says once per socket at `Warn`: "the system
-  refused to send a datagram on the UDP socket <address> (errno <n>)".
+  few path MTU probes may meet). For a refusal other than the size the logger says at `Warn`, once per errno and
+  socket (at most eight lines per socket): "the system refused to send a datagram on the UDP socket <address> (errno <n>)".
+  One line need not concern every client: an ICMP error about a single peer can cause it too.
 - **ECN**: `ConnectionStats.ecnState` is `Failed` when a path bleached or mangled marks; that is harmless, ECN is just off.
 
 #### Connecting to an IPv6 link-local address fails
@@ -8683,7 +8684,8 @@ When the socket refuses datagrams (a send that fails, or a full send buffer that
 JVM socket waits up to 5 ms once for room), the rest of the batch is lost: loss recovery repairs it and
 `stats.datagramsDroppedSocket` counts it per connection, and with it every single datagram the system refused (a firewall, a
 missing route, a local address that left the host, a size above the MTU the system knows). A steady rise there means the
-host, not the network, loses them. The first refusal of a socket other than for the size is logged at `Warn` with its errno.
+host, not the network, loses them. Refusals other than for the size are logged at `Warn`, each errno once per socket and at
+most eight per socket.
 
 ### Path MTU
 
@@ -8894,7 +8896,7 @@ The server's own address does not migrate: apart from the move to its preferred 
 address (RFC 9000 section 9). A connection keeps the server address it was opened on for its whole life. When that address
 leaves the host (a renumbered container, a floating IP that moved) the connection ends by its idle timeout, also when the
 client's packets still arrive at another address of the host, and the client connects anew. The refused datagrams show in
-`stats.datagramsDroppedSocket` and once in the log ([Reply addresses](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/deployment.md#reply-addresses)).
+`stats.datagramsDroppedSocket` and in the log ([Reply addresses](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/deployment.md#reply-addresses)).
 
 A client moves on its own with a second socket:
 

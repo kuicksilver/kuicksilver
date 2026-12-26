@@ -1973,8 +1973,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   and a server's connection window follows its application's reading as before.
 - QUIC over the accelerated socket: single datagrams the system refuses to send (a firewall, a missing route, a local address
   that left the host, a size above the MTU the system knows) count in `datagramsDroppedSocket` of the connection and the
-  endpoint and no longer in `EndpointStats.datagramsSent`, and the first one of a socket refused for another reason than its
-  size is logged at `Warn` with its errno. They were counted as sent, so nothing told them from loss in the network. Loss
+  endpoint and no longer in `EndpointStats.datagramsSent`, and a refusal for another reason than the size is logged
+  at `Warn` with its errno, each errno once per socket and at most eight per socket. They were counted as sent, so nothing told them from loss in the network. Loss
   recovery and congestion control treat them as before.
 - QUIC server on a wildcard address: a connection whose first datagram came without a known destination address takes the
   address from the first authenticated packet that has one, and answers from it from then on, a PATH_CHALLENGE in that packet

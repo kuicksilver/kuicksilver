@@ -43,8 +43,8 @@ import kotlinx.coroutines.yield
 internal class KslDatagramIo private constructor(
     private val socket: KslUdpSocket,
     granted: Int = socket.grantedFlags,
-    /** A refused datagram of this socket was logged ([refusalToLog]); one flag for the socket and its [sender]s. */
-    private val refusalLogged: kotlin.concurrent.atomics.AtomicBoolean = kotlin.concurrent.atomics.AtomicBoolean(false),
+    /** Which refusals of this socket were logged ([refusalToLog]); one for the socket and its [sender]s. */
+    private val refusalLog: RefusalLog = RefusalLog(),
 ) : BlockingReceive(),
     UnreachableReports,
     DirectReceive,
@@ -408,7 +408,7 @@ internal class KslDatagramIo private constructor(
 
     override fun refusalToLog(): Int {
         val errno = refusedErrno[0]
-        return if (errno != 0 && refusalLogged.compareAndSet(false, true)) errno else 0
+        return if (errno != 0 && refusalLog.first(errno)) errno else 0
     }
 
     private var sends = 0
@@ -477,7 +477,7 @@ internal class KslDatagramIo private constructor(
      * A send-only view of this socket for another thread ([KslUdpSocket.sender]): the same port and capabilities, its own send
      * scratch and caches. Its `receive` fails; this socket's receiver alone reads. Closing it leaves this socket open.
      */
-    internal fun sender(): KslDatagramIo = KslDatagramIo(socket.sender(), refusalLogged = refusalLogged)
+    internal fun sender(): KslDatagramIo = KslDatagramIo(socket.sender(), refusalLog = refusalLog)
 
     internal fun statsForTest(): KslUdpSocket.Stats = socket.stats
 

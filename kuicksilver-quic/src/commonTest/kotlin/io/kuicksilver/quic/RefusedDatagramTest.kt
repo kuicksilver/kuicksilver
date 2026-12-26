@@ -9,11 +9,14 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.tls.KslQuicCrypto
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlin.concurrent.Volatile
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,6 +67,116 @@ class RefusedDatagramTest {
                 out.close()
                 view.close()
                 w.close()
+            }
+        }
+
+    /** One line per distinct errno, the first [RefusalLog.MAX] of them, whichever loop's view asks. */
+    @Test fun eachErrnoIsLoggedOnceUpToTheBound() {
+        val log = RefusalLog()
+        assertTrue(log.first(65), "a missing route")
+        assertTrue(!log.first(65), "again")
+        assertTrue(log.first(49), "a second cause is said too")
+        assertTrue(!log.first(65) && !log.first(49))
+        val more = (100 until 200).count { log.first(it) }
+        assertEquals(RefusalLog.MAX - 2, more, "the bound holds")
+        assertTrue((0 until 200).none { log.first(it) }, "and nothing starts over")
+    }
+
+    /** Loops that meet the same new errnos at the same time say each once and never more than the bound together. */
+    @Test fun negative_loopsThatRaceForAnErrnoLogItOnce() =
+        runBlocking<Unit> {
+            repeat(200) {
+                val log = RefusalLog()
+                val said = (0 until 4).map { async(Dispatchers.Default) { (1..20).filter { e -> log.first(e) } } }.awaitAll().flatten()
+                assertEquals(RefusalLog.MAX, said.size, "$said")
+                assertEquals(said.size, said.toSet().size, "$said")
+            }
+        }
+
+    /** A socket that refuses the next batch with [refuseNext], as the accelerated one reports it; in memory, on every host. */
+    private class Refusing(
+        private val inner: DatagramIo,
+    ) : DatagramIo by inner,
+        NonSuspendingSend {
+        private val log = RefusalLog()
+
+        /** The errno the next batch meets, once. */
+        @Volatile var refuseNext = 0
+        private var errno = 0
+        private var refused = 0
+
+        override fun trySend(batch: PacketBatch): Int {
+            if (refuseNext == 0) return inner.trySend(batch)
+            errno = refuseNext
+            refuseNext = 0
+            refused = batch.count
+            return batch.count
+        }
+
+        override fun takeEmsgsize(): Int = 0
+
+        override fun takeRefused(): Int = refused.also { refused = 0 }
+
+        override fun refusalToLog(): Int = errno.takeIf { it != 0 && log.first(it) } ?: 0
+    }
+
+    /** An early refusal of another cause leaves the later loss of the address its line, and a run of causes ends at the bound. */
+    @Test fun aLaterCauseIsLoggedAfterAnEarlyOne() =
+        runBlocking<Unit> {
+            val log = CapturingLogger()
+            val net = MemoryNetwork()
+            lateinit var io: Refusing
+            val server =
+                QuicEndpoint.bind(
+                    InetSocketAddress("10.0.0.2", 2222),
+                    QuicEndpointConfig
+                        .Builder()
+                        .apply {
+                            this.server = QuicServerConfig.Builder(CoreFixtures.server()).build()
+                            observability { logger = log }
+                            runtime {
+                                crypto = KslQuicCrypto
+                                this.io = { at -> Refusing(net.open(at)).also { io = it } }
+                            }
+                        }.build(),
+                )
+            val client =
+                QuicEndpoint.bind(
+                    InetSocketAddress("10.0.0.1", 1111),
+                    QuicEndpointConfig
+                        .Builder()
+                        .apply {
+                            runtime {
+                                crypto = KslQuicCrypto
+                                this.io = { at -> net.open(at) }
+                            }
+                        }.build(),
+                )
+
+            fun said() = log.lines.map { it.message }.filter { "refused to send" in it }
+            try {
+                withTimeout(30.seconds) {
+                    val accepted = async { server.accept() }
+                    client.connect(server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build())
+                    val s = accepted.await()
+                    val out = s.openUni().output
+                    for (errno in 1..RefusalLog.MAX + 4) {
+                        val before = s.stats.datagramsDroppedSocket
+                        io.refuseNext = errno
+                        while (s.stats.datagramsDroppedSocket == before) {
+                            out.writeFully(byteArrayOf(1), 0, 1)
+                            out.flush()
+                            yield()
+                        }
+                        val lines = said()
+                        assertEquals(minOf(errno, RefusalLog.MAX), lines.size, "$lines")
+                        if (errno <= RefusalLog.MAX) assertTrue("(errno $errno)" in lines.last(), lines.last())
+                    }
+                    assertTrue("ICMP" in said().first(), "the text names the cause that concerns one peer")
+                }
+            } finally {
+                client.close()
+                server.close()
             }
         }
 

@@ -32,8 +32,9 @@ internal interface NonSuspendingSend {
     fun takeRefused(): Int
 
     /**
-     * After a [takeRefused] above 0: the errno (Winsock code) to log, once per socket, its views for other loops included; else 0
-     * (logged already, or a datagram refused as too large, which DPLPMTUD expects).
+     * After a [takeRefused] above 0: the errno (Winsock code) to log, each distinct one once per socket, its views for other loops
+     * included, a few per socket at most ([RefusalLog]); else 0 (logged already, or a datagram refused as too large, which DPLPMTUD
+     * expects).
      */
     fun refusalToLog(): Int
 }

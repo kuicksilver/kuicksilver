@@ -170,14 +170,14 @@ private inline fun EndpointLoop.sendOrLoseWith(
     if (lost > 0) lose(lost, rt)
 }
 
-/** [target]'s first datagram the system refused, said once per socket: nothing else tells an address that left the host from loss. */
+/** A datagram of [target] the system refused, said once per errno and socket: nothing else tells an address that left the host from loss. */
 private fun EndpointLoop.logRefusal(target: DatagramIo) {
     val errno = (target as NonSuspendingSend).refusalToLog()
     if (errno == 0) return
     observer.logger.emit(LogLevel.Warn) {
         "the system refused to send a datagram on the UDP socket ${target.localAddress} (errno $errno): lost, and counted in " +
-            "datagramsDroppedSocket like every later one; a local address that left this host, a firewall or a missing route " +
-            "does this (logged once per socket)"
+            "datagramsDroppedSocket like every later one; a local address that left this host, a firewall, a missing route or " +
+            "an ICMP error about a peer does this (logged once per errno and socket)"
     }
 }
 

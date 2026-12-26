@@ -484,8 +484,9 @@ search for 60 s, unless one probe of the old size gets through once the peer ans
 - **The socket refuses datagrams**: a rising `ConnectionStats.datagramsDroppedSocket` (or `EndpointStats.datagramsDroppedSocket`)
   means the host, not the network, loses them: the send buffer is full, or the system refuses single datagrams (a firewall,
   a missing route, a local address that left the host after a renumbering, a size above the MTU the system knows, which a
-  few path MTU probes may meet). For a refusal other than the size the logger says once per socket at `Warn`: "the system
-  refused to send a datagram on the UDP socket <address> (errno <n>)".
+  few path MTU probes may meet). For a refusal other than the size the logger says at `Warn`, once per errno and
+  socket (at most eight lines per socket): "the system refused to send a datagram on the UDP socket <address> (errno <n>)".
+  One line need not concern every client: an ICMP error about a single peer can cause it too.
 - **ECN**: `ConnectionStats.ecnState` is `Failed` when a path bleached or mangled marks; that is harmless, ECN is just off.
 
 ### Connecting to an IPv6 link-local address fails
