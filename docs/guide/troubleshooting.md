@@ -559,8 +559,9 @@ a `configId` the current or previous configuration still holds with another key,
 still names the configuration before it": use another codepoint, or wait one more change). `EndpointStats.loadBalancerNoncesExhausted`
 above 0, with the `Warn` line "QUIC-LB: the nonces of configuration … are spent", means the endpoint issues unroutable IDs:
 roll out a configuration with a new key. `loadBalancerReservationFailures` above 0, with the `Warn` line "QUIC-LB: the nonce
-reservation could not be stored", means `QuicLbNonceReservation.store` threw (a full disk, say): fix the store; it is
-retried after a back-off. `IllegalArgumentException` "every configuration with this key … must bring the same
+reservation could not be stored", means `QuicLbNonceReservation.load` or `advance` threw (a full disk, say), or other processes moved the mark at every try:
+fix the store; it is retried after a back-off. An `advance` that always answers false (a `load` that gives an old mark, say) ends
+here too. `IllegalArgumentException` "every configuration with this key … must bring the same
 nonceReservation" means two configurations of one key (or, in clear, one nonce length) disagree about the reservation. "this nonceReservation already keeps the nonce counter of another key or nonce length" means
 the opposite, one reservation for two of them: give each key and nonce length its own instance and store. "QuicLbNonceReservation.load() gave …"
 means the store answered a mark below 0, which was never stored: it is damaged, so repair it, or roll out a new key with a new store. "a plaintext configuration needs a nonceReservation" and "an encrypted configuration needs a nonceReservation too" mean a `QuicLbConfig` without a reservation:
@@ -1002,7 +1003,7 @@ when a call that could have used HTTP/3 went over TCP; `null` when it went over 
 | `UdpUnreachable` | not produced in 0.3.0; a blocked UDP port shows as `HandshakeTimeout` |
 | `QuicUnavailable` | this host's UDP socket cannot set Don't Fragment, so QUIC is not used: [QUIC is not used without Don't Fragment](#quic-is-not-used-dontfragmentunavailable) |
 | `H3NotReady` | TCP won the race before HTTP/3 answered; not a failure, the QUIC setup goes on |
-| `Refused` | the server closed the connection during setup without a TLS alert, or version negotiation failed. CONNECTION_REFUSED (0x2: the server is draining, stopping or its accept queue is full); transient, the next call tries HTTP/3 again ([refusals](#connections-are-refused-or-dropped)). Any other code marks the alternative broken |
+| `Refused` | the server closed the connection during setup without a TLS alert, or version negotiation failed. CONNECTION_REFUSED (0x2: the server is draining, stopping or its accept queue is full) and INVALID_TOKEN (0xb: another instance sent the Retry) are transient, the next call tries HTTP/3 again ([refusals](#connections-are-refused-or-dropped)). Any other code marks the alternative broken |
 | `TlsFailure` | a TLS alert or a local verification failure in the QUIC handshake: [certificate errors](#the-handshake-fails-with-a-certificate-error), [ALPN mismatch](#the-handshake-fails-with-an-alpn-mismatch) |
 | `Http3Error` | the HTTP/3 connection failed as a whole: an HTTP/3 or QPACK error, a stateless reset, an idle timeout, no viable path |
 | `ZeroRttRejected` | the server rejected 0-RTT: [0-RTT is rejected](#0-rtt-is-rejected) |

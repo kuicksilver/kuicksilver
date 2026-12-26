@@ -332,10 +332,10 @@ public class QuicEndpointConfig private constructor(
     /** Drop Initials whose source port is 53, 123, 1900, 5353 or 11211: a reflection attempt, never a real client (threat-model 3.1). */
     @property:InternalKuicksilverApi
     public val rejectInitialFromReflectivePorts: Boolean,
-    /** Stateless answers (Retry, Version Negotiation, Stateless Reset, INVALID_TOKEN close) per client address per second (RFC 9000 section 8: amplification). */
+    /** Stateless answers (Retry, Version Negotiation, Stateless Reset, INVALID_TOKEN close) per client address per second (RFC 9000 section 8: amplification); Stateless Resets are counted apart. */
     @property:InternalKuicksilverApi
     public val statelessPerAddressPerSecond: Int,
-    /** Stateless answers per second over all addresses (like msquic `MaxBindingStatelessOperations`). */
+    /** Stateless answers per second over all addresses (like msquic `MaxBindingStatelessOperations`); Stateless Resets are counted apart. */
     @property:InternalKuicksilverApi
     public val statelessTotalPerSecond: Int,
     /**
@@ -559,12 +559,16 @@ public class QuicEndpointConfig private constructor(
 
             /**
              * Default 8 per second, at least 1: stateless answers (Retry, Version Negotiation, Stateless Reset, INVALID_TOKEN
-             * close) per client address per second (RFC 9000 section 8: amplification).
+             * close) per client address per second (RFC 9000 section 8: amplification). Stateless Resets are counted apart
+             * from the others, under the same limit.
              */
             @SecuritySensitive
             public var statelessPerAddressPerSecond: Int = 8
 
-            /** Default 1000 per second, at least 1: stateless answers per second over all addresses (like msquic `MaxBindingStatelessOperations`). */
+            /**
+             * Default 1000 per second, at least 1: stateless answers per second over all addresses (like msquic
+             * `MaxBindingStatelessOperations`). Stateless Resets are counted apart from the others, under the same limit.
+             */
             @SecuritySensitive
             public var statelessTotalPerSecond: Int = 1000
         }

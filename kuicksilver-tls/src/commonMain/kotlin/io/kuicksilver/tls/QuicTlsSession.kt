@@ -578,7 +578,8 @@ public interface QuicCrypto {
     /**
      * A QUIC-LB block key (draft-ietf-quic-load-balancers-21 section 5.4): from the 16 bytes of [key], which are wiped once
      * copied in, or a fresh random one made inside the provider when [key] is null. A provider without AES throws
-     * [UnsupportedOperationException], the default.
+     * [UnsupportedOperationException], the default. 16 zero bytes, an array wiped before, are refused with
+     * [IllegalArgumentException].
      */
     @ExperimentalKuicksilverApi
     public fun newLoadBalancerKey(key: ByteArray?): LoadBalancerKey =

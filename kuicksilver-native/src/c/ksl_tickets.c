@@ -154,8 +154,24 @@ size_t ksl_ctx_ticket_keys_for_test(ksl_ctx *c, uint8_t *out, size_t max) {
 }
 #endif
 
+int ksl_zero_block(const uint8_t *key, size_t len) {
+    static const uint8_t zero[16];
+    for (size_t off = 0; off + 16 <= len; off += 16)
+        if (CRYPTO_memcmp(key + off, zero, 16) == 0)
+            return 1;
+    return 0;
+}
+int ksl_ticket_keys_usable(const uint8_t *keys, size_t n) {
+    if (ksl_zero_block(keys, n * KEY))
+        return 0;
+    for (size_t i = 1; i < n; i++)
+        for (size_t j = 0; j < i; j++)
+            if (!memcmp(keys + i * KEY, keys + j * KEY, 16))
+                return 0;
+    return 1;
+}
 int ksl_ticket_keys_register(const uint8_t *keys, size_t n) {
-    if (!keys || n == 0 || n > MAX_KEYS_PER_SET)
+    if (!keys || n == 0 || n > MAX_KEYS_PER_SET || !ksl_ticket_keys_usable(keys, n))
         return KSL_ERROR;
     if (!locked())
         return KSL_ERROR;

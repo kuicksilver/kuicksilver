@@ -3170,7 +3170,7 @@ internal class KuicksilverEngine(
  * Whether an HTTP/3 failure says the alternative itself does not work (the engine's mark rule, docs/spec/endpoint-selection.md): the connection could not be
  * set up (handshake, transport) or failed as a whole. A single stream's reset, a malformed message, a refused request
  * and a field section refused locally are about one exchange and leave the alternative usable, and so does a server's
- * CONNECTION_REFUSED ([isTransientRefusal]).
+ * CONNECTION_REFUSED or INVALID_TOKEN ([isTransientRefusal]).
  */
 internal fun marksAlternativeBroken(e: Throwable): Boolean =
     if (isTransientRefusal(e)) {
@@ -3195,6 +3195,10 @@ internal fun marksAlternativeBroken(e: Throwable): Boolean =
  * the alternative, which stays valid (RFC 7838 sections 2.2 and 3): the call falls back to HTTP/1.1 like one HTTP/3 was
  * not ready for ([FallbackReason.H3NotReady]), and the alternative is not marked broken, so the next call tries HTTP/3
  * again (another instance behind the same address may take it) instead of waiting out 5 minutes to 2 days.
+ *
+ * INVALID_TOKEN is one as well: the server could not open the token of its Retry (RFC 9000 section 8.1.2: it "SHOULD
+ * immediately close"), because another instance made it or the server restarted in between. The next connection starts
+ * without that token; one from a token store is taken out before it is used, so it does not come back either.
  */
 internal fun isTransientRefusal(e: Throwable): Boolean {
     val failure = if (e is H3NotSent) e.cause ?: e else e
@@ -3202,7 +3206,7 @@ internal fun isTransientRefusal(e: Throwable): Boolean {
     if (echRejectionIn(failure) != null) return true
     return failure is QuicException.ConnectionLost.TransportClosed &&
         failure.initiator == Initiator.Peer &&
-        failure.code == TransportError.CONNECTION_REFUSED
+        (failure.code == TransportError.CONNECTION_REFUSED || failure.code == TransportError.INVALID_TOKEN)
 }
 
 /**

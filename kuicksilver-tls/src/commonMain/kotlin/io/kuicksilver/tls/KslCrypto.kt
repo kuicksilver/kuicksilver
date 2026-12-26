@@ -89,10 +89,18 @@ public class KslLbKey internal constructor(
     }
 
     public companion object {
-        /** A key from the 16 bytes of [key]; [key] is wiped whether or not this succeeds. */
+        /**
+         * A key from the 16 bytes of [key]; [key] is wiped whether or not this succeeds, so an array serves once.
+         *
+         * @throws IllegalArgumentException when [key] is not 16 bytes, or all zeros (an array used before).
+         */
         public fun of(key: ByteArray): KslLbKey {
             try {
                 require(key.size == 16) { "a QUIC-LB key is 16 bytes, not ${key.size}" }
+                require(key.any { it != 0.toByte() }) {
+                    "the QUIC-LB key is all zeros: the array was already given to newLoadBalancerKey, which wiped it, or was " +
+                        "never filled; read the key from your secret store again"
+                }
                 KslLoader.ensureLoaded()
                 return KslLbKey(Ksl.keyLb(key))
             } finally {

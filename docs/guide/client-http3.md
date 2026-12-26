@@ -261,7 +261,9 @@ The first alternative marked broken on a network is one Warn line of the engine'
 (<reason>); using TCP for <backoff>. See response.kuicksilverDiagnostics`; a network change arms it again. A server that refuses the QUIC setup with
 `CONNECTION_REFUSED` (it is in `Drain`, stopping, or its accept queue is full: RFC 9000 section 5.2.2) has not shown the
 alternative broken: that call falls back to TCP once (`fallback = Refused`), the alternative stays cached and
-unmarked (RFC 7838 sections 2.2 and 3), and the next call tries HTTP/3 again. Any other close of the setup by the
+unmarked (RFC 7838 sections 2.2 and 3), and the next call tries HTTP/3 again. `INVALID_TOKEN` counts the same: the server
+could not open the token of a Retry, because another instance behind the name sent that Retry or the server restarted since
+(RFC 9000 section 8.1.2), and the next connection starts without it. Any other close of the setup by the
 server still marks it broken. Likewise a connection the server closes with H3_NO_ERROR after it sent GOAWAY (a graceful
 stop whose grace period ended with requests still open: RFC 9114 section 5.2) ended in order: a request in flight on it
 falls back to TCP when it may (idempotent, before its response), and the alternative is not marked broken; a close

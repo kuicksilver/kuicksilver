@@ -1038,14 +1038,86 @@ so they show no pattern and none repeats: every endpoint of the process that use
 clear, the same nonce length), with any server ID, draws from one counter. These counters live as long as the process.
 The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so every
 configuration brings a `nonceReservation` (`reservation` above: your implementation of `QuicLbNonceReservation`), with a
-key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key and nonce length),
-one block of 65,536 nonces ahead of need, and the next process starts past it; in clear it also keeps a 16-byte random
-`secret()` that keys the permutation. It holds one mark, so each key and nonce length (in clear, each nonce length) needs
-its own instance and its own file: an instance that another one uses is refused with `IllegalArgumentException`. When the file
-cannot be read, `load()` must throw, never answer 0 (a mark below 0 is refused). A crash skips the rest of a block and never reuses one. A failed `store` is
-retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one store a round, nothing drawn
-meanwhile) and counted in `EndpointStats.loadBalancerReservationFailures`; once the reserved nonces are used up, the
-requests in between get an unroutable ID.
+key as well as in clear: `QuicLbConfig` refuses one without. A reservation keeps a high-water mark durably: `load()` reads
+it, and `advance(from, to)` stores the next one, a block of 65,536 nonces ahead of need. The next process starts past it. In
+clear the reservation also keeps a 16-byte random `secret()` that keys the permutation. It holds one mark, so each key and
+nonce length (in clear, each nonce length) needs its own instance and its own store: an instance that another one uses is
+refused with `IllegalArgumentException`. A store in a file, on the JVM:
+
+```kotlin
+@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+// guide:quic:load-balancer-store
+// 24 bytes on a local disk: the mark (8), then the secret (16). Whoever sets the server up makes the file, once.
+class FileNonceReservation(
+    private val file: Path,
+) : QuicLbNonceReservation {
+    // no CREATE: a file that is gone is an error, not a mark of 0
+    @Synchronized
+    private fun <T> open(use: (FileChannel) -> T): T = FileChannel.open(file, READ, WRITE).use(use)
+
+    private fun FileChannel.bytes(
+        at: Long,
+        size: Int,
+    ): ByteBuffer {
+        val b = ByteBuffer.allocate(size)
+        while (b.hasRemaining()) if (read(b, at + b.position()) < 0) throw EOFException("$file is cut short")
+        return b.flip()
+    }
+
+    override fun load(): Long = open { it.bytes(0, 8).getLong() }
+
+    override fun advance(
+        from: Long,
+        to: Long,
+    ): Boolean =
+        open { ch ->
+            // tryLock, not lock: the call must end in bounded time; a failed one is tried again
+            val lock = ch.tryLock() ?: throw IOException("another process has $file locked")
+            lock.use {
+                if (ch.bytes(0, 8).getLong() != from) return@open false
+                val b = ByteBuffer.allocate(8).putLong(to).flip()
+                while (b.hasRemaining()) ch.write(b, b.position().toLong())
+                ch.force(true) // on disk before the nonces are used
+                true
+            }
+        }
+
+    override fun secret(): ByteArray = open { ch -> ByteArray(16).also { ch.bytes(8, 16).get(it) } }
+}
+```
+
+Its imports are `java.nio.ByteBuffer`, `java.nio.channels.FileChannel`, `java.nio.file.Path`,
+`java.nio.file.StandardOpenOption.READ` and `.WRITE`, `java.io.IOException` and `java.io.EOFException`. Make the file once per
+server ID and key, before the first start, with 8 zero bytes and 16 random ones.
+
+What a store must do:
+
+- **Compare and write in one atomic step.** `advance` stores `to` only while the stored mark still is `from`, and answers
+  false otherwise: another process reserved a block meanwhile, and this one goes on past it. With that, the old and the new
+  process of a rolling update may overlap on one store: they reserve different blocks, and the mark never goes down. Without
+  it, two processes can use the same nonces. A file store holds a lock around both, as above; a database runs one conditional
+  update (`UPDATE … SET mark = :to WHERE mark = :from`, true when it changed a row). Only a store that one process at a time
+  ever uses, not even during an update, may do without.
+- **Be durable before `advance` returns.** The nonces below `to` are used next. A crash skips the rest of a block and never
+  reuses one, and so does a write whose answer was lost.
+- **Throw when it cannot read or store**, and never answer 0 for a store that is missing or damaged (a mark below 0 is
+  refused). A `load()` that throws while the endpoint is built, or in `updateLoadBalancer`, fails that call. Later failures
+  are retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one try a round,
+  nothing drawn meanwhile) and counted in `EndpointStats.loadBalancerReservationFailures`; once the reserved nonces are used
+  up, the requests in between get an unroutable ID.
+- **Return in bounded time.** Both calls also run on the endpoint's loops.
+
+**One store per server.** The servers of a pool share the key and differ in their server IDs, and each server keeps a store of
+its own, which goes with its server ID and key:
+
+- Server IDs that one process uses under one key share one store: give their configurations the same instance (the endpoint
+  refuses another one). After such a change, keep using that store.
+- When a server ID moves to another host, move its store with it (a copy, when the old host goes on under the key with another
+  server ID). **An empty store under a server ID and key that were in use
+  before repeats the connection IDs of then, one by one** (the nonces follow from the key), and the endpoint cannot notice it.
+- When a store is lost, use a new key.
+- Do not use one server ID first in clear and then encrypted, or the other way round (draft section 9.7): the endpoint
+  refuses it only as long as the process runs.
 
 To roll out a new configuration (a new key, say), give it to the load balancers first, then to each server:
 
@@ -1089,9 +1161,9 @@ with its ID; when that many live, the nonce is spent unused rather than any live
 never release it): its nonce is spent unused past a full pool, counted in `EndpointStats.loadBalancerNoncesWasted`. After
 a Retry the connection keeps that SCID as its one server ID; one of the previous configuration then gets the change's
 NEW_CONNECTION_ID that retires it, and an unroutable one made only because no nonce was reserved is replaced. An
-update builds the new configuration on `Dispatchers.IO` (a reservation's first `store` may fsync there), off the
+update builds the new configuration on `Dispatchers.IO` (a reservation's first `advance` may fsync there), off the
 endpoint's loops, and switches to it on them, one update at a time; a caller cancelled after the switch leaves it in force. The call cannot be
-cancelled while it waits for the reservation's `store` or for a loop: a store that hangs, or a wedged loop, holds it (a
+cancelled while it waits for the reservation or for a loop: a store that hangs, or a wedged loop, holds it (a
 group switches on loop 0 and the other loops move their connections in the background, after the call returned; one
 that does not within 5 s is logged and moves them once it runs again).
 Later stores run on the loop that draws past half a block; after a failed store the retries are paced by the receive
@@ -1141,7 +1213,8 @@ address is a contract violation: the endpoint drops the Initial and counts it in
 instead of sending a second Retry. An exception out of `admit` is treated as `Drop` and counted the same way. Stateless
 answers (Retry, Version Negotiation, Stateless Reset, INVALID_TOKEN close) are rate limited per address
 (`expert { statelessPerAddressPerSecond }`, 8) and in total (`expert { statelessTotalPerSecond }`, 1000), both in
-`quicEndpointConfig { }`. `QuicEndpoint.stats` exposes every
+`quicEndpointConfig { }`; Stateless Resets have a budget of their own under the same two limits, so the packets of
+connections lost in a crash do not hold up the Retry of new clients. `QuicEndpoint.stats` exposes every
 counter, summed over the loops (see [Observability](#observability)).
 
 **NEW_TOKEN.** Once a connection's handshake is confirmed, the server sends the client one address-validation token

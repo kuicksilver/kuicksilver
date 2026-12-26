@@ -148,7 +148,8 @@ A replay can only repeat requests the policy runs early, and the server also lim
 
 1. **A short window.** A ticket's 0-RTT is accepted only while the ticket's age by the server's clock lies within
    [claimed − 1 s, claimed + 9 s] of the age the client claims (OpenSSL's fixed window, 10 s wide; RFC 9846 section 8.3),
-   so a recorded flight is useless at most 10 s after the original.
+   so a recorded flight is useless at most 10 s after the original, by the clock of the server that receives it: keep the
+   clocks of servers that share ticket keys together.
 2. **Once per ticket, per process.** A process-wide replay register remembers every ticket whose 0-RTT it accepted,
    for at least 20 seconds (longer than the window), and refuses that ticket's 0-RTT a second time. Every listener and
    every `http3 { endpoint { loops } }` loop of the process shares it. When it is full (it uses at most 1 MiB), 0-RTT is
@@ -165,7 +166,7 @@ ticket issued by one instance resumes nothing on another (the client just runs a
 sent to another instance gets no 0-RTT. With ticket keys shared between processes (`SessionTicketConfig(keys = …)`, as
 `tls { sessionTickets }` of the Ktor server engine or in a `TlsConfig` of the QUIC API), a replayed flight can be
 accepted once per process that runs at the time: a replayable request may then run once more on each. Keep that in mind
-before calling a request replayable on a multi-instance deployment
+before calling a request replayable on a multi-instance deployment ([Several servers behind one name](deployment.md#several-servers-behind-one-name))
 ([threat model 3.8](../spec/threat-model.md#38-0-rtt-and-replay)).
 
 **After a start.** A server with explicit ticket keys refuses 0-RTT for the first 20 seconds after its first QUIC endpoint

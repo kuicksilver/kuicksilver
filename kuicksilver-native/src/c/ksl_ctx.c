@@ -1285,6 +1285,10 @@ int ksl_ctx_set_ticket_keys(ksl_ctx *c, const uint8_t *keys, size_t n) {
         ksl_ctx_set_error(c, KSL_E_BAD_ARG, "ksl: no ticket keys");
         return KSL_ERROR;
     }
+    if (!ksl_ticket_keys_usable(keys, n)) {
+        ksl_ctx_set_error(c, KSL_E_BAD_ARG, "ksl: a ticket key holds a block of zeros, or two have one name");
+        return KSL_ERROR;
+    }
     uint8_t *copy = malloc(n * 80);
     if (!copy)
         return KSL_ERROR;

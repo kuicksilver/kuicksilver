@@ -72,7 +72,7 @@ public object QuicResourceProbe {
                         loop.handshakingForTest.toLong(),
                         (c.queue?.size ?: 0).toLong(),
                         c.stateless.size.toLong(),
-                        c.limiter.addresses.toLong(),
+                        (c.limiter.addresses + c.resetLimiter.addresses).toLong(),
                         c.earlyPendingForTest.toLong(),
                         (
                             c.serverEarly?.register?.liveEntries(

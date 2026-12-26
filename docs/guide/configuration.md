@@ -555,8 +555,8 @@ RESET_STREAM_AT and needs QUIC datagrams.
 | `connectionIdLength` | `Int` (bytes) | 8 | 0.3.0 | experimental | | length (4..20) of the connection IDs the listeners issue; with `loadBalancer` the QUIC-LB configuration's, and setting it fails the start (`... is derived by the engine`) |
 | `initialAdmissionQueue` | `Int` | 1024 | 0.3.0 | experimental | | new Initials queued for admission per receive batch, at least 1; more are dropped |
 | `rejectInitialFromReflectivePorts` | `Boolean` | `true` | 0.3.0 | experimental, delicate | 🔒 | drop Initials from source ports 53, 123, 1900, 5353 and 11211 (reflection attacks) |
-| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1 |
-| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1 |
+| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1; Stateless Resets are counted apart, under the same limit |
+| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1; Stateless Resets are counted apart, under the same limit |
 
 ### `configure { webSockets { } }`
 
@@ -835,8 +835,8 @@ client-only endpoint), `toBuilder()`. The one place for the connection ID length
 |---|---|---|---|---|---|---|
 | `initialAdmissionQueue` | `Int` | 1024 | 0.3.0 | experimental | | new Initials queued for admission per receive batch, at least 1; more are dropped |
 | `rejectInitialFromReflectivePorts` | `Boolean` | `true` | 0.3.0 | experimental, delicate | 🔒 | drop Initials from source ports 53, 123, 1900, 5353 and 11211 (reflection attacks) |
-| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1 |
-| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1 |
+| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1; Stateless Resets are counted apart, under the same limit |
+| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1; Stateless Resets are counted apart, under the same limit |
 
 ### Other QUIC options
 
@@ -910,7 +910,11 @@ drives QUIC, TLS over TCP and `Socket.tls()`; its properties stay readable (a `T
 | `ticketLifetime` | `Duration` | 12 hours | 0.2.0 | stable | | how long a ticket stays valid, at least 1 s, at most `rotateEvery / 2` |
 
 The keys stay in native memory: generated keys never reach Kotlin, explicit keys are copied there when the configuration
-is built and the given arrays are zeroed (keep the keys in your secret store, not in the arrays).
+is built and the given arrays are zeroed (keep the keys in your secret store, not in the arrays). An array therefore serves
+once: share one `SessionTicketConfig` object between servers and connectors, or read the key again for each. A key with 16
+zero bytes at its name, its AES key or its HMAC key (an array used before, or filled in part) is refused with
+`TlsException.Config`, and so is a list in which two keys have the same name (the first 16 bytes), of which the second
+would never decrypt a ticket.
 
 ### TrustConfig
 

@@ -500,6 +500,78 @@ each address, or accept that a client that changes address while connected to a 
 preferred address (`QuicServerConfig.preferredAddress`, [QUIC: Migration and paths](quic.md#migration-and-paths)) either;
 that needs the QUIC API directly.
 
+## Several servers behind one name
+
+By default instances share nothing but the certificate, and nothing breaks: a client that reaches another instance, or the
+same one after a restart, pays one full handshake. This is what to share, and in which order to change it. How packets find
+their instance is [above](#connection-ids-and-several-instances).
+
+### Session tickets
+
+Every process makes its own ticket keys. To resume across instances, give all of them the same
+`tls { sessionTickets = SessionTicketConfig(keys = …) }`:
+
+- A key is 80 random bytes: 16 of name, 32 for AES, 32 for HMAC. The names must differ. Whoever has a key can forge and read
+  tickets, so keep it in the secret store that keeps the private key.
+- The arrays are zeroed when the configuration is built. Share one `SessionTicketConfig` object between connectors, or read
+  the key again for each; an array used before is refused.
+- A ticket resumes only under the certificate it was issued under (the same leaf, not only the same name), and on a
+  connector with client certificates only with the same `clientAuth`, client CAs and CRLs. Anything else is a full handshake,
+  so expect those while half of the instances have a new certificate.
+- Tickets of 0.2.x resume nothing on 0.3.0.
+
+The first key encrypts, every key decrypts, and the library does not rotate explicit keys. The configuration is read at the
+start, so changing a key takes three rollouts:
+
+1. Add the new key as the last one on every instance.
+2. Make it the first one on every instance.
+3. Remove the old key once `ticketLifetime` (12 hours by default) has passed since the second rollout ended.
+
+With the new key first from the beginning, the tickets of the updated instances mean a full handshake on the others until the
+rollout ends.
+
+### 0-RTT
+
+With shared ticket keys and `http3 { earlyData { enabled = true } }`:
+
+- A recorded early request can run once more on every other instance that runs at the time
+  ([How the server limits replays](zero-rtt.md#how-the-server-limits-replays)).
+- Every instance refuses 0-RTT for the first 20 seconds after its start and goes on in 1-RTT.
+- Keep the instances' clocks within a second of each other. The 10 seconds in which a recorded flight can be used are counted
+  on the clock of the instance that receives it, and one whose clock is far off refuses genuine 0-RTT as well.
+- Instances with other `http3 { quic { } }` limits or HTTP/3 settings refuse each other's 0-RTT and resume in 1-RTT, so a
+  rollout that changes those has less 0-RTT until it ends.
+
+### Turning HTTP/3 on or off
+
+`Alt-Svc` speaks for the whole name. When half of the instances announce HTTP/3 and the balancer sends a QUIC packet to one
+that does not listen on UDP, the attempt times out, the call goes over TCP, and the client leaves HTTP/3 alone for minutes.
+So first roll out HTTP/3 with `http3 { altSvc = false }` and the UDP port open, then turn `altSvc` on in a second rollout. To
+take HTTP/3 away, first set every instance to `Http3Advertising.Clear`
+([Turning HTTP/3 off without a restart](#turning-http3-off-without-a-restart)), and remove the listener at least 24 hours later.
+
+### Encrypted Client Hello
+
+Give every instance the same ECH keys. With different ones, the client's one retry can reach an instance that rejects it
+again, and the call can fail. To change the key ([Encrypted Client Hello on the
+server](engine-tls.md#encrypted-client-hello-on-the-server)):
+
+1. Add the new key with `inRetryConfigs = false` on every instance.
+2. Publish the new configuration in DNS, and make the new key the one with `inRetryConfigs = true` on every instance.
+3. Remove the old key when the DNS TTL of the old record has run out.
+
+### QUIC-LB connection IDs
+
+Every server of the pool has the same key, a server ID of its own and a `nonceReservation` store of its own. The store goes
+with the server ID and key: move it when the server ID moves to another host. An empty store under a server ID and key that
+were in use before repeats old connection IDs, so when a store is lost, use a new key. The old and the new process of a rolling
+update may share the store: its `advance` must be one atomic step ([QUIC: Behind a load balancer](quic.md#behind-a-load-balancer)).
+
+### What is never shared
+
+Address tokens (Retry, NEW_TOKEN) and Stateless Reset keys stay in one process. An instance therefore cannot end a connection
+of another one, and clients of an instance that crashed notice it by their idle timeout.
+
 ## The host
 
 ### UDP socket buffers
@@ -615,7 +687,7 @@ The HTTP/3 listener runs the QUIC endpoint's protections ([QUIC: Admission and e
   Retry under handshake load; `ConnectionAdmission.AlwaysRetry` always does. Clients that bring a valid address token skip
   it.
 - **Hard limits.** `http3 { endpoint { maxConnections } }` 10 000, `maxConnectionsPerIp` 256 and `acceptQueue` 128 per
-  listener ([QUIC connection limits](#quic-connection-limits)), and stateless answers (Retry, refusals, Version Negotiation, Stateless Reset) rate-limited to 8 per second per
+  listener ([QUIC connection limits](#quic-connection-limits)), and stateless answers (Retry, refusals, Version Negotiation; Stateless Reset apart, under the same limits) rate-limited to 8 per second per
   address and 1000 in total (`http3 { endpoint { expert { statelessPerAddressPerSecond, statelessTotalPerSecond } } }`,
   experimental). A client beyond a hard limit is refused at once with CONNECTION_REFUSED; past the rate limits it gets no
   answer and sees a handshake timeout. This is why a source NAT in front
@@ -757,7 +829,7 @@ with `fallback=HandshakeTimeout` or `marked broken` is a server that announces H
 | `tcpdump` shows Initials, no answer | the host firewall drops them; the stateless rate limit or the admission policy drops them (all clients behind one NAT address: `engine.http3Stats` shows `connectionsRefusedLimits` and `statelessRateLimited` growing, [QUIC connection limits](#quic-connection-limits)); answers leave from another source address ([reply addresses](#reply-addresses)) |
 | `curl --http3-only` fails with a TLS error | the certificate does not cover the name; with an `sniSelector`, a name it answers `null` for (`unrecognized_name`, CRYPTO_ERROR 0x170) |
 | Client `fallback = HandshakeTimeout`, then `BrokenAlternative` | UDP blocked on the client's network or in front of the server |
-| Client `fallback = Refused` | the server is in `Drain`, stopping, or its accept queue is full (`h3Failure` code 0x2, CONNECTION_REFUSED: transient, the next call tries HTTP/3 again); another code: the server's QUIC listener |
+| Client `fallback = Refused` | the server is in `Drain`, stopping, or its accept queue is full (`h3Failure` code 0x2, CONNECTION_REFUSED: transient, the next call tries HTTP/3 again), or could not open its Retry token (0xb, INVALID_TOKEN: transient too); another code: the server's QUIC listener |
 | Client `fallback = TlsFailure` | the certificate on the UDP side, its `h3` ALPN |
 | Client `fallback = NoAlternative` on every call | the client never saw `Alt-Svc` (a proxy strips it), or the alternative's port is unprivileged for a privileged origin |
 | Connections drop when clients change networks | an L4 load balancer with several instances ([Connection IDs](#connection-ids-and-several-instances)) |

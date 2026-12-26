@@ -106,7 +106,13 @@ public class CipherSuites(
  * @param keys explicit 80-byte entries (name 16 | AES-256 32 | HMAC-SHA256 32, at most 64), first encrypts, for servers in
  *   several processes that must resume each other's tickets; null (the default) = keys generated in this process. The arrays
  *   are zeroed when the constructor returns, also when it throws; keep the source of the keys (a secret store), not the arrays.
+ *   So an array serves once: give one `SessionTicketConfig` object to every server and connector that shares the keys (a
+ *   `tls { }` block used for two connectors must not build one inside), or a fresh copy of the bytes to each. An entry with
+ *   16 zero bytes in a row at its name or in its keys (offsets 0, 16, 32, 48, 64) is an array used before, or filled in part, and is refused.
+ *   The names must differ: a ticket finds its key by name, so a list with one name twice is refused too.
  *   Explicit keys are not rotated by the library: construct a new configuration with the new key first and the old one after.
+ *   Servers in several processes first all get the new key as the last one, then all as the first one, so that every ticket opens
+ *   everywhere in between (docs/guide/deployment.md, "Several servers behind one name").
  *   Each distinct set stays in native memory for the life of the process (at most 1024 distinct sets).
  *   A QUIC server with explicit keys accepts no 0-RTT in its first 20 seconds (RFC 9846 section 8.2): what an earlier
  *   process with the same keys accepted is not in its replay register. Its clients resume in 1-RTT meanwhile.
@@ -141,6 +147,22 @@ public class SessionTicketConfig(
             if (keys != null && (keys.isEmpty() || keys.size > 64 || keys.any { it.size != 80 })) {
                 throw TlsException.Config("ticket keys are 1..64 entries of 80 bytes")
             }
+            keys?.forEachIndexed { i, key ->
+                if (hasZeroBlock(key)) {
+                    throw TlsException.Config(
+                        "ticket key ${i + 1} of ${keys.size} has 16 zero bytes where its name or key bytes belong: the array was " +
+                            "already given to a SessionTicketConfig, which wipes it, or was not filled. Give the same " +
+                            "SessionTicketConfig object to every server, or read the key from your secret store again",
+                    )
+                }
+            }
+            keys?.forEachIndexed { i, key ->
+                val twin = (0 until i).firstOrNull { sameName(keys[it], key) } ?: return@forEachIndexed
+                throw TlsException.Config(
+                    "ticket keys ${twin + 1} and ${i + 1} have the same name (their first 16 bytes): a ticket finds its key by name, " +
+                        "so the second would never decrypt; make every key of 80 new random bytes",
+                )
+            }
             keysId =
                 if (keys == null) {
                     0
@@ -159,6 +181,15 @@ public class SessionTicketConfig(
 
     /** Holds [Default]. */
     public companion object {
+        /** One of the 16-byte blocks of [key] (its name, the halves of its two keys) is all zeros, which no random key has. */
+        private fun hasZeroBlock(key: ByteArray): Boolean =
+            (0 until key.size / 16).any { b -> (b * 16 until b * 16 + 16).all { key[it] == 0.toByte() } }
+
+        private fun sameName(
+            a: ByteArray,
+            b: ByteArray,
+        ): Boolean = (0 until 16).all { a[it] == b[it] }
+
         /** Generated keys rotated daily, 12-hour tickets: the right choice unless several server processes must share keys. */
         public val Default: SessionTicketConfig = SessionTicketConfig()
     }

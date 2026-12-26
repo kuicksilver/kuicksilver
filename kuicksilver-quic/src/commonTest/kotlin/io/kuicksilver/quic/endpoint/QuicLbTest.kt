@@ -10,6 +10,8 @@ import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
 import io.kuicksilver.quic.QuicLbConfig
 import io.kuicksilver.tls.KslQuicCrypto
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -248,10 +250,13 @@ class QuicLbTest {
 
         override fun load(): Long = mark
 
-        override fun store(mark: Long) {
-            stores += mark
+        override fun advance(
+            from: Long,
+            to: Long,
+        ): Boolean {
+            stores += to
             if (fail) throw kotlinx.io.IOException("disk full")
-            this.mark = mark
+            return (mark == from).also { if (it) mark = to }
         }
 
         override fun secret(): ByteArray = secretBytes.copyOf()
@@ -385,6 +390,205 @@ class QuicLbTest {
         assertNotNull(space.next(null))
     }
 
+    /** One durable mark, as several processes see it; [marks] is every value it took. */
+    private class Disk {
+        var mark = 0L
+        val marks = ArrayList<Long>()
+
+        /** One process's space over this mark. */
+        fun process(length: Int = 4) = QuicLbNonceSpace(length, ByteArray(length), null, View(this), 0).also { it.prime() }
+    }
+
+    private open class View(
+        val disk: Disk,
+    ) : io.kuicksilver.quic.QuicLbNonceReservation {
+        override fun load(): Long = disk.mark
+
+        override fun advance(
+            from: Long,
+            to: Long,
+        ): Boolean {
+            if (disk.mark != from) return false
+            disk.marks += to
+            disk.mark = to
+            return true
+        }
+
+        override fun secret(): ByteArray = ByteArray(16) { 7 }
+    }
+
+    private fun QuicLbNonceSpace.draw(
+        n: Int,
+        into: HashSet<Long>,
+    ) = repeat(n) {
+        val b = assertNotNull(next(null), "nonce $it")
+        var v = 0L
+        for (x in b) v = (v shl 8) or (x.toLong() and 0xff)
+        assertTrue(into.add(v), "nonce $v was drawn before")
+    }
+
+    /** Section 9.6: a new process that starts while the old one still serves repeats none of its nonces, nor does the next one. */
+    @Test fun negative_overlappingProcessesOnOneStoreRepeatNoNonce() {
+        val disk = Disk()
+        val seen = HashSet<Long>()
+        val old = disk.process()
+        old.draw(1_000, seen)
+        val new = disk.process()
+        new.draw(80_000, seen)
+        old.draw(80_000, seen)
+        new.draw(100_000, seen)
+        old.draw(60_000, seen)
+        for (i in 1 until disk.marks.size) assertTrue(disk.marks[i] > disk.marks[i - 1], "the mark goes up: ${disk.marks}")
+        disk.process().draw(100_000, seen)
+    }
+
+    /** The same with processes that start, stop and draw in any order. */
+    @Test fun negative_anyInterleavingOfProcessesRepeatsNoNonce() {
+        for (seed in 0 until 20) {
+            val r = kotlin.random.Random(seed)
+            val disk = Disk()
+            val seen = HashSet<Long>()
+            val running = arrayListOf(disk.process())
+            repeat(30) {
+                when (r.nextInt(6)) {
+                    0 -> running += disk.process()
+                    1 -> if (running.size > 1) running.removeAt(r.nextInt(running.size))
+                    else -> running[r.nextInt(running.size)].draw(r.nextInt(1, 40_000), seen)
+                }
+            }
+            for (i in 1 until disk.marks.size) assertTrue(disk.marks[i] > disk.marks[i - 1], "seed $seed: ${disk.marks}")
+        }
+    }
+
+    /** Three loops each of two overlapping processes at once, over a store whose [advance] is atomic. */
+    @Test fun negative_concurrentLoopsOfOverlappingProcessesRepeatNoNonce() =
+        kotlinx.coroutines.test.runTest {
+            val disk = Disk()
+            val lock = SpinLock()
+
+            fun process(): QuicLbNonceSpace {
+                val view =
+                    object : View(disk) {
+                        override fun load(): Long = lock.locked { disk.mark }
+
+                        override fun advance(
+                            from: Long,
+                            to: Long,
+                        ): Boolean =
+                            lock.locked {
+                                (disk.mark == from).also { if (it) disk.mark = to }
+                            }
+                    }
+                return QuicLbNonceSpace(4, ByteArray(4), null, view, 0).also { it.prime() }
+            }
+            val processes = listOf(process(), process())
+            val drawn =
+                kotlinx.coroutines
+                    .withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        List(6) { i ->
+                            async {
+                                val out = ArrayList<List<Byte>>()
+                                repeat(60_000) { processes[i % 2].next(null)?.let { out += it.toList() } }
+                                out
+                            }
+                        }.awaitAll()
+                    }.flatten()
+            assertTrue(drawn.size > 300_000, "${drawn.size} draws gave a nonce")
+            assertEquals(drawn.size, drawn.toHashSet().size, "no nonce twice")
+        }
+
+    /** Another process stores between this one's look at the mark and its store: an atomic [advance] says so, and the next block is free. */
+    @Test fun negative_aMarkMovedDuringTheStoreIsNotStoredOver() {
+        val disk = Disk()
+        var meddle = 0
+        val atomic =
+            object : View(disk) {
+                override fun advance(
+                    from: Long,
+                    to: Long,
+                ): Boolean {
+                    if (meddle-- > 0) disk.mark += 65_536 // another process got there first
+                    return super.advance(from, to)
+                }
+            }
+        val space = QuicLbNonceSpace(4, ByteArray(4), null, atomic, 0)
+        meddle = 2
+        space.prime()
+        assertEquals(listOf(196_608L), disk.marks, "past the two blocks taken meanwhile")
+        val seen = HashSet<Long>()
+        space.draw(10, seen)
+        assertEquals((131_072L until 131_082L).toSet(), seen)
+        // a store that never settles is a failed store, not an endless loop
+        meddle = 1_000
+        space.useUpReservationForTest()
+        var failures = 0
+        assertNull(space.next(null, onStoreFailed = { failures++ }))
+        assertEquals(1, failures)
+        meddle = 0
+        repeat(2) { space.tick() }
+        space.draw(10, seen)
+    }
+
+    /** A store whose load() answers an old mark for good reserves nothing over the stored one: it fails, and is counted. */
+    @Test fun negative_aStoreThatAnswersAnOldMarkReservesNothingMore() {
+        val disk = Disk()
+        val cached =
+            object : View(disk) {
+                override fun load(): Long = 0
+            }
+        val space = QuicLbNonceSpace(4, ByteArray(4), null, cached, 0).also { it.prime() }
+        space.draw(65_536, HashSet())
+        var failures = 0
+        space.tick(onStoreFailed = { failures++ }) // the back-off after the try at half the block
+        assertEquals(1, failures)
+        assertNull(space.next(null))
+        assertEquals(listOf(65_536L), disk.marks)
+    }
+
+    /** The mark was stored and only the answer was lost: the block it reserved is skipped, and no process uses it. */
+    @Test fun negative_aLostAnswerOfAStoredMarkRepeatsNoNonce() {
+        val disk = Disk()
+        var loseAnswer = false
+        val view =
+            object : View(disk) {
+                override fun advance(
+                    from: Long,
+                    to: Long,
+                ): Boolean = super.advance(from, to).also { if (loseAnswer) throw kotlinx.io.IOException("connection lost") }
+            }
+        val seen = HashSet<Long>()
+        val space = QuicLbNonceSpace(4, ByteArray(4), null, view, 0).also { it.prime() }
+        loseAnswer = true
+        space.draw(65_536, seen) // half way the next block is stored, unanswered
+        assertEquals(131_072L, disk.mark)
+        loseAnswer = false
+        val other = disk.process()
+        other.draw(1_000, seen)
+        repeat(4) { space.tick() }
+        space.draw(100_000, seen)
+        other.draw(100_000, seen)
+        assertFalse(seen.any { it in 65_536L until 131_072L }, "the unanswered block is skipped")
+    }
+
+    /** The other processes took the rest of the space: this one uses its own block up, reads the store no more, and is spent. */
+    @Test fun negative_aSpaceTakenByOthersIsSpentAfterTheOwnBlock() {
+        val disk = Disk()
+        var loads = 0
+        val view =
+            object : View(disk) {
+                override fun load(): Long = super.load().also { loads++ }
+            }
+        val space = QuicLbNonceSpace(4, ByteArray(4), null, view, 0).also { it.prime() }
+        disk.mark = 1L shl 32
+        loads = 0
+        space.draw(65_536, HashSet())
+        assertFalse(space.exhausted)
+        assertNull(space.next(null))
+        assertTrue(space.exhausted, "nothing is left, for good")
+        assertTrue(loads <= 2, "$loads looks at the store")
+        assertEquals(1L shl 32, disk.mark, "the mark stays")
+    }
+
     /** Section 9.6: an instance that lost the registry's insertion never stores, so the stored mark never goes down. */
     @Test fun reservationMarkNeverGoesDown() {
         val r = MemoryReservation()
@@ -500,7 +704,7 @@ class QuicLbTest {
     }
 
     /**
-     * A mark below 0 is not one [io.kuicksilver.quic.QuicLbNonceReservation.store] was given: a damaged store, whose nonces in
+     * A mark below 0 is not one [io.kuicksilver.quic.QuicLbNonceReservation.advance] was given: a damaged store, whose nonces in
      * use are not known. The configuration is refused, naming load(), and nothing is stored over it; a repaired store works.
      */
     @Test fun negative_aStoredMarkBelowZeroIsRefused() {
@@ -522,6 +726,14 @@ class QuicLbTest {
                 }
             }
         }
+    }
+
+    /** In clear the stored secret is all that makes nonces unpredictable: zeros are a store that was never filled. */
+    @Test fun negative_aSecretOfZerosIsRefused() {
+        QuicLbNonceSpaces.forgetForTest()
+        val config = QuicLbConfig(1, hex("0a0b0c"), 4, null, MemoryReservation(ByteArray(16)))
+        val e = assertFailsWith<IllegalArgumentException> { QuicLbState(LbNullCrypto, kotlin.random.Random(1), config, 1, 8) }
+        assertTrue("secret() gave 16 zero bytes" in e.message!!, e.message)
     }
 
     /** Section 9.6 in clear across processes: the stored secret keys the permutation, the mark moves the counter on. */

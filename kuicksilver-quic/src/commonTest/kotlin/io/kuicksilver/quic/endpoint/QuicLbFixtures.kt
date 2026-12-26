@@ -52,9 +52,10 @@ internal object QuicLbFixtures {
 
             override fun load(): Long = mark
 
-            override fun store(mark: Long) {
-                this.mark = mark
-            }
+            override fun advance(
+                from: Long,
+                to: Long,
+            ): Boolean = (mark == from).also { if (it) mark = to }
 
             override fun secret(): ByteArray = ByteArray(16) { (it * 13 + 5).toByte() }
         }
@@ -68,9 +69,10 @@ internal object QuicLbFixtures {
 
             override fun load(): Long = mark
 
-            override fun store(mark: Long) {
-                this.mark = mark
-            }
+            override fun advance(
+                from: Long,
+                to: Long,
+            ): Boolean = (mark == from).also { if (it) mark = to }
 
             override fun secret(): ByteArray = ByteArray(16) { (it * 11 + 3).toByte() }
         }

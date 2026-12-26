@@ -22,6 +22,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   to call `stop`.
 - Server and deployment guides: how long a process can take to end on SIGTERM, which is more than `shutdownTimeout` (up to
   twice that and 1 s on the JVM), with values that fit `docker stop` and Kubernetes.
+- Deployment guide, "Several servers behind one name": what instances may share (session ticket keys, ECH keys, QUIC-LB
+  stores), the order in which to roll out a new key or turn HTTP/3 on, and what 0-RTT asks of them.
 - Ktor engines: `allowNonAsciiFieldValues` on the client and on the server (`kuicksilver.allowNonAsciiFieldValues` for
   `EngineMain`), `true` by default. With `false`, a header value with characters outside ASCII is refused before anything is
   written, over HTTP/1.1, HTTP/2 and HTTP/3 and in WebSocket and WebTransport handshakes, with an exception that names the
@@ -214,6 +216,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   under the same key. Until now an encrypted configuration could run without one, and the rule then held only if every
   process start was given a key no earlier one had used. **Breaking** for a configuration that relied on that: give it
   a `QuicLbNonceReservation` (a durable high-water mark, one store per key).
+- QUIC-LB (experimental): `QuicLbNonceReservation.store(mark)` is gone, and `advance(from, to): Boolean` takes its place.
+  **Breaking** for implementers of the interface: store `to`, durably, only while the stored mark still is `from`, as one
+  atomic step (a file lock around the comparison and the write, a database's conditional update), and return true;
+  otherwise store nothing and return false. `load()` and `secret()` stay. The QUIC guide has a file store to start from.
 - Contributing, negative controls: a test named `negative_<what>` is a negative control, a test that fails when the
   check it covers is removed; the security checks' controls are listed in the threat model, the others in
   `tools/check/negative-controls.lock`, and `tools/check/negative-controls.py` fails on a `negative_*` test in neither
@@ -247,6 +253,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor server: a stop whose caller is cancelled (`engine.stopSuspend` in a handler whose client goes away) keeps its bounds:
   the calls in flight get the grace period, what is left is cut at its end, and the listeners are closed. Before, it went on
   without a deadline, so an HTTP/1.1 or HTTP/2 call that never ended kept the server from ending.
+- QUIC-LB (experimental): two processes that overlap on one `nonceReservation` store, as in a rolling update, no longer
+  repeat connection IDs, and the stored mark never goes down, provided that the store's `advance(from, to)` is one atomic step
+  and that both processes run this version (stop one of 0.3.0-rc1 before the new one starts). `load()` is read before each
+  block is stored. The guide says that each server ID has a store of its own, which moves with it: an empty store repeats the
+  connection IDs of before, so a lost one asks for a new key.
+- Ktor client: an HTTP/3 setup the server closes with `INVALID_TOKEN` (it could not open its Retry token: another instance
+  behind the name sent the Retry, or the server restarted) no longer marks the alternative broken for 5 minutes. The call
+  falls back to TCP once and the next one tries HTTP/3 again, as after `CONNECTION_REFUSED`.
+- QUIC server: Stateless Resets have a rate budget of their own, under the same limits (`expert { statelessPerAddressPerSecond }`,
+  `{ statelessTotalPerSecond }`). They shared one with Retry, Version Negotiation and refusals, so after a crash the packets of
+  the lost connections could use it up and a new client waited for its Retry until it sent its Initial again.
+- `SessionTicketConfig(keys = …)`: a list in which two keys have the same name (their first 16 bytes) is refused with
+  `TlsException.Config`. A ticket finds its key by name, so tickets of the second one resumed nothing.
 - QUIC server, `versions` with both QUIC versions: after a HelloRetryRequest the version and the client's transport
   parameters stay those of the first ClientHello. They were taken again from the second one; when that one led to another
   version, a packet protection key stayed allocated after the connection. A second ClientHello that differs from the first in
@@ -2132,6 +2151,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   a name, a client certificate included, apply however the client spells it. The check that answers 421 to a request for
   another name compares the same text, session tickets are bound to it, and the check covers an HTTP/1.1 `CONNECT`. A
   selector whose `else` branch answers `null` was not affected.
+- Explicit session ticket keys and QUIC-LB keys: a key that has 16 zero bytes in a row at a multiple of 16 (a ticket
+  key's name, or either half of its AES or HMAC key; the whole of a QUIC-LB key) is refused when the configuration
+  is built (`TlsException.Config` from `SessionTicketConfig`, `IllegalArgumentException` from `newLoadBalancerKey`), as is a
+  `QuicLbNonceReservation.secret()` of 16 zero bytes. Both constructors zero the array they are given, so an array given twice was
+  such a key. Share one `SessionTicketConfig` between servers and connectors, or read the key again for each.
 - Ktor client: a host's `tls { ech { configLists } }` entry is offered also when the HTTPS record its connection goes to has
   an `ech` parameter without an ECHConfig this client can use, over TCP and QUIC, for WebSockets and WebTransport sessions,
   through proxies and in 0-RTT. Such a record's `ech` counts as none; a usable one still goes before the entry.

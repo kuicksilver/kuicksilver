@@ -1347,7 +1347,8 @@ static void test_resumption(void) {
        carries a random one: OpenSSL extensions_clnt.c) */
     blob ka = keyset(1, &key_a, 1);
     ksl_ctx *sc = ech_server(&id_both, &ka, NULL), *cc = ech_client(KSL_VERIFY_OPENSSL, 0);
-    static const uint8_t ticket_key[80] = {7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 1, 2, 3};
+    static const uint8_t ticket_key[80] = {7, 7, 7, 7, 7, 7, 7, 7, 7,        7,        7,
+                                           7, 7, 7, 7, 7, 1, 2, 3, [32] = 1, [48] = 2, [64] = 3};
     ksl_ctx_set_ticket_keys(sc, ticket_key, 1);
     ksl_ctx_set_option(sc, KSL_OPT_NUM_TICKETS, 2);
     ksl_ssl *c = ech_session(cc, KSL_MODE_QUIC, &key_a), *s = ksl_ssl_new(sc, KSL_MODE_QUIC);
@@ -1932,7 +1933,8 @@ static void test_wire_alerts(void) {
               KSL_ECH_ACCEPTED);
     /* section 6.1.2: a pre_shared_key in the ServerHello after a rejection; the client holds a ticket of an accepted ECH
        connection, so its inner ClientHello offers it and the outer one a GREASE PSK */
-    static const uint8_t ticket_key[80] = {9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 4, 5, 6};
+    static const uint8_t ticket_key[80] = {9, 9, 9, 9, 9, 9, 9, 9, 9,        9,        9,
+                                           9, 9, 9, 9, 9, 4, 5, 6, [32] = 1, [48] = 2, [64] = 3};
     ksl_ctx_set_ticket_keys(sa, ticket_key, 1);
     ksl_ctx_set_option(sa, KSL_OPT_NUM_TICKETS, 2);
     for (int m = 0; m < 2; m++) {
@@ -2036,7 +2038,7 @@ static void test_grease_length(void) {
     ident id_names = make_ident(san);
     blob ka = keyset(1, &key_a, 1);
     ksl_ctx *sa = ech_server(&id_names, &ka, NULL);
-    static const uint8_t tk[80] = {3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1};
+    static const uint8_t tk[80] = {3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 1, [32] = 1, [48] = 2, [64] = 3};
     ksl_ctx_set_ticket_keys(sa, tk, 1);
     ksl_ctx_set_option(sa, KSL_OPT_NUM_TICKETS, 2);
     size_t without[GREASE_NAMES] = {0}; /* the payload of a real QUIC offer without a ticket */

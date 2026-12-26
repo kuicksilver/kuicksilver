@@ -2111,7 +2111,7 @@ static void test_abort_with_a_chosen_alert(void) {
        KSL_OPT_NUM_TICKETS 0 before the verdict, as a server that pins its clients runs. */
     static const int alerts[] = {SSL_AD_BAD_CERTIFICATE, SSL_AD_UNKNOWN_CA, SSL_AD_HANDSHAKE_FAILURE,
                                  SSL_AD_INTERNAL_ERROR};
-    uint8_t keys[80] = {5}, out[512];
+    uint8_t keys[80] = {5, [16] = 4, [32] = 1, [48] = 2, [64] = 3}, out[512];
     size_t n;
     int alert = 0;
     for (int kind = 0; kind < 3; kind++)
@@ -3411,7 +3411,7 @@ static void test_write_waiting_for_the_peer_says_so(void) {
        KSL_WANT_READ, and KSL_WANT_WRITE only when the pair has no room, so the caller waits for the peer in the first case and
        drains in the second. The message is a NewSessionTicket longer than the server's records (512 bytes): it carries the
        client's certificate. */
-    uint8_t keys[80] = {7}, b = 9;
+    uint8_t keys[80] = {7, [16] = 4, [32] = 1, [48] = 2, [64] = 3}, b = 9;
     size_t n;
     ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = mtls_server(keys, NULL);
     blob ch = chain_of(1, "client");
@@ -3485,7 +3485,7 @@ static void test_shutdown_waiting_for_the_peer_says_so(void) {
     /* While a handshake message of the peer has arrived only in part (RFC 9846 section 5.1: "fragmented across several records")
        OpenSSL sends nothing, a close_notify neither: the shutdown answers KSL_WANT_PEER, the session goes on, and the call after
        the message's rest sends it. A close_notify sent before the message began is not asked for again. */
-    uint8_t keys[80] = {7}, r[64], rest[8192];
+    uint8_t keys[80] = {7, [16] = 4, [32] = 1, [48] = 2, [64] = 3}, r[64], rest[8192];
     size_t n, used;
     ksl_ctx *cc = client_ctx("test-ca", KSL_VERIFY_OPENSSL), *sc = mtls_server(keys, NULL);
     blob ch = chain_of(1, "client");

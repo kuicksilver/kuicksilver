@@ -1292,9 +1292,9 @@ public final class io/kuicksilver/quic/QuicLbConfig {
 public abstract interface class io/kuicksilver/quic/QuicLbNonceReservation {
 	public static final field BLOCK J
 	public static final field Companion Lio/kuicksilver/quic/QuicLbNonceReservation$Companion;
+	public abstract fun advance (JJ)Z
 	public abstract fun load ()J
 	public abstract fun secret ()[B
-	public abstract fun store (J)V
 }
 
 public final class io/kuicksilver/quic/QuicLbNonceReservation$Companion {

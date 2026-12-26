@@ -1475,7 +1475,9 @@ The first alternative marked broken on a network is one Warn line of the engine'
 (<reason>); using TCP for <backoff>. See response.kuicksilverDiagnostics`; a network change arms it again. A server that refuses the QUIC setup with
 `CONNECTION_REFUSED` (it is in `Drain`, stopping, or its accept queue is full: RFC 9000 section 5.2.2) has not shown the
 alternative broken: that call falls back to TCP once (`fallback = Refused`), the alternative stays cached and
-unmarked (RFC 7838 sections 2.2 and 3), and the next call tries HTTP/3 again. Any other close of the setup by the
+unmarked (RFC 7838 sections 2.2 and 3), and the next call tries HTTP/3 again. `INVALID_TOKEN` counts the same: the server
+could not open the token of a Retry, because another instance behind the name sent that Retry or the server restarted since
+(RFC 9000 section 8.1.2), and the next connection starts without it. Any other close of the setup by the
 server still marks it broken. Likewise a connection the server closes with H3_NO_ERROR after it sent GOAWAY (a graceful
 stop whose grace period ended with requests still open: RFC 9114 section 5.2) ended in order: a request in flight on it
 falls back to TCP when it may (idempotent, before its response), and the alternative is not marked broken; a close
@@ -4487,7 +4489,8 @@ A replay can only repeat requests the policy runs early, and the server also lim
 
 1. **A short window.** A ticket's 0-RTT is accepted only while the ticket's age by the server's clock lies within
    [claimed − 1 s, claimed + 9 s] of the age the client claims (OpenSSL's fixed window, 10 s wide; RFC 9846 section 8.3),
-   so a recorded flight is useless at most 10 s after the original.
+   so a recorded flight is useless at most 10 s after the original, by the clock of the server that receives it: keep the
+   clocks of servers that share ticket keys together.
 2. **Once per ticket, per process.** A process-wide replay register remembers every ticket whose 0-RTT it accepted,
    for at least 20 seconds (longer than the window), and refuses that ticket's 0-RTT a second time. Every listener and
    every `http3 { endpoint { loops } }` loop of the process shares it. When it is full (it uses at most 1 MiB), 0-RTT is
@@ -4504,7 +4507,7 @@ ticket issued by one instance resumes nothing on another (the client just runs a
 sent to another instance gets no 0-RTT. With ticket keys shared between processes (`SessionTicketConfig(keys = …)`, as
 `tls { sessionTickets }` of the Ktor server engine or in a `TlsConfig` of the QUIC API), a replayed flight can be
 accepted once per process that runs at the time: a replayable request may then run once more on each. Keep that in mind
-before calling a request replayable on a multi-instance deployment
+before calling a request replayable on a multi-instance deployment ([Several servers behind one name](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/deployment.md#several-servers-behind-one-name))
 ([threat model 3.8](https://github.com/kuicksilver/kuicksilver/blob/main/docs/spec/threat-model.md#38-0-rtt-and-replay)).
 
 **After a start.** A server with explicit ticket keys refuses 0-RTT for the first 20 seconds after its first QUIC endpoint
@@ -5041,6 +5044,78 @@ each address, or accept that a client that changes address while connected to a 
 preferred address (`QuicServerConfig.preferredAddress`, [QUIC: Migration and paths](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md#migration-and-paths)) either;
 that needs the QUIC API directly.
 
+### Several servers behind one name
+
+By default instances share nothing but the certificate, and nothing breaks: a client that reaches another instance, or the
+same one after a restart, pays one full handshake. This is what to share, and in which order to change it. How packets find
+their instance is [above](#connection-ids-and-several-instances).
+
+#### Session tickets
+
+Every process makes its own ticket keys. To resume across instances, give all of them the same
+`tls { sessionTickets = SessionTicketConfig(keys = …) }`:
+
+- A key is 80 random bytes: 16 of name, 32 for AES, 32 for HMAC. The names must differ. Whoever has a key can forge and read
+  tickets, so keep it in the secret store that keeps the private key.
+- The arrays are zeroed when the configuration is built. Share one `SessionTicketConfig` object between connectors, or read
+  the key again for each; an array used before is refused.
+- A ticket resumes only under the certificate it was issued under (the same leaf, not only the same name), and on a
+  connector with client certificates only with the same `clientAuth`, client CAs and CRLs. Anything else is a full handshake,
+  so expect those while half of the instances have a new certificate.
+- Tickets of 0.2.x resume nothing on 0.3.0.
+
+The first key encrypts, every key decrypts, and the library does not rotate explicit keys. The configuration is read at the
+start, so changing a key takes three rollouts:
+
+1. Add the new key as the last one on every instance.
+2. Make it the first one on every instance.
+3. Remove the old key once `ticketLifetime` (12 hours by default) has passed since the second rollout ended.
+
+With the new key first from the beginning, the tickets of the updated instances mean a full handshake on the others until the
+rollout ends.
+
+#### 0-RTT
+
+With shared ticket keys and `http3 { earlyData { enabled = true } }`:
+
+- A recorded early request can run once more on every other instance that runs at the time
+  ([How the server limits replays](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/zero-rtt.md#how-the-server-limits-replays)).
+- Every instance refuses 0-RTT for the first 20 seconds after its start and goes on in 1-RTT.
+- Keep the instances' clocks within a second of each other. The 10 seconds in which a recorded flight can be used are counted
+  on the clock of the instance that receives it, and one whose clock is far off refuses genuine 0-RTT as well.
+- Instances with other `http3 { quic { } }` limits or HTTP/3 settings refuse each other's 0-RTT and resume in 1-RTT, so a
+  rollout that changes those has less 0-RTT until it ends.
+
+#### Turning HTTP/3 on or off
+
+`Alt-Svc` speaks for the whole name. When half of the instances announce HTTP/3 and the balancer sends a QUIC packet to one
+that does not listen on UDP, the attempt times out, the call goes over TCP, and the client leaves HTTP/3 alone for minutes.
+So first roll out HTTP/3 with `http3 { altSvc = false }` and the UDP port open, then turn `altSvc` on in a second rollout. To
+take HTTP/3 away, first set every instance to `Http3Advertising.Clear`
+([Turning HTTP/3 off without a restart](#turning-http3-off-without-a-restart)), and remove the listener at least 24 hours later.
+
+#### Encrypted Client Hello
+
+Give every instance the same ECH keys. With different ones, the client's one retry can reach an instance that rejects it
+again, and the call can fail. To change the key ([Encrypted Client Hello on the
+server](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/engine-tls.md#encrypted-client-hello-on-the-server)):
+
+1. Add the new key with `inRetryConfigs = false` on every instance.
+2. Publish the new configuration in DNS, and make the new key the one with `inRetryConfigs = true` on every instance.
+3. Remove the old key when the DNS TTL of the old record has run out.
+
+#### QUIC-LB connection IDs
+
+Every server of the pool has the same key, a server ID of its own and a `nonceReservation` store of its own. The store goes
+with the server ID and key: move it when the server ID moves to another host. An empty store under a server ID and key that
+were in use before repeats old connection IDs, so when a store is lost, use a new key. The old and the new process of a rolling
+update may share the store: its `advance` must be one atomic step ([QUIC: Behind a load balancer](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/quic.md#behind-a-load-balancer)).
+
+#### What is never shared
+
+Address tokens (Retry, NEW_TOKEN) and Stateless Reset keys stay in one process. An instance therefore cannot end a connection
+of another one, and clients of an instance that crashed notice it by their idle timeout.
+
 ### The host
 
 #### UDP socket buffers
@@ -5156,7 +5231,7 @@ The HTTP/3 listener runs the QUIC endpoint's protections ([QUIC: Admission and e
   Retry under handshake load; `ConnectionAdmission.AlwaysRetry` always does. Clients that bring a valid address token skip
   it.
 - **Hard limits.** `http3 { endpoint { maxConnections } }` 10 000, `maxConnectionsPerIp` 256 and `acceptQueue` 128 per
-  listener ([QUIC connection limits](#quic-connection-limits)), and stateless answers (Retry, refusals, Version Negotiation, Stateless Reset) rate-limited to 8 per second per
+  listener ([QUIC connection limits](#quic-connection-limits)), and stateless answers (Retry, refusals, Version Negotiation; Stateless Reset apart, under the same limits) rate-limited to 8 per second per
   address and 1000 in total (`http3 { endpoint { expert { statelessPerAddressPerSecond, statelessTotalPerSecond } } }`,
   experimental). A client beyond a hard limit is refused at once with CONNECTION_REFUSED; past the rate limits it gets no
   answer and sees a handshake timeout. This is why a source NAT in front
@@ -5298,7 +5373,7 @@ with `fallback=HandshakeTimeout` or `marked broken` is a server that announces H
 | `tcpdump` shows Initials, no answer | the host firewall drops them; the stateless rate limit or the admission policy drops them (all clients behind one NAT address: `engine.http3Stats` shows `connectionsRefusedLimits` and `statelessRateLimited` growing, [QUIC connection limits](#quic-connection-limits)); answers leave from another source address ([reply addresses](#reply-addresses)) |
 | `curl --http3-only` fails with a TLS error | the certificate does not cover the name; with an `sniSelector`, a name it answers `null` for (`unrecognized_name`, CRYPTO_ERROR 0x170) |
 | Client `fallback = HandshakeTimeout`, then `BrokenAlternative` | UDP blocked on the client's network or in front of the server |
-| Client `fallback = Refused` | the server is in `Drain`, stopping, or its accept queue is full (`h3Failure` code 0x2, CONNECTION_REFUSED: transient, the next call tries HTTP/3 again); another code: the server's QUIC listener |
+| Client `fallback = Refused` | the server is in `Drain`, stopping, or its accept queue is full (`h3Failure` code 0x2, CONNECTION_REFUSED: transient, the next call tries HTTP/3 again), or could not open its Retry token (0xb, INVALID_TOKEN: transient too); another code: the server's QUIC listener |
 | Client `fallback = TlsFailure` | the certificate on the UDP side, its `h3` ALPN |
 | Client `fallback = NoAlternative` on every call | the client never saw `Alt-Svc` (a proxy strips it), or the alternative's port is unprivileged for a privileged origin |
 | Connections drop when clients change networks | an L4 load balancer with several instances ([Connection IDs](#connection-ids-and-several-instances)) |
@@ -6262,8 +6337,8 @@ RESET_STREAM_AT and needs QUIC datagrams.
 | `connectionIdLength` | `Int` (bytes) | 8 | 0.3.0 | experimental | | length (4..20) of the connection IDs the listeners issue; with `loadBalancer` the QUIC-LB configuration's, and setting it fails the start (`... is derived by the engine`) |
 | `initialAdmissionQueue` | `Int` | 1024 | 0.3.0 | experimental | | new Initials queued for admission per receive batch, at least 1; more are dropped |
 | `rejectInitialFromReflectivePorts` | `Boolean` | `true` | 0.3.0 | experimental, delicate | 🔒 | drop Initials from source ports 53, 123, 1900, 5353 and 11211 (reflection attacks) |
-| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1 |
-| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1 |
+| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1; Stateless Resets are counted apart, under the same limit |
+| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1; Stateless Resets are counted apart, under the same limit |
 
 #### `configure { webSockets { } }`
 
@@ -6542,8 +6617,8 @@ client-only endpoint), `toBuilder()`. The one place for the connection ID length
 |---|---|---|---|---|---|---|
 | `initialAdmissionQueue` | `Int` | 1024 | 0.3.0 | experimental | | new Initials queued for admission per receive batch, at least 1; more are dropped |
 | `rejectInitialFromReflectivePorts` | `Boolean` | `true` | 0.3.0 | experimental, delicate | 🔒 | drop Initials from source ports 53, 123, 1900, 5353 and 11211 (reflection attacks) |
-| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1 |
-| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1 |
+| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1; Stateless Resets are counted apart, under the same limit |
+| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1; Stateless Resets are counted apart, under the same limit |
 
 #### Other QUIC options
 
@@ -6617,7 +6692,11 @@ drives QUIC, TLS over TCP and `Socket.tls()`; its properties stay readable (a `T
 | `ticketLifetime` | `Duration` | 12 hours | 0.2.0 | stable | | how long a ticket stays valid, at least 1 s, at most `rotateEvery / 2` |
 
 The keys stay in native memory: generated keys never reach Kotlin, explicit keys are copied there when the configuration
-is built and the given arrays are zeroed (keep the keys in your secret store, not in the arrays).
+is built and the given arrays are zeroed (keep the keys in your secret store, not in the arrays). An array therefore serves
+once: share one `SessionTicketConfig` object between servers and connectors, or read the key again for each. A key with 16
+zero bytes at its name, its AES key or its HMAC key (an array used before, or filled in part) is refused with
+`TlsException.Config`, and so is a list in which two keys have the same name (the first 16 bytes), of which the second
+would never decrypt a ticket.
 
 #### TrustConfig
 
@@ -7515,8 +7594,9 @@ a `configId` the current or previous configuration still holds with another key,
 still names the configuration before it": use another codepoint, or wait one more change). `EndpointStats.loadBalancerNoncesExhausted`
 above 0, with the `Warn` line "QUIC-LB: the nonces of configuration … are spent", means the endpoint issues unroutable IDs:
 roll out a configuration with a new key. `loadBalancerReservationFailures` above 0, with the `Warn` line "QUIC-LB: the nonce
-reservation could not be stored", means `QuicLbNonceReservation.store` threw (a full disk, say): fix the store; it is
-retried after a back-off. `IllegalArgumentException` "every configuration with this key … must bring the same
+reservation could not be stored", means `QuicLbNonceReservation.load` or `advance` threw (a full disk, say), or other processes moved the mark at every try:
+fix the store; it is retried after a back-off. An `advance` that always answers false (a `load` that gives an old mark, say) ends
+here too. `IllegalArgumentException` "every configuration with this key … must bring the same
 nonceReservation" means two configurations of one key (or, in clear, one nonce length) disagree about the reservation. "this nonceReservation already keeps the nonce counter of another key or nonce length" means
 the opposite, one reservation for two of them: give each key and nonce length its own instance and store. "QuicLbNonceReservation.load() gave …"
 means the store answered a mark below 0, which was never stored: it is damaged, so repair it, or roll out a new key with a new store. "a plaintext configuration needs a nonceReservation" and "an encrypted configuration needs a nonceReservation too" mean a `QuicLbConfig` without a reservation:
@@ -7958,7 +8038,7 @@ when a call that could have used HTTP/3 went over TCP; `null` when it went over 
 | `UdpUnreachable` | not produced in 0.3.0; a blocked UDP port shows as `HandshakeTimeout` |
 | `QuicUnavailable` | this host's UDP socket cannot set Don't Fragment, so QUIC is not used: [QUIC is not used without Don't Fragment](#quic-is-not-used-dontfragmentunavailable) |
 | `H3NotReady` | TCP won the race before HTTP/3 answered; not a failure, the QUIC setup goes on |
-| `Refused` | the server closed the connection during setup without a TLS alert, or version negotiation failed. CONNECTION_REFUSED (0x2: the server is draining, stopping or its accept queue is full); transient, the next call tries HTTP/3 again ([refusals](#connections-are-refused-or-dropped)). Any other code marks the alternative broken |
+| `Refused` | the server closed the connection during setup without a TLS alert, or version negotiation failed. CONNECTION_REFUSED (0x2: the server is draining, stopping or its accept queue is full) and INVALID_TOKEN (0xb: another instance sent the Retry) are transient, the next call tries HTTP/3 again ([refusals](#connections-are-refused-or-dropped)). Any other code marks the alternative broken |
 | `TlsFailure` | a TLS alert or a local verification failure in the QUIC handshake: [certificate errors](#the-handshake-fails-with-a-certificate-error), [ALPN mismatch](#the-handshake-fails-with-an-alpn-mismatch) |
 | `Http3Error` | the HTTP/3 connection failed as a whole: an HTTP/3 or QPACK error, a stateless reset, an idle timeout, no viable path |
 | `ZeroRttRejected` | the server rejected 0-RTT: [0-RTT is rejected](#0-rtt-is-rejected) |
@@ -9297,14 +9377,86 @@ so they show no pattern and none repeats: every endpoint of the process that use
 clear, the same nonce length), with any server ID, draws from one counter. These counters live as long as the process.
 The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so every
 configuration brings a `nonceReservation` (`reservation` above: your implementation of `QuicLbNonceReservation`), with a
-key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key and nonce length),
-one block of 65,536 nonces ahead of need, and the next process starts past it; in clear it also keeps a 16-byte random
-`secret()` that keys the permutation. It holds one mark, so each key and nonce length (in clear, each nonce length) needs
-its own instance and its own file: an instance that another one uses is refused with `IllegalArgumentException`. When the file
-cannot be read, `load()` must throw, never answer 0 (a mark below 0 is refused). A crash skips the rest of a block and never reuses one. A failed `store` is
-retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one store a round, nothing drawn
-meanwhile) and counted in `EndpointStats.loadBalancerReservationFailures`; once the reserved nonces are used up, the
-requests in between get an unroutable ID.
+key as well as in clear: `QuicLbConfig` refuses one without. A reservation keeps a high-water mark durably: `load()` reads
+it, and `advance(from, to)` stores the next one, a block of 65,536 nonces ahead of need. The next process starts past it. In
+clear the reservation also keeps a 16-byte random `secret()` that keys the permutation. It holds one mark, so each key and
+nonce length (in clear, each nonce length) needs its own instance and its own store: an instance that another one uses is
+refused with `IllegalArgumentException`. A store in a file, on the JVM:
+
+```kotlin
+@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+// guide:quic:load-balancer-store
+// 24 bytes on a local disk: the mark (8), then the secret (16). Whoever sets the server up makes the file, once.
+class FileNonceReservation(
+    private val file: Path,
+) : QuicLbNonceReservation {
+    // no CREATE: a file that is gone is an error, not a mark of 0
+    @Synchronized
+    private fun <T> open(use: (FileChannel) -> T): T = FileChannel.open(file, READ, WRITE).use(use)
+
+    private fun FileChannel.bytes(
+        at: Long,
+        size: Int,
+    ): ByteBuffer {
+        val b = ByteBuffer.allocate(size)
+        while (b.hasRemaining()) if (read(b, at + b.position()) < 0) throw EOFException("$file is cut short")
+        return b.flip()
+    }
+
+    override fun load(): Long = open { it.bytes(0, 8).getLong() }
+
+    override fun advance(
+        from: Long,
+        to: Long,
+    ): Boolean =
+        open { ch ->
+            // tryLock, not lock: the call must end in bounded time; a failed one is tried again
+            val lock = ch.tryLock() ?: throw IOException("another process has $file locked")
+            lock.use {
+                if (ch.bytes(0, 8).getLong() != from) return@open false
+                val b = ByteBuffer.allocate(8).putLong(to).flip()
+                while (b.hasRemaining()) ch.write(b, b.position().toLong())
+                ch.force(true) // on disk before the nonces are used
+                true
+            }
+        }
+
+    override fun secret(): ByteArray = open { ch -> ByteArray(16).also { ch.bytes(8, 16).get(it) } }
+}
+```
+
+Its imports are `java.nio.ByteBuffer`, `java.nio.channels.FileChannel`, `java.nio.file.Path`,
+`java.nio.file.StandardOpenOption.READ` and `.WRITE`, `java.io.IOException` and `java.io.EOFException`. Make the file once per
+server ID and key, before the first start, with 8 zero bytes and 16 random ones.
+
+What a store must do:
+
+- **Compare and write in one atomic step.** `advance` stores `to` only while the stored mark still is `from`, and answers
+  false otherwise: another process reserved a block meanwhile, and this one goes on past it. With that, the old and the new
+  process of a rolling update may overlap on one store: they reserve different blocks, and the mark never goes down. Without
+  it, two processes can use the same nonces. A file store holds a lock around both, as above; a database runs one conditional
+  update (`UPDATE … SET mark = :to WHERE mark = :from`, true when it changed a row). Only a store that one process at a time
+  ever uses, not even during an update, may do without.
+- **Be durable before `advance` returns.** The nonces below `to` are used next. A crash skips the rest of a block and never
+  reuses one, and so does a write whose answer was lost.
+- **Throw when it cannot read or store**, and never answer 0 for a store that is missing or damaged (a mark below 0 is
+  refused). A `load()` that throws while the endpoint is built, or in `updateLoadBalancer`, fails that call. Later failures
+  are retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one try a round,
+  nothing drawn meanwhile) and counted in `EndpointStats.loadBalancerReservationFailures`; once the reserved nonces are used
+  up, the requests in between get an unroutable ID.
+- **Return in bounded time.** Both calls also run on the endpoint's loops.
+
+**One store per server.** The servers of a pool share the key and differ in their server IDs, and each server keeps a store of
+its own, which goes with its server ID and key:
+
+- Server IDs that one process uses under one key share one store: give their configurations the same instance (the endpoint
+  refuses another one). After such a change, keep using that store.
+- When a server ID moves to another host, move its store with it (a copy, when the old host goes on under the key with another
+  server ID). **An empty store under a server ID and key that were in use
+  before repeats the connection IDs of then, one by one** (the nonces follow from the key), and the endpoint cannot notice it.
+- When a store is lost, use a new key.
+- Do not use one server ID first in clear and then encrypted, or the other way round (draft section 9.7): the endpoint
+  refuses it only as long as the process runs.
 
 To roll out a new configuration (a new key, say), give it to the load balancers first, then to each server:
 
@@ -9348,9 +9500,9 @@ with its ID; when that many live, the nonce is spent unused rather than any live
 never release it): its nonce is spent unused past a full pool, counted in `EndpointStats.loadBalancerNoncesWasted`. After
 a Retry the connection keeps that SCID as its one server ID; one of the previous configuration then gets the change's
 NEW_CONNECTION_ID that retires it, and an unroutable one made only because no nonce was reserved is replaced. An
-update builds the new configuration on `Dispatchers.IO` (a reservation's first `store` may fsync there), off the
+update builds the new configuration on `Dispatchers.IO` (a reservation's first `advance` may fsync there), off the
 endpoint's loops, and switches to it on them, one update at a time; a caller cancelled after the switch leaves it in force. The call cannot be
-cancelled while it waits for the reservation's `store` or for a loop: a store that hangs, or a wedged loop, holds it (a
+cancelled while it waits for the reservation or for a loop: a store that hangs, or a wedged loop, holds it (a
 group switches on loop 0 and the other loops move their connections in the background, after the call returned; one
 that does not within 5 s is logged and moves them once it runs again).
 Later stores run on the loop that draws past half a block; after a failed store the retries are paced by the receive
@@ -9400,7 +9552,8 @@ address is a contract violation: the endpoint drops the Initial and counts it in
 instead of sending a second Retry. An exception out of `admit` is treated as `Drop` and counted the same way. Stateless
 answers (Retry, Version Negotiation, Stateless Reset, INVALID_TOKEN close) are rate limited per address
 (`expert { statelessPerAddressPerSecond }`, 8) and in total (`expert { statelessTotalPerSecond }`, 1000), both in
-`quicEndpointConfig { }`. `QuicEndpoint.stats` exposes every
+`quicEndpointConfig { }`; Stateless Resets have a budget of their own under the same two limits, so the packets of
+connections lost in a crash do not hold up the Retry of new clients. `QuicEndpoint.stats` exposes every
 counter, summed over the loops (see [Observability](#observability)).
 
 **NEW_TOKEN.** Once a connection's handshake is confirmed, the server sends the client one address-validation token

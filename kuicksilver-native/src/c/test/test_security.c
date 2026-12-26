@@ -302,6 +302,26 @@ static void test_registered_ticket_keys(void) {
     CHECK(ksl_ticket_keys_register(k, 0) == KSL_ERROR && ksl_ticket_keys_register(NULL, 1) == KSL_ERROR &&
               ksl_ticket_keys_register(k, 65) == KSL_ERROR,
           "negative: empty, null or more than 64 keys refused");
+    /* a wiped or partly filled array: a zero block of the name, the AES key or the HMAC key, in either entry */
+    ksl_ctx *direct = server_ctx("server");
+    for (int block = 0; block < 10; block++) {
+        uint8_t z[160];
+        memcpy(z, k, sizeof z);
+        memset(z + block * 16, 0, 16);
+        CHECK(ksl_ticket_keys_register(z, 2) == KSL_ERROR, "negative: a key with a block of zeros is not registered");
+        CHECK(ksl_ctx_set_ticket_keys(direct, z, 2) == KSL_ERROR && !direct->ticket_keys,
+              "negative: nor given to a context");
+    }
+    uint8_t twins[160];
+    memcpy(twins, k, sizeof twins);
+    memcpy(twins + 80, k, 16);
+    CHECK(ksl_ticket_keys_register(twins, 2) == KSL_ERROR, "negative: two keys with one name are not registered");
+    CHECK(ksl_ctx_set_ticket_keys(direct, twins, 2) == KSL_ERROR && !direct->ticket_keys,
+          "negative: nor given to a context");
+    uint8_t zeros[80] = {0};
+    CHECK(ksl_ticket_keys_register(zeros, 1) == KSL_ERROR, "negative: a key of zeros is not registered");
+    CHECK(ksl_key_lb(zeros) == NULL, "negative: nor is it a QUIC-LB key");
+    ksl_ctx_free(direct);
     ksl_ctx *a = ticket_server(1, id), *b = ticket_server(1, id);
     CHECK(a->ticket_key_count == 2 && !memcmp(a->ticket_keys, k, 160), "the context holds its own copy of the set");
     CHECK(resumes_across(a, b), "two servers with the same explicit keys resume each other's tickets");

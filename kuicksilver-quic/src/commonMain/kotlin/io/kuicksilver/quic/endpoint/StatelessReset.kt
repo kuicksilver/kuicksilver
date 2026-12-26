@@ -86,7 +86,7 @@ internal object StatelessReset {
     }
 }
 
-/** Budget for stateless answers (Version Negotiation, Retry, Stateless Reset) per peer address and in total, per second. */
+/** Budget for stateless answers of one kind (Retry, Version Negotiation and refusals; Stateless Reset) per peer address and in total, per second. */
 internal class StatelessRateLimiter(
     private val perAddressPerSecond: Int,
     private val totalPerSecond: Int,
