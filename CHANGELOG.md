@@ -236,6 +236,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC on the JVM with the portable socket (`IoPreference.Portable`, or where the accelerated one is not available): a
+  datagram the system refuses to send is lost alone. Until now it took the rest of its group with it, which could hold
+  datagrams for other clients, and those already sent were counted in `datagramsDroppedSocket` too.
 - QUIC on Linux and Android: when the system refuses a group of datagrams for their size (a link narrower than expected), the
   group is sent one datagram at a time. It was tried again as an ever shorter group before each datagram, which cost up to
   twice the system calls.

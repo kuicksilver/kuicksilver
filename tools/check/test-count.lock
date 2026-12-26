@@ -6549,6 +6549,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.oneThreadWa
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.portableSocketsOnLoopback
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.socketsWithoutAWaitReceiveThemselves
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.aLaterCauseIsLoggedAfterAnEarlyOne
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.aPortableSocketsRefusedSlotsAloneCountAsDropped
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.eachErrnoIsLoggedOnceUpToTheBound
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.negative_loopsThatRaceForAnErrnoLogItOnce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.refusedDatagramsAreTakenOnceAndTheErrnoIsHandedOutOncePerSocket
@@ -9043,6 +9044,7 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NetworkMigratorConcurrencyTest.
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NetworkMigratorConcurrencyTest.concurrentStartRunsOnce
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.aFailedProbeIsNotAPermanentLackOfDf
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.aRefusalFailsThePathOnlyWhenTheRetryIsRefusedToo
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.aRefusedSlotLeavesTheRestOfTheBatch
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.aSplitSocketTakesOnePortForBothChannels
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.aWildcardWithoutDfOnTheDualStackIpv4HalfIsTwoChannels
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.anIpv4BindTakesAfInetOnlyWithDf
@@ -9054,6 +9056,7 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.emptyDatagram
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.inetChannelOnlyWhereItGetsDf
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.loopbackSendReceive
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.messageTooLongPerPlatform
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.negative_aBatchRefusedWholeOrAClosedSocketFailsTheSend
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.negative_aCancelledReceiveEnds
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.negative_aDualStackSocketWithoutDfOnItsIpv4HalfRefusesIpv4Sends
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.negative_aFailedCloseOfTheDroppedChannelClosesTheKeptOne

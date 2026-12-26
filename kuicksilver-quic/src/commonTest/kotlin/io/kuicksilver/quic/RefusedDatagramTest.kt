@@ -181,6 +181,88 @@ class RefusedDatagramTest {
             }
         }
 
+    /**
+     * The portable socket's way: it may suspend, and refuses the first slot of every batch of several. With [throwing] it says so
+     * as for a datagram above the path MTU (a size that fails no path here), once the others left.
+     */
+    private class RefusingFirst(
+        private val inner: DatagramIo,
+        private val throwing: Boolean,
+    ) : DatagramIo by inner,
+        RefusedSlots {
+        private var refused = 0
+
+        /** All refusals and all datagrams answered for so far. */
+        @Volatile var total = 0
+
+        @Volatile var answered = 0
+
+        override fun trySend(batch: PacketBatch): Int {
+            refused = 0
+            if (batch.count > 1 && batch.address(0) != null) {
+                batch.setAddress(0, InetSocketAddress("10.9.9.9", 9)) // nobody there
+                refused = 1
+                total++
+            }
+            inner.trySend(batch)
+            answered += batch.count
+            if (refused > 0 && throwing) {
+                refused = 0
+                throw PathMtuRefusedException(1300, left = batch.count - 1)
+            }
+            return batch.count
+        }
+
+        override suspend fun send(batch: PacketBatch): Int = trySend(batch)
+
+        override fun takeRefused(): Int = refused.also { refused = 0 }
+    }
+
+    /** Only the refused slots of a batch count as dropped by the socket, for one loop and for loops that share the socket. */
+    @Test fun aPortableSocketsRefusedSlotsAloneCountAsDropped() =
+        runBlocking<Unit> {
+            for ((loops, throwing) in listOf(1 to false, 2 to false, 1 to true, 2 to true)) {
+                val net = MemoryNetwork()
+                lateinit var io: RefusingFirst
+
+                fun config(srv: Boolean) =
+                    QuicEndpointConfig
+                        .Builder()
+                        .apply {
+                            if (srv) {
+                                this.server = QuicServerConfig.Builder(CoreFixtures.server()).build()
+                                this.loops = loops
+                            }
+                            runtime {
+                                crypto = KslQuicCrypto
+                                this.io = { at -> if (srv) RefusingFirst(net.open(at), throwing).also { io = it } else net.open(at) }
+                            }
+                        }.build()
+                val server = QuicEndpoint.bind(InetSocketAddress("10.0.0.2", 2222), config(true))
+                val client = QuicEndpoint.bind(InetSocketAddress("10.0.0.1", 1111), config(false))
+                try {
+                    withTimeout(30.seconds) {
+                        val accepted = async { server.accept() }
+                        client.connect(server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build())
+                        val out = accepted.await().openUni().output
+                        while (io.total < 5) {
+                            out.writeFully(ByteArray(20_000), 0, 20_000)
+                            out.flush()
+                            yield()
+                        }
+                    }
+                } finally {
+                    client.close()
+                    server.close()
+                }
+                val stats = server.stats
+                assertEquals(io.total.toLong(), stats.datagramsDroppedSocket, "$loops loops: $stats")
+                assertEquals(if (throwing) io.total.toLong() else 0L, stats.sendFailures, "$loops loops")
+                // the CONNECTION_CLOSE of the endpoint's close is not among them
+                assertTrue(stats.datagramsSent <= io.answered - io.total, "$loops loops: a refused slot is not counted as sent")
+            }
+        }
+
     @Test fun theStatsShowRefusedDatagramsAndTheLogNamesThemOnce() = refusals(loops = 1)
 
     @Test fun theStatsShowRefusedDatagramsOfAGroupAndTheLogNamesThemOnce() = refusals(loops = 2)
@@ -188,7 +270,7 @@ class RefusedDatagramTest {
     private fun refusals(loops: Int) =
         runBlocking<Unit> {
             val log = CapturingLogger()
-            (KslDatagramIo.open(lo) ?: return@runBlocking).close() // the portable socket reports no refusals
+            (KslDatagramIo.open(lo) ?: return@runBlocking).close() // the portable socket counts refusals and names no errno
             val server =
                 QuicEndpoint.bind(
                     lo,

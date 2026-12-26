@@ -131,6 +131,8 @@ Every send error falls into one of four classes, on every platform (POSIX codes 
    refused GSO run that goes one by one) with the latest errno; the loop takes them off `datagramsSent`, adds them to
    `datagramsDroppedSocket` and logs each distinct errno once per socket, eight at most, so that an early
    refusal of one destination does not hide a later cause (a local address that left the host). `EMSGSIZE` is counted and not logged: DPLPMTUD expects it.
+   The portable JVM socket does the same per slot since 0.3.0 (counted, not logged: the JDK gives no errno); a batch none of
+   whose datagrams left still throws, as does a closed socket.
 3. **Feature fallback** — the kernel refuses a feature, which is switched off for the socket and withdrawn from the
    grant: `EIO`/`ENOTSUP` on a GSO send (the segments then go one by one; with `IP_RECVERR`, `ENOTSUP`, which is
    `EOPNOTSUPP` on Linux, is an ICMP message's errno and withdraws nothing); `EINVAL` on GSO only if the first segment then
