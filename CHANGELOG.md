@@ -218,6 +218,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2 client: a server that lowers `SETTINGS_MAX_CONCURRENT_STREAMS` while requests still wait to be written no longer
+  gets them above the new limit (RFC 9113 section 5.1.2), which some servers answer by ending the connection with every
+  request on it. Such a request was not sent, so it goes on another connection, or waits for a free stream within the
+  connect timeout, whatever its method, at most twice. If its streamed body has already been read from, it fails with
+  `RequestBodyConsumedException`.
 - Ktor client: in a build without ECH (a system OpenSSL) the `ech` parameter of HTTPS records is ignored: a request whose
   endpoints all have one falls back to the origin, and does not wait for the records longer than
   `network { httpsRecordWait }` (RFC 9848 section 5.1 is for ECH-capable clients).

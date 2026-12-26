@@ -346,8 +346,8 @@ request went out on it, an idempotent request goes once more, on a new connectio
 - **HTTP/2.** One connection per route while it has a free stream under the server's SETTINGS_MAX_CONCURRENT_STREAMS;
   it counts once toward `maxConnectionsPerRoute` and `maxConnections` however many requests it carries. When it is
   full a second one opens, within those limits; at the limits a request waits for a free stream within the connect
-  timeout. Requests that start together toward a new origin open one connection: one connects while the others wait for
-  it (ALPN is known only after the TLS handshake) and use it when it is HTTP/2, or connect on their own when it is
+  timeout. A request not yet written when the server lowers that number below what is open is treated the same.
+  Requests that start together toward a new origin open one connection: one connects while the others wait for it (ALPN is known only after the TLS handshake) and use it when it is HTTP/2, or connect on their own when it is
   HTTP/1.1; an origin last seen on HTTP/1.1 does not make them wait. A connection
   without requests for `idleTimeout`, or past `maxConnectionLifetime`, is sent GOAWAY and closes once its requests are
   done; a server's GOAWAY moves new requests to a new connection.

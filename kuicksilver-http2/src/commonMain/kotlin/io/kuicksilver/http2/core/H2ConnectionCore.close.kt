@@ -52,6 +52,23 @@ internal fun H2ConnectionCore.closeStream(
 }
 
 /**
+ * Client, after a SETTINGS that lowered the peer's SETTINGS_MAX_CONCURRENT_STREAMS: section 5.1.2, "Endpoints MUST NOT
+ * exceed the limit set by their peer", and what is written after our acknowledgement counts against the new value (section
+ * 6.5.3). Streams the peer knows of run on; of those whose HEADERS still wait for [H2ConnectionCore.poll], the newest are
+ * dropped until the rest fit, as not processed. They fail as [H2ConnectionCore.openStream] would now and are not kept here
+ * until a stream ends: neither waits, since the driver's pool does, with its bound, and may use another connection.
+ */
+internal fun H2ConnectionCore.dropUnsentAboveLimit() {
+    if (localOpen <= peerMaxConcurrent) return
+    // field sections go out in the order the streams were opened, so the newest are last
+    val unsent = headerReady.filter { it.local && !it.headersSent && it.state != StreamState.CLOSED }
+    for (s in unsent.asReversed()) {
+        if (localOpen <= peerMaxConcurrent) return
+        dropUnsent(s, Http2ErrorCode.REFUSED_STREAM)
+    }
+}
+
+/**
  * [s] stops counting toward the limit of the side that opened it once it is closed and nothing of it waits in the queue:
  * for the peer it is open until our END_STREAM (or RST_STREAM, which goes ahead of any new HEADERS) reaches it (section
  * 5.1.2).
