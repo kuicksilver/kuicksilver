@@ -3549,6 +3549,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_cookiesAreNeverJoinedWithAComma
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_expectWithoutContentIsNotSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_hostFieldDiffersComparesTheAuthorityThatIsSent
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_hostPortComparesHostsNotSpellings
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_hostPortIgnoresTheCaseOfTheHost
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_onlyAMethodWithContentDeclaresNone
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestFieldsTest.negative_teGoesOutOnlyAsTrailers

@@ -222,6 +222,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: `HostPort` (`http3 { hints }`, `http2 { priorKnowledge }`, `http1 { knownServers }`) compares hosts, not
+  spellings: `HostPort("2001:db8::1", 443)` covers `https://[2001:db8::1]/`, which it did not without the brackets, and
+  another form of an address or a final dot of a name makes no difference.
 - Ktor client on Windows: an entry of the system's proxy bypass list covers its host however the URL spells it, as an
   entry of `no_proxy` does (`git.corp.test.`, `10.1` and `[::ffff:10.0.0.1]` for `10.0.0.1`, an IPv6 address in
   another spelling), and an entry may have an IPv6 address in brackets.

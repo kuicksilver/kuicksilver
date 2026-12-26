@@ -52,20 +52,24 @@ public enum class Http3Discovery {
 /**
  * A host and port, for [Http3ClientConfig.hints], [Http2ClientConfig.priorKnowledge] and [KnownServers.Listed].
  *
- * @property host the host as in request URLs: compared without regard to the case of ASCII letters (RFC 9110 section
- *   4.2.3, as the connection pools compare hosts), with no resolution.
+ * @property host the host as in request URLs, an IPv6 address with or without its brackets: compared without regard to its
+ *   spelling, with no resolution. The case of ASCII letters (RFC 9110 section 4.2.3), a final dot, the form of an address
+ *   (`2001:DB8:0::1` and `2001:db8::1`, `10.1` and `10.0.0.1`, `::ffff:10.0.0.1` and `10.0.0.1`) and an IPv6 zone make no
+ *   difference.
  * @property port the port, the scheme's default (443 for `https`, 80 for `http`) for URLs without one.
  */
 public class HostPort(
     public val host: String,
     public val port: Int,
 ) {
-    /** Equal when the port is and the hosts differ at most in the case of ASCII letters. */
-    override fun equals(other: Any?): Boolean =
-        other is HostPort && other.port == port && asciiLowercase(other.host) == asciiLowercase(host)
+    /** The host as it is compared ([policyHost]). */
+    private val compared: String = policyHost(host)
+
+    /** Equal when the ports are and the hosts are one name or address, however it is spelled. */
+    override fun equals(other: Any?): Boolean = other is HostPort && other.port == port && other.compared == compared
 
     /** Consistent with [equals]. */
-    override fun hashCode(): Int = asciiLowercase(host).hashCode() * 31 + port
+    override fun hashCode(): Int = compared.hashCode() * 31 + port
 
     /** `host:port`. */
     override fun toString(): String = "$host:$port"
