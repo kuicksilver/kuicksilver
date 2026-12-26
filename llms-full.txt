@@ -944,8 +944,8 @@ request went out on it, an idempotent request goes once more, on a new connectio
 - **HTTP/2.** One connection per route while it has a free stream under the server's SETTINGS_MAX_CONCURRENT_STREAMS;
   it counts once toward `maxConnectionsPerRoute` and `maxConnections` however many requests it carries. When it is
   full a second one opens, within those limits; at the limits a request waits for a free stream within the connect
-  timeout. Requests that start together toward a new origin open one connection: one connects while the others wait for
-  it (ALPN is known only after the TLS handshake) and use it when it is HTTP/2, or connect on their own when it is
+  timeout. A request not yet written when the server lowers that number below what is open is treated the same.
+  Requests that start together toward a new origin open one connection: one connects while the others wait for it (ALPN is known only after the TLS handshake) and use it when it is HTTP/2, or connect on their own when it is
   HTTP/1.1; an origin last seen on HTTP/1.1 does not make them wait. A connection
   without requests for `idleTimeout`, or past `maxConnectionLifetime`, is sent GOAWAY and closes once its requests are
   done; a server's GOAWAY moves new requests to a new connection.
@@ -8043,7 +8043,8 @@ offers only `http/1.1` again, as in 0.2; report the server's behaviour (with the
   `transfer-encoding` or `connection`, an uppercase field name, a content-length that does not match the body). Fix the
   server; the engine does not accept such responses over HTTP/2.
 - `Http2Exception.FieldSectionTooLarge`: the response's header fields exceed `http2 { settings { maxFieldSectionSize } }`
-  (64 KiB); raise it only for a server you trust.
+  (64 KiB); raise it only for a server you trust. When its message names the request, the request's fields
+  exceed what the server allows, and it was not sent.
 - `Http2Exception.ConnectionClosed` mentioning PING: `pingInterval` is set and the server did not answer a PING within
   it; raise the interval or leave it at `null` (no PINGs, the default).
 
@@ -10684,7 +10685,8 @@ of them); one that arrives after the field replaces it.
 ### Extended CONNECT and datagrams
 
 A server that accepts Extended CONNECT (RFC 9220) sets `enableConnectProtocol = true`; a client calls `connect`, which
-waits for the server's SETTINGS and fails with `Http3Exception.Settings` if the server did not opt in. The result is an
+waits for the server's SETTINGS (bound the call with `withTimeout`: a server that sends none holds it) and fails with
+`Http3Exception.Settings` if the server did not opt in. The result is an
 `Http3Stream`: a byte stream both ways (WebSocket frames for `:protocol = websocket`, the protocol's own framing otherwise,
 or capsules, see [Capsules](#capsules-experimental)) plus HTTP datagrams bound to the stream (RFC 9297). `Http3Stream.headers` holds the peer's fields: the CONNECT request's on
 the server, the 2xx response's on the client (for example `sec-websocket-protocol`, RFC 9220 section 3). Each

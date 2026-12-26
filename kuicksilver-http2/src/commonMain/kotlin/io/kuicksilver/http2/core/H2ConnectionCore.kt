@@ -442,8 +442,10 @@ internal class H2ConnectionCore(
 
     /**
      * Opens a client stream with [fields] (section 8.3.1 pseudo-header fields first, already validated by the caller) and
-     * returns its identifier. Throws [H2StreamLimit] at the peer's SETTINGS_MAX_CONCURRENT_STREAMS ([localOpen]), [H2ConnectionUnusable]
-     * after a GOAWAY or the last identifier, [H2HeaderListTooLarge] above the peer's SETTINGS_MAX_HEADER_LIST_SIZE.
+     * returns its identifier. A SETTINGS that lowers the peer's limit before the stream's HEADERS are written may still drop
+     * it as not processed ([dropUnsentAboveLimit]). Throws [H2StreamLimit] at the peer's SETTINGS_MAX_CONCURRENT_STREAMS
+     * ([localOpen]), [H2ConnectionUnusable] after a GOAWAY or the last identifier, [H2HeaderListTooLarge] above the peer's
+     * SETTINGS_MAX_HEADER_LIST_SIZE.
      * Fields named in [neverIndexed] are encoded as literals never indexed (RFC 7541 section 6.2.3).
      */
     fun openStream(
@@ -624,12 +626,7 @@ internal class H2ConnectionCore(
         if (closed) return
         val s = streams[streamId]
         if (s != null && s.local && !s.headersSent) {
-            if (s.state == StreamState.CLOSED) return
-            // no RST_STREAM goes, so nothing of the peer's can cross one: remembered as closed without a reset of ours, and a
-            // frame of the peer's there is its error (section 6.6: only "an endpoint that has sent RST_STREAM" takes a
-            // PUSH_PROMISE on a stream neither open nor half-closed (local); section 6.1: DATA is STREAM_CLOSED)
-            closeStream(s, weReset = false)
-            emit(H2Event.StreamReset(streamId, code, byPeer = false, notProcessed = true))
+            if (s.state != StreamState.CLOSED) dropUnsent(s, code)
             return
         }
         if (isIdle(streamId) && s == null) return // section 6.4: never on an idle stream
@@ -1436,3 +1433,38 @@ internal fun deadlineAfter(
  * counterpart (every request depends on stream 0, so weights only share bandwidth among siblings) and is left out.
  */
 internal fun rfc7540Weight(urgency: Int): Int = 2559 * (7 - urgency) / 70 + 1
+
+/**
+ * Client: a stream whose field section was never written is idle to the peer. It is dropped without a RST_STREAM (section
+ * 6.4; a later stream closes it, section 5.1.1) and reported as not processed. Its field section was not HPACK-encoded yet
+ * and its DATA gives its window back; the priority signals still queued for it go too: RFC 9218 section 7.1 wants them for
+ * a stream that is open, half-closed (local) or idle, and this identifier is never used. Nothing of it is left.
+ */
+internal fun H2ConnectionCore.dropUnsent(
+    s: H2Stream,
+    code: Http2ErrorCode,
+) {
+    // no RST_STREAM goes, so nothing of the peer's can cross one: remembered as closed without a reset of ours, and a
+    // frame of the peer's there is its error (section 6.6: only "an endpoint that has sent RST_STREAM" takes a
+    // PUSH_PROMISE on a stream neither open nor half-closed (local); section 6.1: DATA is STREAM_CLOSED)
+    closeStream(s, weReset = false)
+    control.removeAll { isPrioritySignalOf(it, s.id) }
+    emit(H2Event.StreamReset(s.id, code, byPeer = false, notProcessed = true))
+}
+
+/** Whether [frame], encoded, is a PRIORITY on stream [id] or a PRIORITY_UPDATE for it. */
+private fun isPrioritySignalOf(
+    frame: ByteArray,
+    id: Int,
+): Boolean {
+    // the stream identifier is the frame header's, or the payload's first field
+    val at =
+        when (frame[3].toInt()) {
+            FrameType.PRIORITY -> 5
+            FrameType.PRIORITY_UPDATE -> 9
+            else -> return false
+        }
+    var v = 0
+    for (i in at until at + 4) v = (v shl 8) or (frame[i].toInt() and 0xff)
+    return v == id
+}

@@ -192,7 +192,8 @@ internal class H3Session(
 
     /**
      * Client: the server SETTINGS kept with the ticket this connection resumed for 0-RTT (RFC 9114 section 7.2.4.2), or
-     * null: no 0-RTT, or nothing stored. Complied with until the server's own SETTINGS arrive, and checked against them.
+     * null: no 0-RTT, or nothing stored. Complied with until the server's own SETTINGS arrive, and checked against them;
+     * not once the server rejected the 0-RTT.
      */
     internal val storedPeerSettings: Map<Long, Long>? =
         if (isServer) {

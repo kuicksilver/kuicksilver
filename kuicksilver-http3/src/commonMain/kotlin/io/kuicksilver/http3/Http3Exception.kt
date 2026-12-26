@@ -5,6 +5,7 @@
 package io.kuicksilver.http3
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import kotlinx.coroutines.CopyableThrowable
@@ -177,9 +178,11 @@ public sealed class Http3Exception(
     /**
      * A field section (headers or trailers) above `maxFieldSectionSize` once decoded; the stream was stopped with
      * H3_EXCESSIVE_LOAD. Also thrown locally, before anything is sent, for a section above the peer's
-     * `SETTINGS_MAX_FIELD_SECTION_SIZE`: a request is refused before its stream is opened, a response by `respond`
-     * (the stream is reset with H3_INTERNAL_ERROR), request trailers by resetting the stream with H3_REQUEST_CANCELLED in both directions and failing `request`,
-     * or the response body and trailers when the response already began, with this exception.
+     * `SETTINGS_MAX_FIELD_SECTION_SIZE`: a request is refused before its stream is opened (or, when the peer's
+     * SETTINGS arrive while it waits for the stream, by resetting that with H3_REQUEST_CANCELLED, nothing sent on it),
+     * a response by `respond` (the stream is reset with H3_INTERNAL_ERROR), request trailers by resetting the stream with
+     * H3_REQUEST_CANCELLED in both directions and failing `request`, or the response body and trailers when the response
+     * already began, with this exception.
      *
      * @property streamId the request stream whose field section was refused; -1 for a request refused before its
      *   stream was opened.
@@ -189,16 +192,22 @@ public sealed class Http3Exception(
     public class FieldSectionTooLarge private constructor(
         public val streamId: Long,
         public val limit: Long,
+        /** This side refused to send the section, above the peer's limit; false for one the peer sent above ours. */
+        @property:InternalKuicksilverApi
+        public val sending: Boolean,
         copied: FieldSectionTooLarge?,
     ) : Http3Exception("field section on stream $streamId exceeds $limit bytes", copied) {
         /** A field section on `streamId` above `limit` bytes. */
-        public constructor(streamId: Long, limit: Long) : this(streamId, limit, null)
+        public constructor(streamId: Long, limit: Long) : this(streamId, limit, sending = false, null)
+
+        internal constructor(streamId: Long, limit: Long, sending: Boolean) : this(streamId, limit, sending, null)
 
         /**
          * A copy of this exception, for the coroutines stack-trace recovery and for a closed channel, which throws a copy
          * per failed operation: this exception is the copy's cause, so the stack it was created with is still told.
          */
-        override fun createCopy(): FieldSectionTooLarge = FieldSectionTooLarge(streamId, limit, this).withSuppressedOf(this)
+        @OptIn(InternalKuicksilverApi::class)
+        override fun createCopy(): FieldSectionTooLarge = FieldSectionTooLarge(streamId, limit, sending, this).withSuppressedOf(this)
     }
 
     /**

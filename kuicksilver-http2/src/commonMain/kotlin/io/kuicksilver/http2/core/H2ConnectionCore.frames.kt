@@ -353,6 +353,7 @@ internal fun H2ConnectionCore.onSettings(
         ourSettingsAcknowledged()
         return
     }
+    val allowed = peerMaxConcurrent
     // the first one is the peer's connection preface (RFC 9113 section 3.4: "MUST" be its first frame, [onFrame] holds it
     // to that), owed by every connection: no glitch. Every later SETTINGS frame costs one (CVE-2019-9515)
     if (peerPrefaceSettingsTaken) glitch(now, "SETTINGS") else peerPrefaceSettingsTaken = true
@@ -452,6 +453,7 @@ internal fun H2ConnectionCore.onSettings(
         hpackOut.setPeerMaxTableSize(tableMin)
         hpackOut.setPeerMaxTableSize(tableLast)
     }
+    if (client && peerMaxConcurrent < allowed) dropUnsentAboveLimit()
     emit(H2Event.SettingsChanged)
 }
 

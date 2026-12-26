@@ -233,6 +233,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   against the version the client then started in (RFC 9368 section 4), not the one the connection ended in. A server that
   upgraded the connection back to the first version, which it would not have refused, passed the check; the connection now
   fails with VERSION_NEGOTIATION_ERROR.
+- HTTP/2 server: a response head or trailers above the client's `SETTINGS_MAX_HEADER_LIST_SIZE` fail with
+  `Http2Exception.FieldSectionTooLarge` instead of an internal exception. Over HTTP/3 the Ktor server no longer reports a
+  call with such a head to its plugins as 499 (the client left), but as 500.
+- HTTP/3 client: after a rejected 0-RTT the `SETTINGS_MAX_FIELD_SECTION_SIZE` remembered from the earlier connection no
+  longer fails requests that go out before the server's new SETTINGS arrive.
+- HTTP/3 client: a request that waits for its stream while the server's SETTINGS arrive is held to their
+  `SETTINGS_MAX_FIELD_SECTION_SIZE`, as one that starts later is.
+- HTTP/2, client and server: the bound on a peer that takes nothing of a body (the client's socket timeout, the server's
+  send-stall deadline) no longer starts again when the peer raises its window and takes it back in one SETTINGS frame; only
+  window the body can use counts as progress.
+- HTTP/2 client: a server that lowers `SETTINGS_MAX_CONCURRENT_STREAMS` while requests still wait to be written no longer
+  gets them above the new limit (RFC 9113 section 5.1.2), which some servers answer by ending the connection with every
+  request on it. Such a request was not sent, so it goes on another connection, or waits for a free stream within the
+  connect timeout, whatever its method, at most twice. If its streamed body has already been read from, it fails with
+  `RequestBodyConsumedException`.
 - Ktor client: in a build without ECH (a system OpenSSL) the `ech` parameter of HTTPS records is ignored: a request whose
   endpoints all have one falls back to the origin, and does not wait for the records longer than
   `network { httpsRecordWait }` (RFC 9848 section 5.1 is for ECH-capable clients).

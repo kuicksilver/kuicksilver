@@ -407,13 +407,22 @@ internal fun H3Session.checkPeerFieldLimit(
     streamId: Long,
     fields: List<Pair<String, String>>,
 ) {
-    // until the server's SETTINGS arrive, the ones stored for 0-RTT bind us (RFC 9114 section 7.2.4.2)
     val ps = peerSettings.value
-    val limit = (if (ps != null) ps.maxFieldSectionSize else storedPeerSettings?.get(SettingsId.MAX_FIELD_SECTION_SIZE)) ?: return
+    val limit =
+        when {
+            ps != null -> ps.maxFieldSectionSize
+
+            // the server rejected the 0-RTT: its new SETTINGS owe nothing to the stored ones, and until they arrive the
+            // default holds, no limit
+            quic.earlyDataAccepted == false -> null
+
+            // until the server's SETTINGS arrive, the ones stored for 0-RTT bind us (RFC 9114 section 7.2.4.2)
+            else -> storedPeerSettings?.get(SettingsId.MAX_FIELD_SECTION_SIZE)
+        } ?: return
     var size = 0L
     for ((n, v) in fields.withOctetValues()) {
         size += entrySize(n, v)
-        if (size > limit) throw Http3Exception.FieldSectionTooLarge(streamId, limit)
+        if (size > limit) throw Http3Exception.FieldSectionTooLarge(streamId, limit, sending = true)
     }
 }
 

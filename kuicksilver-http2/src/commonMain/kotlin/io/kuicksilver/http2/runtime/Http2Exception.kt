@@ -3,6 +3,7 @@
 package io.kuicksilver.http2.runtime
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http2.Http2ErrorCode
 import kotlinx.io.IOException
 
@@ -68,9 +69,16 @@ public sealed class Http2Exception(
         override val notProcessed: Boolean get() = false
     }
 
-    /** The response's field section was larger than this client's SETTINGS_MAX_HEADER_LIST_SIZE (RFC 9113 section 8.2). */
+    /**
+     * The response's field section was larger than this client's SETTINGS_MAX_HEADER_LIST_SIZE (RFC 9113 section 8.2). Also
+     * thrown locally for a section above the peer's (section 6.5.2), of which nothing is sent: a request's before its stream
+     * is opened, a response's head or trailers with the stream left as it was, so that a smaller section can still go.
+     */
     public class FieldSectionTooLarge internal constructor(
         message: String,
+        /** This side refused to send the section, above the peer's limit; false for one the peer sent above ours. */
+        @property:InternalKuicksilverApi
+        public val sending: Boolean,
     ) : Http2Exception(message) {
         override val notProcessed: Boolean get() = false
     }
