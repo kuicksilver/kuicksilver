@@ -67,6 +67,7 @@ import io.kuicksilver.ktor.client.bodyGoesAgain
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
 import io.kuicksilver.ktor.client.bootTimeMillis
 import io.kuicksilver.ktor.client.budgetCapped
+import io.kuicksilver.ktor.client.canonicalHost
 import io.kuicksilver.ktor.client.checkCoalescing
 import io.kuicksilver.ktor.client.coalescingRetired
 import io.kuicksilver.ktor.client.connectTimeoutException
@@ -102,6 +103,7 @@ import io.kuicksilver.ktor.client.unmapped
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
 import io.kuicksilver.ktor.client.webSocketResponseHeaders
 import io.kuicksilver.ktor.client.wireAuthority
+import io.kuicksilver.ktor.client.wireHost
 import io.kuicksilver.ktor.client.withEchRetry
 import io.kuicksilver.ktor.client.withSocketInactivityTimeout
 import io.kuicksilver.ktor.client.withSocketTimeout
@@ -167,8 +169,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Where an HTTP/3 request goes: the origin (for SNI and verification) and the UDP endpoint (origin or alternative). Both
- * host names are kept in lower case (ASCII letters; RFC 9110 section 4.2.3: the host is case-insensitive), so every key
- * and comparison made of them names one origin however a URL spelled it: one connection per origin (RFC 9114 section
+ * host names are kept in one spelling ([canonicalHost]: a name in lower case, RFC 9110 section 4.2.3, an IPv6 address in
+ * RFC 5952 text), so every key and comparison made of them names one origin however a URL spelled it: one connection per origin (RFC 9114 section
  * 3.3), one broken mark per alternative. The request's `:authority` is its URL's, as given.
  */
 internal class H3Target(
@@ -195,12 +197,10 @@ internal class H3Target(
             source == io.kuicksilver.ktor.client.AlternativeSource.AltSvc ||
                 source == io.kuicksilver.ktor.client.AlternativeSource.HttpsRecord
 
-    val originHost: String =
-        io.kuicksilver.ktor.client
-            .asciiLowercase(originHost)
-    val host: String =
-        io.kuicksilver.ktor.client
-            .asciiLowercase(host)
+    /** The origin's host as its URL spells it, for the TLS layer: a [io.kuicksilver.tls.TofuStore] may know it by that. */
+    val givenHost: String = originHost
+    val originHost: String = canonicalHost(originHost)
+    val host: String = canonicalHost(host)
 
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     val key: String get() = "$originHost|$host:$port" + (udpProxy?.let { "|" + it.routeKey } ?: "")
@@ -1556,7 +1556,7 @@ internal class H3Pool(
             }
         if (made) {
             try {
-                val c = connectWebTransport(t.originHost, t.port, data, dns, connectTimeoutMillis, deadline)
+                val c = connectWebTransport(t, data, dns, connectTimeoutMillis, deadline)
                 endWithoutSocket(c, "WebTransport connection to ${originKeyOf(data.url)}") // no migrator follows these
                 c.closed.invokeOnCompletion { launchUnderLock { wtExtras[t.key]?.remove(e) } }
                 e.deferred.complete(c)
@@ -1644,14 +1644,13 @@ internal class H3Pool(
     }
 
     /**
-     * A WebTransport-capable QUIC connection to [originHost]:[port] outside the pool map (an extra one): the engine's
+     * A WebTransport-capable QUIC connection to the origin of [t] outside the pool map (an extra one): the engine's
      * endpoint, trust and QUIC settings with WebTransport, Extended CONNECT and `reset_stream_at` on (draft-17 sections 3.1,
      * 4.4). [connectTimeoutMillis] bounds the lookup and the handshakes, raced over the resolved addresses.
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private suspend fun connectWebTransport(
-        originHost: String,
-        port: Int,
+        t: H3Target,
         data: HttpRequestData,
         dns: RequestDns,
         connectTimeoutMillis: Long,
@@ -1661,19 +1660,19 @@ internal class H3Pool(
         val left = -deadline.elapsedNow()
         if (!left.isPositive()) throw data.connectTimeoutException(config, null)
         ensureOpen()
-        val route = dns.echRoute(originHost, originHost, port) { config.tls.ech.listFor(it) }
+        val route = dns.echRoute(t.originHost, t.originHost, t.port) { config.tls.ech.listFor(it) }
         val q = quicWithin(connectTimeoutMillis)
         // set inside the timeout: a handshake that completes as the timeout fires still lands here, never orphaned
         var made: Http3Connection? = null
         val failures = ArrayList<Throwable>()
-        val paths = pathsOf(dns, originHost)
+        val paths = pathsOf(dns, t.originHost)
         try {
             // withTimeoutOrNull: only this setup's own timeout is a connect timeout. The caller's (an application's
             // withTimeout around the session) cancels the call, and the sessions waiting for it set up another
             withTimeoutOrNull(left) {
                 extraConnectForTest?.invoke()
                 made =
-                    raceQuic(originHost, port, dns, failures, { _, a -> paths?.answered(a) }, paths = paths) { remote, _ ->
+                    raceQuic(t.originHost, t.port, dns, failures, { _, a -> paths?.answered(a) }, paths = paths) { remote, _ ->
                         connectFrom(remote) { ep, to ->
                             // ECH (RFC 9849), retried once on a new connection after a rejection (section 6.1.6)
                             withEchRetry(
@@ -1681,7 +1680,7 @@ internal class H3Pool(
                             ) { offer ->
                                 ep.connect(
                                     to,
-                                    config.tlsConfigFor(originHost, listOf(Http3Endpoint.H3), quic = true, ech = offer),
+                                    config.tlsConfigFor(t.givenHost, listOf(Http3Endpoint.H3), quic = true, ech = offer),
                                     q,
                                     wtSettings,
                                 )
@@ -3002,7 +3001,7 @@ internal class H3Pool(
                         withEchRetry(route) { offer ->
                             ep.connect(
                                 tunnel.remoteAddress,
-                                config.tlsConfigFor(t.originHost, listOf(Http3Endpoint.H3), quic = true, ech = offer),
+                                config.tlsConfigFor(t.givenHost, listOf(Http3Endpoint.H3), quic = true, ech = offer),
                                 tunnelled,
                                 h3Settings,
                             )
@@ -3189,7 +3188,7 @@ internal class H3Pool(
     private suspend fun onServerCidChange(host: String) {
         noResumption.mark(host)
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-        runCatching { tickets.dropQuic(host) }
+        runCatching { tickets.dropQuic(wireHost(host)) } // the server name has no zone
         noResumptionMarkedForTest?.invoke(host)
     }
 
@@ -3207,11 +3206,8 @@ internal class H3Pool(
             io.kuicksilver.ktor.client
                 .resumedServerCidChange(connectionEnd)
         ) {
-            // as an [H3Target] names the host (lower case): the mark is read back for a target's originHost
-            onServerCidChange(
-                io.kuicksilver.ktor.client
-                    .asciiLowercase(host),
-            )
+            // as an [H3Target] names the host: the mark is read back for a target's originHost
+            onServerCidChange(canonicalHost(host))
         }
     }
 
@@ -3222,14 +3218,10 @@ internal class H3Pool(
      */
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     internal suspend fun clearResumptionBackoff(host: String?) {
-        val named =
-            host?.let {
-                io.kuicksilver.ktor.client
-                    .asciiLowercase(it)
-            } // as an [H3Target] names it
+        val named = host?.let(::canonicalHost) // as an [H3Target] names it
         if (named == null) reachability.exchange(QuicReachability(config.historyClock())).end()
         val hosts = if (named == null) noResumption.onNetworkChanged() else listOfNotNull(named.takeIf { noResumption.clear(it) })
-        if (hosts.isNotEmpty()) settleLock.withLock { for (h in hosts) runCatching { tickets.dropQuic(h) } }
+        if (hosts.isNotEmpty()) settleLock.withLock { for (h in hosts) runCatching { tickets.dropQuic(wireHost(h)) } }
     }
 
     /** Held while the end of a backoff is settled and its tickets dropped: a resumable connect waits for the drop. */
@@ -3334,7 +3326,7 @@ internal class H3Pool(
         mayResume: Boolean,
         mayGoEarly: Boolean,
     ): Http3Connection {
-        val tls = config.tlsConfigFor(t.originHost, listOf(Http3Endpoint.H3), quic = true, ech = offer)
+        val tls = config.tlsConfigFor(t.givenHost, listOf(Http3Endpoint.H3), quic = true, ech = offer)
         // a resumed connection of the host that ended with a server SCID change marks it before the backoff is read below,
         // also when its completion handler has not run yet
         if (!wt && config.http3.earlyData.enabled) markEndedResumptions(t.originHost)
@@ -3357,7 +3349,7 @@ internal class H3Pool(
                 settleLock.withLock {
                     if (noResumption.needsSettle(t.originHost)) {
                         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-                        runCatching { tickets.dropQuic(t.originHost) }
+                        runCatching { tickets.dropQuic(wireHost(t.originHost)) }
                         noResumption.settleExpired(t.originHost)
                     }
                 }

@@ -1046,6 +1046,7 @@
 3.6 negative_hostSpellingsDoNotEscapeThePins
 3.20 negative_http10StreamingResponseIsCloseDelimitedWithoutTransferEncoding
 3.20.1 negative_http10UpgradeIsIgnored
+3.6 negative_http3KnowsAnAddressByOneName
 3.16 negative_icmpBufferTooSmall
 3.16 negative_icmpFamiliesDiffer
 3.16 negative_icmpIpv4MtuBelow68

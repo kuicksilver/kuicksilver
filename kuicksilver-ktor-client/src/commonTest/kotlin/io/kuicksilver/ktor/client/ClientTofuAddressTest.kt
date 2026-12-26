@@ -42,6 +42,10 @@ class ClientTofuAddressTest {
 
     @Test fun negative_aTofuKeyHoldsForEverySpellingOfAnAddress() =
         clientTest {
+            if (!ipv6LoopbackAvailable()) {
+                println("negative_aTofuKeyHoldsForEverySpellingOfAnAddress skipped: needs an IPv6 loopback")
+                return@clientTest
+            }
             val (server, port) = testServer(host = "::1") { routing { get("/") { call.respondText("in") } } }
             try {
                 for (storedAs in listOf("::1", "0:0:0:0:0:0:0:1")) {
@@ -64,6 +68,42 @@ class ClientTofuAddressTest {
                     tls { trust = TrustConfig.Tofu(fresh) }
                 }).use { c -> for (host in spellings) assertEquals("in", c.get("https://$host:$port/").bodyAsText(), host) }
                 assertEquals(setOf("::1"), fresh.m.keys)
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /** The same over HTTP/3, where one connection serves the address in every spelling. */
+    @Test fun negative_http3KnowsAnAddressByOneName() =
+        h3Test {
+            if (!ipv6LoopbackAvailable()) {
+                println("negative_http3KnowsAnAddressByOneName skipped: needs an IPv6 loopback")
+                return@h3Test
+            }
+            val (server, port) = testServer(host = "::1") { routing { get("/") { call.respondText("v=${call.request.local.version}") } } }
+            try {
+                // the irregular spelling is found only as the URL has it: the target keeps the URL's for the TLS layer
+                for (storedAs in listOf("::1", "0:0:0:0:0:0:0:1", "0:00:0:000:0:0:0:1")) {
+                    val store = MapStore().apply { m[storedAs] = SpkiSha256(ByteArray(32) { 7 }) }
+                    testClient(Http3Discovery.H3Only, engine = {
+                        proxies { resolver = ProxyResolvers.None }
+                        tls { trust = TrustConfig.Tofu(store) }
+                    }).use { c ->
+                        val r = runCatching { c.get("https://[0:00:0:000:0:0:0:1]:$port/").bodyAsText() }
+                        assertTrue(r.isFailure, "another key stored for $storedAs: $r")
+                    }
+                    assertEquals(setOf(storedAs), store.m.keys)
+                }
+                val store = MapStore()
+                testClient(Http3Discovery.H3Only, engine = {
+                    proxies { resolver = ProxyResolvers.None }
+                    tls { trust = TrustConfig.Tofu(store) }
+                }).use { c ->
+                    assertEquals("v=HTTP/3", c.get("https://[0:0::1]:$port/").bodyAsText())
+                    val engine = c.engine as KuicksilverEngine
+                    for (host in spellings) assertTrue(engine.hasH3Connection(io.ktor.http.Url("https://$host:$port/")), host)
+                    assertEquals(setOf("::1"), store.m.keys)
+                }
             } finally {
                 server.stop(100, 500)
             }
