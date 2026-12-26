@@ -2573,6 +2573,13 @@ waits for the application's coroutines, its own included, and never returns, and
 your own (`CoroutineScope(Dispatchers.Default).launch { server.stop() }`). With the subscriber above the engine does stop and
 `start(wait = true)` returns; the call of `stop` still does not.
 
+#### Failing in a module
+
+Do not call `exitProcess` (or `System.exit`) in a module: on the JVM the process then never ends, with any Ktor engine. The
+call waits for Ktor's shutdown hook, the hook for the start to finish, and the start for the module; SIGTERM
+does not end it either. Throw instead: the start fails, `start` throws the exception, and a `main` that lets it
+through ends the process with exit code 1. On Kotlin/Native `exitProcess` in a module ends the process at once.
+
 ### TLS on 443 and a cleartext port
 
 An HTTP-to-HTTPS redirect or an ACME HTTP-01 webroot needs a cleartext port next to the TLS one. Leave the engine's
