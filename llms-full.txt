@@ -7340,7 +7340,8 @@ no such second socket: QUIC is not used there ([below](#quic-is-not-used-dontfra
 
 - When a bind of the accelerated socket is refused, the logger says once per process at `Warn`: "accelerated UDP socket
   refused on <address> (<reason>); using the portable socket". The reason is the failing system call and its error
-  ("<step>: <strerror>", on Windows "<step>: WSA error <n>").
+  ("<step>: <strerror>", on Windows "<step>: WSA error <n>"). A port that is in use is no such refusal: the bind fails
+  with it, and a server on port 0 tries another pair of ports.
 - When the one-time loopback probe fails, for example because a sandbox refuses every `bind`, the same once-per-process
   warning reads "accelerated UDP socket unavailable (<reason>); using the portable socket". Without a logger line (a
   `KuicksilverLogger.None` endpoint), tell by `QuicConnection.stats.pathMtu` staying at 1200 and `ecnState` never

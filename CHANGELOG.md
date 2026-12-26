@@ -223,6 +223,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a UDP port in use no longer logs "accelerated UDP socket refused ... no QUIC server without it" at `Warn`. A
+  server on port 0 tries another pair of ports then, and serves HTTP/3; the once-per-process warning is kept for an
+  accelerated socket that was refused itself.
 - Ktor client: WebSockets to one address in several spellings connect one after the other also through a proxy that
   resolves names, as RFC 6455 section 4.1 asks for one remote host.
 - Ktor client: an IPv6 address has one HTTP/3 connection, one mark as a broken alternative and one resumption backoff
