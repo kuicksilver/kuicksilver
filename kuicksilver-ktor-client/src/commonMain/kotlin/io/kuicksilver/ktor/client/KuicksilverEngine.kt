@@ -568,7 +568,7 @@ internal class KuicksilverEngine(
     private var closed = false
 
     /** The WebSocket sessions not ended yet: [close] ends their waits for the server at once (WebSocketLifetime.hurry). */
-    internal val webSockets = WebSocketSessions()
+    internal val webSockets = WebSocketSessions(config.seamsForTest)
 
     override fun close() {
         closed = true

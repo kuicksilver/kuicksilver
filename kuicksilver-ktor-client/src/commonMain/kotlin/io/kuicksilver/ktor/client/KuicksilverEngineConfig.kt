@@ -1024,8 +1024,9 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
     /**
      * A test's dispatcher and clock for the engine; null in production. It is the engine's dispatcher then. What stays on real
      * threads and real time, both: the QUIC endpoints and the HTTP/3 sessions (on a clock that stands still the pacer never lets
-     * the next burst go, and nothing lost is sent again), the TCP selector and what closes TCP connections, a WebSocket's end,
-     * the system's resolver.
+     * the next burst go, and nothing lost is sent again), the TCP selector and what closes TCP connections, the system's resolver.
+     * On the real clock only: the TTLs of HTTPS records and of host names, how long an origin is left alone after an
+     * HTTP_1_1_REQUIRED (`h2.H2RefusedRoutes`) or a refused resumption (`ResumptionBackoff`).
      */
     internal var seamsForTest: io.kuicksilver.tls.RuntimeSeams? = null
         set(value) {

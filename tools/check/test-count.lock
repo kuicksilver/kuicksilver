@@ -3709,6 +3709,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WebSocketLifet
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WebSocketLifetimeTest.negative_theCloseForACancelledCallMayFollowTheCallsJoin
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WebSocketLifetimeTest.theCloseWaitCountsFromTheOwnClose
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WebSocketLifetimeTest.theEngineWaitsForTheSessionsEndNotTheCalls
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WebSocketLifetimeTest.whatIsLeftOfTheCloseWaitCountsOnTheClockItsTimerRunsOn
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.contract.ContentTest.testBodyChannelCancelledWhenCallerScopeIsCancelled
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.contract.ContentTest.testByteArray
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.contract.ContentTest.testByteArrayContent
