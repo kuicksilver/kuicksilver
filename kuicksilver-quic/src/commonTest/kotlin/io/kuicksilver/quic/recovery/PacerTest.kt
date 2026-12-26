@@ -16,11 +16,18 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalKuicksilverApi::class)
 class PacerTest {
     private val t0 = TimeMark(7_000_000_000L)
+
+    /** A datagram sent within the RTT of the test: the path is not idle. */
+    private fun Pacer.onSent(
+        now: TimeMark,
+        bytes: Int,
+    ) = onSent(now, bytes, 100.milliseconds)
 
     @Test fun rateIs125PercentOfCwndPerSrtt() = assertEquals(150_000L, NewReno(1200).pacingRate(100.milliseconds))
 
@@ -95,6 +102,8 @@ class PacerTest {
     /** A controller with a fixed pacing rate, as a 10 Gbit/s path would give any of them. */
     private class FixedRate(
         private val rate: Long,
+        override val cwnd: Long = Long.MAX_VALUE / 4,
+        override val sendQuantum: Int = 65_536,
     ) : CongestionController {
         override fun onPacketSent(
             now: TimeMark,
@@ -125,12 +134,9 @@ class PacerTest {
 
         override fun onDiscarded(bytes: Int) {}
 
-        override val cwnd: Long = Long.MAX_VALUE / 4
         override val bytesInFlight: Long = 0
 
         override fun pacingRate(smoothedRtt: Duration): Long = rate
-
-        override val sendQuantum: Int = 65_536
     }
 
     private fun drainThenIdle(
@@ -232,5 +238,194 @@ class PacerTest {
             }
         }
         assertTrue(waits > 0, "the burst ran out and the pacer made the sender wait")
+    }
+
+    private val rtt = 20.milliseconds
+
+    /** Every datagram the bucket has credit for at [now]; their bytes. */
+    private fun sendAll(
+        p: Pacer,
+        cc: CongestionController,
+        now: TimeMark,
+        smoothedRtt: Duration = rtt,
+    ): Long {
+        var sent = 0L
+        while (sent < 1_000_000 && p.nextSendTime(now, 1200, cc, smoothedRtt) == TimeMark.NEVER) {
+            p.onSent(now, 1200, smoothedRtt)
+            sent += 1200
+        }
+        return sent
+    }
+
+    /** A path whose bursts were acknowledged whole until [t0], when the bucket is empty and data is held back by it. */
+    private fun knownPath(cc: CongestionController): Pacer {
+        val p = Pacer()
+        repeat(20) {
+            val now = t0 - rtt * (20 - it)
+            val sent = sendAll(p, cc, now)
+            p.holdsData = true
+            p.onAcknowledged(now, sent.toInt(), now + rtt, rtt, rtt)
+        }
+        sendAll(p, cc, t0)
+        return p
+    }
+
+    /**
+     * A timer promised for 26 us comes after 1 ms: at 45 MB/s the bucket of ten datagrams held 0.26 ms of the rate, and the rest of
+     * the wait was lost. With data held by the pacer, on a path known to take it, all of it is there.
+     */
+    @Test fun aTimerAMillisecondLateCostsNoRateOnAKnownPath() {
+        val cc = FixedRate(45_000_000, cwnd = 1_000_000, sendQuantum = 12_000)
+        val p = knownPath(cc)
+        var now = t0
+        var sent = 0L
+        repeat(1000) {
+            now += 1.milliseconds
+            sent += sendAll(p, cc, now)
+        }
+        assertTrue(sent in 44_900_000..45_000_000, "$sent bytes in one second at 45 MB/s")
+    }
+
+    /** What the bucket holds after a wait far longer than it can credit, per bound. */
+    @Test fun aLateTimersBurstIsBoundedByTheRateThePathAndTheCap() {
+        fun burstAfter(
+            rate: Long,
+            cwnd: Long,
+        ): Long {
+            val cc = FixedRate(rate, cwnd, sendQuantum = 12_000)
+            return sendAll(knownPath(cc), cc, t0 + 200.milliseconds)
+        }
+        assertEquals(64_800, burstAfter(100_000_000, 1_000_000), "the cap, 64 KiB, in whole datagrams")
+        assertEquals(24_000, burstAfter(100_000_000, 100_000), "a quarter of the window, 25 000")
+        assertEquals(15_600, burstAfter(2_000_000, 1_000_000), "8 ms of the rate, 16 000")
+        assertEquals(12_000, burstAfter(100_000, 1_000_000), "the initial window")
+        assertEquals(12_000, burstAfter(100_000_000, 40_000), "the initial window, above a quarter of the window")
+    }
+
+    /** RFC 9002 section 7.7: above the initial window only "with knowledge that the network path to the receiver can absorb larger bursts". */
+    @Test fun withoutKnowledgeOfThePathTheBurstIsTheInitialWindow() {
+        val cc = FixedRate(100_000_000, sendQuantum = 12_000) // a controller of the application: its window alone proves nothing
+        val p = Pacer()
+        assertEquals(12_000, sendAll(p, cc, t0), "at the start")
+        p.holdsData = true
+        assertEquals(12_000, sendAll(p, cc, t0 + 10.milliseconds), "nothing acknowledged yet")
+        p.onAcknowledged(t0, 12_000, t0 + rtt, rtt, rtt) // a burst of the start, before the pacer held anything: not followed
+        assertEquals(12_000, sendAll(p, cc, t0 + 20.milliseconds))
+        p.onAcknowledged(t0 + 10.milliseconds, 12_000, t0 + 30.milliseconds, rtt, rtt)
+        assertEquals(14_400, sendAll(p, cc, t0 + 40.milliseconds), "a quarter more than the burst acknowledged whole, in datagrams")
+        p.onPersistentCongestion()
+        assertEquals(12_000, sendAll(p, cc, t0 + 50.milliseconds), "after persistent congestion")
+    }
+
+    /** A burst past the initial window that lost a packet is not sent again; one that lost none within it is. */
+    @Test fun aLossPastTheInitialWindowOfABurstEndsTheLargerBursts() {
+        val cc = FixedRate(100_000_000, sendQuantum = 12_000)
+        val p = knownPath(cc)
+        val now = t0 + rtt
+        val past =
+            List(54) {
+                assertEquals(TimeMark.NEVER, p.nextSendTime(now, 1200, cc, rtt))
+                p.onSent(now, 1200, rtt)
+            }
+        assertEquals(List(10) { false } + List(44) { true }, past)
+        p.onLost(past[9], now, now + rtt, rtt)
+        assertEquals(64_800, sendAll(p, cc, now + rtt))
+        p.onLost(past[10], now, now + rtt, rtt)
+        assertEquals(12_000, sendAll(p, cc, now + rtt * 2))
+        p.onSpuriousLoss(now + rtt, now + rtt * 2)
+        p.onSpuriousLoss(now + rtt, now + rtt * 2)
+        assertEquals(64_800, sendAll(p, cc, now + rtt * 3), "both were spurious")
+    }
+
+    @Test fun anIdlePathIsKnownNoMore() {
+        val cc = FixedRate(100_000_000, sendQuantum = 12_000)
+        val p = knownPath(cc)
+        p.holdsData = false // the application stopped
+        assertEquals(12_000, sendAll(p, cc, t0 + 10.seconds), "after idle")
+        p.holdsData = true
+        assertEquals(12_000, sendAll(p, cc, t0 + 10.seconds + 10.milliseconds), "and until the path answers again")
+        // a pause within the RTT is not idle: the knowledge stays, the pause still leaves only the quantum
+        val q = knownPath(cc)
+        q.holdsData = false
+        assertEquals(12_000, sendAll(q, cc, t0 + 10.milliseconds))
+        q.holdsData = true
+        assertEquals(64_800, sendAll(q, cc, t0 + 20.milliseconds))
+    }
+
+    /** A wait of the application, the peer's credit or the window saves nothing above the quantum, whatever a late timer saved before. */
+    @Test fun aPauseKeepsNoCreditOfALateTimer() {
+        val cc = FixedRate(100_000_000, sendQuantum = 12_000)
+        val p = knownPath(cc)
+        assertEquals(TimeMark.NEVER, p.nextSendTime(t0 + 5.milliseconds, 1200, cc, rtt), "64 KiB of credit now")
+        p.holdsData = false
+        assertEquals(12_000, sendAll(p, cc, t0 + 5.milliseconds), "at the same instant")
+    }
+
+    /**
+     * Whatever the times, the controller's answers and the path's: over any interval at most the rate times it plus one burst, never
+     * above 64 KiB, and the bucket never stalls.
+     */
+    @Test fun anyIntervalCarriesAtMostTheRateAndOneBurst() {
+        for (seed in 1..20) {
+            val random = kotlin.random.Random(seed)
+            val rate = random.nextLong(100_000, 200_000_000)
+            val cc = FixedRate(rate, cwnd = random.nextLong(2_400, 2_000_000), sendQuantum = random.nextInt(0, 65_537))
+            val p = Pacer()
+            var now = t0
+            var excess = 0L // the largest over all intervals ending now of (bytes sent - rate x time)
+            repeat(2_000) {
+                val gap = if (random.nextInt(4) == 0) random.nextLong(30_000_000) else random.nextLong(300_000)
+                now += gap.nanoseconds
+                excess = maxOf(0L, excess - rate * gap / 1_000_000_000L - 1)
+                p.holdsData = random.nextInt(8) != 0
+                if (random.nextInt(50) == 0) p.onPersistentCongestion()
+                val sent = sendAll(p, cc, now)
+                if (random.nextInt(9) != 0) p.onAcknowledged(now, sent.toInt(), now, rtt, rtt) // known at once: the largest bursts
+                excess += sent
+                assertTrue(excess <= 65_536 + 2_000, "seed $seed: $excess bytes above the rate of $rate")
+            }
+        }
+    }
+
+    /** Whatever a custom controller answers: no division by zero, no overflow, at least a datagram, at most the larger of its quantum and 64 KiB. */
+    @Test fun negative_extremeAnswersOfAControllerNeitherStallNorOverflowThePacer() {
+        val rates = longArrayOf(Long.MIN_VALUE, -1, 0, 1, 1_000_000, Long.MAX_VALUE / 2, Long.MAX_VALUE)
+        val windows = longArrayOf(Long.MIN_VALUE, -1, 0, 1, 1_000_000, Long.MAX_VALUE)
+        val quanta = intArrayOf(Int.MIN_VALUE, 0, 1, 12_000, Int.MAX_VALUE)
+        val rtts = listOf(Duration.ZERO, 1.milliseconds, 100_000.seconds, Duration.INFINITE)
+        for (rate in rates) {
+            for (cwnd in windows) {
+                for (quantum in quanta) {
+                    for (srtt in rtts) {
+                        for (datagram in intArrayOf(1200, 65_527)) {
+                            val what = "rate $rate, window $cwnd, quantum $quantum, smoothed RTT $srtt, datagram $datagram"
+                            val cc = FixedRate(rate, cwnd, quantum)
+                            val p = Pacer()
+                            var now = t0
+                            var left = 0
+                            for (round in 0 until 6) {
+                                p.holdsData = round % 2 == 0
+                                val burst = p.burst(cc, srtt, datagram, now)
+                                assertTrue(burst >= datagram && burst <= maxOf(quantum, 65_536), "$what: burst $burst")
+                                val next = p.nextSendTime(now, datagram, cc, srtt)
+                                if (next != TimeMark.NEVER) {
+                                    assertTrue(next > now, "$what: asked to come back at $next, now $now")
+                                    now = next
+                                    assertEquals(
+                                        TimeMark.NEVER,
+                                        p.nextSendTime(now, datagram, cc, srtt),
+                                        "$what: at that time the datagram may leave",
+                                    )
+                                }
+                                val past = p.onSent(now, datagram, srtt)
+                                if (round == 4) p.onLost(past, now, now, srtt) else p.onAcknowledged(now, datagram, now, srtt, srtt)
+                                left++
+                            }
+                            assertEquals(6, left)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

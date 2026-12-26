@@ -259,6 +259,56 @@ class CongestionWindowTest {
     }
 
     /**
+     * A poll that fills its batch before its send quantum (32 datagrams of the endpoint loop, a quantum of 64 KiB) has data, window
+     * and credit left: it asks for the next poll at once, or the rest waits for the peer's next packet, 25 Mbit/s of 300.
+     */
+    @Test fun aPollThatFillsItsBatchAsksForTheNextOne() {
+        val p = confirmedPair { FixedWindow(1_000_000) }
+        val batch = PacketBatch(32)
+        try {
+            val c = p.client
+            val id = c.openStream(true)
+            c.writeStream(id, ByteArray(200_000), 0, 200_000, false)
+            batch.clear()
+            assertEquals(32, c.poll(batch, p.now), "the batch is full")
+            assertEquals(p.now, c.nextTimeout(), "credit is left: the next poll is due now")
+        } finally {
+            batch.close()
+            p.close()
+        }
+    }
+
+    /**
+     * RFC 9002 section 7.7 bounds a burst, it does not forbid sending: a controller whose send quantum is below one datagram (1200 bytes
+     * on a path of 1452, or 0) used to stop the connection for good, the pacer never holding enough credit for a datagram.
+     */
+    @Test fun aSendQuantumBelowOneDatagramStillSendsOne() {
+        for (quantum in listOf(1200, 1, 0, -1)) {
+            val p = confirmedPair { FixedWindow(1_000_000, rate = 1_000_000, sendQuantum = quantum) }
+            val batch = PacketBatch(32)
+            try {
+                val c = p.client
+                c.path.mtu = 1452
+                val id = c.openStream(true)
+                c.writeStream(id, ByteArray(20_000), 0, 20_000, false)
+                val from = p.now
+                var sent = 0L
+                while (sent < 10_000 && p.now - from < 100.milliseconds) {
+                    batch.clear()
+                    val n = c.poll(batch, p.now)
+                    assertTrue(n <= 1, "quantum $quantum: one datagram at once, not $n")
+                    if (n == 1) sent += batch.length(0)
+                    p.advance(1.milliseconds)
+                }
+                assertTrue(sent >= 10_000, "quantum $quantum: only $sent bytes in 100 ms at 1 MB/s")
+            } finally {
+                batch.close()
+                p.close()
+            }
+        }
+    }
+
+    /**
      * RFC 9000 section 14.4: "PMTU probes consume congestion window"; RFC 9002 section 2 counts every ack-eliciting packet in
      * flight. A DPLPMTUD probe used to bypass the window and never count in flight (a comment even cited section 14.4 for it).
      * It now waits for room, counts in flight, and its loss takes it out of flight without a congestion event.

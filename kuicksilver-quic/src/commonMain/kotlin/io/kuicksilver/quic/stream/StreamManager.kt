@@ -436,6 +436,9 @@ internal class StreamManager(
 
     fun hasStreamData(): Boolean = scheduler.next() != null
 
+    /** Stream data or a FIN waits to be sent again after a loss. */
+    fun hasRetransmitData(): Boolean = scheduler.nextRetransmit() != null
+
     /**
      * Fuzzing probe (stateful connection fuzzer): the first broken flow-control or stream-state invariant, or null. Data
      * received on the connection and on each stream stays within what we advertised, data we sent within what the peer
@@ -1210,6 +1213,9 @@ internal class StreamManager(
      * ([dropUnsent]).
      */
     private var connUnsent = 0L
+
+    /** Bytes written to streams and never sent, all within the peer's credit: they could leave now. */
+    val unsentBytes: Long get() = connUnsent
 
     /** [s]'s bytes written and never sent. */
     private fun unsentOf(s: SendStream): Long = (s.written - s.sentEnd).coerceAtLeast(0)

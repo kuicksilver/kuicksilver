@@ -37,9 +37,10 @@ internal class PacketBuilder(
     var pacerWakeup: TimeMark = TimeMark.NEVER
 
     /**
-     * The last poll left nothing to send on the active path (no data, flow control holds it, or no keys to send it with yet):
-     * with room in the window, the window is under-used (RFC 9002 section 7.8). False when a poll stopped with data left, for the window, the pacer, the send
-     * quantum or a full batch: the sender "would have fully utilized the congestion window without pacing delay".
+     * The last poll left too little to send on the active path (no data, flow control holds it, or no keys to send it with yet) to
+     * fill the window: with room in it, the window is under-used (RFC 9002 section 7.8). False when a poll stopped, for the window,
+     * the pacer, the send quantum or a full batch, with enough data left ([fillsWindow]): the sender "would have fully utilized the
+     * congestion window without pacing delay".
      */
     var appLimited: Boolean = true
     private var writer: WireWriter? = null
@@ -133,6 +134,20 @@ internal class PacketBuilder(
         out: PacketBatch,
         now: TimeMark,
         activeBlocked: Boolean = false,
+    ): Int {
+        val count = fill(out, now, activeBlocked)
+        // whatever the slots had no room for (data, an ACK, a probe, a path's response, the mirrored flight) waits for nothing but the
+        // next poll, so that one is due now. It needs no look at what is left: at worst it finds nothing, and a poll that sends
+        // nothing never asks for another one here
+        if (count > 0 && count == out.capacity) pacerWakeup = now
+        return count
+    }
+
+    /** [poll] without its rule for a full batch. */
+    private fun fill(
+        out: PacketBatch,
+        now: TimeMark,
+        activeBlocked: Boolean,
     ): Int {
         pollSeq++
         if (inDatagramCount > 0) datagramSeq++ // a datagram an earlier poll gave up on: its packets keep their own number
@@ -268,7 +283,10 @@ internal class PacketBuilder(
             }
         }
         // nothing else goes out while the active path has no peer ID: the PMTU probe, its datagrams and the mirrored flight use it
-        if (activeBlocked) return count
+        if (activeBlocked) {
+            c.pacer.holdsData = false // the peer holds the data back
+            return count
+        }
         // a DPLPMTUD probe when one is due: PING + PADDING to exactly the probe size on the active path (RFC 8899 section 4.1)
         if (count < out.capacity && c.writeKeys[3] != null && c.closeFrame == null && c.state == ConnectionState.Confirmed &&
             c.path.state != PathState.Validating
@@ -284,7 +302,14 @@ internal class PacketBuilder(
                     } else {
                         // a probe is one datagram: the pacer is asked for no more than its burst, which a probe above it
                         // (a large search range on a fast path) could never collect, so it would wait at every poll
-                        val t = c.pacer.nextSendTime(now, minOf(size, c.cc.sendQuantum), c.cc, c.rtt.smoothed)
+                        val t =
+                            c.pacer.nextSendTime(
+                                now,
+                                minOf(size, maxOf(c.cc.sendQuantum, c.path.mtu)),
+                                c.cc,
+                                c.rtt.smoothed,
+                                datagram = c.path.mtu,
+                            )
                         if (t != TimeMark.NEVER) pacerWakeup = t
                         t != TimeMark.NEVER
                     }
@@ -320,7 +345,9 @@ internal class PacketBuilder(
                 }
             }
         }
-        while (count < out.capacity && bytes < c.cc.sendQuantum) {
+        congested = false // of this poll, also when no datagram is tried below
+        val quantum = c.pacer.burst(c.cc, c.rtt.smoothed, c.path.mtu, now)
+        while (count < out.capacity && bytes < quantum) {
             val buf = out.buffer(count)
             var limit = minOf(out.segmentSize, c.path.mtu)
             if (!c.amplification.validated) {
@@ -352,18 +379,25 @@ internal class PacketBuilder(
         if (c.handshakeMirrorDue && count < out.capacity && c.closeFrame == null) count += mirrorFlight(out, count, now)
         if (pnExhausted) return exhausted(count)
         // one send quantum went out with window and data left: ask for the next poll when the pacer allows the next datagram (at
-        // once without pacing), or the rest would wait for the peer's next packet and the sender would look application-limited
-        if (!congested && bytes >= c.cc.sendQuantum && c.closeFrame == null &&
-            c.cc.cwnd - c.cc.bytesInFlight >= MIN_WINDOW_DATAGRAM &&
+        // once while it has credit), or the rest would wait for the peer's next packet and the sender would look application-limited
+        val windowLeft = c.cc.cwnd - c.cc.bytesInFlight >= MIN_WINDOW_DATAGRAM
+        if (!congested && bytes >= quantum && c.closeFrame == null && windowLeft &&
             hasData(SpaceId.Application) && pacerWakeup == TimeMark.NEVER
         ) {
             pacer(now)
             if (pacerWakeup == TimeMark.NEVER) pacerWakeup = now
         }
         // data that waits for 1-RTT keys (or 0-RTT ones) cannot use the window: it does not count as data left
-        if (c.closeFrame == null) appLimited = (c.writeKeys[3] == null && !zeroRtt) || !hasData(SpaceId.Application)
+        if (c.closeFrame != null) {
+            c.pacer.holdsData = false
+            return count // the application's datagram source is not asked again: it may be what the close is for
+        }
+        val nothingLeft = (c.writeKeys[3] == null && !zeroRtt) || !hasData(SpaceId.Application)
+        appLimited = nothingLeft || !fillsWindow()
+        // a full batch with data and window left is a stop of the same kind: the next poll is due at once, and may come late
+        c.pacer.holdsData = !nothingLeft && (pacerWakeup != TimeMark.NEVER || (count == out.capacity && windowLeft))
         // the sender ran out of data with room in the window and no pacing delay: the next rate samples show the application's pace
-        if (!congested && count < out.capacity && bytes < c.cc.sendQuantum && c.closeFrame == null && appLimited) {
+        if (!congested && count < out.capacity && bytes < quantum && nothingLeft) {
             (c.cc as? io.kuicksilver.quic.Bbr)?.onAppLimited()
         }
         return count
@@ -596,6 +630,32 @@ internal class PacketBuilder(
         }
         return false
     }
+
+    /**
+     * What waits for a packet would leave less room than a datagram in the window, had it been sent at once (RFC 9002 section 7.8:
+     * "would have fully utilized the congestion window without pacing delay"): stream data within the peer's credit and
+     * DATAGRAMs. Data queued again after a loss counts as enough whatever its size, which nothing here knows without a walk. That
+     * can grow the window of a sender with little to send, but not for long: the data is gone after its retransmission, and a loss
+     * ended slow start, so meanwhile NewReno adds a datagram per RTT and CUBIC follows its curve, which above the window before the
+     * loss gets steeper with time (RFC 9438 section 4.5).
+     */
+    private fun fillsWindow(): Boolean {
+        if (c.streams.hasRetransmitData()) return true
+        var waiting = c.streams.unsentBytes
+        if (hasDatagram()) {
+            val queued = queuedDatagramBytes()
+            waiting += if (queued < 0) c.datagramPayloadLimit.toLong() else minOf(queued, c.cc.cwnd) // no overflow
+        }
+        return c.cc.bytesInFlight + waiting + MIN_WINDOW_DATAGRAM > c.cc.cwnd
+    }
+
+    /** [io.kuicksilver.quic.DatagramSender.pendingBytes], a hint of the application's code: -1 when it throws, which must not end the connection. */
+    private fun queuedDatagramBytes(): Long =
+        try {
+            c.datagramSender?.pendingBytes() ?: -1
+        } catch (_: Exception) {
+            -1
+        }
 
     private fun pacer(now: TimeMark) {
         val t = c.pacer.nextSendTime(now, c.path.mtu, c.cc, c.rtt.smoothed)
@@ -1245,7 +1305,7 @@ internal class PacketBuilder(
                 target.cc.onPacketSent(now, p.size)
                 // the delivery-rate snapshot (draft-ietf-ccwg-bbr section 4.1.2.2)
                 (target.cc as? io.kuicksilver.quic.Bbr)?.onPacketStamped(p, now)
-                target.pacer.onSent(now, p.size)
+                p.pastBurstBase = target.pacer.onSent(now, p.size, target.rtt.smoothed)
             }
             if (ackEliciting) {
                 c.timers.lastAckElicitingSent =

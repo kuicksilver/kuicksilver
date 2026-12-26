@@ -35,6 +35,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   twice that and 1 s on the JVM), with values that fit `docker stop` and Kubernetes.
 - Deployment guide, "Several servers behind one name": what instances may share (session ticket keys, ECH keys, QUIC-LB
   stores), the order in which to roll out a new key or turn HTTP/3 on, and what 0-RTT asks of them.
+- QUIC, sans-IO core: `DatagramSender.pendingBytes()`, optional: how many payload bytes wait to be sent. A sender of your own that
+  sends much data should answer it. Without an answer one datagram counts, so while pacing holds the rest back the sender looks as if it
+  had little to send, and its congestion window grows slowly. The datagram API of `QuicConnection` answers it by itself.
 - Ktor engines: `allowNonAsciiFieldValues` on the client and on the server (`kuicksilver.allowNonAsciiFieldValues` for
   `EngineMain`), `true` by default. With `false`, a header value with characters outside ASCII is refused before anything is
   written, over HTTP/1.1, HTTP/2 and HTTP/3 and in WebSocket and WebTransport handshakes, with an exception that names the
@@ -332,6 +335,22 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the lost connections could use it up and a new client waited for its Retry until it sent its Initial again.
 - `SessionTicketConfig(keys = …)`: a list in which two keys have the same name (their first 16 bytes) is refused with
   `TlsException.Config`. A ticket finds its key by name, so tickets of the second one resumed nothing.
+- QUIC: uploads and downloads lose less speed to late timers. The operating system and the coroutine timer wake a sender
+  1 to 16 ms late, longer than a burst lasts above about 100 Mbit/s, and that time was lost whenever acknowledgments came in
+  batches (Wi-Fi) or the data in portions. Simulated at 300 Mbit/s and 20 ms with batches of 4 ms: CUBIC 85 -> 288 Mbit/s and BBR
+  50 -> 274 with timers up to 1 ms late, 34 -> 138 and 3 -> 106 with timers up to 16 ms late. A burst is still at most the initial
+  congestion window at the start, after a pause and on a new path. Larger ones, up to 64 KiB, go only to make up for a late timer
+  and only on a path that took the smaller ones whole; a loss there ends them for a while (RFC 9002 section 7.7).
+- QUIC, `congestionController = { Bbr() }`: with late timers the rate no longer falls further and further during a transfer
+  (simulated at 50 Mbit/s: from 30 to 10 Mbit/s within 40 s, and to 2 with a timer of 16 ms).
+- QUIC: a poll of `ConnectionCore` that filled its `PacketBatch` left the rest waiting for the peer's next packet. `nextTimeout()` is
+  now due at once after a full batch, whatever is left to send, so a loop of your own keeps its speed with a small batch (2 MB
+  at a round trip of 100 ms took 3 min 35 s with one slot, 0.9 s with 64), and the KDoc of `poll` states the rule.
+- QUIC: a `CongestionController` of your own whose `sendQuantum` is smaller than one datagram (1200 on a path that carries 1452,
+  or 0) stopped the connection. At least one datagram goes now, and the KDoc states the minimum.
+- QUIC: an application that writes a little at a time, say 60 kB every 40 ms, no longer grows its congestion window without
+  using it. In 0.3.0-rc1 a wait for the pacer counted as a full window however little data waited, so the window reached
+  megabytes and the next large write could overrun the network (RFC 9002 section 7.8). 0.2.1 did not have this.
 - QUIC server, `versions` with both QUIC versions: after a HelloRetryRequest the version and the client's transport
   parameters stay those of the first ClientHello. They were taken again from the second one; when that one led to another
   version, a packet protection key stayed allocated after the connection. A second ClientHello that differs from the first in

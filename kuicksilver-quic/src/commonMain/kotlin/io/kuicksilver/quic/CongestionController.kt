@@ -21,8 +21,8 @@ public interface CongestionController {
     )
 
     /**
-     * [bytes] sent at [sentTime] were acknowledged at [now]; [appLimited] means the sender had nothing more to send then, so the window
-     * must not grow on it (RFC 9002 section 7.8).
+     * [bytes] sent at [sentTime] were acknowledged at [now]; [appLimited] means the window was not in use and the sender had less
+     * to send than it had room for, so the window must not grow on it (RFC 9002 section 7.8).
      */
     public fun onAck(
         now: TimeMark,
@@ -80,6 +80,11 @@ public interface CongestionController {
     /** Pacing rate in bytes per second for the current window. */
     public fun pacingRate(smoothedRtt: Duration): Long
 
-    /** Largest burst the sender hands to the socket at once: at most 65 536 bytes, or two datagrams when those are larger. */
+    /**
+     * Largest burst after a pause, in bytes: what the sender hands to the socket at once, then it waits for [pacingRate]. At most
+     * 65 536 bytes, or two datagrams when those are larger, and at least one datagram of the path's size ([onMtuUpdate]): a smaller
+     * value counts as that. While data waits for the pacer a burst may be larger, to make up for a timer that fired
+     * late: up to the initial window and, on a path that took such bursts whole, 8 ms of the rate or 64 KiB (RFC 9002 section 7.7).
+     */
     public val sendQuantum: Int
 }

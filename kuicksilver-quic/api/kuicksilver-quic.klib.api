@@ -274,6 +274,7 @@ abstract interface io.kuicksilver.quic/DatagramSender { // io.kuicksilver.quic/D
     open fun nextUrgency(): kotlin/Int // io.kuicksilver.quic/DatagramSender.nextUrgency|nextUrgency(){}[0]
     open fun onAcked(kotlin/Long) // io.kuicksilver.quic/DatagramSender.onAcked|onAcked(kotlin.Long){}[0]
     open fun onLost(kotlin/Long) // io.kuicksilver.quic/DatagramSender.onLost|onLost(kotlin.Long){}[0]
+    open fun pendingBytes(): kotlin/Long // io.kuicksilver.quic/DatagramSender.pendingBytes|pendingBytes(){}[0]
 }
 
 abstract interface io.kuicksilver.quic/KuicksilverLogger { // io.kuicksilver.quic/KuicksilverLogger|null[0]

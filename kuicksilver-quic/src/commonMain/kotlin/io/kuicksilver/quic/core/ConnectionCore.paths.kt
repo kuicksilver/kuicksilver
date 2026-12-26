@@ -1020,6 +1020,7 @@ internal fun ConnectionCore.switchPath(
     dropHandshakeCandidate() // a migration after the handshake supersedes a handshake-time rebind still being decided
     val oldPeer = cids.currentPeer
     paths.active = p
+    old.pacer.holdsData = false // what it held goes on the new path
     p.peerChangedDcid = false // relative to the active path, which this one is now
     // the ID of ours the client uses on the active path is this path's from now on, whatever moved the connection (a migration, a
     // fallback or revert of section 9.3.2), and every other path, the one left among them, compares with it: whether the client's

@@ -28,6 +28,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 
 /** Outcome of a simulator run. */
 public class SimResult(
@@ -137,6 +138,28 @@ public class Simulator(
         set(v) {
             c2s.dropNext = v
         }
+
+    /** The timers of both endpoints ([useTimers]); null: exact, every deadline is served at its very time. */
+    private var clientTimer: SimTimer? = null
+    private var serverTimer: SimTimer? = null
+
+    /** The application worked on that side since the last step ([applicationWorked]). */
+    private var clientWorked = false
+    private var serverWorked = false
+
+    /**
+     * From now on the endpoints' timers fire as [model] says and each endpoint is polled only when its loop would; call it before the
+     * run. A scenario that writes or reads between steps then reports it with [applicationWorked]. Off by default.
+     */
+    internal fun useTimers(model: TimerModel) {
+        clientTimer = SimTimer(model, Random(seed * 31 + 5))
+        serverTimer = SimTimer(model, Random(seed * 31 + 6))
+    }
+
+    /** The application of [core]'s side wrote, read or opened something: its loop polls it at once ([useTimers]). */
+    internal fun applicationWorked(core: ConnectionCore) {
+        if (core === conn?.client) clientWorked = true else serverWorked = true
+    }
 
     /** Scenario hook: a value that must keep changing while the link is alive (bytes delivered to the application). */
     public var progress: Long = 0
@@ -319,6 +342,10 @@ public class Simulator(
     private var clientSent = 0
     private var serverSent = 0
 
+    /** The side's loop has a reason to poll in this step; always with exact timers. */
+    private var clientPolled = true
+    private var serverPolled = true
+
     /**
      * [core]'s timers ran in this step, it took no datagram since and its poll sent nothing ([sent] is 0): it must not ask
      * to be woken at or before now again. A loop driven by [ConnectionCore.nextTimeout] calls it at once then, as this does:
@@ -347,6 +374,7 @@ public class Simulator(
         link: SimLink,
     ) {
         for (core in ep.connections()) {
+            if (!clientPolled) continue
             batch.clear()
             val n = core.poll(batch, now)
             if (core === conn?.client) clientSent += n
@@ -368,6 +396,7 @@ public class Simulator(
     /** Server datagrams travel on the link of the client address they are sent to; one addressed to a port the client no longer has (after a rebind) is lost, as in the real network. */
     private fun pollServer(ep: EndpointCore) {
         for (core in ep.connections()) {
+            if (!serverPolled) continue
             batch.clear()
             val n = core.poll(batch, now)
             if (core === conn?.server) serverSent += n
@@ -429,9 +458,13 @@ public class Simulator(
         val c = conn ?: return
         clientSent = 0
         serverSent = 0
-        val clientTimed = c.client.nextTimeoutOrNever() <= now
+        val clientFired = clientTimer?.fired(now) != false
+        val serverFired = serverTimer?.fired(now) != false
+        val clientBefore = c.client.stats.bytesReceived
+        val serverBefore = c.server?.stats?.bytesReceived ?: 0
+        val clientTimed = clientFired && c.client.nextTimeoutOrNever() <= now
         if (clientTimed) c.client.onTimeout(now)
-        val timedServer = c.server?.takeIf { it.nextTimeoutOrNever() <= now }
+        val timedServer = c.server?.takeIf { serverFired && it.nextTimeoutOrNever() <= now }
         timedServer?.onTimeout(now)
         val clientHad = if (clientTimed) c.client.stats.bytesReceived else 0
         val serverHad = timedServer?.stats?.bytesReceived ?: 0
@@ -451,6 +484,12 @@ public class Simulator(
         for (p in extraPaths) deliver(clientEndpoint, p.s2c, serverAddr, 2)
         preferred?.let { deliver(clientEndpoint, s2cPreferred, it, 2) }
         drain(c.client, c.clientEvents)
+        clientTimer?.let { clientPolled = clientTimed || clientWorked || c.client.stats.bytesReceived != clientBefore || !c.handshakeDone }
+        serverTimer?.let {
+            serverPolled = timedServer != null || serverWorked || (c.server?.stats?.bytesReceived ?: 0) != serverBefore || !c.handshakeDone
+        }
+        clientWorked = false
+        serverWorked = false
         pollEndpoint(clientEndpoint, c2s)
         pollServer(sep)
         c.server?.let { drain(it, c.serverEvents) }
@@ -470,6 +509,8 @@ public class Simulator(
                 }
             }
         }
+        clientTimer?.update(c.client.nextTimeoutOrNever(), now)
+        serverTimer?.update(c.server?.nextTimeoutOrNever() ?: TimeMark.NEVER, now)
         c.maxPtoCount = maxOf(c.maxPtoCount, c.client.stats.ptoCount, c.server?.stats?.ptoCount ?: 0)
         val alive = c.closed() == null
         invariants.check(c.client, now, progress, alive, c.handshakeDone)
@@ -491,8 +532,22 @@ public class Simulator(
             fun consider(t: TimeMark?) {
                 if (t != null && t > now && (next == null || t < next!!)) next = t
             }
-            consider(c.client.nextTimeout())
-            consider(c.server?.nextTimeout())
+            val ct = clientTimer
+            val st = serverTimer
+            if (ct == null || st == null) {
+                consider(c.client.nextTimeout())
+                consider(c.server?.nextTimeout())
+                // a poll that stopped at a full batch is due again at once, which no time after now stands for
+                if ((clientSent > 0 && c.client.nextTimeoutOrNever() <= now) ||
+                    (serverSent > 0 && c.server?.let { it.nextTimeoutOrNever() <= now } == true)
+                ) {
+                    consider(now + 1.nanoseconds)
+                }
+            } else {
+                consider(ct.wake)
+                consider(st.wake)
+                if (clientWorked || serverWorked) consider(now + SimTimer.DUE_NOW)
+            }
             consider(c2s.nextArrival())
             consider(s2c.nextArrival())
             consider(c2sPreferred.nextArrival())

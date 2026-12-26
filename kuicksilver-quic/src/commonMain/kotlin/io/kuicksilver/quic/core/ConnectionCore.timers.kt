@@ -323,6 +323,11 @@ internal class ConnectionLossListener(
         declaredAt: TimeMark,
     ) {
         core.spuriousLosses++
+        core.paths
+            .byId(PathId(pathId))
+            ?.takeIf { it.cc === cc }
+            ?.pacer
+            ?.onSpuriousLoss(declaredAt, now)
         (cc as? io.kuicksilver.quic.Bbr)?.onSpuriousLoss(now, declaredAt)
     }
 
@@ -362,6 +367,12 @@ internal class ConnectionLossListener(
         p: SentPacket,
     ) {
         core.lostPackets++
+        // which bursts the path takes ([io.kuicksilver.quic.recovery.BurstLimit]); a path with another controller by now started over
+        if (p.inFlight && !p.pmtuProbe) {
+            core.paths.byId(PathId(p.pathId))?.takeIf { it.cc === p.cc }?.let {
+                it.pacer.onLost(p.pastBurstBase, p.timeSent, core.now, it.rtt.smoothed)
+            }
+        }
         if (p.inFlight && !p.pmtuProbe) (p.cc as? io.kuicksilver.quic.Bbr)?.onPacketLost(p, core.now)
         core.qlog?.packetLost(space, p.zeroRtt, p.pn, core.now)
         if (p.ecnMarked) {
@@ -396,6 +407,15 @@ internal class ConnectionLossListener(
         // the state before the frame is taken at a controller's first event of it, a loss included; a loss of the loss timer belongs
         // to no frame (and nothing reads its state before)
         val prior = if (event.kind == CongestionKind.Acked || inAckFrame) priorIndex(target) else -1
+        val path = core.paths.byId(PathId(event.pathId))
+        // which bursts the path takes, the other half ([onLost])
+        path?.takeIf { it.cc === target }?.let {
+            if (event.kind != CongestionKind.Acked) {
+                if (event.persistentCongestion) it.pacer.onPersistentCongestion()
+            } else if (it.rtt.hasSample) {
+                it.pacer.onAcknowledged(event.sentTime, event.bytes, event.now, it.rtt.latest, it.rtt.smoothed)
+            }
+        }
         if (event.kind ==
             CongestionKind.Acked
         ) {
@@ -404,7 +424,7 @@ internal class ConnectionLossListener(
                 event.sentTime,
                 event.bytes,
                 core.rtt.smoothed,
-                appLimited = !cwndLimited(target, prior, core.paths.byId(PathId(event.pathId))?.mtu ?: MIN_DATAGRAM),
+                appLimited = !cwndLimited(target, prior, path?.mtu ?: MIN_DATAGRAM),
             )
         } else {
             target.onLoss(event.now, event.bytes, event.sentTime, event.persistentCongestion)
@@ -520,9 +540,10 @@ internal class ConnectionLossListener(
      * bytes, the smallest the sender cuts one to, [MIN_WINDOW_DATAGRAM]) in the
      * window before the frame (an ACK of a whole window otherwise looks under-used halfway through, as the window grows with
      * it; section 7 lets a window be used to within one datagram), or
-     * when the active path's sender still had data at the end of its last poll: it stopped for the window, the pacer or a burst
-     * limit ("A sender SHOULD NOT consider itself application limited if it would have fully utilized the congestion window
-     * without pacing delay"). Only the active path sends data, so another path's controller is judged by its bytes alone.
+     * when the active path's sender still had enough data for the rest of the window at the end of its last poll: it stopped for
+     * the window, the pacer or a burst limit ("A sender SHOULD NOT consider itself application limited if it would have fully
+     * utilized the congestion window without pacing delay"). Only the active path sends data, so another path's controller is
+     * judged by its bytes alone.
      */
     private fun cwndLimited(
         cc: io.kuicksilver.quic.CongestionController,

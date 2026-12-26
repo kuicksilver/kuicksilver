@@ -103,7 +103,9 @@ public object SimScenario {
                                 sim.dropNextClientToServer = true
                                 dropArmed = false
                             }
-                            written[i] += c.writeStream(ids[i], chunk, 0, n, fin)
+                            val taken = c.writeStream(ids[i], chunk, 0, n, fin)
+                            written[i] += taken
+                            if (taken > 0 || fin) sim.applicationWorked(c)
                         }
                     }
                     if (s != null) {
@@ -120,6 +122,7 @@ public object SimScenario {
                                     }
                                 }
                                 read[i] += n
+                                sim.applicationWorked(s)
                                 sim.progress += n
                             }
                         }

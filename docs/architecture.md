@@ -206,7 +206,9 @@ and that code releases it when the scope throws.
 
 The deterministic network simulator for the sans-IO core (`Simulator`, `SimLink`, `LinkParams`, invariants checked
 after every step) and `MemoryNetwork`, an in-memory UDP network with bounded per-socket receive buffers that runs whole
-applications without sockets. Not published yet.
+applications without sockets. The simulator's timers are exact by default; `TimerModel` makes them fire as a real loop's do, waits
+rounded up to whole milliseconds and late by a seeded amount, for the faults only a late timer shows (a pacer that loses
+rate). Not published yet.
 
 ### `kuicksilver-interop`, `kuicksilver-bench`, `samples/`
 

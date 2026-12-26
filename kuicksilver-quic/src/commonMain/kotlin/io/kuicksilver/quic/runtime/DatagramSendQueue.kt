@@ -572,6 +572,8 @@ internal class DatagramSendQueue(
 
     override fun hasPending(): Boolean = queued > 0
 
+    override fun pendingBytes(): Long = queuedBytes
+
     /** The urgency of the most urgent queued datagram. */
     override fun nextUrgency(): Int = first().let { if (it < 0) -1 else it - 1 }
 
