@@ -99,7 +99,7 @@ embeddedServer(Kuicksilver, configure = {
   | Netty / CIO setting | Kuicksilver |
   |---|---|
   | `connectionGroupSize`, `workerGroupSize`, `callGroupSize` | not used: calls run on `Dispatchers.IO` (on Kotlin/Native on 64 threads beside it), the engine's own work on threads beside it |
-  | `shutdownGracePeriod`, `shutdownTimeout` | the same Ktor options and `ktor.deployment.*` keys ([Stopping on SIGTERM](server.md#stopping-on-sigterm)) |
+  | `shutdownGracePeriod`, `shutdownTimeout` | the same Ktor options and `ktor.deployment.*` keys ([Stopping on SIGTERM](server.md#stopping-on-sigterm)); on Kotlin/Native Ktor closes the application first, with every engine: [the order of the JVM](server.md#stopping-a-kotlinnative-server) |
   | CIO `connectionIdleTimeoutSeconds` (`ktor.deployment.connectionIdleTimeoutSeconds`) | `tcp { idleTimeout }` (45 s), set from the same key by `EngineMain` |
   | Netty `requestReadTimeoutSeconds` | `requestHeaderTimeout` (30 s) for the request head; a request body that sends nothing for `tcp { idleTimeout }` fails the handler's read |
   | Netty `responseWriteTimeoutSeconds` | a response the client takes nothing of ends the connection after the longer of `tcp { idleTimeout }` and 5 minutes |

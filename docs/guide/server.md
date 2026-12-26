@@ -602,9 +602,45 @@ Keep that total, not the grace period alone, below the time after which your orc
 `docker stop`, 30 s for Kubernetes (`terminationGracePeriodSeconds`), a `preStop` delay included. Ktor's defaults (1000, 5000)
 can take 11 s on the JVM, which `docker stop` cuts. The pair above, 3000 and 4000, takes 9 s at most; under Kubernetes'
 30 s with a `preStop` delay of 5 s, 10000 and 11000 take 28 s. On Kotlin/Native, see that the application's coroutines end when
-they are cancelled. A load
-balancer that still sends new connections while the pod terminates sees them refused: a `preStop` delay of a few
+they are cancelled.
+
+A load balancer that still sends new connections while the pod terminates sees them refused: a `preStop` delay of a few
 seconds before SIGTERM lets it notice first.
+
+### Stopping a Kotlin/Native server
+
+On Kotlin/Native Ktor (3.6.1) closes the application before it stops the engine, on the JVM after it. So there, for every
+engine, a call in flight finds closed what the application closes on `ApplicationStopping` (a connection pool, a client),
+and `call.application.async { }` fails in it, however long the grace period is. To have the engine stopped first, subscribe
+before the start, and so before the application's modules do:
+
+```kotlin
+// guide:ktor:stop-engine-first
+val server =
+    embeddedServer(Kuicksilver, configure = {
+        shutdownGracePeriod = 3_000
+        shutdownTimeout = 4_000
+        tlsConnector {
+            tls { this.identity = identity }
+            port = 443
+        }
+    }) { module() }
+server.monitor.subscribe(ApplicationStopping) {
+    server.engine.stop(server.engineConfig.shutdownGracePeriod, server.engineConfig.shutdownTimeout)
+}
+server.start(wait = true)
+```
+
+The engine does not do this by itself, because of one difference: the subscriber does not see the arguments of
+`server.stop(gracePeriodMillis, timeoutMillis)`, so with it every stop on Kotlin/Native takes the configured two values, an
+explicit `server.stop(100, 200)` too. Where you stop the server yourself with other values, call `server.engine.stop` with them
+first, then `server.stop`. In common code the subscriber can stay on the JVM: the engine has stopped by then, and
+the call returns at once. It needs the server object, so it is for `embeddedServer`, not `EngineMain`.
+
+Do not call `server.stop()` in the application's own scope (`call.application.launch { server.stop() }`) on Kotlin/Native: it
+waits for the application's coroutines, its own included, and never returns, and the server goes on serving. Use a scope of
+your own (`CoroutineScope(Dispatchers.Default).launch { server.stop() }`). With the subscriber above the engine does stop and
+`start(wait = true)` returns; the call of `stop` still does not.
 
 ## TLS on 443 and a cleartext port
 
