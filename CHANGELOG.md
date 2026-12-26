@@ -1998,8 +1998,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   421 as `https` does.
 - TLS and Ktor client: `HostName.normalize` writes an IPv6 address in the text RFC 5952 recommends (`[2001:DB8:0::1]` is
   `2001:db8::1`; an IPv4-mapped address stays an IPv6 one), so `TrustConfig.Tofu`, cached TLS sessions and a verifier's
-  `serverName` know an address by one name however a URL spells it. A key a `TofuStore` has under another regular
-  spelling of the address is found and then stored under that name; see `TofuStore` for the one form that is not.
+  `serverName` know an address by one name however a URL spells it. A key a `TofuStore` has under another usual
+  spelling of the address, `2001:0db8::1` among them, is found and then stored under that name; see `TofuStore` for the
+  forms that are not.
 - Ktor client: an IPv6 zone in a URL (`[fe80::1%25en0]`) may hold only unreserved characters, also where it is
   percent-encoded (RFC 6874 section 2); any other is refused with an `IOException` before a route is chosen.
   `FileAltSvcStore` writes only records it would read back, so an origin with a zone is kept in memory only, and reads

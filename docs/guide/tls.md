@@ -373,9 +373,9 @@ The store's names are host names without a port, so all services of a host share
 their own needs a `TofuStore` for each. An IPv6 address has one name, the text RFC 5952 recommends (`2001:db8::1`, no
 brackets), however the URL spells it. Up to 0.3.0-rc1 the store was given the URL's spelling. An entry of that time is still
 found: when the store has none under the address's name, it is asked for the spelling of the connection and for the
-address's regular spellings (no `::` or one for any run of zero groups, leading zeros in all groups or none, the last
-32 bits in hex or as an IPv4 address), and the key found is stored under the address's name once a handshake with it
-completed. Only a spelling that pads some of the groups (`2001:db8:0:00::1`) is not found from another one; if your store
+address's usual spellings, at most 134 (no `::` or one for any run of zero groups; leading zeros in all groups, in none, or
+in the non-zero groups up to one of them, as in `2001:0db8::1`; the last 32 bits in hex or as an IPv4 address), and the key found is stored under the address's name once a handshake with it
+completed. Only a spelling that pads otherwise (`2001:db8:0:00::1`) is not found from another one; if your store
 may hold one, rename it to `HostName.normalize(name).value`.
 
 `TrustConfig.Custom` hands trust to your verifier and still

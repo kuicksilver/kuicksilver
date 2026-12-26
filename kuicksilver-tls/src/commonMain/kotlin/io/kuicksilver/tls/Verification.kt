@@ -363,7 +363,7 @@ internal class Verification(
 
     /**
      * The key [store] has for an IPv6 address under another text than its name: up to 0.3.0-rc1 the store was given the address
-     * as the caller spelled it. Asked before a first contact only: for the spelling of this connection, then for the regular
+     * as the caller spelled it. Asked before a first contact only: for the spelling of this connection, then for the usual
      * ones ([ipv6Spellings]).
      */
     private suspend fun olderEntry(

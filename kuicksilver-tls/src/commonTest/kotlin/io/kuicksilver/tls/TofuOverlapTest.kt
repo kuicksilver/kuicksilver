@@ -226,7 +226,17 @@ class TofuOverlapTest {
     }
 
     private val spellings =
-        listOf("::1", "[::1]", "0:0:0:0:0:0:0:1", "[0:0::1]", "::0001", "0000:0000:0000:0000:0000:0000:0000:0001", "::0.0.0.1", "0::1")
+        listOf(
+            "::1",
+            "[::1]",
+            "0:0:0:0:0:0:0:1",
+            "0:0:0:0:0:0:0:0001",
+            "[0:0::1]",
+            "::0001",
+            "0000:0000:0000:0000:0000:0000:0000:0001",
+            "::0.0.0.1",
+            "0::1",
+        )
 
     /** An IPv6 address is one name however it is spelled: a key stored for it holds for all of its spellings. */
     @Test fun negative_oneKeyForEverySpellingOfAnAddress(): Unit =
@@ -267,6 +277,36 @@ class TofuOverlapTest {
                 }
             }
         }
+
+    /**
+     * The spellings people write: every group padded or none, the groups of the prefix padded and the rest not, all but the zero
+     * groups padded; each with every `::`. How many there are is bounded for every address.
+     */
+    @Test fun negative_theUsualSpellingsOfAnAddressAreAskedFor() {
+        fun of(text: String) = ipv6Spellings(ipLiteralBytes(HostName.normalize(text).value)!!)
+        for (old in listOf(
+            "2001:0db8::1",
+            "2001:0db8::0001",
+            "2001:0db8:0:0:0:0:0:1",
+            "2001:0db8:0:0:0:0:0:0001",
+            "2001:0db8:0:0::1",
+            "2001:0db8:0000:0000:0000:0000:0000:0001",
+            "2001:0db8:85a3:0:0:8a2e:0370:7334",
+            "2001:0db8:85a3::8a2e:0370:7334",
+            "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
+            "2001:0db8:0a:0:1::5",
+            "64:ff9b::192.0.2.33",
+            "0064:ff9b::192.0.2.33",
+            "0064:ff9b:0:0:0:0:c000:0221",
+            "fe80::0202:b3ff:fe1e:8329",
+        )) {
+            val padded = old.replace(":0a:", ":000a:")
+            assertTrue(padded in of(old), padded)
+        }
+        // every pattern of zero and short groups, up to the kind of the others
+        val most = (0 until 256).maxOf { bits -> of((0 until 8).joinToString(":") { if (bits shr it and 1 == 0) "0" else "1" }).size }
+        assertEquals(134, most)
+    }
 
     /** The key under the address's name is the one that counts; an entry an older version left beside it is not asked for. */
     @Test fun negative_theAddressesOwnEntryDecides(): Unit =

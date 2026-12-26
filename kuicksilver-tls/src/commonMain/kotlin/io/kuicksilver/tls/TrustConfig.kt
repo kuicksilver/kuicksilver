@@ -390,10 +390,10 @@ public class VerificationContext internal constructor(
  *
  * A name is a [HostName.value]: a DNS name in lower case without a final dot, or an address, an IPv6 one in the text RFC 5952
  * recommends (`2001:db8::1`), without brackets. Up to 0.3.0-rc1 an IPv6 address came as the caller spelled it. For an address
- * the store does not know, [get] is therefore asked for its other regular spellings too (at most about a hundred, before a
+ * the store does not know, [get] is therefore asked for its other usual spellings too (at most 134, before a
  * first contact only), a key found so decides as the address's own, and it is [put] under the address's name once a
- * handshake with it completed. A spelling that pads some groups of the address with zeros and others not is found only
- * for a connection that spells it so: a store that may hold one should rename it to `HostName.normalize(name).value`.
+ * handshake with it completed. A spelling that pads otherwise than the usual ones (every group, or the non-zero groups of a
+ * prefix as in `2001:0db8::1`) is found only for a connection that spells it so: a store that may hold one should rename it to `HostName.normalize(name).value`.
  *
  * The name has no port: every service of a host shares its key, whatever port it is reached on, as the
  * pins the Ktor client has per host do. Hosts whose services have different keys on different ports need a store for each.

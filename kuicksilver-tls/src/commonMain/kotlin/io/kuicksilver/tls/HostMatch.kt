@@ -133,9 +133,10 @@ private fun joinGroups(
     }
 
 /**
- * The regular spellings of the IPv6 address [ip] (16 bytes), in lower case: the groups with all their leading zeros or with
- * none, the last two in hex or as a dotted quad, no `::` or one for any run of zero groups (RFC 4291 section 2.2). At most
- * 102 for `::1`, fewer for an address with fewer zero groups. A spelling that pads some groups only is not among them.
+ * The usual spellings of the IPv6 address [ip] (16 bytes), in lower case: the groups with all their leading zeros, or the
+ * non-zero ones of the first so many padded and the rest without leading zeros (none, a prefix as in `2001:0db8::1`, all as in
+ * `2001:0db8:0:0::0001`); the last two in hex or as a dotted quad; no `::` or one for any run of zero groups (RFC 4291
+ * section 2.2). At most 134, which `TofuOverlapTest` counts. A spelling that pads otherwise is not among them.
  */
 internal fun ipv6Spellings(ip: ByteArray): Set<String> {
     val groups = ipv6Groups(ip)
@@ -143,9 +144,12 @@ internal fun ipv6Spellings(ip: ByteArray): Set<String> {
     for (dotted in listOf(false, true)) {
         val hex = if (dotted) groups.take(6) else groups
         val tail = if (dotted) listOf(dottedTail(ip)) else emptyList()
-        for (width in listOf(1, 4)) {
-            val text = hex.map { it.toString(16).padStart(width, '0') } + tail
-            for (run in listOf(null) + zeroRuns(hex)) out += joinGroups(text, run)
+        val plain = hex.map { it.toString(16) }
+        val padded = plain.map { it.padStart(4, '0') }
+        val prefixes = (0..hex.size).map { n -> hex.indices.map { if (it < n && hex[it] != 0) padded[it] else plain[it] } }
+        val runs = listOf(null) + zeroRuns(hex)
+        for (text in (prefixes + listOf(padded)).distinct()) {
+            for (run in runs) out += joinGroups(text + tail, run)
         }
     }
     return out
