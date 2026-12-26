@@ -282,13 +282,17 @@ class RefusedDatagramTest {
                             runtime { crypto = KslQuicCrypto }
                         }.build(),
                 )
-            val client = QuicEndpoint.bind(lo, QuicEndpointConfig.Builder().apply { runtime { crypto = KslQuicCrypto } }.build())
+            val clientConfig = QuicEndpointConfig.Builder().apply { runtime { crypto = KslQuicCrypto } }.build()
+            val clients = ArrayList<QuicEndpoint>()
             try {
                 withTimeout(30.seconds) {
-                    // until every loop had a refusal of its own (a new connection goes to any of them): the line is the socket's, not the loop's
+                    // until every loop had a refusal of its own (a new connection goes to any of them): the line is the socket's, not the
+                    // loop's. Each connection has a socket of its own: on Linux the kernel gives all of one address and port to one loop
                     val met = HashSet<CoroutineDispatcher>()
                     while (met.size < loops) {
                         val accepted = async { server.accept() }
+                        val client = QuicEndpoint.bind(lo, clientConfig)
+                        clients += client
                         client.connect(
                             InetSocketAddress("127.0.0.1", server.localAddress.port),
                             QuicClientConfig.Builder(CoreFixtures.client()).build(),
@@ -312,7 +316,7 @@ class RefusedDatagramTest {
                     assertTrue("errno" in said[0] && "datagramsDroppedSocket" in said[0], said[0])
                 }
             } finally {
-                client.close()
+                clients.forEach { it.close() }
                 server.close()
             }
         }

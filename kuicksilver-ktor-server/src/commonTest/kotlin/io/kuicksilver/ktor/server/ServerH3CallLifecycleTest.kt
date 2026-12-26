@@ -16,6 +16,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ClosedWriteChannelException
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3Endpoint
@@ -25,6 +26,7 @@ import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.http3Settings
 import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.quicConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -369,7 +371,13 @@ class ServerH3CallLifecycleTest {
                         val post = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/")
                         val st = c.quic.openBidi()
                         st.output.writeFully(rawHeadersFrame(rawFieldSection(post + ("content-length" to "10"))))
-                        st.output.flush()
+                        try {
+                            st.output.flush()
+                        } catch (e: ClosedWriteChannelException) {
+                            // the answer may be complete before this flush returns: the server then asks for no more of the body
+                            // (RFC 9114 section 4.1)
+                            assertEquals(Http3ErrorCode.NO_ERROR, (e.cause as? QuicException.StreamError.Stopped)?.code, "$e")
+                        }
                         val frames = withTimeout(10.seconds) { rawFrames(st.input.readFullBody()) }
                         assertEquals(
                             listOf(body),
