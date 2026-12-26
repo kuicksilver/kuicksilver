@@ -1467,7 +1467,8 @@ dropped and counted in `dropped`, so a stalled disk loses trace lines, never thr
 connection in n; `flush()` waits for what is queued and `close()` stops the writer after it. A trace is closed when its
 connection's resources are released, at the latest by `QuicEndpoint.closeAndJoin()`; the Ktor client engine's
 `client.engine.coroutineContext.job.join()` waits for that after `client.close()` ([Closing the
-client](client.md#closing-the-client)).
+client](client.md#closing-the-client)), and the Ktor server's stop waits for it and for the `flush()` of an
+`AsyncQlogSink`, so the traces are complete when a process ends on SIGTERM ([Graceful stop](server.md#graceful-stop)).
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)

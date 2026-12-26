@@ -227,6 +227,9 @@ private suspend fun KuicksilverApplicationEngine.releaseUnserved(server: ServerS
 /** How long a start waits for sockets it gives up to be released: those of a failed pair, or of its connectors when it fails. */
 internal val RELEASE_WAIT: Duration = 5.seconds
 
+/** How long a stop whose time is up still waits for its listeners to be closed ([KuicksilverApplicationEngine.stopSuspend]). */
+internal val STOP_RELEASE_WAIT: Duration = 1.seconds
+
 /**
  * Whether [e], from binding one side of an ephemeral TCP + UDP pair, may come from a port that is in use, so that another
  * pair may succeed: anything but a refused configuration (an argument or state the endpoint rejects, a TLS identity it

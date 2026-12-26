@@ -536,10 +536,16 @@ client's answer or, without one, half that time later; to say goodbye earlier or
 itself when `ApplicationStopPreparing` is raised. At the end of the grace
 period the calls still running are cancelled and the connections left are closed with H3_NO_ERROR (TCP connections still
 writing a response are aborted instead of drained); the stop then waits for those calls to end, until `timeoutMillis`
-after it began at most. As in Ktor's CIO engine, a stop with the timeout equal to the grace period, as
-`ApplicationEngine.stop()`'s defaults (500, 500) are, leaves no time for that last step: the stop may return
-while the sockets cut at the grace deadline are still closing, so pass a `timeoutMillis` above the grace period where a
-restart binds the same port at once.
+after it began at most.
+
+When the stop returns, every listener is closed, also when its time ran out and also with a timeout equal to the grace
+period, as in the defaults of `ApplicationEngine.stop()` (500, 500): the same TCP and UDP ports can be bound at once, and
+the [qlog](quic.md#qlog) traces of the connections are complete, those an `AsyncQlogSink` still held included. A stop whose
+time is up waits for that for one more second at most (a disk that hangs under a qlog trace, say), so it ends within the
+larger of the two values plus 1 s, and logs a warning if something was still open then. A second `stop` waits for the same,
+and can end the first one earlier. The stop belongs to the engine, not to its caller: where the coroutine that called
+`engine.stopSuspend` is cancelled (a handler whose client went away), only its wait ends, and the calls in flight keep their
+grace period.
 
 Handlers that block all the threads calls run on do not hold up `EmbeddedServer.stop` or its deadlines. Ktor itself needs a
 thread of `Dispatchers.IO` before some stops reach the engine, though:
@@ -566,8 +572,8 @@ update) and Ctrl-C run `EmbeddedServer.stop()` with the engine configuration's `
 // guide:ktor:stop-on-sigterm
 val server =
     embeddedServer(Kuicksilver, configure = {
-        shutdownGracePeriod = 5_000 // ms the calls in flight get to finish
-        shutdownTimeout = 10_000 // ms the stop waits at most: above the grace period, see above
+        shutdownGracePeriod = 3_000 // ms the calls in flight get to finish
+        shutdownTimeout = 4_000 // ms until the calls still running are given up; the process can take longer, see below
         tlsConnector {
             tls { this.identity = identity }
             port = 443
@@ -579,14 +585,98 @@ server.start(wait = true) // SIGTERM or Ctrl-C now stops it gracefully
 ```
 
 ```hocon
-ktor.deployment.shutdownGracePeriod = 5000
-ktor.deployment.shutdownTimeout = 10000
+ktor.deployment.shutdownGracePeriod = 3000
+ktor.deployment.shutdownTimeout = 4000
 ```
 
-Keep the grace period below the time your orchestrator waits before it kills the process (Kubernetes
-`terminationGracePeriodSeconds`, 30 s by default; `docker stop`, 10 s), so the stop finishes before a SIGKILL. A load
-balancer that still sends new connections while the pod terminates sees them refused: a `preStop` delay of a few
+The process ends later than `shutdownTimeout` when the application is slow to close. Ktor stops the engine and closes the
+application one after the other:
+
+| | The engine's stop | The application: its coroutines (`application.launch { }`) end | Together, at most |
+|---|---|---|---|
+| JVM | first: `shutdownTimeout`, plus 1 s when it runs out | after it, at most another `shutdownTimeout` | 2 × `shutdownTimeout` + 1 s |
+| Kotlin/Native | second: `shutdownTimeout`, plus 1 s when it runs out | before it, with no bound | the application's own time + `shutdownTimeout` + 1 s |
+| Kotlin/Native with [the engine first](#stopping-a-kotlinnative-server) | first, and once more after the application: at once, or as long again when a handler still blocks its thread | between the two, with no bound | the application's own time + 2 × (`shutdownTimeout` + 1 s) |
+
+Subscribers of `ApplicationStopping` and `ApplicationStopped` come on top on both: nothing bounds them. An idle server whose
+application has nothing left to do stops at once.
+
+Keep that total, not the grace period alone, below the time after which your orchestrator kills the process: 10 s for
+`docker stop`, 30 s for Kubernetes (`terminationGracePeriodSeconds`), a `preStop` delay included. Ktor's defaults (1000, 5000)
+can take 11 s on the JVM, which `docker stop` cuts. The pair above, 3000 and 4000, takes 9 s at most; under Kubernetes'
+30 s with a `preStop` delay of 5 s, 10000 and 11000 take 28 s. On Kotlin/Native, see that the application's coroutines end when
+they are cancelled.
+
+A load balancer that still sends new connections while the pod terminates sees them refused: a `preStop` delay of a few
 seconds before SIGTERM lets it notice first.
+
+### Stopping a Kotlin/Native server
+
+On Kotlin/Native Ktor (3.6.1) closes the application before it stops the engine, on the JVM after it. So there, for every
+engine, a call in flight finds closed what the application closes on `ApplicationStopping` (a connection pool, a client),
+and `call.application.async { }` fails in it, however long the grace period is. To have the engine stopped first, subscribe
+before the start, and so before the application's modules do. This is for the `main` of a Kotlin/Native program only:
+
+```kotlin
+// guide:ktor:stop-engine-first
+val server =
+    embeddedServer(Kuicksilver, configure = {
+        shutdownGracePeriod = 3_000
+        shutdownTimeout = 4_000
+        tlsConnector {
+            tls { this.identity = identity }
+            port = 443
+        }
+    }) { module() }
+server.monitor.subscribe(ApplicationStopping) {
+    server.engine.stop(server.engineConfig.shutdownGracePeriod, server.engineConfig.shutdownTimeout)
+}
+server.start(wait = true)
+```
+
+The engine does not do this by itself, because of one difference: the subscriber does not see the arguments of
+`server.stop(gracePeriodMillis, timeoutMillis)`, so with it every stop on Kotlin/Native takes the configured two values, an
+explicit `server.stop(100, 200)` too. Where you stop the server yourself with other values, call `server.engine.stop` with them
+first, then `server.stop`. Ktor stops the engine a second time after
+the application. That returns at once, unless a handler blocks its thread, which cannot be cancelled: then it takes the
+same time again, so where handlers block, 2000 and 3000 are the values for the 10 s of `docker stop`.
+
+Leave the subscriber out on the JVM. The engine is stopped first there anyway, a handler that blocks its thread makes the
+stop wait for a second `shutdownTimeout`, and `server.reload()`, which closes the application to load it again, would stop
+the engine for good. It needs the server object, so it is for `embeddedServer`, not `EngineMain`.
+
+Do not call `server.stop()` in the application's own scope (`call.application.launch { server.stop() }`) on Kotlin/Native: it
+waits for the application's coroutines, its own included, and never returns, and the server goes on serving. Use a scope of
+your own (`CoroutineScope(Dispatchers.Default).launch { server.stop() }`). With the subscriber above the engine does stop and
+`start(wait = true)` returns; the call of `stop` still does not. On the JVM such a call returns, after a whole
+`shutdownTimeout` spent on waiting for itself.
+
+### Failing in a module
+
+Do not call `exitProcess` (or `System.exit`) in a module: on the JVM the process then never ends, with any Ktor engine. The
+call waits for Ktor's shutdown hook, the hook for the start to finish, and the start for the module; SIGTERM
+does not end it either. Throw instead: the start fails, `start` throws the exception, and a `main` that lets it
+through ends the process with exit code 1. On Kotlin/Native `exitProcess` in a module ends the process at once.
+
+### Signals and exit codes
+
+What `start` registers on Kotlin/Native is Ktor's one signal handler for the process, for SIGTERM and SIGINT (Ctrl-C). It
+differs from the JVM's shutdown hooks, one per server:
+
+| | JVM | Kotlin/Native |
+|---|---|---|
+| Several servers in one process | every one stops | only the one started last stops; the others go on until the process ends, and their calls are cut |
+| `start(wait = false)`, or a server that has stopped already | the process ends once the hooks have run | the signal stops the server and does not end the process: it goes on until `main` returns |
+| A signal while the modules load | no port is opened; the modules still load to their end, then the process ends | the same |
+| Exit code after SIGTERM, after Ctrl-C | 143, 130 | 0 where `main` returns after `start(wait = true)` |
+| `exitProcess(n)` in a handler | a graceful stop first; the call that asked for it cannot end, so it takes the whole `shutdownTimeout`; exit code `n` | the process ends at once and every call in flight is cut; exit code `n` |
+| SIGHUP (a terminal that closes) | as SIGTERM | not handled: the process ends at once |
+
+- With several servers on Kotlin/Native, stop the others yourself once the last one has: after its `start(wait = true)`
+  returned.
+- After `start(wait = false)` on Kotlin/Native, end `main` yourself once the server is down.
+- systemd counts the JVM's 143 as a success with `SuccessExitStatus=143`.
+- A second SIGTERM or Ctrl-C during the stop changes nothing: the stop ends within its bounds.
 
 ## TLS on 443 and a cleartext port
 

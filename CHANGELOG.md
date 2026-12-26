@@ -14,6 +14,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Server guide: "Signals and exit codes", what a Kotlin/Native process does on SIGTERM, Ctrl-C and SIGHUP where it differs
+  from the JVM (several servers, `start(wait = false)`, during the start, exit codes, `exitProcess`).
+- Server guide: a module that has to give up throws; `exitProcess` in it hangs the process on the JVM, with any Ktor engine.
+- Server guide: "Stopping a Kotlin/Native server". Ktor closes the application there before it stops the engine, so calls
+  in flight lose what the application closes; a subscriber, for Kotlin/Native only, that gives the order of the JVM, and where not
+  to call `stop`.
+- Server and deployment guides: how long a process can take to end on SIGTERM, which is more than `shutdownTimeout` (up to
+  twice that and 1 s on the JVM), with values that fit `docker stop` and Kubernetes.
 - Ktor engines: `allowNonAsciiFieldValues` on the client and on the server (`kuicksilver.allowNonAsciiFieldValues` for
   `EngineMain`), `true` by default. With `false`, a header value with characters outside ASCII is refused before anything is
   written, over HTTP/1.1, HTTP/2 and HTTP/3 and in WebSocket and WebTransport handshakes, with an exception that names the
@@ -223,6 +231,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: a stop that runs out its time returns once the listeners are closed. The HTTP/3 endpoints were closed without
+  waiting for them, so with a call still in flight a new server on the same port could fail with "Address already in use",
+  and on the JVM a process that ended on SIGTERM could leave empty qlog files. This holds for every pair of grace period and
+  timeout, the same value for both included, and for a second stop. The wait is at most 1 s beyond the timeout. The stop also
+  waits for what an `AsyncQlogSink` still holds.
+- Ktor server: an engine stopped before its start opens no port. SIGTERM while the modules load, or a stop after a module
+  failed, bound the ports for a moment and closed them again. A start after such a stop returns at once, with a warning in
+  the log.
+- Ktor server: a stop whose caller is cancelled (`engine.stopSuspend` in a handler whose client goes away) keeps its bounds:
+  the calls in flight get the grace period, what is left is cut at its end, and the listeners are closed. Before, it went on
+  without a deadline, so an HTTP/1.1 or HTTP/2 call that never ended kept the server from ending.
 - QUIC server, `versions` with both QUIC versions: after a HelloRetryRequest the version and the client's transport
   parameters stay those of the first ClientHello. They were taken again from the second one; when that one led to another
   version, a packet protection key stayed allocated after the connection. A second ClientHello that differs from the first in
