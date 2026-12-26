@@ -1407,7 +1407,7 @@ public class ConnectionCore internal constructor(
     /**
      * The next application-visible event, null when there is none; stream events raised by the application's own reads/writes (no datagram
      * involved) are collected here too. Take them all after every call: a kept event holds memory, and one that asks for an answer
-     * ([ConnectionEvent.VerifyRequested], [ConnectionEvent.SniRequested]) holds the handshake.
+     * ([ConnectionEvent.VerifyRequested], [ConnectionEvent.SniRequested], [ConnectionEvent.TrustCommitRequested]) holds the handshake.
      */
     public fun nextEvent(): ConnectionEvent? {
         if (events.isEmpty()) drainStreamEvents()
