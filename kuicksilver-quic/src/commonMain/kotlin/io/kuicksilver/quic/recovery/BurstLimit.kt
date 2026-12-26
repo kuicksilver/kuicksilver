@@ -21,9 +21,9 @@ import kotlin.time.Duration
  *   than the burst (as CUBIC fills it, and BBR when it probes): the queue is full, not too short for the burst. The queue is the
  *   pacing rate x (the smallest RTT of the last round trip - the smallest since the last loss), which ACKs that come in batches
  *   do not raise;
- * - a fall whose losses were all spurious is taken back;
- * - it is forgotten after idle and persistent congestion ([reset]) and when no larger burst was acknowledged for [FRESH] round
- *   trips, since a path's queues change. What failed and the wait stay: they only make it smaller.
+ * - a fall whose losses were all spurious is taken back, or packets that arrive out of order would keep the bursts small;
+ * - it is forgotten after idle and persistent congestion ([reset]) and when no burst of at least half its size was acknowledged for
+ *   [FRESH] round trips, since a path's queues change. What failed and the wait stay: they only make it smaller.
  *
  * A path at which packets are lost at random keeps the initial window most of the time: such a loss looks like a burst's. Made
  * once per path, when a burst above the initial window first comes into question ([Pacer.burst]), never per packet.
@@ -147,7 +147,9 @@ internal class BurstLimit {
         acknowledged += bytes
         if (!following || acknowledged < sent) return
         following = false
-        provenAt = now
+        // half, not all of it: a burst sent in two batches may count as two (the pacing rate of a window that never lost is far
+        // above the path's), and both leave only while the limit stands
+        if (sent * 2 >= maxOf(limit, base)) provenAt = now
         if (sent + datagram <= maxOf(limit, base)) return // the limit was not used
         if (allowedSince == TimeMark.NEVER && now - waitFrom >= smoothedRtt * wait) allowedSince = now
         val next = minOf(Pacer.MAX_BURST, maxOf(limit, base) * 5 / 4)
@@ -213,16 +215,18 @@ internal class BurstLimit {
     ) {
         if (fellAt == TimeMark.NEVER || declaredAt < fellAt || --lossesSinceFall > 0) return
         fellAt = TimeMark.NEVER
-        limit = maxOf(limit, limitBefore)
         failed = failedBefore
         wait = waitBefore
         allowedSince = allowedBefore
+        if (limitBefore <= limit) return
+        limit = limitBefore
         provenAt = now
     }
 
-    /** What the path took before says nothing any more. */
+    /** What the path took before says nothing any more, nor does it when a loss before turns out spurious. */
     fun reset() {
         limit = 0
+        limitBefore = 0
         following = false
         collecting = false
     }

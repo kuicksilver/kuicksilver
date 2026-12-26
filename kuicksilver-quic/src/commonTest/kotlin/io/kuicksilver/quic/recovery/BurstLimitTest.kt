@@ -256,6 +256,36 @@ class BurstLimitTest {
         assertEquals(29_296L, s.allowed(), "there is no other fall to take back")
     }
 
+    /** RFC 9002 section 7.7: the late acknowledgment of a packet sent before persistent congestion or idle is no knowledge of the path after it. */
+    @Test fun aSpuriousLossFromBeforeAResetBringsNothingBack() {
+        val s = Sender()
+        s.rounds(9)
+        s.roundWithALoss()
+        val declared = s.now
+        s.limit.reset()
+        s.now += 2.milliseconds
+        s.limit.onSpuriousLoss(declared, s.now)
+        assertEquals(12_000L, s.allowed())
+        s.rounds(9)
+        assertEquals(65_536L, s.allowed(), "the size did not fail, so nothing waits")
+    }
+
+    /** What was learnt since the reset stays, and stays as old as it is. */
+    @Test fun aSpuriousLossFromBeforeAResetDoesNotRenewWhatWasLearntSince() {
+        val s = Sender()
+        s.rounds(3)
+        s.roundWithALoss()
+        val declared = s.now
+        s.limit.reset()
+        s.rounds(1)
+        assertEquals(15_000L, s.allowed())
+        s.now += rtt * (BurstLimit.FRESH - 1)
+        s.limit.onSpuriousLoss(declared, s.now)
+        assertEquals(15_000L, s.allowed())
+        s.now += rtt * 2
+        assertEquals(12_000L, s.allowed())
+    }
+
     /** The packets of one flight are declared lost over several ACKs, or in bursts that left before the first verdict: one failure. */
     @Test fun theLossesOfOneFlightAreOneFailure() {
         val s = Sender()
@@ -288,6 +318,23 @@ class BurstLimitTest {
         s.now += 5.minutes
         s.send(10, idle = true)
         assertEquals(12_000L, s.allowed(), "after idle")
+    }
+
+    /** Bursts a little above the initial window say nothing about 64 KiB, however many there are; those of half the limit do. */
+    @Test fun smallerBurstsDoNotKeepTheLimit() {
+        val s = Sender()
+        s.rounds(9)
+
+        fun bursts(datagrams: Int) =
+            repeat(BurstLimit.FRESH + 2) {
+                s.send(datagrams)
+                s.now += rtt
+                s.acknowledge(datagrams)
+            }
+        bursts(28)
+        assertEquals(65_536L, s.allowed(), "33 600 bytes at a time")
+        bursts(11)
+        assertTrue(s.allowed() <= 18_750L, "13 200 bytes at a time: ${s.allowed()}")
     }
 
     /** A round trip without a packet while nothing waited for the pacer is idle time; a wait for the pacer or a shorter pause is not. */
