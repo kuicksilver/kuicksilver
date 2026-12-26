@@ -363,10 +363,15 @@ quic-go, Android's platform TLS), and without it the server name of every connec
 
 ### ECH in the Ktor engines (2026-11-18)
 
-- **Where a client's configuration comes from.** Per connection: the `ech` of the HTTPS record whose endpoint it goes to
-  (RFC 9848), else `ech.configLists` of the host, else GREASE. A record's value is framing-checked by the SVCB codec (a
+- **Where a client's configuration comes from.** Per connection: `ech.configLists` of the host, else the `ech` of the HTTPS
+  record whose endpoint it goes to (RFC 9848), else GREASE (`EchRoutesOfEndpoints.of`). Until 2026-12-26 the record's went
+  first. The order was turned round because an unprotected DNS answer can be forged: the forger's key in it would have read
+  the name the application protects with a list from a source it trusts (RFC 9849 section 10.2: "any attacker which can
+  inject DNS responses [...] can supply clients with fake ECH configurations"). An outdated entry costs a retry, as section
+  6.1.6 has it; when the server disables ECH in an authenticated answer the next connection has ECH off, and the record's list
+  is not tried in between, and an answer that is not authenticated fails the connection. A record's value is framing-checked by the SVCB codec (a
   malformed one drops the RRset, RFC 9460 section 2.2) and parsed by `EchConfigList` at connect time; one without a usable
-  ECHConfig counts as none: `ech.configLists`, else GREASE (RFC 9849 section 6.1), and without a `configLists` entry its
+  ECHConfig counts as none: GREASE without a `configLists` entry (RFC 9849 section 6.1), and then its
   endpoint is left out when another record of the set has a usable `ech`. A `configLists` key no request's host can equal is refused, and so is an IP address (RFC 6066 section 3: no server name).
 - **One retry, per endpoint.** `EchRoute` holds the offer of a request's connections to one endpoint, shared by the QUIC
   and TCP sides of the race: a rejection sets the retry's offer (the retry configurations, or none: "securely disabled"),

@@ -2249,6 +2249,7 @@ class ClientCoalescingTest {
                 seen["$over, a record with ech"] = hiddenAtTheCheck(h3, record = true, recordEch = list.bytes, entry = false)
                 seen["$over, a record without ech"] = hiddenAtTheCheck(h3, record = true, recordEch = null, entry = false)
                 seen["$over, an entry"] = hiddenAtTheCheck(h3, record = false, recordEch = null, entry = true)
+                seen["$over, a record with ech and an entry"] = hiddenAtTheCheck(h3, record = true, recordEch = list.bytes, entry = true)
                 seen["$over, neither"] = hiddenAtTheCheck(h3, record = false, recordEch = null, entry = false)
             }
             assertEquals(
