@@ -1249,6 +1249,7 @@
 3.6 negative_notYetValid
 3.6a negative_not_an_ocsp_response
 3.1 negative_nothingIsBroughtForwardOnceTheServerHelloIsAcknowledged
+3.18 negative_nothingIsReadBehindAnOriginWithAZone
 3.20.1 negative_nothingQueuedOverTlsLeavesOnceTheCutConnectionIsGivenBack
 3.20 negative_nulInFieldValueFails
 3.20 negative_obsFoldInTrailersOnlyWhereAccepted
@@ -1803,6 +1804,7 @@
 3.17 negative_webTransportUnidirectionalStreamWithoutItsSessionIdIsStopped
 3.6 negative_whatAServerReceivedBeforeAFailedDrainIsDelivered
 3.2 negative_whatIsReadAfterAFailedWriteIsBounded
+3.18 negative_whatNoRecordCanHoldIsNotWritten
 3.20 negative_whitespaceBeforeTheChunkLineEndFails
 3.20 negative_whitespaceBeforeTheChunkLineEndIsRejected
 3.20 negative_whitespaceBeforeTheLineEndIsRejected

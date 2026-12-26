@@ -1974,6 +1974,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- Ktor client: an IPv6 zone in a URL (`[fe80::1%25en0]`) may hold only unreserved characters, also where it is
+  percent-encoded (RFC 6874 section 2); any other is refused with an `IOException` before a route is chosen.
+  `FileAltSvcStore` writes only records it would read back, so an origin with a zone is kept in memory only, and reads
+  nothing after an origin with a zone in a file an earlier version wrote.
 - TLS servers with an `sniSelector`: `ClientHelloInfo.serverName` is the client's server name in lower case and without a
   final dot (RFC 6066 section 3: "DNS hostnames are case-insensitive"), over TCP and QUIC, so the settings a selector gives
   a name, a client certificate included, apply however the client spells it. The check that answers 421 to a request for

@@ -461,13 +461,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-18"></a>3.18 Fallback to TCP and protocol confusion (RFC 9308 §2, §17; RFC 9114 §10.2)
 
-<details><summary>23 controls in 9 test classes</summary>
+<details><summary>25 controls in 9 test classes</summary>
 
 - `AltSvcTest`: `negative_inMemoryStoreClearForgetsEverything`
 - `CleartextPolicyHostTest`: `negative_aHostBeginningWithADotIsRefused`, `negative_aLiteralThatDoesNotParseFails`, `negative_aNonAsciiNameIsRefused`, `negative_otherIpv4EmbeddingsStayIpv6`
 - `ClientH1Test`: `negative_aNonAsciiHostIsRefusedBeforeThePolicyIsAsked`, `negative_aRuleForAnIpv4AddressHoldsForItsMappedLiteral`, `negative_aRuleForAnIpv6AddressHoldsForEverySpellingOfIt`, `negative_anAmbiguousNumericHostIsRefusedBeforeThePolicyIsAsked`, `negative_h3OnlyRefusesHttpUrls`
 - `ClientWebTransportTest`: `negative_plainHttpRefused`
-- `FileAltSvcStoreTest`: `negative_clearRemovesEveryOriginOnDisk`, `negative_networkIdSurvivesANewInstance`
+- `FileAltSvcStoreTest`: `negative_clearRemovesEveryOriginOnDisk`, `negative_networkIdSurvivesANewInstance`, `negative_nothingIsReadBehindAnOriginWithAZone`, `negative_whatNoRecordCanHoldIsNotWritten`
 - `Http3EndpointAlpnTest`: `negative_clientRefusesServerThatChoseAnotherProtocol`
 - `ServerSniTcpAlpnTest`: `negative_aClientWithoutAlpnIsRefusedForANameWithoutHttp11`, `negative_anH2NameWithoutH3GetsNoAltSvcFrame`, `negative_anH3OnlyNameIsRefusedOverTcpWithNoApplicationProtocol`, `negative_h3IsNeverSelectedOverTcp`
 - `ServerTls12JdkClientTest`: `negative_aTls12ClientWithoutAlpnIsRefusedForANameWithoutHttp11`

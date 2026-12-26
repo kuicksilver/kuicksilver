@@ -101,6 +101,18 @@ class DnsTest {
             "fe80::1%en%00",
             "[fe80::1%25%C3%A9]",
             "[fe80::1%25en%80]",
+            // an octet that decodes to no unreserved character (RFC 6874 section 2): a line end or a tab would end a
+            // record the origin is written into, `]`, `/` or `%` change what the host reads as
+            "[2001:db8::1%25x%0Ahttps%3A%2F%2Fother.test%3A443%09h3]",
+            "[fe80::1%25a%0D]",
+            "[fe80::1%25a%09b]",
+            "[fe80::1%25a%20b]",
+            "[fe80::1%25a%5D]",
+            "[fe80::1%25a%3a]",
+            "[fe80::1%25a%2f]",
+            "[fe80::1%25a%252e]",
+            "[fe80::1%25a%7f]",
+            "fe80::1%a%7C",
         )) {
             assertFailsWith<IOException>(host) { requireOneReading(host) }
         }
@@ -113,6 +125,7 @@ class DnsTest {
             "fe80::1%eth0",
             "fe80::1%3",
             "[fe80::1%25a%2Eb]",
+            "[fe80::1%25%61%5f%7e%2D9]",
         )) {
             requireOneReading(host)
         }

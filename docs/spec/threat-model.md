@@ -492,7 +492,7 @@ Pre-release status (fallback): the fallback from HTTP/3 to HTTP/1.1 uses the sam
 
 0.3.0 status (per-call diagnostics): every answered call of the client engine says why it did not go over HTTP/3 (`ProtocolDiagnostics`, docs/guide/ktor.md), and the engine logs one line per such call. The line names the method, scheme, host, port and path only: no query and no user info, which often carry tokens, and the HTTP/3 failure by its type, never a peer's reason phrase (attacker-chosen text, up to 1 KiB, that could forge log lines). The alternative's host in the line comes from a server's `Alt-Svc` header: the parser takes only an RFC 3986 host there (RFC 7838 §3), so no space, control character or line break reaches the log, and of those only a usable connection target (letters, digits, `-`, `.`, or a bracketed IPv6 address), so the legal sub-delims of a reg-name (`x),fallback=...`) cannot forge a field either; the line also replaces any other character of a host with `?` (`ProtocolDiagnosticsTest.negative_logLineEscapesHostCharacters`). Verification: `ProtocolDiagnosticsTest.negative_diagnosticsLogHasNoQuery`, `ClientDiagnosticsTest.negative_diagnosticsLogHasNoQueryThroughTheEngine`, `AltSvcTest.negative_altSvcHostThatIsNoUriHostIsSkipped`. The diagnostics live as long as their response; a broken-alternative mark keeps only a `FallbackReason`, so the bounded mark table (`negative_brokenMarksBounded`) holds no exception or connection state.
 
-- **Negative controls by name:** 23 further controls: see [controls §3.18](threat-model-controls.md#s3-18).
+- **Negative controls by name:** 25 further controls: see [controls §3.18](threat-model-controls.md#s3-18).
 
 ### 3.19 Kotlin/Native TCP bind and connect addresses
 

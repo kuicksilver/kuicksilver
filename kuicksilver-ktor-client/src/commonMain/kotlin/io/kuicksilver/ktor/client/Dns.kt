@@ -377,7 +377,7 @@ internal fun numericAnswer(
  * Fails with an [IOException] when the URL host [urlHost] is address text that platforms read differently, or no address
  * at all: a numeric IPv4 form inet_aton reads as octal or hex or that does not fit 32 bits (`010.0.0.1`, `0x7f.1`,
  * `4294967296`; [numericAnswer] refuses the same), or IPv6 text that is no literal, or whose zone is not text of unreserved
- * characters and percent-encoded octets (the grammar RFC 6874 gave; RFC 9844 obsoletes zones in URIs, so taking one at
+ * characters, each as it is or percent-encoded ([isZoneText]; RFC 9844 obsoletes zones in URIs, so taking one at
  * all is a leniency for local use, as curl's: the zone never goes in a request, [wireHost]). It also refuses text that a proxy or a platform could decode or map
  * to another host: a percent-encoded name (RFC 3986 section 3.2.2 lets `%31%32%37.0.0.1` stand for `127.0.0.1`, which
  * Ktor's `Url` keeps as written) and a name with non-ASCII characters (`１２７.0.0.1`, `bücher.test`). The engine does
@@ -397,7 +397,7 @@ internal fun requireOneReading(urlHost: String) {
         if (parseIpLiteral(host) == null) throw IOException("$urlHost is not an IP address")
         val percent = host.indexOf('%')
         if (percent >= 0 && !isZoneText(urlZone(host.substring(percent + 1)))) {
-            throw IOException("$urlHost is not an IP address: its zone is not unreserved or percent-encoded ASCII text (no NUL)")
+            throw IOException("$urlHost is not an IP address: its zone has a character that is not unreserved (RFC 6874 section 2)")
         }
         return
     }
@@ -431,9 +431,10 @@ internal fun requireOneReading(urlHost: String) {
 }
 
 /**
- * `1*( unreserved / pct-encoded )` in ASCII: the zone text the engine takes (the grammar of the obsoleted RFC 6874), its
- * percent-encoded octets ASCII other than NUL: a NUL would end the zone early in the platform's scope lookup (a C
- * string), and an octet of 0x80 or more names no interface in ASCII.
+ * `1*( unreserved / pct-encoded )` whose octets all decode to unreserved characters: the zone text the engine takes. That
+ * is the grammar of the obsoleted RFC 6874 (section 2) without the octets it had encoded because a URI cannot hold them:
+ * the decoded zone ([socketHost]) is part of the text an origin, a socket address and a log line are made of, where a
+ * line end, a tab, a bracket or a NUL would be read as the end of the zone, and no interface is named with one.
  */
 private fun isZoneText(zone: String): Boolean {
     if (zone.isEmpty()) return false
@@ -443,16 +444,18 @@ private fun isZoneText(zone: String): Boolean {
         if (c == '%') {
             if (i + 2 >= zone.length) return false
             if (!isHexDigit(zone[i + 1]) || !isHexDigit(zone[i + 2])) return false
-            val octet = zone.substring(i + 1, i + 3).toInt(16)
-            if (octet == 0 || octet >= 0x80) return false
+            if (!isUnreserved(zone.substring(i + 1, i + 3).toInt(16).toChar())) return false
             i += 3
         } else {
-            if (!(c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-' || c == '.' || c == '_' || c == '~')) return false
+            if (!isUnreserved(c)) return false
             i++
         }
     }
     return true
 }
+
+/** RFC 3986 section 2.3 `unreserved`. */
+private fun isUnreserved(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-' || c == '.' || c == '_' || c == '~'
 
 private fun isHexDigit(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
 
