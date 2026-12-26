@@ -66,7 +66,8 @@ class UnspecifiedTargetTest {
                                     }
                                 }
                             val said = assertIs<IOException>(e.cause).message.orEmpty()
-                            assertTrue(to.toString() in said && "unspecified address" in said && "127.0.0.1" in said, said)
+                            // each platform writes the address in its own way
+                            assertTrue("4433" in said && "unspecified address" in said && "127.0.0.1" in said, said)
                         }
                     }
                 } finally {

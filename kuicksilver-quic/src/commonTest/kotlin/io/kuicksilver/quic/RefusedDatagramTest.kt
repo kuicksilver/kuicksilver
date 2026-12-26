@@ -252,14 +252,13 @@ class RefusedDatagramTest {
                         }
                     }
                 } finally {
-                    client.close()
-                    server.close()
+                    client.closeAndJoin()
+                    server.closeAndJoin() // its loop has sent its last, so the counts below are of one moment
                 }
                 val stats = server.stats
                 assertEquals(io.total.toLong(), stats.datagramsDroppedSocket, "$loops loops: $stats")
                 assertEquals(if (throwing) io.total.toLong() else 0L, stats.sendFailures, "$loops loops")
-                // the CONNECTION_CLOSE of the endpoint's close is not among them
-                assertTrue(stats.datagramsSent <= io.answered - io.total, "$loops loops: a refused slot is not counted as sent")
+                assertEquals((io.answered - io.total).toLong(), stats.datagramsSent, "$loops loops: the others are counted as sent")
             }
         }
 
