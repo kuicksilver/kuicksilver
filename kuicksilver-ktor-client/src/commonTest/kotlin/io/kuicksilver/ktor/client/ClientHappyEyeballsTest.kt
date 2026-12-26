@@ -170,6 +170,45 @@ class ClientHappyEyeballsTest {
             }
         }
 
+    /**
+     * What docs/guide/client.md says: over TCP the first address that accepts the connection is the one, so its refused
+     * certificate ends the call (RFC 8305 sections 5 and 9.2); a QUIC handshake includes TLS, so the race goes on.
+     */
+    @Test fun theFirstTcpConnectionIsTheOneAndQuicGoesOn() =
+        h3Test {
+            if (!ipv6LoopbackAvailable()) return@h3Test println("theFirstTcpConnectionIsTheOneAndQuicGoesOn: no IPv6 loopback, skipped")
+            val expired = TlsIdentity.fromDer(listOf(TestCerts.expired), TestCerts.expiredKey.copyOf())
+            val serve: io.ktor.server.application.Application.() -> Unit = { routing { get("/") { call.respondText("ok") } } }
+            val (good, bad, port) =
+                bindOnSamePort(
+                    { p -> testServer(port = p, module = serve).let { (s, bound) -> s to bound } },
+                    { it.stop(100, 500) },
+                    { p ->
+                        testServer(host = "::1", port = p, tls = { tls { identity = expired } }, module = serve)
+                            .let { (s, bound) -> s to bound }
+                    },
+                    { it.stop(100, 500) },
+                )
+            try {
+                for (discovery in listOf(null, Http3Discovery.H3Only)) {
+                    testClient(discovery, engine = {
+                        connectTimeout = 60.seconds
+                        familyResolverForTest = { _, v6 -> listOf(if (v6) loopback6 else loopback4) }
+                    }).use { c ->
+                        val r = runCatching { c.get("https://server.test:$port/").bodyAsText() }
+                        if (discovery == null) {
+                            assertTrue(r.isFailure && r.exceptionOrNull() !is ConnectTimeoutException, "$r")
+                        } else {
+                            assertEquals("ok", r.getOrThrow())
+                        }
+                    }
+                }
+            } finally {
+                bad.stop(100, 500)
+                good.stop(100, 500)
+            }
+        }
+
     /** Over TCP too the failure is that of the address the host has a route to, also when the other one fails last. */
     @Test fun negative_tcpReportsTheFailureOfTheAddressWithARoute() =
         clientTest {

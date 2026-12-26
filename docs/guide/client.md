@@ -464,6 +464,11 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   wins; the other attempts are cancelled, and one that connected anyway is closed. So an address that drops connection
   attempts silently costs 250 ms, not the request's connect timeout, which bounds all attempts together.
   `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another.
+- **What counts as connected.** Over TCP, the TCP handshake: the first address that accepts the connection is the one, and the
+  TLS handshake runs there alone. If that server then refuses TLS, shows a certificate that is not accepted or never answers,
+  the call fails (a server that never answers: with `ConnectTimeoutException`) and no other address is tried. Over HTTP/3
+  the QUIC handshake counts, TLS included, so an address that fails there or stays silent leaves the race to the others.
+  An origin whose addresses are not equally healthy above TCP is best repaired in its DNS.
 - **HTTP/3.** QUIC handshakes race over the addresses in the same way, so a family that drops UDP costs one attempt
   delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. An address the host has no route
   to costs no delay: the next one does not wait for it, and once the addresses with a route have failed the setup ends
