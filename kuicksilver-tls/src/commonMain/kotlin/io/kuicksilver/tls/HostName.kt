@@ -2,12 +2,22 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.tls
 
+import io.kuicksilver.annotations.InternalKuicksilverApi
+import kotlin.concurrent.Volatile
+
+/** Tests: how a client spells the DNS name it sends as SNI, which other clients need not normalize; null for the normalized name. */
+@InternalKuicksilverApi
+@Volatile
+public var sniSpellingForTest: ((String) -> String)? = null
+
 /** The server_name a client sends: its normalized [TlsConfig.serverName], never an IP literal (RFC 6066 section 3), whatever the reference identifier is. */
+@OptIn(InternalKuicksilverApi::class)
 internal fun sniOf(config: TlsConfig): String? =
     config.serverName
         ?.let { HostName.normalize(it) }
         ?.takeIf { !it.isIpLiteral }
         ?.value
+        ?.let { sniSpellingForTest?.invoke(it) ?: it }
 
 /**
  * A reference identifier (RFC 9525): a DNS-ID or an IP-ID. Normalization: ASCII lower case, one trailing dot removed,

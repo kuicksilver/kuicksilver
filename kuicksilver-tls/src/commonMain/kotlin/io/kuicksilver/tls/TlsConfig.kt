@@ -642,7 +642,9 @@ public inline fun tlsConfig(
 /**
  * What a server's [TlsConfig.sniSelector] sees.
  *
- * @property serverName the host name from the client's SNI extension (RFC 6066), or null when it sent none; unverified input.
+ * @property serverName the host name from the client's SNI extension (RFC 6066 section 3), in lower case and without a final
+ *   dot however the client wrote it, since DNS names have no case; null when it sent none. Unverified input. Compare it with
+ *   lower-case names.
  * @property alpn the protocols the client offers (RFC 7301), in its preference order; empty without ALPN.
  * @property signatureSchemes the TLS SignatureScheme code points of `signature_algorithms` (RFC 9846 section 4.3.3), e.g.
  *   `0x0403` for ecdsa_secp256r1_sha256, so the selector can pick an identity whose key the client can verify.

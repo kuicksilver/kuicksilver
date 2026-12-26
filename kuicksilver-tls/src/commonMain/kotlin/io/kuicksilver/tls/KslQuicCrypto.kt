@@ -524,14 +524,7 @@ internal class KslQuicTlsSession(
 
             KslConst.WANT_SNI -> {
                 sniPending = true
-                val ch = Ksl.sslClientHello(s())
-                DriveResult.WantSni(
-                    ClientHelloInfo(
-                        ch.serverName,
-                        TlsConnection.parseAlpn(ch.alpnWire),
-                        TlsConnection.parseU16List(ch.signatureAlgorithmsWire),
-                    ),
-                )
+                DriveResult.WantSni(clientHelloInfo(Ksl.sslClientHello(s())))
             }
 
             else -> {

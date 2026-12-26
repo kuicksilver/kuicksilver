@@ -177,7 +177,7 @@ public class TlsConnection private constructor(
 
     /**
      * A server whose [TlsConfig.sniSelector] chose this connection's identity and settings: the server_name of the
-     * ClientHello it chose them for (RFC 6066 section 3; unverified input), null when the ClientHello carried none or no
+     * ClientHello it chose them for ([ClientHelloInfo.serverName]; unverified input), null when the ClientHello carried none or no
      * selector ran. The server engine holds requests on the connection to that name (RFC 9110 section 7.4).
      */
     @InternalKuicksilverApi
@@ -557,8 +557,8 @@ public class TlsConnection private constructor(
     private suspend fun selectIdentity() {
         if (config.sniSelector == null) throw TlsException.Config("ksl paused for SNI without a selector")
         val ch = Ksl.sslClientHello(s())
-        val info = ClientHelloInfo(ch.serverName, parseAlpn(ch.alpnWire), parseU16List(ch.signatureAlgorithmsWire))
-        selectedFor = ch.serverName
+        val info = clientHelloInfo(ch)
+        selectedFor = info.serverName
         // decided first, resumed once: what the selector or the override's context throws is an alert to the client (RFC
         // 9846 section 6.2), never an exception that leaves the handshake paused and the client waiting
         var override: ServerTlsOverride? = null

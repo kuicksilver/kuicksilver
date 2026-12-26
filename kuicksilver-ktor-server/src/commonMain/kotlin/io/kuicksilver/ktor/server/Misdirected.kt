@@ -30,13 +30,21 @@ internal class AuthorityCheck(
         scheme: String?,
         authority: String?,
     ): String? = misdirected(local, scheme, authority, trustedGateway, sni)
+
+    /**
+     * As [rejection] for a CONNECT over HTTP/1.1 with [host] in its Host field, which names a tunnel's destination and no
+     * origin, so the certificate says nothing about it. The application's handlers see the request all the same (only a 2xx
+     * is replaced by a 501), and Ktor's `host()` matches its Host: on a connection an `sniSelector` set up, it must not reach
+     * the handlers of another name.
+     */
+    fun connectRejection(host: String?): String? = if (sni == null) null else misdirected(local, "https", host, trustedGateway, sni)
 }
 
 /**
  * A connection whose identity and TLS settings (client certificates, their trust) a connector's `sniSelector` chose for the
  * ClientHello's server_name [serverName] (null: it carried none). The selector may give every name a policy of its own,
  * and which one another name would get is not known without asking it again, so a request on this connection must be for
- * the name the policy was chosen for: a DNS name equal to [serverName], or an IP literal when there was no SNI (a client
+ * the name the policy was chosen for: a DNS name equal to [serverName] (`ClientHelloInfo.serverName`, the selector's text), or an IP literal when there was no SNI (a client
  * sends none for an address, RFC 6066 section 3). Otherwise a client could reach a name that requires a client
  * certificate over a connection that asked for none, or the other way round: the connection context does not match the
  * request (RFC 9110 sections 7.4 and 15.5.20). nginx (`ssl_verify_client`) and Caddy (`strict_sni_host`) reject such
@@ -45,18 +53,11 @@ internal class AuthorityCheck(
 internal class SniChoice(
     val serverName: String?,
 ) {
-    private val name: HostName? =
-        serverName?.let {
-            try {
-                HostName.normalize(it)
-            } catch (_: TlsException) {
-                null
-            }
-        }
-    private val valid = serverName == null || name != null
-
-    /** Whether a request for [host] may use this connection. */
-    fun allows(host: HostName): Boolean = valid && if (host.isIpLiteral) serverName == null else host == name
+    /**
+     * Whether a request for [host] may use this connection. [serverName] is compared as the selector saw it (lower case, no
+     * final dot): normalizing it here once more would take a name for [host] that the selector took for another one.
+     */
+    fun allows(host: HostName): Boolean = if (host.isIpLiteral) serverName == null else host.value == serverName
 }
 
 /**

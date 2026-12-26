@@ -390,7 +390,9 @@ protocol, and the `Alt-Svc` its TCP responses carry leads to a QUIC endpoint tha
 function: it may look the identity up (a cache, a store); on QUIC it runs off the connection's loop while that handshake
 waits, and a handshake that times out meanwhile cancels it. On QUIC it runs for each new connection's ClientHello, before
 the client's address is validated (as RFC 9001 section 4.3 notes, a server that parses the ClientHello to decide can
-require a Retry first): keep it cheap, or let `http3 { endpoint { admission } }` ask unvalidated clients for a Retry. A ClientHello without a server name (a client that connected
+require a Retry first): keep it cheap, or let `http3 { endpoint { admission } }` ask unvalidated clients for a Retry. The name comes in lower case and
+without a final dot however the client wrote it (RFC 6066 section 3: "DNS hostnames are case-insensitive"), so compare it
+with lower-case names. A ClientHello without a server name (a client that connected
 to an address) reaches it with `serverName == null`, and `null` from it then means the connector's own identity
 (`defaultIdentity`). An answer's `alpn` restricts its name: without one the name gets every protocol of the connector;
 with one TCP negotiates from that list without `h3` (which identifies HTTP/3 over QUIC only, RFC 9114 section 3.1; a list

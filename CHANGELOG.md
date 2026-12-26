@@ -1974,6 +1974,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- TLS servers with an `sniSelector`: `ClientHelloInfo.serverName` is the client's server name in lower case and without a
+  final dot (RFC 6066 section 3: "DNS hostnames are case-insensitive"), over TCP and QUIC, so the settings a selector gives
+  a name, a client certificate included, apply however the client spells it. The check that answers 421 to a request for
+  another name compares the same text, session tickets are bound to it, and the check covers an HTTP/1.1 `CONNECT` by its
+  `Host` field. A selector whose `else` branch answers `null` was not affected.
 - Ktor client: a host's `tls { ech { configLists } }` entry is offered also when the HTTPS record its connection goes to has
   an `ech` parameter without an ECHConfig this client can use, over TCP and QUIC, for WebSockets and WebTransport sessions,
   through proxies and in 0-RTT. Such a record's `ech` counts as none; a usable one still goes before the entry.

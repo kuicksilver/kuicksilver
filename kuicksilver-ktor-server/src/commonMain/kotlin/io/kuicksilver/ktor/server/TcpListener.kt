@@ -814,7 +814,7 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
         val targetScheme = if (absolute != null) request.uri.toString().substringBefore(':') else scheme
         val misdirected =
             if (request.method.value == "CONNECT") {
-                null
+                authorityCheck.connectRejection(request.headers[HttpHeaders.Host]?.toString())
             } else {
                 authorityCheck.rejection(targetScheme, absolute?.first ?: request.headers[HttpHeaders.Host]?.toString())
             }
@@ -925,7 +925,7 @@ private suspend fun respondFromEngine(
 ) {
     try {
         val close =
-            scope.closing() ||
+            scope.closing() || request.method.value == "CONNECT" || // RFC 9931 section 8: a refused CONNECT ends it
                 requestEndsConnection(HttpProtocolVersion.parse(request.version), scope.fields.getAll(HttpHeaders.Connection).orEmpty())
         val head =
             "HTTP/1.1 ${status.value} ${status.description}\r\nDate: ${httpDateNow()}\r\nContent-Length: 0\r\n" +

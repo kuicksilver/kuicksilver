@@ -704,12 +704,12 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ### <a id="s3-23-2"></a>3.23.2 Connection coalescing on the client (RFC 9113 §9.1.1, RFC 9114 §3.3; CWE-295, CWE-346)
 
-<details><summary>20 controls in 4 test classes</summary>
+<details><summary>25 controls in 4 test classes</summary>
 
 - `ClientH3ConnectionReuseTest`: `negative_alternativeOfAnotherAddressIsNotReused`, `negative_originsAtOneAddressGetAConnectionAndTlsConfigurationEach`
 - `ConnectionReuseTest`: `negative_noChainOrAServerConfigurationIsRefused`
 - `ServerIdentityReloadTest`: `negative_misdirectedCheckUsesEachConnectionsOwnLeaf`
-- `ServerMisdirectedRequestTest`: `negative_h1CertificateChosenBySniIsTheOneChecked`, `negative_h1HostTheCertificateDoesNotNameGets421`, `negative_h1HostsTheCertificateDoesNotName`, `negative_h1HttpTargetForStricterSniPolicyGets421`, `negative_h1HttpTargetOnTlsConnectionIsChecked`, `negative_h1MisdirectedNeverRunsTheApplicationPipelines`, `negative_h1MisdirectedWithContentThenPipelinedRequest`, `negative_h1MisdirectedWithExpectContinueSendsNo100AndCloses`, `negative_h1RequestForAnotherSniPolicyOnStrictConnectionGets421`, `negative_h1RequestForStricterSniPolicyOnLaxConnectionGets421`, `negative_h2CoalescedRequestGets421AndConnectionStaysUsable`, `negative_h2HttpSchemeOnTlsConnectionIsChecked`, `negative_h2RequestForAnotherSniPolicyGets421`, `negative_h3CoalescedRequestGets421AndConnectionStaysUsable`, `negative_h3RequestForAnotherSniPolicyGets421`, `negative_plainConnectorRejectsAbsoluteFormHttps`
+- `ServerMisdirectedRequestTest`: `negative_aResumedConnectionServesItsOwnNameOnly`, `negative_h1CertificateChosenBySniIsTheOneChecked`, `negative_h1ConnectForAnotherSniPolicyGets421`, `negative_h1HostTheCertificateDoesNotNameGets421`, `negative_h1HostsTheCertificateDoesNotName`, `negative_h1HttpTargetForStricterSniPolicyGets421`, `negative_h1HttpTargetOnTlsConnectionIsChecked`, `negative_h1MisdirectedNeverRunsTheApplicationPipelines`, `negative_h1MisdirectedWithContentThenPipelinedRequest`, `negative_h1MisdirectedWithExpectContinueSendsNo100AndCloses`, `negative_h1PolicyOfANameHoldsForEverySpellingOfTheSni`, `negative_h1RequestForAnotherSniPolicyOnStrictConnectionGets421`, `negative_h1RequestForStricterSniPolicyOnLaxConnectionGets421`, `negative_h2CoalescedRequestGets421AndConnectionStaysUsable`, `negative_h2HttpSchemeOnTlsConnectionIsChecked`, `negative_h2PolicyOfANameHoldsForEverySpellingOfTheSni`, `negative_h2RequestForAnotherSniPolicyGets421`, `negative_h3CoalescedRequestGets421AndConnectionStaysUsable`, `negative_h3PolicyOfANameHoldsForEverySpellingOfTheSni`, `negative_h3RequestForAnotherSniPolicyGets421`, `negative_plainConnectorRejectsAbsoluteFormHttps`
 
 </details>
 

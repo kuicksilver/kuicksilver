@@ -14,6 +14,8 @@ import io.ktor.server.request.httpVersion
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http2.Http2Settings
@@ -31,6 +33,7 @@ import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.coroutineScope
+import kotlinx.io.readString
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -477,6 +480,165 @@ class ServerMisdirectedRequestTest {
                     h2Statuses(port, via("a.wild.test", withCertificate = true, alpn = "h2"), listOf("server.test", "a.wild.test:$port")),
                 )
                 assertCalls(2, seen)
+            } finally {
+                server.stopSuspend(0, 1000)
+            }
+        }
+
+    /** Spellings of `a.wild.test` a client may send as SNI: a DNS name has no case, and one final dot names the same host. */
+    private val strictSpellings = listOf("A.WILD.TEST", "a.Wild.test", "a.wild.test.", "A.wild.TEST.")
+
+    /** Names that are not `a.wild.test`, though a lenient reading makes it of them. */
+    private val nearSpellings = listOf("a.wild.test..", " a.wild.test", "a.wild.test ", "\ta.wild.test", ".a.wild.test")
+
+    /** Runs [block] with clients that send their DNS server name as [spelling]. */
+    private suspend fun <T> sendingSni(
+        spelling: String,
+        block: suspend () -> T,
+    ): T {
+        io.kuicksilver.tls.sniSpellingForTest = { spelling }
+        try {
+            return block()
+        } finally {
+            io.kuicksilver.tls.sniSpellingForTest = null
+        }
+    }
+
+    /**
+     * RFC 6066 section 3: "DNS hostnames are case-insensitive", and HostName has no trailing dot. The selector is asked for
+     * the one spelling the 421 check compares, so the policy it has for `a.wild.test` is in effect however the client spells
+     * the name; a name that is not that host gets the other policy and no request for `a.wild.test`.
+     */
+    @Test fun negative_h1PolicyOfANameHoldsForEverySpellingOfTheSni() =
+        serverTest {
+            val (server, port, seen) = sniPolicyServer()
+            try {
+                for (spelling in strictSpellings) {
+                    assertFailsWith<Throwable>("SNI '$spelling' without a client certificate") {
+                        sendingSni(spelling) { h1Status(port, "a.wild.test", via("a.wild.test")) }
+                    }
+                    assertEquals("200", sendingSni(spelling) { h1Status(port, "a.wild.test", via("a.wild.test", withCertificate = true)) })
+                }
+                assertCalls(strictSpellings.size, seen, "only the requests with a client certificate")
+                for (spelling in nearSpellings) {
+                    // refused in the handshake or by the 421, never served
+                    val r = runCatching { sendingSni(spelling) { h1Status(port, "a.wild.test", via("a.wild.test")) } }
+                    assertTrue(r.getOrDefault("421") == "421", "SNI '$spelling': $r")
+                }
+                assertCalls(strictSpellings.size, seen, "no request over another name's policy")
+            } finally {
+                server.stopSuspend(0, 1000)
+            }
+        }
+
+    /** The same over HTTP/2. */
+    @Test fun negative_h2PolicyOfANameHoldsForEverySpellingOfTheSni() =
+        serverTest {
+            val (server, port, seen) = sniPolicyServer(http2 = true)
+            try {
+                for (spelling in strictSpellings) {
+                    assertFailsWith<Throwable>("SNI '$spelling' without a client certificate") {
+                        sendingSni(spelling) { h2Statuses(port, via("a.wild.test", alpn = "h2"), listOf("a.wild.test")) }
+                    }
+                }
+                for (spelling in nearSpellings) {
+                    val r =
+                        runCatching { sendingSni(spelling) { h2Statuses(port, via("a.wild.test", alpn = "h2"), listOf("a.wild.test")) } }
+                    assertTrue(r.getOrDefault(listOf(421)) == listOf(421), "SNI '$spelling': $r")
+                }
+                assertCalls(0, seen)
+            } finally {
+                server.stopSuspend(0, 1000)
+            }
+        }
+
+    /** The same over HTTP/3. */
+    @Test fun negative_h3PolicyOfANameHoldsForEverySpellingOfTheSni() =
+        h3ServerTest {
+            val (server, port, seen) = sniPolicyServer(http3 = true)
+            val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+
+            suspend fun ask(withCertificate: Boolean): Int {
+                val c = ep.connect(InetSocketAddress("127.0.0.1", port), via("a.wild.test", withCertificate, alpn = "h3"))
+                try {
+                    return c.request(http3Request("GET", "a.wild.test", "/")).status
+                } finally {
+                    c.close()
+                }
+            }
+            try {
+                for (spelling in strictSpellings) {
+                    assertFailsWith<Throwable>("SNI '$spelling' without a client certificate") { sendingSni(spelling) { ask(false) } }
+                    assertEquals(200, sendingSni(spelling) { ask(true) })
+                }
+                for (spelling in nearSpellings) {
+                    val r = runCatching { sendingSni(spelling) { ask(false) } }
+                    assertTrue(r.getOrDefault(421) == 421, "SNI '$spelling': $r")
+                }
+                assertCalls(strictSpellings.size, seen, "only the requests with a client certificate")
+            } finally {
+                ep.close()
+                server.stopSuspend(0, 1000)
+            }
+        }
+
+    /**
+     * A resumed session runs under the settings of its own ClientHello's name: the second connection for `server.test`
+     * resumes the first one's session and still carries no request for `a.wild.test`.
+     */
+    @Test fun negative_aResumedConnectionServesItsOwnNameOnly() =
+        serverTest {
+            val (server, port, seen) = sniPolicyServer(http2 = true)
+            val selector = SelectorManager(Dispatchers.IO)
+            val cache = io.kuicksilver.tls.SessionCache()
+            try {
+                var resumed = false
+                for (attempt in 0 until 3) {
+                    val tcp = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                    val t =
+                        io.kuicksilver.tls.TlsConnection.client(
+                            tcp.openReadChannel(),
+                            tcp.openWriteChannel(),
+                            via("server.test"),
+                            Dispatchers.Default,
+                            cache,
+                        )
+                    try {
+                        resumed = resumed || t.sessionReused
+                        t.output.writeStringUtf8("GET / HTTP/1.1\r\nHost: a.wild.test\r\nConnection: close\r\n\r\n")
+                        t.output.flush()
+                        val r = t.input.readBuffer().readString()
+                        assertEquals("421", status(r), "attempt $attempt, resumed ${t.sessionReused}\n$r")
+                    } finally {
+                        t.close()
+                        tcp.close()
+                    }
+                }
+                assertTrue(resumed, "a later connection resumed the session")
+                assertCalls(0, seen)
+            } finally {
+                cache.close()
+                selector.close()
+                server.stopSuspend(0, 1000)
+            }
+        }
+
+    /**
+     * HTTP/1.1 hands a CONNECT to the application, whose `host()` routes match its Host field: it must not reach the handlers
+     * of `a.wild.test` over the connection of another name either. The refusal ends the connection (RFC 9931 section 8).
+     * Without a Host field (HTTP/1.0) the application sees the connection's own address, never that name.
+     */
+    @Test fun negative_h1ConnectForAnotherSniPolicyGets421() =
+        serverTest {
+            val (server, port, seen) = sniPolicyServer()
+            try {
+                val r = rawHttp(port, "CONNECT a.wild.test:443 HTTP/1.1\r\nHost: a.wild.test\r\n\r\n", via("server.test"))
+                assertEquals("421", status(r), r)
+                assertTrue("\r\nConnection: close\r\n" in r, r)
+                assertCalls(0, seen)
+                val none = rawHttp(port, "GET / HTTP/1.0\r\n\r\n", via("server.test"))
+                assertTrue(none.startsWith("HTTP/1.1 200 "), none)
+                assertTrue(seen.toString().startsWith("[127.0.0.1:"), "$seen")
             } finally {
                 server.stopSuspend(0, 1000)
             }

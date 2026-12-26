@@ -213,7 +213,7 @@ The Ktor server engine can watch the CA file too: `tls { clientCaFile(path); rel
 
 A server's `sniSelector` chooses each handshake's identity from the ClientHello (RFC 6066 section 3), over TCP
 (`TlsConnection`) and QUIC (`QuicTlsSession`, HTTP/3) alike. It sees a `ClientHelloInfo` (the server name, null without
-SNI; the ALPN offer; the signature schemes) while the handshake is paused, and returns a
+SNI, in lower case and without a final dot; the ALPN offer; the signature schemes) while the handshake is paused, and returns a
 `ServerTlsOverride(identity, alpn, clientAuth, trust)` (with `ocspStapling` and `keyExchangeGroups`, experimental) or
 null:
 

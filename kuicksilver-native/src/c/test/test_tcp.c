@@ -1466,7 +1466,7 @@ static int on_vhost(ksl_ssl *s, int rc, void *arg) {
             pick = v->a;
         else if (ch.sni_len == 11 && !memcmp(ch.sni, "SERVER.TEST", 11))
             pick = v->b; /* host names compare case-insensitively */
-        else if (ch.sni_len == 11 && !memcmp(ch.sni, "server.test", 11))
+        else if (ch.sni_len >= 11 && ch.sni_len <= 13 && !memcmp(ch.sni, "server.test..", ch.sni_len))
             pick = v->b;
     }
     return ksl_ssl_sni_resume(s, pick, pick ? 0 : 112) == KSL_OK;
@@ -1552,6 +1552,30 @@ static void test_ticket_bound_to_server_name(void) {
     CHECK(tcp_pump(c, s, on_vhost, &v) == KSL_OK && ksl_ssl_get(s, KSL_GET_SESSION_REUSED, &reused, 1, &n) == KSL_OK &&
               reused == 1,
           "control: server.test (b)'s ticket resumes under SERVER.TEST");
+    ksl_session *dotted = client_session_after(c);
+    CHECK(dotted != NULL, "the resumption renewed server.test (b)'s ticket");
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
+    /* one final dot names the same host (the selector is asked for the same name); a second one does not. The tickets go in
+       through OpenSSL directly: ksl's client normalizes no name here */
+    c = tcp_client(cc, "server.test.");
+    s = ksl_ssl_new(base, KSL_MODE_TCP);
+    SSL_set_session(ksl_ssl_raw_for_test(c), (SSL_SESSION *)dotted);
+    CHECK(tcp_pump(c, s, on_vhost, &v) == KSL_OK && ksl_ssl_get(s, KSL_GET_SESSION_REUSED, &reused, 1, &n) == KSL_OK &&
+              reused == 1,
+          "control: server.test (b)'s ticket resumes under server.test.");
+    ksl_session_free(dotted);
+    dotted = client_session_after(c);
+    CHECK(dotted != NULL, "the resumption renewed the ticket again");
+    ksl_ssl_free(c);
+    ksl_ssl_free(s);
+    c = tcp_client(cc, "server.test..");
+    s = ksl_ssl_new(base, KSL_MODE_TCP);
+    SSL_set_session(ksl_ssl_raw_for_test(c), (SSL_SESSION *)dotted);
+    CHECK(tcp_pump(c, s, on_vhost, &v) == KSL_OK && ksl_ssl_get(s, KSL_GET_SESSION_REUSED, &reused, 1, &n) == KSL_OK &&
+              reused == 0,
+          "negative: server.test (b)'s ticket does not resume under a name with two final dots");
+    ksl_session_free(dotted);
     ksl_ssl_free(c);
     ksl_ssl_free(s);
     /* no server name at all is a different name too */
