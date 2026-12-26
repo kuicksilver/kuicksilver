@@ -1549,7 +1549,7 @@ class ConnectUdpTest {
             val config = { f: suspend (InetSocketAddress) -> io.kuicksilver.quic.DatagramIo ->
                 UdpProxyConfig(targetFilter = UdpTargetFilter.AllowAll, socketFactory = { a -> ThrowingClose(f(a)) {} })
             }
-            ProxyRig(H3Pair.open(serverSettings = proxySettings, serverLogger = logger), config).use { r ->
+            ProxyRig(H3Pair.open(serverSettings = proxySettings, serverLogger = logger), configure = config).use { r ->
                 repeat(3) {
                     val served = async { r.proxy.serve(r.pair.server.acceptRequest()) }
                     r.pair.client
@@ -1570,7 +1570,7 @@ class ConnectUdpTest {
             val config = { f: suspend (InetSocketAddress) -> io.kuicksilver.quic.DatagramIo ->
                 UdpProxyConfig(targetFilter = UdpTargetFilter.AllowAll, socketFactory = { a -> ThrowingClose(f(a)) { closed++ } })
             }
-            ProxyRig(H3Pair.open(serverSettings = proxySettings), config).use { r ->
+            ProxyRig(H3Pair.open(serverSettings = proxySettings), configure = config).use { r ->
                 val served = async { runCatching { r.proxy.serve(r.pair.server.acceptRequest()) } }
                 val t = r.pair.client.connectUdp(template, "192.0.2.50", 5000)
                 t.close()
