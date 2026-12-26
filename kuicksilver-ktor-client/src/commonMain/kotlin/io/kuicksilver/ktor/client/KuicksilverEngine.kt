@@ -166,11 +166,11 @@ internal class KuicksilverEngine(
             }
         }
 
-        // the proxies' own entries, as a connection to that proxy takes them; its server name is the host as it is
+        // the proxies' own entries, as a connection to that proxy takes them
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         config.proxies.tlsBlock?.let { block ->
             val ech = ClientTlsConfig().apply { trust = proxyTrustOf(config.tls.trust) }.apply(block).ech
-            ech.checkConfigLists("proxies", serverName = { it }) { host, _ -> config.proxyTlsConfigFor(host) }
+            ech.checkConfigLists("proxies") { host, _ -> config.proxyTlsConfigFor(host) }
         }
     }
 

@@ -1452,7 +1452,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   never falls back to a connection without it (§5.1): not to the origin, an appended AliasMode endpoint or an Alt-Svc
   alternative without its own `ech`. A record's `ech` without a usable ECHConfig counts as none: a `configLists` entry of
   the host is offered then, and without one the endpoint is left out when another record of the set has a usable `ech`,
-  also one for a protocol the request does not use (`EchOfferTest`). A `configLists` key no host can equal fails the engine's creation. Retries are bounded (CWE-834): each connection
+  also one for a protocol the request does not use (`EchOfferTest`). A `configLists` key no host can equal, or an IP address, fails the engine's creation. Retries are bounded (CWE-834): each connection
   of an endpoint has at most one with retry configurations and one with ECH off, to the addresses already resolved
   (§6.1.6, no new lookup); a 0-RTT request told that ECH is off takes one more when the other side's rejection brought new
   retry configurations before it reconnected. The QUIC and TCP sides share the first retry configurations; a side whose own rejection brought
