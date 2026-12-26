@@ -9314,7 +9314,10 @@ kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.open
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MonteCarloTest.randomLinksNeverViolateInvariants
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.bleachClearsEcn
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.ceRateMarksEctOnly
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.everyParameterChangesTheRun
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.jitterAppliesOnALimitedLink
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.mtuDropsLargerDatagrams
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.negative_ecnImpairmentsNeedAnEndpointThatMarks
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.rebindChangesSourceAddressSeenByServer
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.rebindKeepsTheLiteral
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.secondPathIndependentLoss

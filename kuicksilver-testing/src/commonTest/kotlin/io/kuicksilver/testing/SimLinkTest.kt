@@ -7,6 +7,8 @@ import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Ecn
+import io.kuicksilver.quic.EcnState
+import io.kuicksilver.quic.IoCapabilities
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.tls.TlsIdentity
@@ -14,6 +16,7 @@ import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -130,14 +133,86 @@ class SimLinkTest {
         assertTrue(first > 0, "and nothing of the first path's")
     }
 
-    @Test fun seedStillReproducesRun() {
-        fun run() =
-            Simulator(42, LinkParams(lossRate = 0.03, reorderRate = 0.02, ecn = EcnMarking.CeRate(0.1))).use {
-                SimScenario.transfer(it, 256 shl 10)
+    /** Both apply on a limited link: the time in the queue and on the wire, then the path's own jitter, which reorders. */
+    @Test fun jitterAppliesOnALimitedLink() {
+        val rate = 8_000_000L // 1000 bytes are 1 ms on the wire
+        val l = link(LinkParams(delay = 10.milliseconds, jitter = 5.milliseconds, bandwidthBitsPerSecond = rate))
+        repeat(50) { l.send(ByteArray(1000) { _ -> it.toByte() }, Ecn.NotEct, t0) }
+        assertEquals(t0 + 50.milliseconds, l.busyUntil, "jitter does not slow the link itself")
+        val arrivals = ArrayList<Pair<TimeMark, Byte>>()
+        while (true) {
+            val at = l.nextArrival() ?: break
+            for (d in l.due(at)) arrivals += at to d.bytes[0]
+        }
+        assertEquals(50, arrivals.size)
+        val late = arrivals.map { (at, i) -> at - (t0 + 10.milliseconds + (i + 1).milliseconds) }
+        assertTrue(late.all { it >= 0.milliseconds && it < 5.milliseconds }, "$late")
+        assertTrue(late.toSet().size > 40, "each datagram has its own: $late")
+        assertTrue(arrivals.map { it.second } != (0 until 50).map { it.toByte() }, "a jitter above the gap between datagrams reorders them")
+    }
+
+    private val ecnCapabilities = IoCapabilities(ecnSend = true, ecnReceive = true, gsoMaxSegments = 1, gro = false, df = false, batch = 1)
+
+    /** Every impairment of the link changes the run: a parameter that did nothing would leave the trace as it is. */
+    @Test fun everyParameterChangesTheRun() {
+        fun hash(params: LinkParams): Long =
+            Simulator(7, params, pathCapabilities = ecnCapabilities).use {
+                val r = SimScenario.transfer(it, 256 shl 10)
+                // the null protector takes a changed packet for a whole one, so corruption breaks the connection here
+                if (params.corruptRate == 0.0) assertTrue(r.finished && r.violations.isEmpty(), "$params: ${r.violations}")
+                r.traceHash
             }
-        val a = run()
-        val b = run()
-        assertTrue(a.finished && b.finished)
-        assertEquals(a.traceHash, b.traceHash)
+        val bw = 20_000_000L
+        val runs =
+            listOf(
+                LinkParams(),
+                LinkParams(delay = 11.milliseconds),
+                LinkParams(jitter = 5.milliseconds),
+                LinkParams(bandwidthBitsPerSecond = bw),
+                LinkParams(bandwidthBitsPerSecond = bw, jitter = 5.milliseconds),
+                LinkParams(bandwidthBitsPerSecond = bw, queueLimitBytes = 10_000),
+                LinkParams(lossRate = 0.02),
+                LinkParams(lossMask = setOf(20)),
+                LinkParams(burstLoss = BurstLoss(20, 3)),
+                LinkParams(reorderRate = 0.1),
+                LinkParams(duplicateRate = 0.1),
+                LinkParams(corruptRate = 0.02),
+                LinkParams(ecn = EcnMarking.Bleach),
+                LinkParams(ecn = EcnMarking.CeRate(0.1)),
+            )
+        val same = runs.groupBy { hash(it) }.values.filter { it.size > 1 }
+        assertTrue(same.isEmpty(), "equal runs: $same")
+    }
+
+    /** An endpoint that marks nothing leaves a link that marks or bleaches nothing to do: said, not run as if it tested ECN. */
+    @Test fun negative_ecnImpairmentsNeedAnEndpointThatMarks() {
+        for (ecn in listOf(EcnMarking.Bleach, EcnMarking.CeRate(0.1))) {
+            val e = assertFailsWith<IllegalArgumentException> { Simulator(1, LinkParams(ecn = ecn)).close() }
+            assertTrue("pathCapabilities" in e.message.orEmpty(), e.message)
+            assertFailsWith<IllegalArgumentException> { Simulator(1, LinkParams(), LinkParams(ecn = ecn)).close() }
+            Simulator(1, LinkParams()).use { sim ->
+                assertFailsWith<IllegalArgumentException> { sim.addClientPath(InetSocketAddress("10.0.0.3", 1), LinkParams(ecn = ecn)) }
+            }
+            Simulator(1, LinkParams(ecn = ecn), pathCapabilities = ecnCapabilities).close()
+        }
+        Simulator(1, LinkParams(ecn = EcnMarking.CeRate(0.0))).close()
+    }
+
+    @Test fun seedStillReproducesRun() {
+        fun run(seed: Long) =
+            Simulator(
+                seed,
+                LinkParams(jitter = 2.milliseconds, lossRate = 0.03, reorderRate = 0.02, ecn = EcnMarking.CeRate(0.1)),
+                pathCapabilities = ecnCapabilities,
+            ).use { sim ->
+                val (ct, st) = SimScenario.defaultTls!!()
+                val conn = sim.connect(tlsClient = ct, tlsServer = st)
+                SimScenario.transfer(sim, 256 shl 10, connection = conn).also { r ->
+                    assertTrue(r.finished && r.violations.isEmpty(), "${r.violations}")
+                    assertEquals(EcnState.Capable, conn.client.stats.ecnState, "the marks arrive and are reported back")
+                }
+            }
+        assertEquals(run(42).traceHash, run(42).traceHash)
+        assertTrue(run(42).traceHash != run(43).traceHash, "another seed is another run")
     }
 }
