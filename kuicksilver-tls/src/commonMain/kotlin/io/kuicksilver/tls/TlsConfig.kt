@@ -341,7 +341,7 @@ public class TlsConfig private constructor(
 
         /**
          * Server, over TCP and QUIC alike: called with the ClientHello while the handshake is paused, it chooses this
-         * connection's identity and settings. Null from it with SNI present ends the handshake with `unrecognized_name` (RFC
+         * connection's identity and settings; compare [ClientHelloInfo.serverName] with lower-case names. Null from it with SNI present ends the handshake with `unrecognized_name` (RFC
          * 6066 section 3); without SNI the default [identity] is used, and without one either the handshake ends with
          * `missing_extension` (RFC 9846 section 9.2). A session ticket resumes only under the server name and the certificate
          * it was issued under, so a ticket of one identity never resumes under another (RFC 6066 section 3, RFC 9846 section

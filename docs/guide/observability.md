@@ -134,7 +134,7 @@ never fails a call.
 Every response of the client engine carries a `ProtocolDiagnostics` (experimental): `response.kuicksilverDiagnostics`
 (the call attribute `KuicksilverDiagnosticsKey`) says which `protocol` served the call, the `reason` that
 `protocolSelected` heard last, and, when the call did not go over HTTP/3, why (`fallback`, a `FallbackReason`), with
-the HTTP/3 `alternative` (`host:port`) and its `alternativeSource` (`AltSvc`, `QuicHint`, `Preferred`, `H3Only`, `HttpsRecord`),
+the HTTP/3 `alternative` (`host:port`, an IPv6 address in brackets, `[2001:db8::1]:443`) and its `alternativeSource` (`AltSvc`, `QuicHint`, `Preferred`, `H3Only`, `HttpsRecord`),
 whether the setups `raced` and HTTP/3's `headStart`, the HTTP/3 failure itself (`h3Failure`) when there was one, and
 the number of `attempts`: the first, plus one per repeat by the engine (a request the server did not process after
 GOAWAY or `H3_REQUEST_REJECTED`, or that `closeHttp3Connections()` stopped before it went out; a stale pooled HTTP/1.1
