@@ -463,7 +463,10 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   last one started, or as soon as an attempt failed, but never within 10 ms of the last start. The first connection
   wins; the other attempts are cancelled, and one that connected anyway is closed. So an address that drops connection
   attempts silently costs 250 ms, not the request's connect timeout, which bounds all attempts together.
-  `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another.
+  `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another: then only a failure starts the next
+  attempt, so an address that drops them silently takes the whole connect timeout and the request fails without a try at
+  the next address, over TCP and HTTP/3. RFC 8305 (section 5) recommends an upper bound of 2 s, so leave it set unless
+  a second connection attempt must never run beside the first.
 - **What counts as connected.** Over TCP, the TCP handshake: the first address that accepts the connection is the one, and the
   TLS handshake runs there alone. If that server then refuses TLS, shows a certificate that is not accepted or never answers,
   the call fails (a server that never answers: with `ConnectTimeoutException`) and no other address is tried. Over HTTP/3

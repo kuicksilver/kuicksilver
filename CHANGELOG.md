@@ -302,6 +302,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Rule 9 too: with both forms in one list the result depended on the order the addresses came in.
 - Client guide, "Happy Eyeballs": which address a connection ends up at. Over TCP the first one that accepts the connection,
   so a TLS failure or a silent server there ends the call; over HTTP/3 the race goes on, as its handshake includes TLS.
+- `happyEyeballsDelay`'s KDoc and the client guide say what `null` costs: an address that drops connection attempts silently
+  takes the whole connect timeout, and the request fails without a try at the next address.
 - Ktor client with `http3 { migration }`: an HTTP/3 connection whose socket goes just as the first network becomes known is
   moved to a new socket with the calls it carries. The pool could end it while the migrator was replacing the socket.
 - Ktor client: `Http3ConnectionMigration.networks` that ends with a `CancellationException` of its own (a `callbackFlow` that

@@ -1061,7 +1061,10 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   last one started, or as soon as an attempt failed, but never within 10 ms of the last start. The first connection
   wins; the other attempts are cancelled, and one that connected anyway is closed. So an address that drops connection
   attempts silently costs 250 ms, not the request's connect timeout, which bounds all attempts together.
-  `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another.
+  `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another: then only a failure starts the next
+  attempt, so an address that drops them silently takes the whole connect timeout and the request fails without a try at
+  the next address, over TCP and HTTP/3. RFC 8305 (section 5) recommends an upper bound of 2 s, so leave it set unless
+  a second connection attempt must never run beside the first.
 - **What counts as connected.** Over TCP, the TCP handshake: the first address that accepts the connection is the one, and the
   TLS handshake runs there alone. If that server then refuses TLS, shows a certificate that is not accepted or never answers,
   the call fails (a server that never answers: with `ConnectTimeoutException`) and no other address is tried. Over HTTP/3
@@ -5927,7 +5930,7 @@ limits `webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initialMaxDa
 | `dns` | `Dns` | `Dns.System` | 0.3.0 | experimental | 🔒 | resolves host names (the origin's, an alternative's, an HTTPS record target's, a proxy's; never an IP literal, never the origin's behind an HTTP or `socks5h` proxy); the answer is sorted by RFC 6724 and raced with Happy Eyeballs; bounded by the connect timeout; SNI and certificate checks use the host name, never the answer ([Name resolution](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#name-resolution-experimental)) |
 | `httpsRecords` | `HttpsRecordSource` | `HttpsRecordSource.Off` | 0.3.0 | experimental | | HTTPS resource records (RFC 9460) as a source of HTTP/3 and of ECH in `Auto`: `System` (the OS resolver) or `Exchange { query -> response }` (your DNS-over-HTTPS client); an `http://` request to an origin with usable records gets a `307` to its `https` URL ([HTTPS records](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#https-records-experimental)) |
 | `httpsRecordWait` | `Duration` | 50 ms | 0.3.0 | experimental | | how long a request waits for the HTTPS records after the origin's addresses resolved; 50 ms (RFC 9460 section 5.1) to 1 s |
-| `happyEyeballsDelay` | `Duration?` | 250 ms | 0.3.0 | stable | | Happy Eyeballs (RFC 8305) for the TCP and QUIC connects: the delay before the next address is tried while earlier attempts are pending; 100 ms..2 s, or `null` to try one address after another ([Happy Eyeballs](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#happy-eyeballs)) |
+| `happyEyeballsDelay` | `Duration?` | 250 ms | 0.3.0 | stable | | Happy Eyeballs (RFC 8305) for the TCP and QUIC connects: the delay before the next address is tried while earlier attempts are pending; 100 ms..2 s, or `null` to try one address after another, which lets one silent address use up the connect timeout ([Happy Eyeballs](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#happy-eyeballs)) |
 | `networkId` | `(() -> String?)?` | `null` (not set) | 0.3.0 | stable | | identifies the current network; a change forgets broken marks, QUIC confirmation, RTTs, the addresses that answered QUIC, HTTPS records and alternatives without `persist=1`, closes idle TCP connections and reuses none of those in use; while it is not set, the networks `http3 { migration }` follows take its place, and without either the engine sees no network change; called at the start of every request, one at a time: return quickly and make no request with this client from it (it would wait for itself) |
 
 #### `engine { proxies { } }`
