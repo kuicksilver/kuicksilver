@@ -479,12 +479,12 @@ class AppLimitedTest {
         afterOnePoll({ write(it, 80_000) }) { c -> assertTrue(c.builder.appLimited) }
     }
 
-    /** A sender with [bytes] of DATAGRAMs queued, as the connection's own queue reports them. */
+    /** A sender with [bytes] of DATAGRAMs queued; it says so as the connection's own queue does, or gives the answer of [says]. */
     private class Queued(
         var bytes: Int,
-    ) : io.kuicksilver.quic.DatagramSender,
-        DatagramBacklog {
-        override val queuedDatagramBytes: Long get() = bytes.toLong()
+        val says: ((Int) -> Long)? = null,
+    ) : io.kuicksilver.quic.DatagramSender {
+        override fun pendingBytes(): Long = if (says == null) bytes.toLong() else says(bytes)
 
         override fun hasPending(): Boolean = bytes > 0
 
@@ -496,6 +496,39 @@ class AppLimitedTest {
     @Test fun datagramsWaitingForThePacerCountTowardsTheWindow() {
         afterOnePoll({ it.datagramSender = Queued(30_000) }) { c -> assertTrue(c.builder.appLimited) }
         afterOnePoll({ it.datagramSender = Queued(120_000) }) { c -> assertFalse(c.builder.appLimited) }
+    }
+
+    /** What an application's sender may answer to `DatagramSender.pendingBytes`: nothing known, a source without an end, less than nothing. */
+    @Test fun anApplicationsDatagramSenderMayTellHowMuchWaits() {
+        val unknown =
+            object : io.kuicksilver.quic.DatagramSender {
+                override fun onTransmit(packet: io.kuicksilver.quic.DatagramPacketWriter) {}
+            }
+        assertEquals(-1L, unknown.pendingBytes(), "the default")
+        afterOnePoll({ it.datagramSender = Queued(120_000) { -1 } }) { c ->
+            assertTrue(c.builder.appLimited, "unknown: one datagram counts")
+        }
+        afterOnePoll({ it.datagramSender = Queued(120_000) { Long.MIN_VALUE } }) { c -> assertTrue(c.builder.appLimited) }
+        afterOnePoll({
+            write(it, 30_000)
+            it.datagramSender = Queued(120_000) { Long.MAX_VALUE }
+        }) { c -> assertFalse(c.builder.appLimited, "no overflow next to the stream data") }
+    }
+
+    /** The answer is a hint: a sender that throws there counts as one that does not know, and its connection goes on. */
+    @Test fun negative_aDatagramSenderThatThrowsWhenAskedKeepsItsConnection() {
+        var asked = 0
+        val sender =
+            Queued(120_000) {
+                asked++
+                throw IllegalStateException("planted: pending bytes")
+            }
+        afterOnePoll({ it.datagramSender = sender }) { c ->
+            assertEquals(1, asked)
+            assertTrue(c.builder.appLimited)
+            assertEquals(io.kuicksilver.quic.ConnectionState.Confirmed, c.state)
+            assertTrue(sender.bytes < 120_000, "its datagrams go")
+        }
     }
 
     @Test fun dataWaitingForApplicationKeysIsApplicationLimited() {

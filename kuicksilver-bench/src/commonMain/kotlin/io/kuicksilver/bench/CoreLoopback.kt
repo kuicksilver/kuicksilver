@@ -94,6 +94,7 @@ public class CoreLoopback(private val streams: Int = 1, private val payload: Int
     private val datagramSender = object : io.kuicksilver.quic.DatagramSender {
         override fun onTransmit(packet: io.kuicksilver.quic.DatagramPacketWriter) { val n = minOf(payload, packet.remaining - 3); if (n > 0) packet.write(sendBuffer, 0, n) }   /* one datagram per packet, as large as the packet has room for (type + length varint) */
         override fun hasPending(): Boolean = !finished
+        override fun pendingBytes(): Long = if (finished) 0 else Long.MAX_VALUE
     }
     /** Sends FIN on every stream; following [step]s drain the connection. */
     public fun finish() { if (!finished) { finished = true; for (i in 0 until streams) sender.writeStream(streamIds[i], sendBuffer, 0, 0, true) } }

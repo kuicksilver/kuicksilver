@@ -434,6 +434,7 @@ public abstract interface class io/kuicksilver/quic/DatagramSender {
 	public fun onAcked (J)V
 	public fun onLost (J)V
 	public abstract fun onTransmit (Lio/kuicksilver/quic/DatagramPacketWriter;)V
+	public fun pendingBytes ()J
 }
 
 public final class io/kuicksilver/quic/DatagramSender$DefaultImpls {
@@ -441,6 +442,7 @@ public final class io/kuicksilver/quic/DatagramSender$DefaultImpls {
 	public static fun nextUrgency (Lio/kuicksilver/quic/DatagramSender;)I
 	public static fun onAcked (Lio/kuicksilver/quic/DatagramSender;J)V
 	public static fun onLost (Lio/kuicksilver/quic/DatagramSender;J)V
+	public static fun pendingBytes (Lio/kuicksilver/quic/DatagramSender;)J
 }
 
 public final class io/kuicksilver/quic/DatagramUnsupportedReason : java/lang/Enum {

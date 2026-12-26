@@ -20,6 +20,17 @@ public interface DatagramSender {
     public fun hasPending(): Boolean = true
 
     /**
+     * The payload bytes waiting to be written, or a negative value (the default) when unknown: then a single datagram counts. The
+     * core asks at the end of a poll that sent a part of them, to tell a sender held back by pacing from one that has too little to
+     * send: only the first grows its congestion window (RFC 9002 section 7.8: "SHOULD NOT consider itself application limited if it
+     * would have fully utilized the congestion window without pacing delay"). A sender of much data should answer, or its window
+     * grows only while it is full: at the start, and after a loss, such a sender is slower than its path for many round trips.
+     * [Long.MAX_VALUE] stands for a source without an end. The answer changes nothing else, and an exception counts as unknown.
+     */
+    @ExperimentalKuicksilverApi
+    public fun pendingBytes(): Long = -1
+
+    /**
      * The RFC 9218 urgency (0..7) of the datagram the sender would write next, or -1 (the default) for none: the core then
      * writes stream data of strictly more urgent streams (a lower urgency, and the critical streams) before calling
      * [onTransmit] in a packet, so such a datagram never preempts them, while stream data of the same or a lower urgency

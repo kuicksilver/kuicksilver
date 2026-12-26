@@ -632,17 +632,28 @@ internal class PacketBuilder(
     /**
      * What waits for a packet would leave less room than a datagram in the window, had it been sent at once (RFC 9002 section 7.8:
      * "would have fully utilized the congestion window without pacing delay"): stream data within the peer's credit and
-     * DATAGRAMs. Data queued again after a loss counts as enough whatever its size, which nothing here knows without a walk: a loss
-     * ended slow start, so the window can only grow back to where the loss put it, or by a datagram per RTT.
+     * DATAGRAMs. Data queued again after a loss counts as enough whatever its size, which nothing here knows without a walk. That
+     * can grow the window of a sender with little to send, but not for long: the data is gone after its retransmission, and a loss
+     * ended slow start, so meanwhile NewReno adds a datagram per RTT and CUBIC follows its curve, which above the window before the
+     * loss gets steeper with time (RFC 9438 section 4.5).
      */
     private fun fillsWindow(): Boolean {
         if (c.streams.hasRetransmitData()) return true
         var waiting = c.streams.unsentBytes
         if (hasDatagram()) {
-            waiting += (c.datagramSender as? DatagramBacklog)?.queuedDatagramBytes ?: c.datagramPayloadLimit.toLong()
+            val queued = queuedDatagramBytes()
+            waiting += if (queued < 0) c.datagramPayloadLimit.toLong() else minOf(queued, c.cc.cwnd) // no overflow
         }
         return c.cc.bytesInFlight + waiting + MIN_WINDOW_DATAGRAM > c.cc.cwnd
     }
+
+    /** [io.kuicksilver.quic.DatagramSender.pendingBytes], a hint of the application's code: -1 when it throws, which must not end the connection. */
+    private fun queuedDatagramBytes(): Long =
+        try {
+            c.datagramSender?.pendingBytes() ?: -1
+        } catch (_: Exception) {
+            -1
+        }
 
     private fun pacer(now: TimeMark) {
         val t = c.pacer.nextSendTime(now, c.path.mtu, c.cc, c.rtt.smoothed)

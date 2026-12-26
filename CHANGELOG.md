@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- QUIC, sans-IO core: `DatagramSender.pendingBytes()`, optional: how many payload bytes wait to be sent. A sender of your own that
+  sends much data should answer it. Without an answer one datagram counts, so while pacing holds the rest back the sender looks as if it
+  had little to send, and its congestion window grows slowly. The datagram API of `QuicConnection` answers it by itself.
 - Ktor engines: `allowNonAsciiFieldValues` on the client and on the server (`kuicksilver.allowNonAsciiFieldValues` for
   `EngineMain`), `true` by default. With `false`, a header value with characters outside ASCII is refused before anything is
   written, over HTTP/1.1, HTTP/2 and HTTP/3 and in WebSocket and WebTransport handshakes, with an exception that names the

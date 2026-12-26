@@ -6,7 +6,6 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.DatagramPacketWriter
 import io.kuicksilver.quic.DatagramPolicy
 import io.kuicksilver.quic.DatagramSender
-import io.kuicksilver.quic.core.DatagramBacklog
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlin.concurrent.atomics.AtomicInt
@@ -51,8 +50,7 @@ import kotlin.concurrent.atomics.incrementAndFetch
 internal class DatagramSendQueue(
     private val maxCount: Int,
     private val maxBytes: Long,
-) : DatagramSender,
-    DatagramBacklog {
+) : DatagramSender {
     internal class Cmd(
         val data: ByteArray,
         val policy: DatagramPolicy,
@@ -574,7 +572,7 @@ internal class DatagramSendQueue(
 
     override fun hasPending(): Boolean = queued > 0
 
-    override val queuedDatagramBytes: Long get() = queuedBytes
+    override fun pendingBytes(): Long = queuedBytes
 
     /** The urgency of the most urgent queued datagram. */
     override fun nextUrgency(): Int = first().let { if (it < 0) -1 else it - 1 }
