@@ -236,6 +236,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Testing (`kuicksilver-testing`, not published): a `MemoryNetwork` socket on `0.0.0.0` or `::` behaves as a real one. It takes
+  what is sent to its port at any address, reports that address and answers from it; until now it could be reached only as
+  `0.0.0.0` itself, which no real client can do. New `open(local, capabilities)` (`@ExperimentalKuicksilverApi`) makes a socket
+  that carries ECN marks and takes several datagrams per receive.
 - Testing (`kuicksilver-testing`, not published): the simulator applies `LinkParams.jitter` on a link with a bandwidth limit too,
   where it did nothing, and refuses `EcnMarking.Bleach` and `CeRate` when its endpoints mark no datagram (the default
   capabilities): such a run looked like a test of ECN and was none.

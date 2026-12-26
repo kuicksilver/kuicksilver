@@ -7,6 +7,10 @@ import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.DatagramIo
+import io.kuicksilver.quic.Ecn
+import io.kuicksilver.quic.EcnState
+import io.kuicksilver.quic.IoCapabilities
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PathChangeReason
 import io.kuicksilver.quic.QuicConnection
@@ -35,6 +39,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /** MemoryNetwork carries real QUIC connections (OpenSSL TLS) between endpoints without sockets, on every platform. */
+@OptIn(ExperimentalKuicksilverApi::class)
 class MemoryNetworkTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -198,9 +203,7 @@ class MemoryNetworkTest {
             }
         }
 
-    @OptIn(ExperimentalKuicksilverApi::class)
-    @Test
-    fun fullReceiveBufferDropsAndCounts() {
+    @Test fun fullReceiveBufferDropsAndCounts() {
         // like a socket's receive buffer: what arrives while 256 datagrams wait unread is dropped and counted
         val net = MemoryNetwork(receiveBuffer = 256)
         val rx = net.open(serverAddr)
@@ -326,6 +329,244 @@ class MemoryNetworkTest {
             tx.close()
         }
     }
+
+    private fun at(
+        host: String,
+        port: Int,
+    ) = InetSocketAddress(host, port)
+
+    /** Sends one datagram of [size] bytes through [this] from [source] to [to]. */
+    private fun DatagramIo.sendOne(
+        to: InetSocketAddress,
+        source: InetSocketAddress? = null,
+        size: Int = 10,
+        ecn: Ecn = Ecn.NotEct,
+    ) {
+        PacketBatch(1, 2000).use { b ->
+            b.buffer(0).copyFrom(ByteArray(size) { 7 }, 0, 0, size)
+            b.setLength(0, size)
+            b.setAddress(0, to)
+            b.setLocalAddress(0, source)
+            b.setEcn(0, ecn)
+            assertEquals(1, trySend(b))
+        }
+    }
+
+    /** What one receive gives: source, address reached (null: not told) and mark of each datagram. */
+    private fun DatagramIo.receiveSome(): List<Triple<String, String?, Ecn>> =
+        PacketBatch(8).use { b ->
+            val n = runBlocking { withTimeout(5.seconds) { receive(b) } }
+            List(n) { Triple(text(b.address(it)!!), b.localAddress(it)?.let(::text), b.ecn(it)) }
+        }
+
+    private fun text(a: InetSocketAddress) = "${a.ipLiteral()} ${a.port}"
+
+    /** As a real socket on `0.0.0.0` or `::`: any address of the port reaches it, it learns which, and it answers from there. */
+    @Test fun aWildcardSocketTakesEveryAddressAndAnswersFromTheOneReached() {
+        for (any in listOf("0.0.0.0", "::", "0:0:0:0:0:0:0:0", "::ffff:0.0.0.0")) {
+            val net = MemoryNetwork()
+            val server = net.open(at(any, 443))
+            val own = net.open(at("10.0.0.9", 443))
+            val client = net.open(at("10.0.0.1", 5000))
+            try {
+                for (host in listOf("10.0.0.2", "10.0.0.3", "2001:db8::2")) {
+                    client.sendOne(at(host, 443))
+                    assertEquals(listOf(Triple("10.0.0.1 5000", "$host 443", Ecn.NotEct)), server.receiveSome(), any)
+                    server.sendOne(client.localAddress, source = at(host, 443))
+                    assertEquals(listOf(Triple("$host 443", null, Ecn.NotEct)), client.receiveSome(), any)
+                }
+                client.sendOne(at("10.0.0.9", 443))
+                assertEquals(
+                    listOf(Triple("10.0.0.1 5000", null, Ecn.NotEct)),
+                    own.receiveSome(),
+                    "$any: a socket of the address itself is first",
+                )
+                client.sendOne(at("10.0.0.2", 444))
+                assertEquals(1L, net.dropped, "$any: another port")
+                server.sendOne(client.localAddress)
+                assertEquals("10.0.0.1 443", client.receiveSome().single().first, "$any: no source named, the destination's own host")
+            } finally {
+                for (s in listOf(server, own, client)) s.close()
+            }
+        }
+    }
+
+    /** `0.0.0.0` as a destination is this host's loopback, never an address of the network. */
+    @Test fun whatIsSentToTheUnspecifiedAddressGoesToTheLoopback() {
+        val net = MemoryNetwork()
+        val client = net.open(at("10.0.0.1", 5000))
+        val other = net.open(at("10.0.0.2", 443))
+        val loopback = net.open(at("127.0.0.1", 443))
+        val wildcard = net.open(at("::", 443))
+        try {
+            client.sendOne(at("0.0.0.0", 443))
+            assertEquals(1, loopback.receiveSome().size)
+            client.sendOne(at("::", 443))
+            assertEquals("::1 443", wildcard.receiveSome().single().second)
+            loopback.close()
+            client.sendOne(at("::ffff:0.0.0.0", 443))
+            assertEquals("127.0.0.1 443", wildcard.receiveSome().single().second)
+            wildcard.close()
+            client.sendOne(at("0.0.0.0", 443))
+            assertEquals(1L, net.dropped, "nobody on the loopback: the socket at 10.0.0.2 does not get it")
+        } finally {
+            for (s in listOf(client, other, loopback, wildcard)) s.close()
+        }
+    }
+
+    @Test fun wildcardPortsAndCuts() {
+        val net = MemoryNetwork()
+        val any = net.open(at("0.0.0.0", 0))
+        val port = any.localAddress.port
+        val client = net.open(at("10.0.0.1", 5000))
+        try {
+            assertFailsWith<IllegalStateException> { net.open(at("::", port)) }
+            repeat(3) {
+                net.open(at("10.0.0.2", 0)).use { assertTrue(it.localAddress.port != port, "an ephemeral port nobody shadows") }
+            }
+            net.open(at("10.0.0.2", port)).close() // asked for by number it is there to have
+            client.sendOne(at("10.0.0.2", port))
+            assertEquals(1, any.receiveSome().size, "and the wildcard socket's again once closed")
+
+            net.cut(at("10.0.0.2", port))
+            client.sendOne(at("10.0.0.2", port))
+            assertEquals(1L, net.dropped, "one address of the socket went dark")
+            any.sendOne(client.localAddress, source = at("10.0.0.2", port))
+            assertEquals(2L, net.dropped, "in both directions")
+            client.sendOne(at("10.0.0.3", port))
+            assertEquals(1, any.receiveSome().size, "the others did not")
+            net.cut(any.localAddress)
+            client.sendOne(at("10.0.0.3", port))
+            assertEquals(3L, net.dropped, "the socket's own address: all of them")
+            any.sendOne(client.localAddress)
+            assertEquals(4L, net.dropped)
+        } finally {
+            any.close()
+            client.close()
+        }
+    }
+
+    /** A server on a wildcard address, as most are bound, and a client on one or on its own: each connection keeps the address it was made to. */
+    @Test fun quicOverWildcardSockets() =
+        runBlocking {
+            for ((any, from) in listOf("0.0.0.0" to "0.0.0.0", "::" to "::", "0.0.0.0" to "10.0.0.1")) {
+                val net = MemoryNetwork()
+                val server =
+                    QuicEndpoint.bind(
+                        at(any, 443),
+                        quicEndpointConfig {
+                            this.server = quicServerConfig(serverTls)
+                            runtime { io = { net.open(it) } }
+                        },
+                    )
+                val client = QuicEndpoint.bind(at(from, 0), quicEndpointConfig { runtime { io = { net.open(it) } } })
+                try {
+                    withTimeout(30.seconds) {
+                        for (host in listOf("10.0.0.2", "10.0.0.3", "127.0.0.1", "2001:db8::2")) {
+                            val c = client.connect(at(host, 443), quicClientConfig(clientTls))
+                            val s = server.accept()
+                            echo(c, s, 16 * 1024)
+                            val path = s.info!!.paths.first()
+                            assertEquals("$host 443", text(path.localAddress), "bound to $any")
+                            c.close()
+                            s.close()
+                        }
+                    }
+                    assertEquals(0L, net.dropped)
+                } finally {
+                    client.close()
+                    server.close()
+                }
+            }
+        }
+
+    private fun caps(
+        send: Boolean,
+        receive: Boolean,
+        batch: Int = 1,
+    ) = IoCapabilities(ecnSend = send, ecnReceive = receive, gsoMaxSegments = 1, gro = false, df = false, batch = batch)
+
+    /** A mark crosses only from a socket that marks to one that reads marks, and a receive takes as many datagrams as the socket says. */
+    @Test fun capabilitiesCarryMarksAndBatches() {
+        for (send in listOf(true, false)) {
+            for (receive in listOf(true, false)) {
+                val net = MemoryNetwork()
+                val tx = net.open(clientAddr, caps(send, receive = false))
+                val rx = net.open(serverAddr, caps(send = false, receive, batch = 3))
+                try {
+                    assertEquals(3, rx.capabilities.value.batch)
+                    val marks = listOf(Ecn.Ect0, Ecn.Ce, Ecn.NotEct, Ecn.Ect1)
+                    for (m in marks) tx.sendOne(serverAddr, ecn = m)
+                    val got = listOf(rx.receiveSome(), rx.receiveSome())
+                    assertEquals(listOf(3, 1), got.map { it.size })
+                    val seen = if (send && receive) marks else marks.map { Ecn.NotEct }
+                    assertEquals(seen, got.flatten().map { it.third }, "sends marks $send, reads them $receive")
+                } finally {
+                    tx.close()
+                    rx.close()
+                }
+            }
+        }
+        assertFailsWith<IllegalArgumentException> { MemoryNetwork().open(clientAddr, caps(send = true, receive = true, batch = 0)) }
+    }
+
+    /** A datagram too large for the slot costs itself only, first in the batch or later. */
+    @Test fun negative_aTooLargeDatagramDoesNotEndTheBatch() {
+        val net = MemoryNetwork()
+        val tx = net.open(clientAddr)
+        val rx = net.open(serverAddr, caps(send = false, receive = false, batch = 8))
+        try {
+            for (size in listOf(1501, 1, 1501, 2, 1500)) tx.sendOne(serverAddr, size = size)
+            assertEquals(3, rx.receiveSome().size)
+            assertEquals(2L, net.dropped)
+        } finally {
+            tx.close()
+            rx.close()
+        }
+    }
+
+    /** ECN validation (RFC 9000 section 13.4.2) succeeds over the network when both sockets carry marks, and fails when one does not. */
+    @Test fun ecnIsValidatedOverTheNetwork() =
+        runBlocking {
+            for (serverReads in listOf(true, false)) {
+                val net = MemoryNetwork()
+                val server =
+                    QuicEndpoint.bind(
+                        serverAddr,
+                        quicEndpointConfig {
+                            this.server = quicServerConfig(serverTls)
+                            runtime { io = { net.open(it, caps(send = true, receive = serverReads, batch = 16)) } }
+                        },
+                    )
+                val client =
+                    QuicEndpoint.bind(
+                        clientAddr,
+                        quicEndpointConfig {
+                            runtime {
+                                io =
+                                    { net.open(it, caps(send = true, receive = true, batch = 16)) }
+                            }
+                        },
+                    )
+                try {
+                    withTimeout(30.seconds) {
+                        val c = client.connect(serverAddr, quicClientConfig(clientTls))
+                        val s = server.accept()
+                        echo(c, s, 256 * 1024)
+                        assertEquals(
+                            if (serverReads) EcnState.Capable else EcnState.Failed,
+                            c.stats.ecnState,
+                            "the server reads marks: $serverReads",
+                        )
+                        c.close()
+                        s.close()
+                    }
+                } finally {
+                    client.close()
+                    server.close()
+                }
+            }
+        }
 
     @Test fun openTwiceOnSameAddressFails() {
         val net = MemoryNetwork()

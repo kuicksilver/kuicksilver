@@ -76,6 +76,7 @@ final class io.kuicksilver.testing/MemoryNetwork { // io.kuicksilver.testing/Mem
 
     final fun cut(io.ktor.network.sockets/InetSocketAddress) // io.kuicksilver.testing/MemoryNetwork.cut|cut(io.ktor.network.sockets.InetSocketAddress){}[0]
     final fun open(io.ktor.network.sockets/InetSocketAddress): io.kuicksilver.quic/DatagramIo // io.kuicksilver.testing/MemoryNetwork.open|open(io.ktor.network.sockets.InetSocketAddress){}[0]
+    final fun open(io.ktor.network.sockets/InetSocketAddress, io.kuicksilver.quic/IoCapabilities): io.kuicksilver.quic/DatagramIo // io.kuicksilver.testing/MemoryNetwork.open|open(io.ktor.network.sockets.InetSocketAddress;io.kuicksilver.quic.IoCapabilities){}[0]
     final fun restore(io.ktor.network.sockets/InetSocketAddress) // io.kuicksilver.testing/MemoryNetwork.restore|restore(io.ktor.network.sockets.InetSocketAddress){}[0]
 }
 
