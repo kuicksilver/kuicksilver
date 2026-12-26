@@ -555,6 +555,7 @@
 3.20.1 negative_aWriterThatEndsInsideAFrameResetsTheOutput
 3.19 negative_aZoneIsDecodedForTheSocketAndNeverSent
 3.20 negative_aZonedAddressGoesThroughNoProxy
+3.6 negative_aZonedAddressMeetsTheAddressesPins
 3.17 negative_abandonedWaiterLeavesTheLineWithItsReason
 3.20 negative_absoluteFormHasNoUserinfoOrFragment
 3.20 negative_absoluteFormWithDefaultPortAndEmptyPathHasNoUserinfo

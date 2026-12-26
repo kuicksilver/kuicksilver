@@ -92,8 +92,9 @@ label that is not all digits. An internationalized name is written as its A-labe
 `bücher.example`, as IDNA's ToASCII or `idn2` gives it): a non-ASCII pattern is refused, as the TLS layer refuses a
 non-ASCII host, and an `xn--` label must be valid Punycode. The host is the request URL's: the pins of every pattern
 that matches it count, and one match is enough. A host no pattern matches has no pins; once any pin is configured, a
-request whose host the TLS layer cannot take as a name (`127.1`, `2130706433`, an IPv6 zone) fails with
-`TlsException.Config` rather than going unpinned. A `*` anywhere else or in front of an IP literal, a `sha1/` pin (use the
+request whose host the TLS layer cannot take as a name (`127.1`, `2130706433`, a name with `_`) fails with
+`TlsException.Config` rather than going unpinned. An IPv6 address with a zone (`[fe80::1%25en0]`) meets the pins of the
+address, `fe80::1`; a pattern has no zone. A `*` anywhere else or in front of an IP literal, a `sha1/` pin (use the
 `sha256/` pin of the same key) or a pin that is not 32 bytes fails when the client is built.
 
 **When no pin matches**, the handshake fails with `TlsException.Verify` whose `reason` is `VerifyReason.PinMismatch`;

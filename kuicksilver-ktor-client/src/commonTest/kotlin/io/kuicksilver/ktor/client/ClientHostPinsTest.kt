@@ -509,6 +509,25 @@ class ClientHostPinsTest {
             }
         }
 
+    /** An address with a zone meets the pins of the address, on every link; what is no server name fails. */
+    @Test fun negative_aZonedAddressMeetsTheAddressesPins() {
+        val pin = SpkiSha256(ByteArray(32) { 7 })
+        val c =
+            KuicksilverEngineConfig().apply {
+                tls {
+                    pins {
+                        add("FE80:0::1", pin)
+                        add("10.0.0.1", pin)
+                    }
+                }
+            }
+
+        fun pinned(host: String) = (c.tlsConfigFor(host, listOf("h2"), quic = false).trust as? TrustConfig.Pinned)?.pins?.toSet()
+        for (h in listOf("[fe80::1%25en0]", "[fe80::1]", "[FE80::0:1%25en1]", "[::ffff:10.0.0.1]")) assertEquals(setOf(pin), pinned(h), h)
+        assertEquals(null, pinned("[fe80::2%25en0]"))
+        for (h in listOf("10.1", "167772161", "my_service")) assertFailsWith<TlsException.Config>(h) { pinned(h) }
+    }
+
     /**
      * An `Alt-Svc` alternative on another host (RFC 7838 section 2.1: it must present the origin's certificate) meets the
      * origin's pins, never its own host's: with the alternative's host pinned wrong the HTTP/3 request goes through, with

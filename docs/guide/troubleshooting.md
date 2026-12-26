@@ -838,9 +838,10 @@ The client's per-host pins are checked when they are added (`add`) and when the 
 - "<block> cannot be combined with trust = <trust>": pins never sit on `TrustConfig.Tofu` or `TrustConfig.Custom`
   (also inside `ExpectedName`), which decide alone (ADR-0011).
 
-With pins configured, a request whose host the TLS layer cannot take as a server name (`https://127.1/`, `2130706433`, an
-IPv6 zone, a non-ASCII host) fails with `TlsException.Config` ("invalid host name …" and the like) before it connects:
-pins fail closed, never open.
+With pins configured, a request whose host the TLS layer cannot take as a server name (`https://127.1/`, `2130706433`, a
+name with `_`) fails with `TlsException.Config` ("invalid host name …" and the like) instead of going unpinned: pins fail
+closed, never open. (A non-ASCII host is refused with an `IOException` with or without pins.) The zone of an IPv6 address
+does not count: `https://[fe80::1%25en0]/` meets the pins of `fe80::1`.
 
 ### `TrustConfig.fromPemFile` refuses the file
 

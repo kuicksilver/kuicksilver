@@ -135,7 +135,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>269 controls in 68 test classes</summary>
+<details><summary>270 controls in 68 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -144,7 +144,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ChainSecurityLevelTest`: `negative_chainTooLongIsUnknownIssuerWithItsAlert`, `negative_platformPathWithGenericAlertsSendsHandshakeFailure`
 - `ClientAlertJdkServerTest`: `negative_aJdkServerReadsTheAlertOfAClientThatRefusesItsCertificate`
 - `ClientCaFileWatcherTest`: `negative_bundleWithoutAValidCertificateKeepsOldAndWarnsOnce`
-- `ClientHostPinsTest`: `negative_aMismatchFailsOnEveryProtocolNamingTheHostAndTheChain`, `negative_aRedirectMeetsTheNewHostsPins`, `negative_aResumedConnectionIsHeldToThePins`, `negative_aTunnelCarriesTheOriginsPinsAndTheProxyHopItsOwn`, `negative_anAltSvcAlternativeMeetsTheOriginsPins`, `negative_anHttpsRecordTargetMeetsTheOriginsPins`, `negative_coalescingNeedsEqualPins`, `negative_h2CoalescesOnlyHostsWithEqualPins`, `negative_h3CoalescesOnlyHostsWithEqualPins`, `negative_noSpellingOfAPinnedHostEscapesThePins`, `negative_pinsNeverReplaceTheTrust`, `negative_pinsOnTofuOrCustomAreRefused`, `negative_pinsWithAPinnedTrustAreRefused`, `negative_proxyPinsWithAPinnedProxyTrustAreRefused`, `negative_theScopeIsLeafByDefault`, `negative_zeroRttIsHeldToThePins`
+- `ClientHostPinsTest`: `negative_aMismatchFailsOnEveryProtocolNamingTheHostAndTheChain`, `negative_aRedirectMeetsTheNewHostsPins`, `negative_aResumedConnectionIsHeldToThePins`, `negative_aTunnelCarriesTheOriginsPinsAndTheProxyHopItsOwn`, `negative_aZonedAddressMeetsTheAddressesPins`, `negative_anAltSvcAlternativeMeetsTheOriginsPins`, `negative_anHttpsRecordTargetMeetsTheOriginsPins`, `negative_coalescingNeedsEqualPins`, `negative_h2CoalescesOnlyHostsWithEqualPins`, `negative_h3CoalescesOnlyHostsWithEqualPins`, `negative_noSpellingOfAPinnedHostEscapesThePins`, `negative_pinsNeverReplaceTheTrust`, `negative_pinsOnTofuOrCustomAreRefused`, `negative_pinsWithAPinnedTrustAreRefused`, `negative_proxyPinsWithAPinnedProxyTrustAreRefused`, `negative_theScopeIsLeafByDefault`, `negative_zeroRttIsHeldToThePins`
 - `ClientTls12JdkServerTest`: `negative_pinsHoldOverTls12`
 - `ClientTls12KslServerTest`: `negative_pinsHoldOverTls12`
 - `ClientTofuAddressTest`: `negative_aTofuKeyHoldsForEverySpellingOfAnAddress`, `negative_http3KnowsAnAddressByOneName`, `negative_theTlsLayerWritesAnAddressAsTheOriginsDo`

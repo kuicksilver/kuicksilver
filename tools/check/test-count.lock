@@ -2689,6 +2689,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHostPins
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHostPinsTest.negative_aRedirectMeetsTheNewHostsPins
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHostPinsTest.negative_aResumedConnectionIsHeldToThePins
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHostPinsTest.negative_aTunnelCarriesTheOriginsPinsAndTheProxyHopItsOwn
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHostPinsTest.negative_aZonedAddressMeetsTheAddressesPins
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHostPinsTest.negative_anAltSvcAlternativeMeetsTheOriginsPins
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHostPinsTest.negative_anHttpsRecordTargetMeetsTheOriginsPins
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientHostPinsTest.negative_coalescingNeedsEqualPins

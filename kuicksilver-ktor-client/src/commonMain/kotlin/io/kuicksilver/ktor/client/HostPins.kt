@@ -46,8 +46,9 @@ import io.kuicksilver.tls.TlsException
  * HTTP/1.1, through a proxy's tunnel (the origin's pins, never the proxy's), for an `Alt-Svc` alternative (which must present
  * the origin's certificate, RFC 7838 section 2.1) and after a redirect (the new host's set). A connection carries requests of
  * another host (`pool { coalescing }`, RFC 9113 section 9.1.1, RFC 9114 section 3.3) only when both hosts have the same set.
- * Once any pin is configured, a request whose host is no reference identifier (a malformed IPv4 form such as `127.1`, an
- * IPv6 zone, a non-ASCII name) fails with `TlsException.Config` instead of going unpinned.
+ * Once any pin is configured, a request whose host is no reference identifier (an IPv4 form such as `127.1`, a name with
+ * `_`) fails with `TlsException.Config` instead of going unpinned. An IPv6 address with a zone (`[fe80::1%25en0]`) meets
+ * the pins of the address: a zone is this host's own and no part of the name a certificate or a pin has.
  *
  * **Refused** when the engine is created: pins together with `trust = TrustConfig.Pinned(…)` (two sources of pins: use
  * one), and with a `trust` pins cannot sit on (`Tofu`, `Custom`, `ExpectedName` over `Custom`, as for `Pinned`); in [add],
