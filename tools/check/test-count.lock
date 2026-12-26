@@ -7854,10 +7854,15 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TlsKeyUpdateMessageTest
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TlsKeyUpdateMessageTest.negative_tlsKeyUpdateFromServerIsCryptoError0x10a
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TlsKeyUpdateMessageTest.negative_tlsKeyUpdateSplitAcrossFramesIsCryptoError0x10a
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.aFirstContactCompletesOnceItsKeyIsStored
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.anEndedConnectionNamesNoRequest
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.negative_aFailedCommitDoesNotCountAsOne
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.negative_aRepeatedCommitDoesNotHideAMismatch
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.negative_aStoreThatFailsEndsTheConnection
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.negative_anAnswerBeforeTheStoreReturnedIsRefused
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.negative_anAnswerWithoutACommitIsRefused
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.negative_anUnansweredRequestEndsTheConnection
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.negative_anotherKeyStoredMeanwhileIsARefusedCertificate
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TrustCommitTest.negative_noStreamIsOpenedOrWrittenBeforeTheAnswer
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.VersionUpgradeTest.clientPreferringV2StartsInV1AndUpgrades
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.VersionUpgradeTest.clientStartingInV2
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.VersionUpgradeTest.compatibleUpgradeV1ToV2
@@ -9345,6 +9350,7 @@ kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.secondPath
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.seedStillReproducesRun
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.setMtuMidRunAffectsOnlyLaterDatagrams
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.aSecondConnectIsRefused
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.aTofuClientCompletesAndItsKeyIsStored
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.bandwidthLimitRespected
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.burstLossRecovers
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.closeFreesBothEndpoints
@@ -9956,6 +9962,8 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuCommitTest.tcpFirstContact
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.aCancelledFirstContactHoldsNobodyUp
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.aStoreThatCannotTakeTheNewNameKeepsWorking
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.anotherStoreIsNotHeldUp
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_aCancelledCommitIsRepeatedNotSkipped
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_aFailedCommitIsRepeatedNotSkipped
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_aFailedPutWithoutAnotherKeyIsTheStoresFailure
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_aFirstContactWaitsForTheOneBeingStored
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_aKeyAnotherWriterStoredMeanwhileIsAMismatch
@@ -9968,6 +9976,7 @@ kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_oneKe
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_theAddressesOwnEntryDecides
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_theUsualSpellingsOfAnAddressAreAskedFor
+kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.negative_twoCommitsAtOnceBothWaitForTheStore
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TofuOverlapTest.twoFirstContactsWithOneKeyBothPass
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TrailingBytesVerifyTest.negative_aLongerThanMinimalOuterLengthIsRefused
 kuicksilver-tls/src/commonTest	io.kuicksilver.tls.TrailingBytesVerifyTest.negative_applicationVerifierIsNotAskedAboutBytesAfterACertificate

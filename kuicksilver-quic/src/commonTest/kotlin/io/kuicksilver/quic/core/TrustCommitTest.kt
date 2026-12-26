@@ -19,7 +19,10 @@ import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TofuStore
 import io.kuicksilver.tls.TrustConfig
 import io.kuicksilver.tls.refusalAlert
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -41,6 +44,7 @@ class TrustCommitTest {
     private class MapStore : TofuStore {
         val pins = HashMap<String, SpkiSha256>()
         var failWith: Throwable? = null
+        var beforePut: suspend () -> Unit = {}
 
         override suspend fun get(name: String): SpkiSha256? = pins[name]
 
@@ -48,6 +52,7 @@ class TrustCommitTest {
             name: String,
             pin: SpkiSha256,
         ) {
+            beforePut()
             failWith?.let { throw it }
             pins[name] = pin
         }
@@ -103,6 +108,99 @@ class TrustCommitTest {
             assertContains(e.message.orEmpty(), "commitTrust")
             p.step()
             assertEquals(0, p.completed())
+        }
+    }
+
+    /** The caller logged the first failure or repeated the commit: only a commit that stored the key lets the connection complete. */
+    @Test fun negative_aFailedCommitDoesNotCountAsOne() {
+        pair().use { p ->
+            val e = p.untilRequested()
+            store.failWith = IllegalStateException("disk full")
+            repeat(2) {
+                assertNotNull(commit(e))
+                assertFailsWith<IllegalStateException> { p.client.resumeTrustCommit(null, p.now) }
+            }
+            store.failWith = null
+            assertEquals(null, commit(e))
+            p.client.resumeTrustCommit(null, p.now)
+            p.step()
+            assertEquals(1, p.completed())
+            assertEquals(1, store.pins.size)
+        }
+    }
+
+    @Test fun negative_aRepeatedCommitDoesNotHideAMismatch() {
+        pair().use { p ->
+            val e = p.untilRequested()
+            store.pins["server.test"] = SpkiSha256(ByteArray(32) { 7 })
+            repeat(2) { assertIs<TlsException.Verify>(commit(e)) }
+            assertFailsWith<IllegalStateException> { p.client.resumeTrustCommit(null, p.now) }
+            p.step()
+            assertEquals(0, p.completed())
+        }
+    }
+
+    /** An answer while the store still writes: the commit is under way, not done. */
+    @Test fun negative_anAnswerBeforeTheStoreReturnedIsRefused(): Unit =
+        runBlocking {
+            val writing = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            store.beforePut = {
+                writing.complete(Unit)
+                gate.await()
+            }
+            pair().use { p ->
+                val e = p.untilRequested()
+                val committing = launch { e.session.commitTrust() }
+                withTimeout(10.seconds) { writing.await() }
+                assertFailsWith<IllegalStateException> { p.client.resumeTrustCommit(null, p.now) }
+                p.step()
+                assertEquals(0, p.completed())
+                gate.complete(Unit)
+                withTimeout(10.seconds) { committing.join() }
+                p.client.resumeTrustCommit(null, p.now)
+                p.step()
+                assertEquals(1, p.completed())
+            }
+        }
+
+    /** The connection is not trusted yet: nothing of the application goes to the server. What the server sends can be read. */
+    @Test fun negative_noStreamIsOpenedOrWrittenBeforeTheAnswer() {
+        pair().use { p ->
+            val e = p.untilRequested()
+            val server = assertNotNull(p.server)
+            val pushed = server.openStream(bidi = true)
+            val data = "hello".encodeToByteArray()
+            assertEquals(data.size, server.writeStream(pushed, data, 0, data.size, fin = false))
+            assertTrue(p.runUntil(limit = 1.seconds) { p.clientEvents.any { it is ConnectionEvent.StreamReadable } })
+            val calls =
+                listOf(
+                    { p.client.openStream(bidi = true) },
+                    { p.client.openStream(bidi = false) },
+                    { p.client.writeStream(pushed, data, 0, data.size, fin = true).toLong() },
+                )
+            for (call in calls) {
+                assertContains(assertFailsWith<IllegalStateException> { call() }.message.orEmpty(), "TrustCommitRequested")
+            }
+            p.runUntil(limit = 1.seconds) { false }
+            assertTrue(p.serverEvents.none { it is ConnectionEvent.StreamOpened || it is ConnectionEvent.StreamReadable })
+            val into = ByteArray(16)
+            assertEquals(data.size, p.client.readStream(pushed, into, 0, into.size))
+            assertEquals(null, commit(e))
+            p.client.resumeTrustCommit(null, p.now)
+            assertEquals(0, p.client.openStream(bidi = true), "the first stream of the client: no refused call used up an ID")
+            assertEquals(data.size, p.client.writeStream(pushed, data, 0, data.size, fin = true))
+            assertTrue(p.runUntil(limit = 1.seconds) { p.serverEvents.any { it is ConnectionEvent.StreamReadable } })
+        }
+    }
+
+    /** A connection that ended in the meantime answers as every ended one does. */
+    @Test fun anEndedConnectionNamesNoRequest() {
+        pair().use { p ->
+            p.untilRequested()
+            p.client.close(0, "changed my mind", p.now)
+            assertEquals(-1, p.client.openStream(bidi = true))
+            assertEquals(0, p.client.writeStream(0, ByteArray(1), 0, 1, fin = true))
         }
     }
 

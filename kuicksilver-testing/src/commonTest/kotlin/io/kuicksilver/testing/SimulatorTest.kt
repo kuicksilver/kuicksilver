@@ -7,9 +7,11 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.KslQuicCrypto
+import io.kuicksilver.tls.SpkiSha256
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
+import io.kuicksilver.tls.TofuStore
 import io.kuicksilver.tls.TrustConfig
 import io.kuicksilver.tls.tlsConfig
 import kotlin.test.BeforeTest
@@ -105,6 +107,33 @@ class SimulatorTest {
             assertEquals(0, crypto.live, "the reset and address-token keys of both endpoint cores")
         } // use's close is the second one: it does nothing
         assertEquals(0, crypto.live)
+    }
+
+    /** A first contact under `TrustConfig.Tofu`: the simulator stores the key as an application's loop does. */
+    @Test fun aTofuClientCompletesAndItsKeyIsStored() {
+        val pins = HashMap<String, SpkiSha256>()
+        val store =
+            object : TofuStore {
+                override suspend fun get(name: String): SpkiSha256? = pins[name]
+
+                override suspend fun put(
+                    name: String,
+                    pin: SpkiSha256,
+                ) {
+                    pins[name] = pin
+                }
+            }
+        val client =
+            tlsConfig(TlsRole.Client) {
+                alpn = listOf("hq-interop")
+                serverName = "server.test"
+                trust = TrustConfig.Tofu(store)
+            }
+        Simulator(seed = 6, LinkParams(), crypto = KslQuicCrypto).use { sim ->
+            val conn = sim.connect(tlsClient = client, tlsServer = SimFixtures.server())
+            assertTrue(sim.runUntil(5.seconds) { conn.handshakeDone }.finished)
+        }
+        assertEquals(setOf("server.test"), pins.keys)
     }
 
     @Test fun aSecondConnectIsRefused() {

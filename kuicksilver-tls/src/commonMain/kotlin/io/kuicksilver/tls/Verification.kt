@@ -249,11 +249,12 @@ internal class Verification(
      */
     // set by verify() on the thread that runs the verifier (a QUIC connection: off its loop) and read and cleared by commitTrust()
     // on another, after the handshake's completion was seen on the loop: volatile, so the hand-over does not rest on the
-    // dispatchers' ordering alone. One verification and one commit per handshake, never concurrent.
+    // dispatchers' ordering alone. One verification per handshake, never concurrent with a commit. Commits may repeat and
+    // overlap (a transport of the application's own calls commitTrust()): it is cleared only once one of them succeeded.
     @kotlin.concurrent.Volatile
     private var pendingTofu: PendingTofu? = null
 
-    /** A `Tofu` first contact waits for [commitTrust]. */
+    /** A `Tofu` first contact waits for [commitTrust]: none was made, or none succeeded yet. */
     val trustPending: Boolean get() = pendingTofu != null
 
     private class PendingTofu(
@@ -263,7 +264,10 @@ internal class Verification(
         val presented: List<Certificate>,
         /** The store has [pin] for the host already, under an older spelling of its address ([olderEntry]). */
         val known: Boolean,
-    )
+    ) {
+        /** The store had another key: this connection is refused for good. Read and written in the name's turn ([TofuTurns]). */
+        var refused = false
+    }
 
     /**
      * The handshake completed: stores what [verify] decided to remember (a `Tofu` first contact), once. Another connection
@@ -272,22 +276,30 @@ internal class Verification(
      * fails with a [TlsException.Verify] ([VerifyReason.PinMismatch]) and the store keeps what it has. A store that fails,
      * also with a [CancellationException] of its own, fails with a [TlsException.Protocol] that has the store's failure as
      * its cause; only the caller's own cancellation goes on. A `put` that fails because another writer of the storage was
-     * first ([putFirst]) is a mismatch like the other. A key the store had under an older spelling of an address
+     * first ([putFirst]) is a mismatch like the other. After a failure or a cancellation nothing is remembered, so [trustPending]
+     * stays true and another call asks the store again; after a mismatch it stays true and every call throws it again. A key the store
+     * had under an older spelling of an address
      * is stored under its name the same way, but a store that does not take it fails nothing: the connection was trusted
      * on the entry it has, which stays.
      */
     suspend fun commitTrust() {
         val p = pendingTofu ?: return
-        pendingTofu = null
-        val stored =
+        val refused =
             try {
-                TofuTurns.inTurn(p.store, p.name) { p.store.get(p.name) ?: putFirst(p) }
+                TofuTurns.inTurn(p.store, p.name) {
+                    if (!p.refused) p.refused = (p.store.get(p.name) ?: putFirst(p)) != p.pin
+                    p.refused
+                }
             } catch (t: Throwable) {
                 if (t is CancellationException) currentCoroutineContext().ensureActive()
-                if (p.known) return
-                throw TlsException.Protocol(null, "the TofuStore could not remember the key of ${p.name}", t)
+                if (!p.known) throw TlsException.Protocol(null, "the TofuStore could not remember the key of ${p.name}", t)
+                false
             }
-        if (stored != p.pin) throw TlsException.Verify(VerifyReason.PinMismatch(listOf(p.pin), p.name), p.presented)
+        if (!refused) {
+            pendingTofu = null
+            return
+        }
+        throw TlsException.Verify(VerifyReason.PinMismatch(listOf(p.pin), p.name), p.presented)
     }
 
     /**

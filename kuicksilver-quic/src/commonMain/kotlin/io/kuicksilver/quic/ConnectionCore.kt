@@ -1270,7 +1270,8 @@ public class ConnectionCore internal constructor(
     }
 
     /**
-     * Fills [out] with datagrams to send now; returns their number (at most one send quantum). Once the idle deadline has
+     * Fills [out] with datagrams to send now; returns their number (at most one send quantum, or as many as [out] holds). More may be
+     * waiting: poll again until it returns 0, then wait for [nextTimeoutOrNever]. Once the idle deadline has
      * passed it sends nothing, queued data included, until [onTimeout] runs and closes the connection: a packet sent then
      * would restart the idle timer (RFC 9000 section 10.1). IllegalArgumentException for a batch whose slots hold less than 1200 bytes, the
      * size a datagram with an Initial packet must have (section 14.1).
@@ -1423,8 +1424,9 @@ public class ConnectionCore internal constructor(
      * A connection that reached [ConnectionState.Closed] freed its session and keys itself, so a loop that serves it to the end needs this
      * only for untaken tickets; one that drops it earlier (a cancelled handshake, a loop that stops) must call it, or that memory stays
      * allocated until the process ends. It says nothing to the peer and raises no [ConnectionEvent.Closed]: call [close] and [poll] first
-     * for that. Events queued before stay readable, and so do the certificates and the ALPN. [EndpointCore.remove] and
-     * [EndpointCore.close] call it. Never call it from inside a callback of the connection, nor for a [QuicEndpoint]'s connection.
+     * for that. Events queued before stay readable, and so do the certificates and the ALPN. For a connection
+     * of an [EndpointCore] call [EndpointCore.remove] instead, which forgets its IDs too and calls this; so does [EndpointCore.close].
+     * Never call it from inside a callback of the connection, nor for a [QuicEndpoint]'s connection.
      */
     public fun release() {
         endTold = true
@@ -1449,6 +1451,15 @@ public class ConnectionCore internal constructor(
 
     /** IllegalStateException once the caller knows that the connection ended ([endTold]). */
     private fun checkEndUntold() = check(!endTold) { "the connection ended${closedReason?.message?.let { ": $it" } ?: ""}" }
+
+    /**
+     * IllegalStateException while [ConnectionEvent.TrustCommitRequested] waits for its answer: the application's data does not go to a
+     * server whose key may yet be refused. For the public calls only: the coroutine API writes through [streams], after its own commit.
+     */
+    private fun checkTrustCommitted() =
+        check(!trustCommitAwaited) {
+            "ConnectionEvent.TrustCommitRequested is not answered: open and write streams after resumeTrustCommit (HandshakeCompleted tells)"
+        }
 
     /**
      * Resumes a handshake paused by [ConnectionEvent.VerifyRequested] with the verdict of `session.verifyPeer`; a rejected chain closes the
@@ -1482,8 +1493,9 @@ public class ConnectionCore internal constructor(
     /**
      * Answers [ConnectionEvent.TrustCommitRequested] with what `session.commitTrust()` threw, null when it returned. Null raises
      * [ConnectionEvent.HandshakeCompleted]; [TlsException.Verify] (the store has another key for the name by now) closes the connection
-     * with the alert of a refused certificate, any other failure with INTERNAL_ERROR. IllegalStateException for null while the commit was
-     * not run. An answer after the connection ended, or that nobody waits for, is ignored. [now] is the time of the call.
+     * with the alert of a refused certificate, any other failure with INTERNAL_ERROR. IllegalStateException for null while no
+     * commit succeeded (not run, still running, failed, cancelled): the request then stays open, for a repeated commit or the
+     * failure. An answer after the connection ended, or that nobody waits for, is ignored. [now] is the time of the call.
      */
     @ExperimentalKuicksilverApi
     public fun resumeTrustCommit(
@@ -1492,7 +1504,7 @@ public class ConnectionCore internal constructor(
     ) {
         if (!trustCommitAwaited || ended) return
         if (failure == null) {
-            check(!handshake.session.trustCommitPending) { "the key is not stored: run session.commitTrust() of the event first" }
+            check(!handshake.session.trustCommitPending) { "the key is not stored: session.commitTrust() of the event has to return first" }
         }
         trustCommitAwaited = false
         this.now = now
@@ -1559,17 +1571,24 @@ public class ConnectionCore internal constructor(
     /**
      * Opens a local stream and returns its id, or -1 while the peer's stream limit is reached (a STREAMS_BLOCKED goes out, RFC 9000 section
      * 4.6): [ConnectionEvent.StreamsAvailable] tells when to retry. -1 also once the connection ended ([ConnectionEvent.Closed] tells).
+     * IllegalStateException while [ConnectionEvent.TrustCommitRequested] is not answered: open streams from
+     * [ConnectionEvent.HandshakeCompleted] on.
      */
     public fun openStream(
         bidi: Boolean,
         priority: StreamPriority = StreamPriority.Default,
-    ): Long = if (ended) -1 else streams.open(bidi, priority)
+    ): Long {
+        if (ended) return -1
+        checkTrustCommitted()
+        return streams.open(bidi, priority)
+    }
 
     /**
      * Queues up to [length] bytes of [data] from [offset] on stream [id] and returns how many were taken: fewer (even 0) while the peer's
      * flow-control credit for the stream or the connection is used up (RFC 9000 section 4.1) or `QuicConfig.maxSendBuffer` is full, then
      * [ConnectionEvent.StreamWritable] tells when to retry. [fin] ends the stream once all of them were taken. Call [poll] next: the bytes
-     * wait for it. IllegalStateException for a stream we cannot write or one we reset. Once the connection ended nothing is taken, and after
+     * wait for it. IllegalStateException for a stream we cannot write or one we reset, and for every
+     * stream while [ConnectionEvent.TrustCommitRequested] is not answered. Once the connection ended nothing is taken, and after
      * [ConnectionEvent.Closed] was taken from [nextEvent] the call throws IllegalStateException.
      */
     public fun writeStream(
@@ -1580,7 +1599,9 @@ public class ConnectionCore internal constructor(
         fin: Boolean,
     ): Int {
         checkEndUntold()
-        return if (ended) 0 else streams.write(id, data, offset, length, fin)
+        if (ended) return 0
+        checkTrustCommitted()
+        return streams.write(id, data, offset, length, fin)
     }
 
     /**

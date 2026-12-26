@@ -242,7 +242,7 @@ public interface QuicTlsDecisions {
 
     /**
      * Whether [commitTrust] has something to store: the handshake completed ([TlsEvent.HandshakeDone]) after [verifyPeer] took a
-     * `TrustConfig.Tofu` first contact. False otherwise, and always for a session without such trust.
+     * `TrustConfig.Tofu` first contact, and no [commitTrust] succeeded yet. False otherwise, and always for a session without such trust.
      */
     @ExperimentalKuicksilverApi
     public val trustCommitPending: Boolean get() = false
@@ -252,7 +252,10 @@ public interface QuicTlsDecisions {
      * `TrustConfig.Tofu` first contact is stored only then, after the peer proved it holds the key (CertificateVerify) and the
      * handshake (Finished). Does nothing before completion, after a failure, or when there is nothing to remember. Throws a
      * [TlsException.Verify] when the store has another key for the name by then (another connection's first contact), to be
-     * sent as the alert of a refused chain, and a [TlsException.Protocol] when the store fails. Kuicksilver's connection runtime calls it before the connection is handed to the application, and fails the
+     * sent as the alert of a refused chain, and a [TlsException.Protocol] when the store fails.
+     * Until a call returned normally [trustCommitPending] stays true: after a failure of the store or a cancellation another call asks
+     * the store again, after a mismatch it throws the mismatch again. Kuicksilver's connection runtime calls it before the connection
+     * is handed to the application, and fails the
      * connection with that error. **A transport that drives the session itself must call it** after
      * [TlsEvent.HandshakeDone] while [trustCommitPending]: without it a `Tofu` first contact is accepted and never remembered.
      */

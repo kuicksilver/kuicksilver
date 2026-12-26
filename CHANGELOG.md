@@ -157,7 +157,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   - a client with `TrustConfig.Tofu` gets `ConnectionEvent.TrustCommitRequested` at a first contact. Run
     `event.session.commitTrust()` and pass what it threw, or null, to `ConnectionCore.resumeTrustCommit`;
     `HandshakeCompleted` comes after that. Without an answer the connection ends at the handshake timeout. Until now nothing
-    asked for the commit, so the server's key was never stored and every later contact was a first one again.
+    asked for the commit, so the server's key was never stored and every later contact was a first one again. Only a
+    commit that returned counts: after a store that failed, a cancelled call or another key in the store,
+    `resumeTrustCommit(null)` throws, and `commitTrust()` can be called again (it asks the store again, and reports another
+    key again). Until the answer `openStream` and `writeStream` throw `IllegalStateException`: send the first request at
+    `HandshakeCompleted`, as before.
   - the `session` of `VerifyRequested` and `SniRequested` is a `QuicTlsDecisions`, with what the event asks for
     (`verifyPeer`, `selectSni`, `commitTrust`) and none of the calls that drive the handshake, which belong to the connection.
   - once the connection ended, `openStream` returns -1 and `writeStream` takes nothing; after the loop took the `Closed`
@@ -166,7 +170,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   - `EndpointCore.dirtyConnections` and `connections()` return copies, so a loop can `remove` connections while it walks
     them. Take `dirtyConnections`, call `clearDirty()`, then serve the connections: one marked meanwhile is in the next list.
   - `EndpointCore.connect` refuses `EarlyDataState.Required`, which it cannot meet (it takes no session ticket): use
-    `QuicEndpoint` for 0-RTT, or set `Enabled` or `Disabled`.
+    `QuicEndpoint` for 0-RTT, or set `Allowed` or `Disabled`.
   - After `EndpointCore.close()`, `connect` throws `IllegalStateException` and datagrams are dropped.
   - `poll` and `pollStateless` refuse a `PacketBatch` whose slots hold less than 1200 bytes.
   - `EndpointCore.remove` releases the connection it takes out, one that is not closed yet too. Drop a call that freed it

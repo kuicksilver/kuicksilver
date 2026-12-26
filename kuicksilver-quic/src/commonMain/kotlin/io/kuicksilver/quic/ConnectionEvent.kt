@@ -52,9 +52,9 @@ public sealed interface ConnectionEvent {
     /**
      * Client with `TrustConfig.Tofu`: the handshake with a server met for the first time completed, and its key has to be stored
      * before the connection counts as trusted. Run `session.commitTrust()` off the loop and pass what it threw, or null, to
-     * [ConnectionCore.resumeTrustCommit]: [HandshakeCompleted] comes then. Until then use no stream: events of streams the server
-     * opened may come already. Left unanswered, the connection ends with a handshake timeout, so a server whose key was never stored
-     * cannot pass for one that was.
+     * [ConnectionCore.resumeTrustCommit]: [HandshakeCompleted] comes then. Until then [ConnectionCore.openStream] and
+     * [ConnectionCore.writeStream] throw IllegalStateException; events of streams the server opened may come already, and can be read.
+     * Left unanswered, the connection ends with a handshake timeout, so a server whose key was never stored cannot pass for one that was.
      */
     @ExperimentalKuicksilverApi
     public class TrustCommitRequested internal constructor(
