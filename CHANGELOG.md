@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Deployment guide, "Several servers behind one name": what instances may share (session ticket keys, ECH keys, QUIC-LB
+  stores), the order in which to roll out a new key or turn HTTP/3 on, and what 0-RTT asks of them.
 - Ktor engines: `allowNonAsciiFieldValues` on the client and on the server (`kuicksilver.allowNonAsciiFieldValues` for
   `EngineMain`), `true` by default. With `false`, a header value with characters outside ASCII is refused before anything is
   written, over HTTP/1.1, HTTP/2 and HTTP/3 and in WebSocket and WebTransport handshakes, with an exception that names the

@@ -86,6 +86,28 @@ class TicketKeysTest {
         SessionTicketConfig(keys = listOf(key(26)))
     }
 
+    /** docs/guide/deployment.md, "Session tickets": the new key last everywhere, then first, then alone; each step resumes both ways. */
+    @Test fun aKeyRotationOverSeveralServersResumesAtEachStep() {
+        val steps = listOf(listOf(40), listOf(40, 41), listOf(41, 40), listOf(41))
+        val servers = steps.map { s -> TcpFixtures.server { sessionTickets = SessionTicketConfig(keys = s.map { key(it) }) } }
+
+        fun resumes(
+            issuer: TlsConfig,
+            other: TlsConfig,
+        ): Boolean {
+            runBlocking { SessionCache.Default.clear() }
+            val client = TcpFixtures.client()
+            once(client, issuer)
+            return once(client, other)
+        }
+        for (i in 0 until 2) {
+            assertTrue(resumes(servers[i], servers[i + 1]), "not yet updated -> updated, step ${i + 1}")
+            assertTrue(resumes(servers[i + 1], servers[i]), "updated -> not yet updated, step ${i + 1}")
+        }
+        assertTrue(resumes(servers[2], servers[3]), "the old key was not the issuing one any more")
+        assertFalse(resumes(servers[2], servers[0]), "in one step the updated servers' tickets open nowhere else")
+    }
+
     /** One configuration object serves any number of servers, and a fresh copy of the bytes is the same registered key. */
     @Test fun aSharedConfigurationAndAFreshCopyServeSeveralServers() {
         val client = TcpFixtures.client()

@@ -111,6 +111,8 @@ public class CipherSuites(
  *   16 zero bytes in a row at its name or in its keys (offsets 0, 16, 32, 48, 64) is an array used before, or filled in part, and is refused.
  *   The names must differ: a ticket finds its key by name, so a list with one name twice is refused too.
  *   Explicit keys are not rotated by the library: construct a new configuration with the new key first and the old one after.
+ *   Servers in several processes first all get the new key as the last one, then all as the first one, so that every ticket opens
+ *   everywhere in between (docs/guide/deployment.md, "Several servers behind one name").
  *   Each distinct set stays in native memory for the life of the process (at most 1024 distinct sets).
  *   A QUIC server with explicit keys accepts no 0-RTT in its first 20 seconds (RFC 9846 section 8.2): what an earlier
  *   process with the same keys accepted is not in its replay register. Its clients resume in 1-RTT meanwhile.
