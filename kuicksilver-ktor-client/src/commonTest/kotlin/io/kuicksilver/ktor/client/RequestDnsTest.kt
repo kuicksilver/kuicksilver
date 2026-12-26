@@ -282,6 +282,26 @@ class RequestDnsTest {
             assertEquals(listOf("192.0.2.9:443", "[2001:db8::7]:443"), dns.texts("a.example"))
         }
 
+    /**
+     * An IPv4-mapped address among the AAAA records an HTTPS answer carried is an IPv4 address in disguise and dropped, as
+     * from a lookup's answer, and an address that comes twice is tried once.
+     */
+    @Test fun negative_seededIpv4MappedAddressesAndDuplicatesAreDropped() =
+        runTest {
+            val asked = mutableListOf<Boolean>()
+            val dns =
+                dns { _, v6 ->
+                    asked += v6
+                    if (v6) listOf(v6(9)) else error("A was seeded")
+                }
+            dns.seed("a.example", listOf(tcp("::ffff:192.0.2.1").bytes, addr(1).bytes, addr(2).bytes, addr(1).bytes))
+            assertEquals(listOf("[2001:db8::9]:443", "192.0.2.1:443", "192.0.2.2:443"), dns.texts("a.example"))
+            assertEquals(2, dns.resolution("a.example", 443).addresses(false).size, "the race's list")
+            assertEquals(listOf(true), asked, "mapped addresses are no AAAA answer: the name is still asked")
+            dns.seed("b.example", listOf(v6(1).bytes, tcp("::ffff:192.0.2.7").bytes, v6(1).bytes, addr(1).bytes))
+            assertEquals(listOf("[2001:db8::1]:443", "192.0.2.1:443"), dns.texts("b.example"))
+        }
+
     @Test fun negative_seededIpv4DoesNotWaitForAStalledIpv6LookupInARace() =
         runTest {
             // the race takes the seeded A at once and the stalled AAAA lookup never holds it past the resolution delay

@@ -463,10 +463,20 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   last one started, or as soon as an attempt failed, but never within 10 ms of the last start. The first connection
   wins; the other attempts are cancelled, and one that connected anyway is closed. So an address that drops connection
   attempts silently costs 250 ms, not the request's connect timeout, which bounds all attempts together.
-  `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another.
+  `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another: then only a failure starts the next
+  attempt, so an address that drops them silently takes the whole connect timeout and the request fails without a try at
+  the next address, over TCP and HTTP/3. RFC 8305 (section 5) recommends an upper bound of 2 s, so leave it set unless
+  a second connection attempt must never run beside the first.
+- **What counts as connected.** Over TCP, the TCP handshake: the first address that accepts the connection is the one, and the
+  TLS handshake runs there alone. If that server then refuses TLS, shows a certificate that is not accepted or never answers,
+  the call fails (a server that never answers: with `ConnectTimeoutException`) and no other address is tried. Over HTTP/3
+  the QUIC handshake counts, TLS included, so an address that fails there or stays silent leaves the race to the others.
+  An origin whose addresses are not equally healthy above TCP is best repaired in its DNS.
 - **HTTP/3.** QUIC handshakes race over the addresses in the same way, so a family that drops UDP costs one attempt
   delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. An address the host has no route
-  to costs no delay: the next one does not wait for it. With `http3 { earlyData { enabled } }`
+  to costs no delay: the next one does not wait for it, and it does not hold back a failure. Once an address that could
+  be reached has failed, no other attempt runs and no address or lookup is left, such attempts get 250 ms more; one whose
+  address has a route by then goes on like any other, else the setup fails with what the reached addresses answered. With `http3 { earlyData { enabled } }`
   the engine remembers which addresses completed a QUIC handshake on this network. Such an address goes before new ones that
   the rules above rank the same up to the longest prefix, so a new address of a higher rank (IPv6 beside IPv4) is still
   tried first. When its turn comes and there is a session ticket for the server, it can send 0-RTT at once and wins the race
@@ -478,7 +488,8 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   5 minutes, and one that completed a handshake counts for an hour after its last one. Both are forgotten on a network
   change the engine sees (`network { networkId }` or `http3 { migration }`), and
   hold only while the system sends to the address from the same source address, so not through another interface. When
-  every address fails, a server's CONNECTION_REFUSED counts as a refusal (no broken mark) only when every address refused.
+  every address fails, a server's CONNECTION_REFUSED counts as a refusal (no broken mark) only when every address with a
+  route, and every other one that answered, refused.
   The [h3/h1 race](client-http3.md#racing-and-fallback) runs on top: each side races the addresses of the request's one
   resolution. An `Alt-Svc` alternative's host and an HTTPS record's endpoint are raced the same way, and
   [connection migration](client-http3.md#connection-migration) follows the connection that won.

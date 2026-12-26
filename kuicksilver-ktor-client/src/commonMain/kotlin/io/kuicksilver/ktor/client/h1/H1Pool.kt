@@ -698,6 +698,10 @@ internal class H1Pool(
     /** Test hook: runs as [closeOrderly] begins, on the thread that called it (tests: who closes in order, and when). */
     internal var orderlyCloseStartedForTest: (() -> Unit)? = null
 
+    /** Test hook: runs before each TCP connect of an address race, which fails with what it throws. */
+    @kotlin.concurrent.Volatile
+    internal var tcpConnectForTest: ((TcpAddress) -> Unit)? = null
+
     /**
      * Test hook: runs in an HTTP/1.1 exchange right before it writes its request head, while nothing of the request is on
      * the connection yet (tests: a socket timeout that expires there).
@@ -2638,6 +2642,9 @@ internal class H1Pool(
             @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
             val connected = if (coalescingOn) kotlin.concurrent.atomics.AtomicReference(emptyList<Pair<Socket, TcpAddress>>()) else null
 
+            @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+            val sort = dns.sort()
+
             // each address that fails is reported (connectFailed) as it fails, whatever the race then does
             @OptIn(
                 io.kuicksilver.annotations.ExperimentalKuicksilverApi::class,
@@ -2649,11 +2656,13 @@ internal class H1Pool(
                     dns.raceHost(host),
                     dns.resolution(host, port),
                     config.network.happyEyeballsDelay ?: kotlin.time.Duration.INFINITE,
-                    dns.order(),
+                    io.kuicksilver.ktor.network
+                        .defaultOrder(sort),
                     connect = { a ->
                         val inet = a.toInet()
                         progress?.trying(inet, viaProxy)
                         try {
+                            tcpConnectForTest?.invoke(a)
                             io.kuicksilver.ktor.network
                                 .connectTcpAddress(selector, a)
                                 .also { s ->
@@ -2668,6 +2677,9 @@ internal class H1Pool(
                         }
                     },
                     close = { it.close() },
+                    // "network unreachable" of the family the host lacks says nothing about the server: not the call's failure
+                    // while another address has one of its own; a refused connection does, whatever the source probe said
+                    saysNothing = { a, e, _ -> sort.sourceOf(a) == null && !refusedByPeer(e) },
                 )
             // the step on the connected socket, for a connect timeout that strikes during it: a proxy's handshake (TLS with an
             // https:// proxy included), else the TLS handshake with the origin
@@ -3405,3 +3417,11 @@ internal fun routeKeyOf(
     url: io.ktor.http.Url,
     proxyRouteKey: String?,
 ): String = canonicalOrigin(asciiLowercase(url.protocol.name), url.host, url.port) + "|$proxyRouteKey"
+
+/**
+ * Whether a failed TCP connect says that the address was reached: a refusal (RFC 9293 section 3.10.7.3, a RST in answer to
+ * the SYN). Read from the message, "Connection refused" on the JVM and in every POSIX system's and Ktor's text; a text that
+ * is not known counts as no answer.
+ */
+internal fun refusedByPeer(e: Throwable): Boolean =
+    generateSequence(e) { it.cause }.take(8).any { "refused" in it.message.orEmpty().lowercase() }

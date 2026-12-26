@@ -65,6 +65,7 @@ kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/h2/H2Pa
 kuicksilver-ktor-client/src/jvmFirstScreenTest/kotlin/io/kuicksilver/guide/quickstart/QuickstartClient.kt	1
 kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/ClientUdpReleaseTest.kt	2
 kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/EngineSelectorTest.kt	1
+kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/HappyEyeballsRandomTest.kt	2
 kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/HappyEyeballsResolutionTest.kt	18
 kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/HappyEyeballsTest.kt	13
 kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/IdleSelectorCloseTest.kt	5

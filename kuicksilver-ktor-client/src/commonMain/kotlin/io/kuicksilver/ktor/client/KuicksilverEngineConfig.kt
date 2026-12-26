@@ -729,6 +729,11 @@ public class ClientNetworkConfig {
      * first connection wins. 250 ms by default, as RFC 8305 section 8 recommends; 100 ms to 2 s, or null to try one address
      * after another. Any other value fails the engine's creation with IllegalArgumentException. `connectTimeout` bounds all
      * attempts together.
+     *
+     * With null only a failure starts the next attempt. An address that drops connection attempts silently (broken IPv6, a
+     * firewall, a host that is down) then takes the whole `connectTimeout`, and the request fails without a try at the next
+     * address. RFC 8305 section 5 says the delay SHOULD have an upper bound (2 s), which null gives up: set it only where a
+     * second attempt must never run beside the first.
      */
     public var happyEyeballsDelay: Duration? = 250.milliseconds
 

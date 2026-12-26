@@ -396,6 +396,22 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   cancellation.
 - Ktor client: a new HTTP/3 connection no longer waits `happyEyeballsDelay` (250 ms) for an address the host has no route to,
   as an IPv6 address on a host without IPv6 whose answer came first; the next address is tried at once.
+- Ktor client: when every address with a route failed (a refused certificate, a refused connection), an HTTP/3 setup no longer
+  waits until the connect timeout for an address the host has no route to: such an attempt gets 250 ms more from the
+  moment nothing else runs or is left to try, goes on if its address has a route by then, and ends otherwise. The fallback to
+  TCP starts then, `RaceHeadStart.NoRace` included, and the failure reported is the one of an address with a route or
+  that answered, over TCP too. It was a `ConnectTimeoutException` that hid the cause.
+- Ktor client: IPv4-mapped addresses (`::ffff:192.0.2.1`) and duplicates among the addresses an HTTPS answer carried are
+  dropped, as from any other answer; a host given in both forms was tried twice. The RFC 6724 sort takes an IPv4-mapped address as IPv4 in
+  Rule 9 too: with both forms in one list the result depended on the order the addresses came in.
+- Client guide, "Happy Eyeballs": which address a connection ends up at. Over TCP the first one that accepts the connection,
+  so a TLS failure or a silent server there ends the call; over HTTP/3 the race goes on, as its handshake includes TLS.
+- `happyEyeballsDelay`'s KDoc and the client guide say what `null` costs: an address that drops connection attempts silently
+  takes the whole connect timeout, and the request fails without a try at the next address.
+- Ktor client with `happyEyeballsDelay = null`: an address that arrives while only attempts without a route are pending is
+  tried at once over HTTP/3. On an IPv6-only network the IPv4 answer asked for as a last resort was never used then.
+- Ktor client: an HTTP/3 attempt at an address without a route that ends because every other address failed is reported by
+  `KuicksilverEventListener.connectFailed` and in `ProtocolDiagnostics.connectFailures`, with a cause that says so.
 - Ktor client with `http3 { migration }`: an HTTP/3 connection whose socket goes just as the first network becomes known is
   moved to a new socket with the calls it carries. The pool could end it while the migrator was replacing the socket.
 - Ktor client: `Http3ConnectionMigration.networks` that ends with a `CancellationException` of its own (a `callbackFlow` that

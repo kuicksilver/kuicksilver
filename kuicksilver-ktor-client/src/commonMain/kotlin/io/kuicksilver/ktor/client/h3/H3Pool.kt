@@ -1673,18 +1673,20 @@ internal class H3Pool(
             withTimeoutOrNull(left) {
                 extraConnectForTest?.invoke()
                 made =
-                    raceQuic(t.originHost, t.port, dns, failures, { _, a -> paths?.answered(a) }, paths = paths) { remote, _ ->
-                        connectFrom(remote) { ep, to ->
-                            // ECH (RFC 9849), retried once on a new connection after a rejection (section 6.1.6)
-                            withEchRetry(
-                                route,
-                            ) { offer ->
-                                ep.connect(
-                                    to,
-                                    config.tlsConfigFor(t.givenHost, listOf(Http3Endpoint.H3), quic = true, ech = offer),
-                                    q,
-                                    wtSettings,
-                                )
+                    raceQuic(t.originHost, t.port, dns, failures, { _, a -> paths?.answered(a) }, paths = paths) { a, _ ->
+                        connectFrom(checkNotNull(a.destination)) { ep, to ->
+                            connectNoting(a) {
+                                // ECH (RFC 9849), retried once on a new connection after a rejection (section 6.1.6)
+                                withEchRetry(
+                                    route,
+                                ) { offer ->
+                                    ep.connect(
+                                        to,
+                                        config.tlsConfigFor(t.givenHost, listOf(Http3Endpoint.H3), quic = true, ech = offer),
+                                        q,
+                                        wtSettings,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1718,8 +1720,9 @@ internal class H3Pool(
      * resumed session) and wins at once; its handshake failing later fails the requests sent on it, which then fall back as
      * before, and the next setup races that address again. An attempt at any other address wins with its handshake only, and
      * resumes only when the race has no address that answered and awaits none ([QuicPaths.mayResume]).
-     * When every attempt failed, the failure reported is a refusal (CONNECTION_REFUSED, no broken mark) only when every
-     * attempt was refused, else the last attempt's other failure ([quicRaceFailure]).
+     * When the race failed, the failure reported is a refusal (CONNECTION_REFUSED, no broken mark) only when every address
+     * with a route, and every other one that answered, refused, else the last other failure of those ([quicRaceFailure]). An
+     * attempt without a route that the race's failure ends goes to [cut].
      */
     private suspend fun raceQuic(
         host: String,
@@ -1729,23 +1732,37 @@ internal class H3Pool(
         connected: (Http3Connection, TcpAddress) -> Unit = { _, _ -> },
         chooseFailure: (List<Throwable>) -> Throwable = ::quicRaceFailure,
         paths: QuicPaths? = null,
-        connect: suspend (InetSocketAddress, TcpAddress) -> Http3Connection,
+        viaProxy: Boolean = false,
+        cut: (QuicAttemptProgress, Throwable) -> Unit = { _, _ -> },
+        connect: suspend (QuicAttemptProgress, TcpAddress) -> Http3Connection,
     ): Http3Connection {
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         val delay = config.network.happyEyeballsDelay ?: kotlin.time.Duration.INFINITE
         val sort = paths?.sort ?: dns.sort()
+        val attempts = kotlin.concurrent.atomics.AtomicReference(emptyMap<TcpAddress, QuicAttemptProgress>())
         return raceAddresses(
             host,
             dns.resolution(host, port).let { paths?.watching(it) ?: it },
             delay,
             paths?.let { it::order } ?: io.kuicksilver.ktor.network
                 .defaultOrder(sort),
-            connect = { a -> connect(InetSocketAddress(a.hostText, a.port), a).also { connected(it, a) } },
+            connect = { a ->
+                val attempt =
+                    QuicAttemptProgress(InetSocketAddress(a.hostText, a.port), viaProxy, address = if (viaProxy) null else a)
+                attempts.update { it + (a to attempt) }
+                connect(attempt, a).also { connected(it, a) }
+            },
             close = ::goAwayAndClose,
             failures = failures,
             chooseFailure = chooseFailure,
             unreachable = { a -> paths?.unreachable(a) == true },
             noRoute = { a -> sort.sourceOf(a) == null },
+            // asked afresh, not of the sort's memo: the first probe was wrong, or an address or route came up since; an answer of
+            // the server's shows that there is one
+            routeFound = { a -> attempts.load()[a]?.heard() == true || dns.sort().sourceOf(a) != null },
+            cut = { a, e -> attempts.load()[a]?.let { cut(it, e) } },
+            // the source probe can be wrong: a failure after an answer of the server's (its refused certificate) counts
+            saysNothing = { a, e, withoutRoute -> withoutRoute && attempts.load()[a]?.answered(e) != true },
         )
     }
 
@@ -2734,8 +2751,7 @@ internal class H3Pool(
                         } else {
                             raceQuic(t.host, t.port, dns, failures, { won, a ->
                                 attempts.update { it + (won to Destination.of(a)) }
-                            }, paths = paths) { destination, address ->
-                                val a = QuicAttemptProgress(destination, address = address)
+                            }, paths = paths, cut = { a, x -> reportCut(a, x, data) }) { a, address ->
                                 started.update { it + a }
                                 try {
                                     quicAttempt(t, a, data, wt, route, paths, address).also { c ->
@@ -2804,7 +2820,7 @@ internal class H3Pool(
             ) {
                 val timeout = setupTimeout(t, data, x, failures)
                 // the attempts the timeout cancelled, with how far each got (none started: one report without an address)
-                val cut = started.load().filter { it.cancelled }
+                val cut = started.load().filter { it.cancelled && !it.failed }
                 if (cut.isEmpty()) {
                     events.connectFailed(
                         data,
@@ -2930,8 +2946,9 @@ internal class H3Pool(
             raceQuic(p.host, p.port, dns, failures, { c, a ->
                 val at = InetSocketAddress(a.hostText, a.port)
                 reached.update { it + (c to at) }
-            }, chooseFailure = ::proxyRaceFailure) { destination, _ ->
-                val step = QuicAttemptProgress(destination, viaProxy = true).also { a -> raced.update { it + a } }
+            }, chooseFailure = ::proxyRaceFailure, viaProxy = true, cut = { a, x -> reportCut(a, x, data) }) { step, _ ->
+                val destination = checkNotNull(step.destination)
+                raced.update { it + step }
                 proxyStep(step, data, started) { a ->
                     try {
                         connectFrom(
@@ -3026,6 +3043,17 @@ internal class H3Pool(
             goAwayAndClose(outer)
             throw e
         }
+    }
+
+    /** An attempt without a route that ended because every address that could be reached failed: a failure of its own, [x]. */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private fun reportCut(
+        a: QuicAttemptProgress,
+        x: Throwable,
+        data: HttpRequestData,
+    ) {
+        a.failed = true // reported here, not by a connect timeout that strikes now
+        events.connectFailed(data, a.failure(x))
     }
 
     /**
@@ -3288,7 +3316,7 @@ internal class H3Pool(
         var made: Http3Connection? = null
         try {
             @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-            return withContext(io.kuicksilver.quic.ConnectionCreated { a.info.store(it) }) {
+            return withContext(io.kuicksilver.quic.ConnectionCreated(a::made)) {
                 connect().also {
                     made = it
                     attemptConnectedForTest?.invoke(it)
@@ -4835,9 +4863,9 @@ internal class H3Pool(
 }
 
 /**
- * The failure a QUIC address race reports when every attempt failed, deterministic in the attempts' order: a refusal (the
- * server's CONNECTION_REFUSED, which marks no alternative broken) only when every attempt was refused, else the last
- * failure of another kind, which does (the engine's mark rule, docs/spec/endpoint-selection.md).
+ * The failure a QUIC address race reports, of its [attempts]' failures that count: those at addresses with a route and those
+ * that prove an answer (all of them when there is none such). Deterministic in their order: a refusal (the server's
+ * CONNECTION_REFUSED, which marks no alternative broken) only when each of them is one, else the last failure of another kind, which does (the engine's mark rule, docs/spec/endpoint-selection.md).
  */
 internal fun quicRaceFailure(attempts: List<Throwable>): Throwable =
     if (attempts.all(::isTransientRefusal)) attempts.last() else attempts.last { !isTransientRefusal(it) }
@@ -4890,7 +4918,7 @@ internal class QuicAttemptProgress(
         kotlin.time.TimeSource.Monotonic
             .markNow()
 
-    /** It failed on its own, before the race was over. */
+    /** It failed on its own before the race was over, or ended with it for want of a route ([H3Pool] reported it then). */
     @kotlin.concurrent.Volatile var failed = false
 
     /** How long it had when it was cancelled; null when it was not. */
@@ -4902,6 +4930,20 @@ internal class QuicAttemptProgress(
     val info = kotlin.concurrent.atomics.AtomicReference<io.kuicksilver.quic.ConnectionInfo?>(null)
 
     @kotlin.concurrent.Volatile var cancelled = false
+
+    @kotlin.concurrent.Volatile private var earlierAnswered = false
+
+    /** The attempt made a connection: its first, or the retry after an ECH rejection, which was an answer. */
+    fun made(connection: io.kuicksilver.quic.ConnectionInfo) {
+        if (progress() == io.kuicksilver.ktor.client.QuicHandshakeProgress.HandshakeStarted) earlierAnswered = true
+        info.store(connection)
+    }
+
+    /** Whether a packet of the server's came. */
+    fun heard(): Boolean = earlierAnswered || progress() == io.kuicksilver.ktor.client.QuicHandshakeProgress.HandshakeStarted
+
+    /** Whether the server at the address answered this attempt, which failed with [e]: a packet of its came, or [e] is an answer. */
+    fun answered(e: Throwable): Boolean = heard() || provesAnAnswer(e)
 
     /** How far the handshake got: a packet decrypted from the server or not; null when no connection was opened. */
     fun progress(): io.kuicksilver.ktor.client.QuicHandshakeProgress? =
@@ -4925,6 +4967,21 @@ internal class QuicAttemptProgress(
             info.load()?.id,
         )
 }
+
+/**
+ * Whether [e] can only come from a packet of the server's, also one that is not decrypted (a Version Negotiation packet, RFC
+ * 9000 section 6.2, or a Stateless Reset, section 10.3): its close, its TLS alert.
+ */
+internal fun provesAnAnswer(e: Throwable): Boolean =
+    generateSequence(e) { it.cause }.take(8).any {
+        when (it) {
+            is QuicException.ConnectionLost.TransportClosed -> it.initiator == Initiator.Peer
+            is QuicException.ConnectionLost.ApplicationClosed -> it.initiator == Initiator.Peer
+            is QuicException.ConnectionLost.VersionNegotiation, is QuicException.ConnectionLost.StatelessReset -> true
+            is io.kuicksilver.tls.TlsException.AlertReceived -> true
+            else -> false
+        }
+    }
 
 /**
  * Whether an attempt that ended without a connection counts as unanswered: no packet of the server's came, and it either
