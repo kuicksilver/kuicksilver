@@ -38,6 +38,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlinx.io.IOException
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.AfterTest
@@ -390,7 +391,8 @@ class TlsConnectionTest {
                         me.output.flushAndClose()
                         val end = withTimeout(5.seconds) { peer.input.readAvailable(ByteArray(8), 0, 8) }
                         assertEquals(-1, end, "clean EOF, server $server, requestPeer $requestPeer")
-                        assertTrue(me.closeNotifySent, "server $server, requestPeer $requestPeer")
+                        // noted once the transport has taken it: the peer may have read it by then
+                        withTimeout(5.seconds) { while (!me.closeNotifySent) yield() }
                     } finally {
                         c.close()
                         s.close()
