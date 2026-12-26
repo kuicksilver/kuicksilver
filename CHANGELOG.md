@@ -222,6 +222,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client: WebSockets to one address in several spellings connect one after the other also through a proxy that
+  resolves names, as RFC 6455 section 4.1 asks for one remote host.
 - Ktor client: an IPv6 address has one HTTP/3 connection, one mark as a broken alternative and one resumption backoff
   however a URL spells it (`https://[2001:db8::1]/`, `https://[2001:DB8:0::1]/`), as its HTTP/1.1 and HTTP/2
   connections had.

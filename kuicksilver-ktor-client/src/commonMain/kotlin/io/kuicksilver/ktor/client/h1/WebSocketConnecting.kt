@@ -4,7 +4,8 @@
 
 package io.kuicksilver.ktor.client.h1
 
-import io.kuicksilver.ktor.client.socketHost
+import io.kuicksilver.ktor.client.policyHost
+import io.kuicksilver.ktor.client.unmapped
 import io.kuicksilver.ktor.network.TcpAddress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -159,19 +160,14 @@ internal class WebSocketConnecting {
          * zone is left out: a connected socket's peer address may come without one, and one key for an address on every
          * interface only serializes more than needed.
          */
-        fun addressKey(address: TcpAddress): String {
-            val b = address.bytes
-            val mapped = b.size == 16 && (0 until 10).all { b[it] == 0.toByte() } && b[10] == FF && b[11] == FF
-            if (!mapped) return "address ${address.hostText.substringBefore('%')}"
-            return "address ${b[12].toUByte()}.${b[13].toUByte()}.${b[14].toUByte()}.${b[15].toUByte()}"
-        }
+        fun addressKey(address: TcpAddress): String = "address ${TcpAddress(unmapped(address.bytes), 0).hostText}"
 
         /**
          * The key of the remote host named [host] (every WebSocket holds its URL's; through a proxy that resolves names, the
          * only one): DNS names compare without case (RFC 4343), and a final dot (an absolute name) names the same host; an
-         * IPv6 literal loses its brackets.
+         * address has one text in every form ([policyHost]).
          */
-        fun nameKey(host: String): String = "name ${socketHost(host).lowercase().removeSuffix(".")}"
+        fun nameKey(host: String): String = "name ${policyHost(host)}"
 
         /** The key of the remote host at [ip] (a socket's or QUIC path's peer, 4 or 16 bytes), or null for anything else. */
         fun ipKey(ip: ByteArray): String? = if (ip.size == 4 || ip.size == 16) addressKey(TcpAddress(ip, 0)) else null
@@ -196,7 +192,5 @@ internal class WebSocketConnecting {
         internal fun parseIpLiteral(text: String): ByteArray? =
             io.kuicksilver.ktor.client
                 .parseIpLiteral(text)
-
-        private const val FF: Byte = -1
     }
 }

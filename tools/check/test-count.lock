@@ -3957,6 +3957,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.WebSocketCo
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.WebSocketConnectingTest.distinctHostsDoNotWait
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.WebSocketConnectingTest.keysOfOneRemoteHostAreEqual
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.WebSocketConnectingTest.keysOfOtherHostsDiffer
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.WebSocketConnectingTest.negative_nameKeysOfOneAddressAreEqual
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.WebSocketConnectingTest.peerLiteralsParseToTheirAddress
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.WebSocketConnectingTest.sharedHostWaitsForTheRelease
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.WebSocketConnectingTest.tryAcquireTakesFreeKeysOnly

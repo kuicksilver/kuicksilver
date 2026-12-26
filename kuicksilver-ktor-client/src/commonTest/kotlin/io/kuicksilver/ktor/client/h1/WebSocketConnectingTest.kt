@@ -74,6 +74,21 @@ class WebSocketConnectingTest {
         assertEquals("name ::1", WebSocketConnecting.nameKey("[::1]"))
     }
 
+    /** RFC 6455 section 4.1: one connecting WebSocket per remote host, however the URL spells its address. */
+    @Test fun negative_nameKeysOfOneAddressAreEqual() {
+        for (h in listOf(
+            "[0:0::1]",
+            "[::0001]",
+            "[::1%25lo0]",
+        )) {
+            assertEquals(WebSocketConnecting.nameKey("[::1]"), WebSocketConnecting.nameKey(h))
+        }
+        for (h in listOf("10.1", "167772161", "10.0.0.1.", "[::ffff:10.0.0.1]")) {
+            assertEquals(WebSocketConnecting.nameKey("10.0.0.1"), WebSocketConnecting.nameKey(h))
+        }
+        assertTrue(WebSocketConnecting.nameKey("[::1]") != WebSocketConnecting.nameKey("[::2]"))
+    }
+
     /** Addresses that only look alike stay apart: ::1, an IPv4-compatible-like ::7f00:1, and 64:ff9b::7f00:1 (NAT64). */
     @Test fun keysOfOtherHostsDiffer() {
         val v4 = WebSocketConnecting.addressKey(TcpAddress(byteArrayOf(127, 0, 0, 1), 80))
