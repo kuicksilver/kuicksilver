@@ -4,6 +4,7 @@
 
 package io.kuicksilver.ktor.client
 
+import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
@@ -19,6 +20,7 @@ import io.ktor.websocket.readText
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.ipLiteral
+import io.kuicksilver.tls.TlsIdentity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -113,6 +115,89 @@ class ClientHappyEyeballsTest {
                 }
             } finally {
                 server.stop(100, 500)
+            }
+        }
+
+    /**
+     * The server at the reachable address answers with an expired certificate, the other address has no route: the request
+     * fails with what the server answered, not at the connect timeout, over HTTP/3 alone, in the h3/h1 race, and when TCP
+     * waits for HTTP/3 to fail.
+     */
+    @Test fun negative_anAddressWithoutARouteDoesNotHideTheFailure() =
+        h3Test {
+            val expired = TlsIdentity.fromDer(listOf(TestCerts.expired), TestCerts.expiredKey.copyOf())
+            val serve: io.ktor.server.application.Application.() -> Unit = { routing { get("/") { call.respondText("ok") } } }
+
+            suspend fun bind(p: Int) =
+                testServer(port = p, tls = { tls { identity = expired } }, module = serve).let { (s, bound) ->
+                    s to
+                        bound
+                }
+            // ::1 stands for the address without a route: whatever is sent there is swallowed
+            val (server, silent, port) =
+                if (ipv6LoopbackAvailable()) {
+                    bindOnSamePort(
+                        { p -> bind(p) },
+                        { it.stop(100, 500) },
+                        { p -> DatagramIo.open(InetSocketAddress("::1", p)).let { it to it.localAddress.port } },
+                        { it.close() },
+                    ).let { (s, d, p) -> Triple(s, d as DatagramIo?, p) }
+                } else {
+                    bind(0).let { (s, p) -> Triple(s, null as DatagramIo?, p) }
+                }
+            try {
+                for ((discovery, start) in listOf(
+                    Http3Discovery.H3Only to RaceHeadStart.Adaptive,
+                    Http3Discovery.Preferred to RaceHeadStart.Adaptive,
+                    Http3Discovery.Preferred to RaceHeadStart.NoRace,
+                )) {
+                    testClient(discovery, engine = {
+                        connectTimeout = 300.seconds
+                        http3 { expert { raceHeadStart = start } }
+                        sourceForTest = { if (it.isIpv6) null else it }
+                        familyResolverForTest = { _, v6 -> listOf(if (v6) loopback6 else loopback4) }
+                    }).use { c ->
+                        val e =
+                            kotlinx.coroutines.withTimeout(30.seconds) {
+                                runCatching { c.get("https://server.test:$port/") }.exceptionOrNull()
+                            }
+                        assertTrue(e != null && e !is ConnectTimeoutException, "$discovery, $start: $e")
+                    }
+                }
+            } finally {
+                silent?.close()
+                server.stop(100, 500)
+            }
+        }
+
+    /** Over TCP too the failure is that of the address the host has a route to, also when the other one fails last. */
+    @Test fun negative_tcpReportsTheFailureOfTheAddressWithARoute() =
+        clientTest {
+            val asked = CompletableDeferred<Unit>()
+            val failures = MutableStateFlow(emptyList<ConnectFailure>())
+            val events =
+                object : KuicksilverEventListener() {
+                    override fun connectFailed(
+                        request: io.ktor.client.request.HttpRequestData,
+                        failure: ConnectFailure,
+                    ) = failures.update { it + failure }
+                }
+            testClient(engine = {
+                connectTimeout = 20.seconds
+                observability { eventListener = events }
+                sourceForTest = { if (it.isIpv6) null else it }
+                familyResolverForTest = { _, v6 ->
+                    // the A answer first: the sort then puts the address without a source last
+                    if (v6) asked.await() else asked.complete(Unit)
+                    listOf(if (v6) loopback6 else loopback4)
+                }
+            }).use { c ->
+                val e = runCatching { c.get("http://origin.test:1/") }.exceptionOrNull() // tcpmux: nobody listens
+                val causes = generateSequence(e) { it.cause }.take(10).toList()
+                val (without, with) = failures.value.partition { ':' in it.address!!.ipLiteral() }
+                assertEquals(1, without.size, "${failures.value}")
+                assertTrue(causes.any { it === with.single().cause }, "$e")
+                assertTrue(causes.none { it === without.single().cause }, "$e")
             }
         }
 

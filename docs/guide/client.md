@@ -466,7 +466,8 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another.
 - **HTTP/3.** QUIC handshakes race over the addresses in the same way, so a family that drops UDP costs one attempt
   delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. An address the host has no route
-  to costs no delay: the next one does not wait for it. With `http3 { earlyData { enabled } }`
+  to costs no delay: the next one does not wait for it, and once the addresses with a route have failed the setup ends
+  250 ms later at most, with their failure. With `http3 { earlyData { enabled } }`
   the engine remembers which addresses completed a QUIC handshake on this network. Such an address goes before new ones that
   the rules above rank the same up to the longest prefix, so a new address of a higher rank (IPv6 beside IPv4) is still
   tried first. When its turn comes and there is a session ticket for the server, it can send 0-RTT at once and wins the race

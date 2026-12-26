@@ -2630,6 +2630,9 @@ internal class H1Pool(
             @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
             val connected = if (coalescingOn) kotlin.concurrent.atomics.AtomicReference(emptyList<Pair<Socket, TcpAddress>>()) else null
 
+            @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+            val sort = dns.sort()
+
             // each address that fails is reported (connectFailed) as it fails, whatever the race then does
             @OptIn(
                 io.kuicksilver.annotations.ExperimentalKuicksilverApi::class,
@@ -2641,7 +2644,8 @@ internal class H1Pool(
                     dns.raceHost(host),
                     dns.resolution(host, port),
                     config.network.happyEyeballsDelay ?: kotlin.time.Duration.INFINITE,
-                    dns.order(),
+                    io.kuicksilver.ktor.network
+                        .defaultOrder(sort),
                     connect = { a ->
                         val inet = a.toInet()
                         progress?.trying(inet, viaProxy)
@@ -2660,6 +2664,9 @@ internal class H1Pool(
                         }
                     },
                     close = { it.close() },
+                    // "network unreachable" of the family the host lacks says nothing about the server: not the call's failure
+                    // while another address has one of its own
+                    noSource = { sort.sourceOf(it) == null },
                 )
             // the step on the connected socket, for a connect timeout that strikes during it: a proxy's handshake (TLS with an
             // https:// proxy included), else the TLS handshake with the origin

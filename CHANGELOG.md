@@ -293,6 +293,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   cancellation.
 - Ktor client: a new HTTP/3 connection no longer waits `happyEyeballsDelay` (250 ms) for an address the host has no route to,
   as an IPv6 address on a host without IPv6 whose answer came first; the next address is tried at once.
+- Ktor client: when every address with a route failed (a refused certificate, a refused connection), an HTTP/3 setup no longer
+  waits until the connect timeout for an address the host has no route to: it ends 250 ms later at most, so the fallback to
+  TCP starts then, `RaceHeadStart.NoRace` included, and the failure reported is the one of an address with a route, over TCP
+  too. It was a `ConnectTimeoutException` that hid the cause.
 - Ktor client with `http3 { migration }`: an HTTP/3 connection whose socket goes just as the first network becomes known is
   moved to a new socket with the calls it carries. The pool could end it while the migrator was replacing the socket.
 - Ktor client: `Http3ConnectionMigration.networks` that ends with a `CancellationException` of its own (a `callbackFlow` that

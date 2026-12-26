@@ -118,26 +118,162 @@ class HappyEyeballsResolutionTest {
             }
         }
 
-    /** The attempt itself goes on: it wins when a route appears, and the race does not end while it runs. */
-    @Test fun anAttemptWithoutARouteMayStillWin() =
+    /** A race in which the IPv6 addresses have no route; when it ended, on virtual time, and how. */
+    private fun TestScope.routelessRace(
+        r: AddressResolution,
+        attemptDelay: kotlin.time.Duration = 250.milliseconds,
+        started: MutableList<TcpAddress> = mutableListOf(),
+        behaviour: suspend (TcpAddress) -> TcpAddress,
+    ) = backgroundScope.async {
+        val from = currentTime
+        val end =
+            runCatching {
+                raceAddresses("example.test", r, attemptDelay, order, connect = { a ->
+                    started += a
+                    behaviour(a)
+                }, close = {}, noRoute = { it.isIpv6 })
+            }
+        end to currentTime - from
+    }
+
+    /**
+     * No source found is not proof of no route: the attempt goes on and still wins within 250 ms after the last address with
+     * a route failed, also with no attempt delay at all.
+     */
+    @Test fun anAttemptWithoutARouteMayStillWinShortlyAfterTheOthersFailed() =
+        runTest {
+            for (attemptDelay in listOf(250.milliseconds, kotlin.time.Duration.INFINITE)) {
+                val r = Fake()
+                val answered = CompletableDeferred<Unit>()
+                val end =
+                    routelessRace(r, attemptDelay) { a ->
+                        if (!a.isIpv6) throw IOException("refused")
+                        answered.await()
+                        a
+                    }
+                r.aaaa.complete(listOf(v6a))
+                r.a.complete(listOf(v4a))
+                // the IPv4 attempt starts and fails at 10 ms: the race lasts until 260 ms
+                testScheduler.advanceTimeBy(255.milliseconds)
+                answered.complete(Unit)
+                val (won, after) = end.await()
+                assertSame(v6a, won.getOrNull(), "$attemptDelay")
+                assertEquals(255L, after)
+            }
+        }
+
+    /**
+     * It does not hide what the reachable addresses answered: the race ends
+     * with their failure 250 ms after the last of them failed and the last address was tried.
+     */
+    @Test fun negative_attemptsWithoutARouteDoNotHoldBackTheFailure() =
+        runTest {
+            for (attemptDelay in listOf(250.milliseconds, kotlin.time.Duration.INFINITE)) {
+                val r = Fake()
+                val end =
+                    routelessRace(r, attemptDelay) { a ->
+                        if (a.isIpv6) awaitCancellation()
+                        throw IOException("bad certificate")
+                    }
+                r.aaaa.complete(listOf(v6a, v6b))
+                r.a.complete(listOf(v4a))
+                testScheduler.advanceTimeBy(10_000.milliseconds)
+                testScheduler.runCurrent()
+                assertTrue(end.isCompleted, "$attemptDelay: the race waits for addresses without a route")
+                val (failed, after) = end.await()
+                assertEquals("bad certificate", failed.exceptionOrNull()?.message)
+                assertEquals(270L, after, "$attemptDelay") // v6a at 0, v4a at 10 ms, failed at once, v6b, the last one, at 20 ms
+            }
+        }
+
+    /** Whichever fails last, the race's failure is that of an address with a route. */
+    @Test fun negative_theFailureIsThatOfAnAddressWithARoute() =
+        runTest {
+            for (routelessFailsAfter in listOf(1L, 100L)) {
+                val r = Fake()
+                val fails = CompletableDeferred<Unit>()
+                val end =
+                    routelessRace(r) { a ->
+                        if (!a.isIpv6) throw IOException("refused")
+                        fails.await()
+                        throw IOException("no path")
+                    }
+                r.aaaa.complete(listOf(v6a))
+                r.a.complete(listOf(v4a))
+                testScheduler.advanceTimeBy(routelessFailsAfter.milliseconds)
+                fails.complete(Unit)
+                val (failed, _) = end.await()
+                assertEquals("refused", failed.exceptionOrNull()?.message, "the other one failed after $routelessFailsAfter ms")
+            }
+        }
+
+    /** With no address that has a route, or none that failed, they are all there is: the race goes on. */
+    @Test fun attemptsWithoutARouteAloneGoOn() =
         runTest {
             val r = Fake()
             val route = CompletableDeferred<Unit>()
-            val won =
-                backgroundScope.async {
-                    raceAddresses("example.test", r, 250.milliseconds, order, connect = { a ->
-                        if (!a.isIpv6) throw IOException("refused")
-                        route.await()
-                        a
-                    }, close = {}, noRoute = { it.isIpv6 })
+            val end =
+                routelessRace(r) { a ->
+                    route.await()
+                    a
                 }
             r.aaaa.complete(listOf(v6a))
-            r.a.complete(listOf(v4a))
+            r.a.complete(emptyList())
             testScheduler.advanceTimeBy(5_000.milliseconds)
             testScheduler.runCurrent()
-            assertTrue(won.isActive, "the attempt goes on")
+            assertTrue(end.isActive, "the attempt goes on")
             route.complete(Unit)
-            assertSame(v6a, won.await())
+            assertSame(v6a, end.await().first.getOrNull())
+        }
+
+    /** The race does not end while a family's answer is out, and an address that comes in the last 250 ms is tried. */
+    @Test fun aLateAddressIsTriedBeforeTheRaceEnds() =
+        runTest {
+            val r = Fake()
+            val started = mutableListOf<TcpAddress>()
+            val slow = CompletableDeferred<Unit>()
+            // the AAAA answer (without a route) is in, the A answer only after a second
+            val end =
+                routelessRace(r, started = started) { a ->
+                    if (a.isIpv6) awaitCancellation()
+                    if (a == v4a) throw IOException("refused")
+                    slow.await()
+                    a
+                }
+            r.aaaa.complete(listOf(v6a))
+            testScheduler.advanceTimeBy(1_000.milliseconds)
+            testScheduler.runCurrent()
+            assertTrue(end.isActive, "the A answer is out")
+            r.a.complete(listOf(v4a, v4b))
+            testScheduler.advanceTimeBy(5_000.milliseconds)
+            testScheduler.runCurrent()
+            assertEquals(listOf(v6a, v4a, v4b), started)
+            assertTrue(end.isActive, "an attempt at an address with a route runs")
+            slow.complete(Unit)
+            assertSame(v4b, end.await().first.getOrNull())
+        }
+
+    /** On an IPv6-only network the A lookup of the last resort (RFC 8305 section 7.2) still comes before the end. */
+    @Test fun negative_theLastResortLookupIsMadeBeforeTheRaceEnds() =
+        runTest {
+            val r = Fake(ipv6Only = true)
+            val end =
+                backgroundScope.async {
+                    raceAddresses("example.test", r, 250.milliseconds, order, connect = { a ->
+                        when (a) {
+                            v6a -> awaitCancellation()
+                            v6b -> throw IOException("refused")
+                            else -> a
+                        }
+                    }, close = {}, noRoute = { it == v6a })
+                }
+            r.aaaa.complete(listOf(v6a, v6b))
+            testScheduler.advanceTimeBy(1_000.milliseconds)
+            testScheduler.runCurrent()
+            assertTrue(end.isActive, "the A lookup is still to come")
+            r.a.complete(listOf(v4a)) // synthesized, say
+            assertSame(v4a, end.await())
+            assertEquals(listOf(true, false), r.asked)
         }
 
     /** Another IPv6 address of the same answer is not held back. */
