@@ -146,7 +146,10 @@ public sealed interface ConnectionEvent {
         public val bidi: Boolean,
     ) : ConnectionEvent
 
-    /** The connection ended for [reason][ConnectionEvent.Closed.reason]; the last event of the connection, raised once. */
+    /**
+     * The connection ended for [reason][ConnectionEvent.Closed.reason]; raised once. A loop can stop reading events at it: only a
+     * [StreamFinalSize] of a stream that the end, or a reset after it, settled may still follow.
+     */
     public class Closed internal constructor(
         /** Why the connection ended. */
         public val reason: QuicException.ConnectionLost,

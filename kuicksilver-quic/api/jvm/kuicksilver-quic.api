@@ -479,7 +479,6 @@ public final class io/kuicksilver/quic/EndpointCore {
 	public final fun close ()V
 	public final fun connect-YkdGQLM (Lio/kuicksilver/quic/QuicClientConfig;Lio/ktor/network/sockets/InetSocketAddress;J)Lio/kuicksilver/quic/ConnectionCore;
 	public final fun connections ()Ljava/util/List;
-	public final fun getAcceptBacklog ()Lkotlin/jvm/functions/Function0;
 	public final fun getConfig ()Lio/kuicksilver/quic/QuicEndpointConfig;
 	public final fun getConnectionCount ()I
 	public final fun getDirtyConnections ()Ljava/util/List;
@@ -497,7 +496,6 @@ public final class io/kuicksilver/quic/EndpointCore {
 	public final fun processPending-YpuUXL8 (JI)I
 	public static synthetic fun processPending-YpuUXL8$default (Lio/kuicksilver/quic/EndpointCore;JIILjava/lang/Object;)I
 	public final fun remove (Lio/kuicksilver/quic/ConnectionCore;)V
-	public final fun setAcceptBacklog (Lkotlin/jvm/functions/Function0;)V
 	public final fun updateLoadBalancer (Lio/kuicksilver/quic/QuicLbConfig;)V
 }
 

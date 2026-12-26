@@ -8,7 +8,7 @@ The QUIC transport is hard to test: loss, timers, migration. quinn-proto and qui
 
 ## Decision
 
-`ConnectionCore` is a pure state machine: `handleDatagram(bytes, from, ecn, now)`, `poll(out, now)`, `nextTimeout()`, `onTimeout(now)`, `events()`. Clocks, randomness and I/O are outside. The coroutine API (`QuicConnection`) is a thin wrapper over the core. Both levels are public.
+`ConnectionCore` is a pure state machine: `handleDatagram(bytes, from, ecn, now)`, `poll(out, now)`, `nextTimeout()`, `onTimeout(now)`, `nextEvent()`. Clocks, randomness and I/O are outside. The coroutine API (`QuicConnection`) is a thin wrapper over the core. Both levels are public.
 
 ## Consequences
 

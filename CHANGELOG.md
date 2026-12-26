@@ -142,6 +142,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   as the other settings that connector cannot express already did. They were dropped without a word, and the port served
   the default cipher suites and one certificate for every name. Serve the port with a `tlsConnector`, or put the
   setting into the `tls { }` of the `tlsConnector` it is for.
+- QUIC (breaking), only for code that drives a `ConnectionCore` or an `EndpointCore` in an event loop of its own:
+  - once the connection ended, `openStream` returns -1 and `writeStream` takes nothing; after the loop took the `Closed`
+    event, `writeStream`, `addPath`, `probePath` and a `readStream` with nothing left to read throw `IllegalStateException`.
+    They answered as on a live connection, so a loop could go on writing for ever. What arrived before the end stays readable.
+  - `EndpointCore.dirtyConnections` and `connections()` return copies, so a loop can `remove` connections while it walks
+    them. Take `dirtyConnections`, call `clearDirty()`, then serve the connections: one marked meanwhile is in the next list.
+  - `EndpointCore.connect` refuses `EarlyDataState.Required`, which it cannot meet (it takes no session ticket): use
+    `QuicEndpoint` for 0-RTT, or set `Enabled` or `Disabled`.
+  - After `EndpointCore.close()`, `connect` and `updateLoadBalancer` throw `IllegalStateException` and datagrams are dropped.
+  - `poll` and `pollStateless` refuse a `PacketBatch` whose slots hold less than 1200 bytes.
+  - `EndpointCore.acceptBacklog` is internal: remove the assignment; `nextAccepted()` keeps the count.
 - QUIC (breaking): `ConnectionCore.resumeVerify` and `ConnectionCore.resumeSni` take the time of the call, `now`, as every
   other entry point of the core does. Only code that drives a `ConnectionCore` itself calls them.
 - Documentation site: the landing page says what the library is, that it is experimental, the dependency to install and where to go for Android, iOS, the Ktor client and the Ktor server; the full feature table stays in the README. The header links the quickstart.
@@ -236,6 +247,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC, `ConnectionCore` and `EndpointCore` in an event loop of your own: a certificate verdict that comes after the
+  connection ended (`resumeVerify`) is ignored instead of throwing, and `EndpointCore.pollStateless` no longer leaves the ECN
+  mark and the path of an earlier datagram in a slot it fills. The documentation of `openStream`, `writeStream`,
+  `readStream`, `nextAccepted`, `Closed` and `PacketBatch.count` says what they do.
 - Ktor server: a stop that runs out its time returns once the listeners are closed. The HTTP/3 endpoints were closed without
   waiting for them, so with a call still in flight a new server on the same port could fail with "Address already in use",
   and on the JVM a process that ended on SIGTERM could leave empty qlog files. This holds for every pair of grace period and

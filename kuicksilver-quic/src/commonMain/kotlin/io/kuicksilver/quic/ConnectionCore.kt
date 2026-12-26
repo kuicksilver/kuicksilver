@@ -1122,7 +1122,7 @@ public class ConnectionCore internal constructor(
 
     /**
      * Keying material from the TLS exporter (RFC 5705, RFC 9846 section 7.5) for [label] and [context], [length] bytes; usable once the
-     * handshake completed.
+     * handshake completed and until the connection's keys are freed (when it is closed, or drains): IllegalStateException before and after.
      */
     public fun exportKeyingMaterial(
         label: String,
@@ -1259,12 +1259,14 @@ public class ConnectionCore internal constructor(
     /**
      * Fills [out] with datagrams to send now; returns their number (at most one send quantum). Once the idle deadline has
      * passed it sends nothing, queued data included, until [onTimeout] runs and closes the connection: a packet sent then
-     * would restart the idle timer (RFC 9000 section 10.1).
+     * would restart the idle timer (RFC 9000 section 10.1). IllegalArgumentException for a batch whose slots hold less than 1200 bytes, the
+     * size a datagram with an Initial packet must have (section 14.1).
      */
     public fun poll(
         out: PacketBatch,
         now: TimeMark,
     ): Int {
+        requireSlots(out)
         releaseCryptoIfDraining() // RFC 9000 section 10.2.2: a draining connection needs no keys
         if (state == ConnectionState.Closed || state == ConnectionState.Draining) return 0
         val n = pollOpen(out, now)
@@ -1272,7 +1274,8 @@ public class ConnectionCore internal constructor(
         return n
     }
 
-    private fun pollOpen(
+    /** [poll] of a connection that is not draining or closed. */
+    internal fun pollOpen(
         out: PacketBatch,
         now: TimeMark,
     ): Int {
@@ -1386,21 +1389,43 @@ public class ConnectionCore internal constructor(
 
     internal fun isStreamOpenForTest(id: Long): Boolean = streams.isOpen(id)
 
-    /** The next application-visible event; stream events raised by the application's own reads/writes (no datagram involved) are collected here too. */
+    /**
+     * The next application-visible event, null when there is none; stream events raised by the application's own reads/writes (no datagram
+     * involved) are collected here too. Take them all after every call: a kept event holds memory, and one that asks for an answer
+     * ([ConnectionEvent.VerifyRequested], [ConnectionEvent.SniRequested]) holds the handshake.
+     */
     public fun nextEvent(): ConnectionEvent? {
         if (events.isEmpty()) drainStreamEvents()
-        return events.removeFirstOrNull()
+        val e = events.removeFirstOrNull()
+        if (e is ConnectionEvent.Closed) endTold = true
+        return e
     }
+
+    /** The connection carries no application data any more: it is closing, draining or closed. */
+    internal val ended: Boolean
+        get() = state == ConnectionState.Closing || state == ConnectionState.Draining || state == ConnectionState.Closed
+
+    /**
+     * The caller took [ConnectionEvent.Closed]. Until then a call on an [ended] connection does nothing and does not throw: a handler works
+     * through the events queued before that one, and the datagram that ended the connection may have brought them. After it, a call that
+     * cannot do what it is asked throws.
+     */
+    private var endTold = false
+
+    /** IllegalStateException once the caller knows that the connection ended ([endTold]). */
+    private fun checkEndUntold() = check(!endTold) { "the connection ended${closedReason?.message?.let { ": $it" } ?: ""}" }
 
     /**
      * Resumes a handshake paused by [ConnectionEvent.VerifyRequested] with the verdict of `session.verifyPeer`; a rejected chain closes the
      * connection with the TLS alert (CRYPTO_ERROR). [now] is the time of the call, as for every other entry point: the verdict may
-     * come long after the last datagram, and the closing period (RFC 9000 section 10.2) runs from it.
+     * come long after the last datagram, and the closing period (RFC 9000 section 10.2) runs from it. A verdict that comes after the
+     * connection ended (a timeout, a close), or that nobody waits for, is ignored. Call [poll] next: the handshake goes on.
      */
     public fun resumeVerify(
         result: VerifyResult,
         now: TimeMark,
     ) {
+        if (ended) return
         this.now = now
         try {
             handshake.resumeVerify(result)
@@ -1423,7 +1448,7 @@ public class ConnectionCore internal constructor(
         selection: io.kuicksilver.tls.SniSelection,
         now: TimeMark,
     ) {
-        if (released || state == ConnectionState.Closing || state == ConnectionState.Draining || state == ConnectionState.Closed) {
+        if (released || ended) {
             selection.close()
             return
         }
@@ -1455,17 +1480,19 @@ public class ConnectionCore internal constructor(
 
     /**
      * Opens a local stream and returns its id, or -1 while the peer's stream limit is reached (a STREAMS_BLOCKED goes out, RFC 9000 section
-     * 4.6); retry after later input, since no event announces the peer's MAX_STREAMS in this version.
+     * 4.6): [ConnectionEvent.StreamsAvailable] tells when to retry. -1 also once the connection ended ([ConnectionEvent.Closed] tells).
      */
     public fun openStream(
         bidi: Boolean,
         priority: StreamPriority = StreamPriority.Default,
-    ): Long = streams.open(bidi, priority)
+    ): Long = if (ended) -1 else streams.open(bidi, priority)
 
     /**
-     * Queues up to [length] bytes of [data] from [offset] on stream [id] and returns how many were taken, fewer (even 0) while
-     * `QuicConfig.maxSendBuffer` is full; [fin] ends the stream once all of them were taken. IllegalStateException for a stream we cannot
-     * write or one we reset.
+     * Queues up to [length] bytes of [data] from [offset] on stream [id] and returns how many were taken: fewer (even 0) while the peer's
+     * flow-control credit for the stream or the connection is used up (RFC 9000 section 4.1) or `QuicConfig.maxSendBuffer` is full, then
+     * [ConnectionEvent.StreamWritable] tells when to retry. [fin] ends the stream once all of them were taken. Call [poll] next: the bytes
+     * wait for it. IllegalStateException for a stream we cannot write or one we reset. Once the connection ended nothing is taken, and after
+     * [ConnectionEvent.Closed] was taken from [nextEvent] the call throws IllegalStateException.
      */
     public fun writeStream(
         id: Long,
@@ -1473,13 +1500,31 @@ public class ConnectionCore internal constructor(
         offset: Int,
         length: Int,
         fin: Boolean,
-    ): Int = streams.write(id, data, offset, length, fin)
+    ): Int {
+        checkEndUntold()
+        return if (ended) 0 else streams.write(id, data, offset, length, fin)
+    }
 
     /**
-     * Copies up to [length] received bytes of stream [id] into [into] at [offset]: the count, 0 when nothing is readable yet, -1 at the end
-     * (FIN reached or the stream reset). Reading returns flow-control credit to the peer; IllegalStateException for a send-only stream.
+     * Copies up to [length] received bytes of stream [id] into [into] at [offset]: the count, 0 when nothing is readable now (also for a
+     * stream this connection does not have, not yet or no longer), -1 at the end (FIN reached or the stream reset). Reading returns
+     * flow-control credit to the peer, which the next [poll] sends; IllegalStateException for a send-only stream. What arrived before the
+     * connection ended stays readable. A stream the end cut off never gives -1, which would pass for its FIN: 0 until
+     * [ConnectionEvent.Closed] was taken from [nextEvent], IllegalStateException after.
      */
     public fun readStream(
+        id: Long,
+        into: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int {
+        val n = takeStreamBytes(id, into, offset, length)
+        if (n == 0) checkEndUntold()
+        return n
+    }
+
+    /** [readStream] for the coroutine API, which reports a connection's end itself: 0 whenever nothing is readable. */
+    internal fun takeStreamBytes(
         id: Long,
         into: ByteArray,
         offset: Int,
@@ -1593,13 +1638,17 @@ public class ConnectionCore internal constructor(
 
     // ---- active migration, client only (RFC 9000 section 9.2) ----
 
-    /** A new, unvalidated path to the server through the socket [socket] (defaults to the path's own id); the runtime binds a DatagramIo to it. */
+    /**
+     * A new, unvalidated path to the server through the socket [socket] (defaults to the path's own id); the runtime binds a DatagramIo to it.
+     * Throws [MigrationRefusedException] while the connection may not migrate, IllegalStateException when it ended or has four paths.
+     */
     public fun addPath(
         remote: InetSocketAddress,
         now: TimeMark,
         socket: PathId? = null,
     ): PathId {
         check(role == TlsRole.Client) { "only a client migrates (RFC 9000 section 9)" }
+        checkEndUntold()
         if (state != ConnectionState.Confirmed) throw MigrationRefusedException(MigrationRefusal.NotConfirmed) // RFC 9000 section 9
         // RFC 9000 section 18.2: disable_active_migration does not cover the preferred address, and once there the client may move on
         if (peerTp?.disableActiveMigration == true && !movedToPreferred) throw MigrationRefusedException(MigrationRefusal.DisabledByPeer)
@@ -1628,15 +1677,18 @@ public class ConnectionCore internal constructor(
      * [ConnectionEvent.PathFailed] with [PathFailureReason.NoSpareConnectionId] reports that the probe gave up, the path keeping
      * its state (validated, and active). The PATH_CHALLENGE leaves no sooner than a PTO after the path's latest one (section
      * 8.2.1, `spaceFirstChallenge`): a probe of a path whose section 9.3.3 validation is deferred honours that deferral, its
-     * challenge going at the time the deferred one would have.
+     * challenge going at the time the deferred one would have. Once the connection ended no probe starts and no outcome comes; after
+     * [ConnectionEvent.Closed] was taken from [nextEvent] the call throws IllegalStateException.
      */
     public fun probePath(
         id: PathId,
         now: TimeMark,
     ) {
+        checkEndUntold()
         val p =
             paths.byId(id) ?: throw IllegalStateException("unknown path $id")
         check(p.state != PathState.Closed) { "path $id is closed" }
+        if (ended) return
         this.now = now
         if (p.state == PathState.Validating) return
         // a path that waits for a peer connection ID can send no PATH_CHALLENGE (RFC 9000 section 9.5): its validation period starts
@@ -1771,6 +1823,12 @@ public fun ConnectionCore.Companion.server(
     length: Int,
     localCidBytes: ByteArray? = null,
 ): ConnectionCore? = serverWithKeys(config, tls, crypto, remote, random, now, data, length, localCidBytes, null)
+
+/** A datagram that carries an Initial packet has at least 1200 bytes (RFC 9000 section 14.1), and a slot must hold it. */
+internal fun requireSlots(out: PacketBatch) =
+    require(out.segmentSize >= MIN_SLOT) { "a PacketBatch to send from needs slots of at least $MIN_SLOT bytes, not ${out.segmentSize}" }
+
+private const val MIN_SLOT = 1200
 
 /** Appends to a test-only record of a connection, dropping the oldest entry beyond [ConnectionCore.TEST_RECORD_LIMIT]. */
 internal fun <T> MutableList<T>.recordForTest(value: T) {

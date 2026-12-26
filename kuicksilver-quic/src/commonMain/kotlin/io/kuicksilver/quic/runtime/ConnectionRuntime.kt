@@ -1066,7 +1066,7 @@ internal class ConnectionRuntime(
                 is ConnectionEvent.StreamReset -> {
                     val s = wrapper(e.id)
                     s?.peerReset(e.code, e.afterData)
-                    if (s == null || !s.deferReset()) core.readStream(e.id, NO_BYTES, 0, 0)
+                    if (s == null || !s.deferReset()) core.takeStreamBytes(e.id, NO_BYTES, 0, 0)
                 }
 
                 // the reset is surfaced: acknowledge it in the core (ResetRecvd -> ResetRead) so the half retires, MAX_STREAMS credit returns and
@@ -1497,7 +1497,7 @@ internal class ConnectionRuntime(
                             continue
                         }
                         val reports = core.streams.blockedOpenReports
-                        val id = core.openStream(bidi, priority)
+                        val id = core.streams.open(bidi, priority)
                         if (id >= 0) {
                             val s = stream(id, priority)
                             made = s
@@ -1537,7 +1537,7 @@ internal class ConnectionRuntime(
         // (MAX_STREAMS credit). No suspension point follows the receive: a caller cancelled here would drop a stream already taken
         if (s.handOut.exchange(StreamRuntime.HANDED_OUT) == StreamRuntime.RESET_UNREAD) {
             loop.scope.launch {
-                core.readStream(s.id, NO_BYTES, 0, 0)
+                core.takeStreamBytes(s.id, NO_BYTES, 0, 0)
                 loop.flush(core)
             }
         }
@@ -1551,7 +1551,7 @@ internal class ConnectionRuntime(
      */
     private fun abandonUndelivered(s: StreamRuntime) {
         loop.scope.launch {
-            if (s.handOut.exchange(StreamRuntime.HANDED_OUT) == StreamRuntime.RESET_UNREAD) core.readStream(s.id, NO_BYTES, 0, 0)
+            if (s.handOut.exchange(StreamRuntime.HANDED_OUT) == StreamRuntime.RESET_UNREAD) core.takeStreamBytes(s.id, NO_BYTES, 0, 0)
             core.stopSending(s.id, defaultCode())
             core.resetStream(s.id, defaultCode())
             loop.flush(core)

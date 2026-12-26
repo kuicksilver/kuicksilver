@@ -983,10 +983,6 @@ final class io.kuicksilver.quic/EndpointCore { // io.kuicksilver.quic/EndpointCo
     final val stats // io.kuicksilver.quic/EndpointCore.stats|{}stats[0]
         final fun <get-stats>(): io.kuicksilver.quic/EndpointStats // io.kuicksilver.quic/EndpointCore.stats.<get-stats>|<get-stats>(){}[0]
 
-    final var acceptBacklog // io.kuicksilver.quic/EndpointCore.acceptBacklog|{}acceptBacklog[0]
-        final fun <get-acceptBacklog>(): kotlin/Function0<kotlin/Int> // io.kuicksilver.quic/EndpointCore.acceptBacklog.<get-acceptBacklog>|<get-acceptBacklog>(){}[0]
-        final fun <set-acceptBacklog>(kotlin/Function0<kotlin/Int>) // io.kuicksilver.quic/EndpointCore.acceptBacklog.<set-acceptBacklog>|<set-acceptBacklog>(kotlin.Function0<kotlin.Int>){}[0]
-
     final fun clearDirty() // io.kuicksilver.quic/EndpointCore.clearDirty|clearDirty(){}[0]
     final fun close() // io.kuicksilver.quic/EndpointCore.close|close(){}[0]
     final fun connect(io.kuicksilver.quic/QuicClientConfig, io.ktor.network.sockets/InetSocketAddress, io.kuicksilver.quic/TimeMark): io.kuicksilver.quic/ConnectionCore // io.kuicksilver.quic/EndpointCore.connect|connect(io.kuicksilver.quic.QuicClientConfig;io.ktor.network.sockets.InetSocketAddress;io.kuicksilver.quic.TimeMark){}[0]
