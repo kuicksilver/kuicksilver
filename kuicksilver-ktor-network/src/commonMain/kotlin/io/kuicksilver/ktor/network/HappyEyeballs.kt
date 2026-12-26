@@ -241,6 +241,9 @@ private enum class FamilyState { NotAsked, Pending, Positive, Negative }
  * fails. While no address that could be reached has failed, attempts without a route are all there is, and go on to their
  * own end.
  *
+ * [cut] is told each attempt that the race's failure ends so, with a failure of its own that says so (it is in [failures] and
+ * suppressed in the thrown one too). An attempt cancelled because another one won, or with the caller, is not reported.
+ *
  * [saysNothing] tells a failure that says nothing about the host, only that the system could not send; it is asked as an
  * attempt fails, with the failure and whether the attempt was without a route. By default every failure without a route is
  * one; a caller that can tell excepts those that prove an answer of the peer's, since the probe can be wrong. [chooseFailure]
@@ -269,6 +272,7 @@ public suspend fun <S> raceAddresses(
     unreachable: (TcpAddress) -> Boolean = { false },
     noRoute: (TcpAddress) -> Boolean = { false },
     routeFound: (TcpAddress) -> Boolean = { false },
+    cut: (TcpAddress, Throwable) -> Unit = { _, _ -> },
     saysNothing: (TcpAddress, Throwable, withoutRoute: Boolean) -> Boolean = { _, _, withoutRoute -> withoutRoute },
 ): S {
     require(attemptDelay.isPositive()) { "attemptDelay must be positive, was $attemptDelay" }
@@ -283,7 +287,7 @@ public suspend fun <S> raceAddresses(
             val attempted = HashSet<TcpAddress>()
             val errors = ArrayList<Throwable>()
             val telling = ArrayList<Throwable>() // those of [errors] that say something of the host
-            val routeless = HashSet<TcpAddress>() // attempts that run without a route
+            val routeless = LinkedHashSet<TcpAddress>() // attempts that run without a route
             val askedAgain = HashSet<TcpAddress>() // those of them [routeFound] was asked about
             val lookupErrors = ArrayList<Throwable>()
             val ipv6Only = resolution?.ipv6Only == true
@@ -434,6 +438,12 @@ public suspend fun <S> raceAddresses(
                         routeless -= found.toSet()
                         routedInFlight += found.size
                         continue
+                    }
+                    for (a in routeless) {
+                        val e = IOException("No route to $a was found and nothing came from it by the time the other addresses had failed.")
+                        errors += e
+                        failures?.add(e)
+                        cut(a, e)
                     }
                     throw raceFailure(host, errors, telling, lookupErrors, chooseFailure)
                 } else if (graceTimer == null) {

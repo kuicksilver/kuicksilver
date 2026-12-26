@@ -230,6 +230,39 @@ class HappyEyeballsResolutionTest {
             }
         }
 
+    /** An attempt the race's failure ends is reported with a failure of its own; one that loses to a connection is not. */
+    @Test fun negative_anAttemptTheFailureEndsIsReported() =
+        runTest {
+            for (wins in listOf(false, true)) {
+                val r = Fake()
+                val cut = mutableListOf<Pair<TcpAddress, Throwable>>()
+                val failures = mutableListOf<Throwable>()
+                val end =
+                    backgroundScope.async {
+                        runCatching {
+                            raceAddresses("example.test", r, 250.milliseconds, order, connect = { a ->
+                                if (a.isIpv6) awaitCancellation()
+                                if (!wins) throw IOException("refused")
+                                a
+                            }, close = {}, failures = failures, noRoute = { it.isIpv6 }, cut = { a, e -> cut += a to e })
+                        }
+                    }
+                r.aaaa.complete(listOf(v6a, v6b))
+                r.a.complete(listOf(v4a))
+                val e = end.await().exceptionOrNull()
+                if (wins) {
+                    assertEquals(emptyList(), cut)
+                    assertEquals(emptyList(), failures)
+                    continue
+                }
+                assertEquals("refused", e?.message)
+                assertEquals(listOf(v6a, v6b), cut.map { it.first })
+                assertTrue(cut.all { (a, x) -> "No route to $a" in x.message.orEmpty() }, "$cut")
+                assertEquals(3, failures.distinct().size)
+                assertTrue(failures.containsAll(cut.map { it.second }))
+            }
+        }
+
     /** Whichever fails last, the race's failure is that of an address with a route. */
     @Test fun negative_theFailureIsThatOfAnAddressWithARoute() =
         runTest {

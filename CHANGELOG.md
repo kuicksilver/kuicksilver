@@ -306,6 +306,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   takes the whole connect timeout, and the request fails without a try at the next address.
 - Ktor client with `happyEyeballsDelay = null`: an address that arrives while only attempts without a route are pending is
   tried at once over HTTP/3. On an IPv6-only network the IPv4 answer asked for as a last resort was never used then.
+- Ktor client: an HTTP/3 attempt at an address without a route that ends because every other address failed is reported by
+  `KuicksilverEventListener.connectFailed` and in `ProtocolDiagnostics.connectFailures`, with a cause that says so.
 - Ktor client with `http3 { migration }`: an HTTP/3 connection whose socket goes just as the first network becomes known is
   moved to a new socket with the calls it carries. The pool could end it while the migrator was replacing the socket.
 - Ktor client: `Http3ConnectionMigration.networks` that ends with a `CancellationException` of its own (a `callbackFlow` that

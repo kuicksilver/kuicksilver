@@ -195,8 +195,10 @@ class ClientHappyEyeballsTest {
                     { it.close() },
                 )
             try {
-                for (comesUp in listOf(true, false)) {
+                // the origin's addresses, and a CONNECT-UDP proxy's
+                for ((comesUp, proxied) in listOf(true to false, false to false, false to true)) {
                     val refused = MutableStateFlow(false)
+                    val failures = MutableStateFlow(emptyList<ConnectFailure>())
                     testClient(Http3Discovery.H3Only, engine = {
                         connectTimeout = if (comesUp) 3.seconds else 60.seconds
                         observability {
@@ -207,14 +209,31 @@ class ClientHappyEyeballsTest {
                                         failure: ConnectFailure,
                                     ) {
                                         refused.value = true
+                                        failures.update { it + failure }
                                     }
                                 }
+                        }
+                        if (proxied) {
+                            proxies {
+                                connectUdp =
+                                    ConnectUdpProxy(UdpProxyTemplate.wellKnown("server.test:$port")) { it.host == "origin.test" }
+                            }
                         }
                         sourceForTest = { if (it.isIpv6 && !(comesUp && refused.value)) null else it }
                         familyResolverForTest = { _, v6 -> listOf(if (v6) loopback6 else loopback4) }
                     }).use { c ->
-                        val e = runCatching { c.get("https://server.test:$port/") }.exceptionOrNull()
+                        val url = if (proxied) "https://origin.test/" else "https://server.test:$port/"
+                        val e = runCatching { c.get(url) }.exceptionOrNull()
                         assertEquals(comesUp, e is ConnectTimeoutException, "comesUp=$comesUp: $e")
+                        // each attempt is reported once, the silent one with the timeout or as one without a route
+                        val (six, four) = failures.value.partition { ':' in it.address!!.ipLiteral() }
+                        assertEquals(1, four.size, "${failures.value}")
+                        val f = six.single()
+                        assertEquals(proxied, f.viaProxy, "$f")
+                        assertEquals(ConnectStage.QuicHandshake, f.stage)
+                        assertEquals(QuicHandshakeProgress.NoPacketReceived, f.quicProgress)
+                        if (comesUp) assertIs<ConnectTimeoutException>(f.cause) else assertTrue("No route" in "${f.cause}", "$f")
+                        assertEquals(failures.value.toSet(), e?.kuicksilverDiagnostics?.connectFailures?.toSet())
                     }
                 }
             } finally {

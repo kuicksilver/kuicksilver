@@ -169,7 +169,9 @@ public enum class QuicHandshakeProgress {
  * One connection setup that failed for a call ([KuicksilverEventListener.connectFailed],
  * [ProtocolDiagnostics.connectFailures]), whether or not the call then succeeded another way (another address, the
  * other transport). An attempt the engine cancelled because another one won (the address race, the HTTP/3 and TCP race)
- * is no failure and is not reported. The connect timeout ending a setup is one: reported with the call's
+ * is no failure and is not reported. An HTTP/3 attempt at an address the host has no route to, which ends once every
+ * other address has failed, is one: its [cause][ConnectFailure.cause] is an `IOException` that says that no route was found
+ * and nothing came. The connect timeout ending a setup is one: reported with the call's
  * `ConnectTimeoutException` as [cause][ConnectFailure.cause], once per attempt still running then, at its step; or
  * once, without an [address][ConnectFailure.address], at what the time went to before any address was tried
  * ([ConnectStage.NameLookup], [ConnectStage.PoolWait], [ConnectStage.H2DialWait]).

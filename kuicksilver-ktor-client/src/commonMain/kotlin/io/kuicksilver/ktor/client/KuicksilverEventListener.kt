@@ -54,7 +54,8 @@ public abstract class KuicksilverEventListener {
      * handshake over TCP (`protocolSelected` only comes once a TCP connection is up, so this is where a failed one shows,
      * with its address), or a QUIC handshake with one address. Once per failed attempt, also when another attempt or the
      * other transport then served the call; never for an attempt the engine cancelled because another one won (the address
-     * race, the HTTP/3 and TCP race). The connect timeout is reported: once per attempt it cut short, at its step, with the
+     * race, the HTTP/3 and TCP race). An HTTP/3 attempt at an address the host has no route to, still without an answer when
+     * every other address has failed, ends with them and is reported as one that failed. The connect timeout is reported: once per attempt it cut short, at its step, with the
      * call's `ConnectTimeoutException` as the cause, or once at what the time went to before any address was tried
      * ([ConnectStage.NameLookup], [ConnectStage.PoolWait], [ConnectStage.H2DialWait]). The same failures are in
      * [ProtocolDiagnostics.connectFailures]. May run concurrently with the call's other events, on another thread (the
