@@ -135,8 +135,9 @@ public class DestinationSort(
         if (scopeA != scopeB) return if (scopeA < scopeB) -1 else 1
         // RFC 8305 section 4, between Rules 8 and 9: prefer used addresses over unused ones.
         if (a.used != b.used) return if (a.used) -1 else 1
-        // Rule 9: Use longest matching prefix (same family only).
-        if (a.d.isIpv6 == b.d.isIpv6) {
+        // Rule 9: Use longest matching prefix (same family only; an IPv4-mapped address is IPv4, else the rules were no
+        // order: it would tie with every IPv4 address, whatever Rule 9 says of those).
+        if ((unmapped(a.d).size == 4) == (unmapped(b.d).size == 4)) {
             val ca = commonPrefixLen(sa, a.d)
             val cb = commonPrefixLen(sb, b.d)
             if (ca != cb) return if (ca > cb) -1 else 1
@@ -221,6 +222,13 @@ public class DestinationSort(
         /** Whether [s] is deprecated: never an IPv4 source (3.2) nor IPv4-mapped, -compatible or -converted ones (3.3). */
         private fun deprecated(s: SourceInfo): Boolean = s.deprecated && s.address.isIpv6 && !embedsIpv4(s.address)
 
+        /** The bytes of [a], the 4 of the IPv4 address when it is an IPv4-mapped one. */
+        private fun unmapped(a: TcpAddress): ByteArray {
+            val b = a.bytes
+            val v4mapped = b.size == 16 && (0 until 10).all { b[it].toInt() == 0 } && b[10].toInt() == -1 && b[11].toInt() == -1
+            return if (v4mapped) b.copyOfRange(12, 16) else b
+        }
+
         private fun embedsIpv4(a: TcpAddress): Boolean {
             val b = a.bytes
             val v4mapped = (0 until 10).all { b[it].toInt() == 0 } && b[10].toInt() == -1 && b[11].toInt() == -1
@@ -234,10 +242,12 @@ public class DestinationSort(
             s: SourceInfo,
             d: TcpAddress,
         ): Int {
-            val sb = s.address.bytes
-            val db = d.bytes
+            val sb = unmapped(s.address)
+            val db = unmapped(d)
             if (sb.size != db.size) return 0
-            val limit = (s.prefixLength ?: if (sb.size == 16) 64 else 32).coerceIn(0, sb.size * 8)
+            // of an IPv4-mapped source: its prefix within the last 32 bits
+            val known = s.prefixLength?.let { it - (s.address.bytes.size - sb.size) * 8 }
+            val limit = (known ?: if (sb.size == 16) 64 else 32).coerceIn(0, sb.size * 8)
             return leadingCommonBits(sb, db, limit)
         }
 

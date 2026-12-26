@@ -297,6 +297,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   waits until the connect timeout for an address the host has no route to: it ends 250 ms later at most, so the fallback to
   TCP starts then, `RaceHeadStart.NoRace` included, and the failure reported is the one of an address with a route, over TCP
   too. It was a `ConnectTimeoutException` that hid the cause.
+- Ktor client: IPv4-mapped addresses (`::ffff:192.0.2.1`) and duplicates among the addresses an HTTPS answer carried are
+  dropped, as from any other answer; a host given in both forms was tried twice. The RFC 6724 sort takes an IPv4-mapped address as IPv4 in
+  Rule 9 too: with both forms in one list the result depended on the order the addresses came in.
 - Ktor client with `http3 { migration }`: an HTTP/3 connection whose socket goes just as the first network becomes known is
   moved to a new socket with the calls it carries. The pool could end it while the migrator was replacing the socket.
 - Ktor client: `Http3ConnectionMigration.networks` that ends with a `CancellationException` of its own (a `callbackFlow` that

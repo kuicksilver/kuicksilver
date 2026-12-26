@@ -158,13 +158,19 @@ internal class RequestDns private constructor(
      * answer, unless a lookup gave one already: a lookup that failed is no answer, and one that is still out ends, with
      * everyone waiting for it on the addresses carried here. A family they do not hold is still looked up (the answer may have left it
      * out, section 5.2, and section 3 has the client resolve "AAAA and/or A records"), and the race takes its addresses as
-     * they come, as any other answer (RFC 8305 section 3).
+     * they come, as any other answer (RFC 8305 section 3). IPv4-mapped addresses and duplicates are dropped.
      */
     suspend fun seed(
         host: String,
         addresses: List<ByteArray>,
     ) {
-        val list = addresses.map { TcpAddress(it, 0) }.filter(::usableAsDestination)
+        // an IPv4-mapped AAAA is an IPv4 address in disguise: the A records', not these (as ksl_resolve drops it)
+        val list =
+            addresses
+                .filterNot(::isIpv4Mapped)
+                .map { TcpAddress(it, 0) }
+                .filter(::usableAsDestination)
+                .distinct()
         if (list.isEmpty()) return
         val name = socketHost(host)
         lock.withLock {

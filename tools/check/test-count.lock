@@ -3552,6 +3552,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_noSynthesisOnADualStackNetwork
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_numericHostsAreTheEnginesForEveryResolver
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_seededIpv4DoesNotWaitForAStalledIpv6LookupInARace
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_seededIpv4MappedAddressesAndDuplicatesAreDropped
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_seededIpv6OnAnIpv4OnlyHostPutsIpv4First
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.negative_unusableAnswersAreNeverDestinations
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.RequestDnsTest.oneLookupPerNameAndFamilyAndCancelledCallerLeavesNoAnswer
@@ -4247,6 +4248,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelec
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.negative_rule1BothUnusableStillByPrecedence
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.negative_rule2LinkLocalIpv6SourcePutsIpv4First
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.negative_rule3NeverCountsAnIpv4SourceDeprecated
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.negative_theRulesAreATotalOrderOfAnyList
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.policiesAndScopes
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.rule10KeepsTheOrderOfTies
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.rule1AvoidUnusableDestinations
@@ -4257,6 +4259,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelec
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.rule6PreferHigherPrecedence
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.rule7PreferNativeTransport
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.rule8PreferSmallerScope
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.rule9ComparesAnIpv4MappedAddressAsIpv4
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.rule9LongestMatchingPrefix
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.rule9StopsAtTheSourcesPrefixLength
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.AddressSelectionTest.sourcesAreAskedOncePerDestination

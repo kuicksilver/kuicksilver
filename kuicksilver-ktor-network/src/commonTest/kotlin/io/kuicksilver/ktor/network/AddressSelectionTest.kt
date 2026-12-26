@@ -4,8 +4,10 @@
 
 package io.kuicksilver.ktor.network
 
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * RFC 6724 section 6 ([DestinationSort]) on the examples of its section 10.2, rule by rule, and the interleaving of RFC
@@ -210,5 +212,104 @@ class AddressSelectionTest {
         assertEquals(listOf(v6[0], v4[0], v6[1], v4[1], v6[2], v4[2]), interleaveFamilies(v6 + v4))
         assertEquals(listOf(v6[0], v6[1], v4[0], v6[2], v4[1], v4[2]), interleaveFamilies(v6 + v4, firstFamilyCount = 2))
         assertEquals(listOf(v4[0], v6[0], v4[1]), interleaveFamilies(listOf(v4[0], v4[1], v6[0])))
+    }
+
+    /** An IPv4-mapped destination is the IPv4 one (RFC 6724 section 3.2), for Rule 9 too, whichever form its source has. */
+    @Test fun rule9ComparesAnIpv4MappedAddressAsIpv4() {
+        val near = ip("192.0.2.1")
+        val far = mapped(ip("198.51.100.1"))
+        for (source in listOf(ip("192.0.2.9"), mapped(ip("192.0.2.9")))) {
+            val s = DestinationSort(sourceFor = { source.withPort(0) }, sourceInfo = { SourceInfo(it) })
+            assertEquals(listOf(near, far), s.sort(listOf(far, near)))
+            assertEquals(listOf(mapped(near), ip("198.51.100.1")), s.sort(listOf(ip("198.51.100.1"), mapped(near))))
+        }
+    }
+
+    /**
+     * The rules are one total order of any list, IPv4-mapped addresses, missing sources and used addresses included: of
+     * three addresses none beats another one that beats it through the third. Otherwise the result depended on the
+     * resolver's order, and the JVM's sort threw ("Comparison method violates its general contract!").
+     */
+    @Test fun negative_theRulesAreATotalOrderOfAnyList() {
+        for (seed in 0 until 600) {
+            val r = Random(seed)
+            val list = List(if (seed % 3 == 0) 60 else 7) { randomAddress(r) }.distinct()
+            val sources = List(5) { randomAddress(r).withPort(0) }.distinct()
+            val info =
+                sources.associateWith {
+                    SourceInfo(
+                        it,
+                        listOf(null, 0, 24, 64, 120, 128)[r.nextInt(6)],
+                        r.nextInt(4) == 0,
+                        r.nextInt(4) == 0,
+                    )
+                }
+            val sourceOf = list.associate { it.withPort(0) to if (r.nextInt(6) == 0) null else sources[r.nextInt(sources.size)] }
+            val used = list.filter { r.nextInt(5) == 0 }.toSet()
+            val s = DestinationSort(sourceFor = { sourceOf[it] }, sourceInfo = { info.getValue(it) })
+            val sorted = s.sort(list) { it in used }
+            assertEquals(list.toSet(), sorted.toSet())
+
+            // the rules' verdict on two addresses: negative when the first one goes first in either order, 0 when none decides
+            fun compare(
+                a: TcpAddress,
+                b: TcpAddress,
+            ): Int {
+                val first = s.sort(listOf(a, b)) { it in used }.first() == a
+                val again = s.sort(listOf(b, a)) { it in used }.first() == a
+                return if (first == again) (if (first) -1 else 1) else 0
+            }
+            for (i in sorted.indices) {
+                for (j in i + 1 until sorted.size) {
+                    assertTrue(
+                        compare(sorted[i], sorted[j]) <= 0,
+                        "seed $seed: ${sorted[j]} after ${sorted[i]}",
+                    )
+                }
+            }
+            val few = sorted.take(7)
+            for (a in few) {
+                for (b in few) {
+                    for (c in few) {
+                        if (a == b || b == c || a == c || compare(a, b) > 0 || compare(b, c) > 0) continue
+                        val tie = compare(a, b) == 0 && compare(b, c) == 0
+                        assertTrue(if (tie) compare(a, c) == 0 else compare(a, c) < 0, "seed $seed: $a, $b, $c")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun mapped(v4: TcpAddress): TcpAddress =
+        TcpAddress(
+            ByteArray(16).also {
+                it[10] = -1
+                it[11] = -1
+                v4.bytes.copyInto(it, 12)
+            },
+            v4.port,
+        )
+
+    /** IPv4, IPv4-mapped, or IPv6 of a random entry of the policy table or scope. */
+    private fun randomAddress(r: Random): TcpAddress {
+        val v4 = TcpAddress(r.nextBytes(4), 443)
+        val heads =
+            listOf(
+                "20010db8",
+                "20010000",
+                "2002",
+                "3ffe",
+                "fec0",
+                "fd00",
+                "fe80",
+                "2a00",
+                "0064ff9b0000000000000000",
+                "000000000000000000000000",
+            )
+        return when (r.nextInt(3)) {
+            0 -> v4
+            1 -> mapped(v4)
+            else -> TcpAddress(r.nextBytes(16).also { heads[r.nextInt(heads.size)].hexToByteArray().copyInto(it) }, 443)
+        }
     }
 }
