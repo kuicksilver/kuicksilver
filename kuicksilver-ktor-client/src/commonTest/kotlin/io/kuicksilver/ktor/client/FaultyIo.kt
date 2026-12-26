@@ -63,6 +63,30 @@ internal class FaultyIo(
     }
 }
 
+/** [d], with [leaves] called for each batch it is given to send, before it goes. */
+internal class WatchedIo(
+    private val d: DatagramIo,
+    private val leaves: (PacketBatch) -> Unit,
+) : DatagramIo by d {
+    override suspend fun send(batch: PacketBatch): Int {
+        leaves(batch)
+        return d.send(batch)
+    }
+
+    override fun trySend(batch: PacketBatch): Int {
+        leaves(batch)
+        return d.trySend(batch)
+    }
+}
+
+/** The connection ID a client's connection gives itself in its handshake packets (RFC 9000 section 17.2); null: a short header. */
+internal fun PacketBatch.sourceConnectionId(i: Int): String? {
+    val b = buffer(i)
+    if (b[0].toInt() and 0x80 == 0) return null
+    val source = 6 + b[5]
+    return (1..b[source]).joinToString(":") { b[source + it].toString() }
+}
+
 /** Every [FaultyIo] an engine opened, and the faults for those it opens later (an endpoint bound at the first HTTP/3 attempt). */
 @OptIn(ExperimentalAtomicApi::class)
 internal class FaultyIos {

@@ -30,12 +30,16 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.AdmissionDecision
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.DatagramIo
+import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.handshakeEchStatus
+import io.kuicksilver.testkit.SteppedTestScope
+import io.kuicksilver.testkit.steppedTest
 import io.kuicksilver.tls.EchConfigList
 import io.kuicksilver.tls.EchKey
 import io.kuicksilver.tls.EchServerKeys
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -43,19 +47,26 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.fetchAndUpdate
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.concurrent.atomics.update
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration
@@ -86,8 +97,9 @@ class ConnectionPlanTest {
         StreamedPut,
 
         /**
-         * [StreamedPut] with `Expect: 100-continue`, whose channel gives its first byte only after 5 s: its row waits for the
-         * answer without the 1 s bound, so its body has not started when the connection's preface wait ends.
+         * [StreamedPut] with `Expect: 100-continue`, whose channel gives its first byte only once the next endpoint (`ep.test`)
+         * is looked up: its row waits for the answer without the 1 s bound, so its body has not started when the connection's
+         * preface wait ends.
          */
         LateStreamedPut,
 
@@ -258,6 +270,17 @@ class ConnectionPlanTest {
         ) : Outcome()
     }
 
+    /**
+     * A wait of the client on the test's clock: once [reached], a timer with exactly [left] is armed; then [pass] goes by, and
+     * [then] runs. What the client does before and after it, it does with the clock standing still.
+     */
+    internal class Wait(
+        val left: Duration,
+        val pass: Duration = left,
+        val then: suspend Steps.() -> Unit = {},
+        val reached: suspend Steps.() -> Unit,
+    )
+
     internal class Row(
         val id: String,
         val mode: Http3Discovery,
@@ -289,14 +312,22 @@ class ConnectionPlanTest {
         val connectTimeout: Duration = 3.seconds,
         /** The call's own connect timeout (HttpTimeout's connectTimeoutMillis), which [connectTimeout] gives way to. */
         val callConnectTimeout: Duration? = null,
+        /**
+         * The waits of each call, in order, for a row that waits out deadlines: the client's time is the test's then, and the
+         * last call starts and ends with nothing left to wait for. Null: the row waits for nothing and runs on real time.
+         */
+        val waits: List<List<Wait>>? = null,
+        /**
+         * With [waits]: what the connection that serves the last call with any is given to come up, as its first packets leave (null: not
+         * checked). On a clock that stands still a connection with 1 ms left comes up as well as one with all of its time.
+         */
+        val servedWith: Duration? = callConnectTimeout ?: connectTimeout,
         /** Every datagram the client receives over QUIC is held this long (a longer round trip). */
         val receiveDelay: Duration = Duration.ZERO,
-        /**
-         * [receiveDelay] ends once a QUIC setup to a live address failed: it is the endpoint's round trip, not the origin's.
-         * (Batches that wait behind one another add their delays up, so how many the origin's flight comes in would decide
-         * whether its handshake fits its connect timeout.)
-         */
-        val delayUntilQuicFailed: Boolean = false,
+        /** With [waits]: what each TCP connection takes; one that has no more left does not come up. */
+        val tcpTakes: Duration = Duration.ZERO,
+        /** No datagram passes, until a wait of the row heals the network ([Steps.network]). */
+        val cut: Boolean = false,
         /** The longest each call may take; one per call, the last for every later one (null: no bound). */
         val within: List<Duration?> = listOf(null),
         /** How long a call takes at least, the first one (null: no bound). */
@@ -349,9 +380,9 @@ class ConnectionPlanTest {
         val holdSessions: Boolean = false,
         /**
          * A cached Alt-Svc alternative `h3=alt.test:Q` whose HTTP/3 server answers every request with 421 Misdirected
-         * Request (RFC 7838 section 6), after this long (null: no such alternative).
+         * Request (RFC 7838 section 6), once this returned (null: no such alternative).
          */
-        val misdirectingAltSvc: Duration? = null,
+        val misdirectingAltSvc: (suspend () -> Unit)? = null,
         /** [misdirectingAltSvc] answers a request with 200 "ok" and an Extended CONNECT with 421. */
         val misdirectsConnectsOnly: Boolean = false,
         /** The cached alternative is `h3=alt.test:port`, the origin's own server under that name: it works. */
@@ -381,6 +412,104 @@ class ConnectionPlanTest {
         val missedBeforeStream: Set<Int> = emptySet(),
         val engine: KuicksilverEngineConfig.(port: Int) -> Unit = {},
     )
+
+    /** What the client of a row with [Row.waits] did, and the clock it waits on. */
+    internal class Steps(
+        val test: SteppedTestScope,
+    ) {
+        private val done = MutableStateFlow(emptyList<String>())
+        private var seen = 0
+
+        /** The timers armed as packets left for a server since the clock last moved. */
+        private val leaving = MutableStateFlow(emptySet<Duration>())
+
+        /** The connections over QUIC that sent a packet, by the IDs they gave themselves. */
+        private val connections = AtomicReference(emptySet<String>())
+
+        fun did(what: String) = done.update { it + what }
+
+        fun packetLeaves() {
+            val armed = test.clock.armed()
+            leaving.update { it + armed }
+        }
+
+        fun datagramsLeave(batch: PacketBatch) {
+            packetLeaves()
+            for (i in 0 until batch.count) {
+                val connection = batch.sourceConnectionId(i) ?: continue
+                if (connection !in connections.fetchAndUpdate { it + connection }) did("packet")
+            }
+        }
+
+        val left: Set<Duration> get() = leaving.value
+
+        /** Whether a packet leaves for a server with [time] to go, while the clock stands still; up to 5 s of real time. */
+        suspend fun leavesWith(time: Duration): Boolean = withTimeoutOrNull(5.seconds) { leaving.first { time in it } } != null
+
+        /** Returns once the client did [what], after what an earlier call of this waited for. */
+        suspend fun next(what: String) {
+            val all = done.first { what in it.drop(seen) }
+            seen += all.drop(seen).indexOf(what) + 1
+        }
+
+        /** The next call is not to be taken for what an earlier one did. */
+        fun anew() {
+            seen = done.value.size
+        }
+
+        /** What the client's datagrams pass. */
+        var network: FaultyIos? = null
+
+        /** Where the calls of a row at once say that they wait for a setup another one started. */
+        var waiters: StateFlow<Int>? = null
+
+        suspend fun joined(calls: Int) {
+            waiters!!.first { it >= calls }
+        }
+
+        /** A QUIC setup starts, and its first packet leaves. */
+        suspend fun setUp() {
+            next("quic")
+            next("packet")
+        }
+
+        /** The call meanwhile runs into each of [waits], and they pass. */
+        suspend fun pass(waits: List<Wait>) {
+            for ((i, w) in waits.withIndex()) {
+                val come =
+                    withTimeoutOrNull(20.seconds) {
+                        w.reached(this@Steps)
+                        test.clock.awaitTimer(w.left)
+                    }
+                assertNotNull(come, "wait ${i + 1}, of ${w.left}, never came; the client did ${done.value}, waits ${test.clock.armed()}")
+                leaving.value = emptySet()
+                test.clock.advanceOverSeveral(w.pass)
+                w.then(this)
+            }
+        }
+    }
+
+    /** As [quic], for the setup after that of a TargetName that gives no address, which ends at once. */
+    private fun quicAfterUnresolved(left: Duration) =
+        Wait(left) {
+            next("quic")
+            setUp()
+        }
+
+    /** The lookup of the origin's HTTPS records, with [left] to go. */
+    private fun records(left: Duration) = Wait(left) { next("records") }
+
+    /** A QUIC setup that gets no answer within [left]; before its first packet it would be a name lookup that failed. */
+    private fun quic(
+        left: Duration,
+        then: suspend Steps.() -> Unit = {},
+    ) = Wait(left, then = then) { setUp() }
+
+    /** The head start of a QUIC setup over TCP to the same endpoint. */
+    private fun headStart(left: Duration = 10.milliseconds) = Wait(left) { setUp() }
+
+    /** A TCP connection and what goes on it, with [left] to go. */
+    private fun tcp(left: Duration) = Wait(left) { next("tcp") }
 
     /** What a running row knows: the origin's port and the endpoints' ports. */
     private class Setup(
@@ -418,6 +547,10 @@ class ConnectionPlanTest {
 
             override fun remove(origin: String) = throw IllegalStateException("disk full")
         }
+
+    /** The row whose alternative answers late: the alternative has a request, and may answer it. */
+    private val late421 = Channel<Unit>(Channel.UNLIMITED)
+    private val lateAnswer = Channel<Unit>(Channel.UNLIMITED)
 
     private val plan: List<Row> =
         listOf(
@@ -539,6 +672,7 @@ class ConnectionPlanTest {
                 within = listOf(null, 1500.milliseconds),
                 marked = mapOf("ep.test" to 0),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+                waits = listOf(listOf(quic(3.seconds))),
             ),
             Row(
                 "P2 hints, dead QUIC-only endpoint, 3 calls (rv-plat9 probe)",
@@ -549,6 +683,7 @@ class ConnectionPlanTest {
                 within = listOf(null, 1500.milliseconds),
                 marked = mapOf("ep.test" to 0),
                 engine = { port -> http3 { hints = setOf(HostPort("server.test", port)) } },
+                waits = listOf(listOf(quic(3.seconds))),
             ),
             Row(
                 "P2 Preferred, dead QUIC-only endpoint, 4 calls at once: one mark (rv-plat10 probe)",
@@ -558,6 +693,16 @@ class ConnectionPlanTest {
                 calls = 4,
                 parallel = true,
                 marked = mapOf("ep.test" to 0),
+                // the three calls that join the setup of the first are there before it ends
+                waits =
+                    listOf(
+                        listOf(
+                            Wait(3.seconds) {
+                                setUp()
+                                joined(3)
+                            },
+                        ),
+                    ),
             ),
             Row(
                 "H2 H3Only, not reliant, dead QUIC-only endpoint, 3 calls: the origin is another path (rv-plat10 MAJOR-B)",
@@ -567,6 +712,7 @@ class ConnectionPlanTest {
                 calls = 3,
                 within = listOf(null, 1500.milliseconds),
                 marked = mapOf("ep.test" to 0),
+                waits = listOf(listOf(quic(3.seconds))),
             ),
             // m-A: the mark waits for another way to serve the call, and the failures that say nothing against the endpoint
             Row(
@@ -576,6 +722,7 @@ class ConnectionPlanTest {
                 listOf(Outcome.Fails(Throwable::class)),
                 originDead = true,
                 unmarked = listOf("ep.test"),
+                waits = listOf(listOf(quic(3.seconds))),
             ),
             Row(
                 "P2 Preferred, CONNECTION_REFUSED: no mark (rv-plat10 m-A)",
@@ -656,6 +803,18 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 unmarked = listOf("reject.test"),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+                waits =
+                    listOf(
+                        listOf(
+                            records(1.seconds),
+                            quic(1500.milliseconds),
+                            // the request's own connection comes up, the repeat's does not
+                            Wait(500.milliseconds) {
+                                next("quic")
+                                setUp()
+                            },
+                        ),
+                    ),
             ),
             run {
                 val on = AtomicInt(0)
@@ -680,6 +839,9 @@ class ConnectionPlanTest {
                             expert { raceHeadStart = RaceHeadStart.NoRace }
                         }
                     },
+                    // the second call waits only a moment for the records, as the pool has a connection to the origin
+                    waits = listOf(listOf(records(1.seconds)), listOf(records(50.milliseconds))),
+                    servedWith = null,
                 )
             },
             // an endpoint whose TCP connection came up but whose HTTP/2 preface never came within the attempt's budget was not
@@ -1027,6 +1189,7 @@ class ConnectionPlanTest {
                 // the call's 1 s (1.01 s observed), not the engine's 6 s
                 within = listOf(3.seconds),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+                waits = listOf(listOf(records(1.seconds))),
             ),
             Row(
                 "W2 Auto WebSocket, records 1 s late, a dead endpoint, then one with no SETTINGS: its wait ends with the phase's remainder (rv-plat12 m-F ws_base)",
@@ -1039,6 +1202,7 @@ class ConnectionPlanTest {
                 // 1 s of records, 1.5 s at dead.test, the 0.5 s the phase has left at silent.test, then the origin: 3.1 s
                 // observed; with SETTINGS a full ct at silent.test, about 4.1 s
                 within = listOf(3600.milliseconds),
+                waits = listOf(listOf(records(1.seconds), quic(1500.milliseconds), quic(500.milliseconds))),
             ),
             Row(
                 "PM Auto, a POST and a TCP endpoint that never sends its HTTP/2 preface: the call fails with the connection's end, not sent again (race-repeat flake of B1 Auto and A7)",
@@ -1057,6 +1221,7 @@ class ConnectionPlanTest {
                 listOf(Endpoint("server.test", Ep.DeadOnce)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 unmarked = listOf("server.test"),
+                waits = listOf(listOf(quic(3.seconds))),
             ),
             // MAJOR-D: the records phase (resolution and endpoints) has 2 x connectTimeout, each endpoint at most one; the
             // origin always gets one of its own
@@ -1069,6 +1234,7 @@ class ConnectionPlanTest {
                 atLeast = 2800.milliseconds,
                 within = listOf(4200.milliseconds),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+                waits = listOf(listOf(quic(1500.milliseconds), quic(1500.milliseconds))),
             ),
             Row(
                 "H3 H3Only, reliant, three dead endpoints: the call fails after 2 x connectTimeout (rv-plat10 d)",
@@ -1080,6 +1246,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
                 within = listOf(4200.milliseconds),
+                waits = listOf(listOf(quic(1500.milliseconds), quic(1500.milliseconds))),
             ),
             Row(
                 "P2 Preferred, records 1 s late, two dead endpoints: the second gets what is left, then the origin (rv-plat10 d)",
@@ -1092,6 +1259,7 @@ class ConnectionPlanTest {
                 atLeast = 2800.milliseconds,
                 within = listOf(3800.milliseconds),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+                waits = listOf(listOf(records(1.seconds), quic(1500.milliseconds), quic(500.milliseconds))),
             ),
             Row(
                 "P2 Preferred, a dead endpoint then a live one: the first gets one connect timeout, not the phase's two (rv-plat10 MAJOR-D)",
@@ -1101,20 +1269,21 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 // 1.5 s for the first endpoint, then the second serves; given the phase's 3 s, the first leaves none for it
                 within = listOf(2500.milliseconds),
+                waits = listOf(listOf(quic(1500.milliseconds))),
             ),
             Row(
-                "T2 WebTransport, records 1 s late, two dead endpoints, a 200 ms round trip: the origin's handshake gets a full connect timeout (rv-plat10 MAJOR-D)",
+                "T2 WebTransport, records 1 s late, two dead endpoints: the origin's handshake gets a full connect timeout (rv-plat10 MAJOR-D)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Dead)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
                 call = Call.WebTransport,
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
-                receiveDelay = 200.milliseconds,
                 // the phase's 3 s, then the origin's handshake and CONNECT over 200 ms round trips (4.7 s seen); given
                 // what the phase left, 1 ms, the handshake fails, which the outcome catches: the bound only caps a hang
                 atLeast = 2800.milliseconds,
                 within = listOf(9.seconds),
+                waits = listOf(listOf(records(1.seconds), quic(1500.milliseconds), quic(500.milliseconds))),
             ),
             Row(
                 "T2 WebTransport, records 1 s late, two dead endpoints: the second gets what is left, the origin a full one (rv-plat10 MAJOR-D)",
@@ -1127,6 +1296,7 @@ class ConnectionPlanTest {
                 // as the Preferred row: 3.0 s, not 4.0 s
                 atLeast = 2800.milliseconds,
                 within = listOf(3800.milliseconds),
+                waits = listOf(listOf(records(1.seconds), quic(1500.milliseconds), quic(500.milliseconds))),
             ),
             Row(
                 "T2 WebTransport, two dead endpoints, two sessions held at once with one per connection: the origin's extra connection gets a full connect timeout (rv-plat11 majD_wtorigin)",
@@ -1138,6 +1308,11 @@ class ConnectionPlanTest {
                 holdSessions = true,
                 connectTimeout = 1500.milliseconds,
                 engine = { _ -> http3 { webTransport { maxSessionsPerConnection = 1 } } },
+                waits =
+                    listOf(
+                        listOf(quic(1500.milliseconds), quic(1500.milliseconds)),
+                        listOf(quic(1500.milliseconds), quic(1500.milliseconds)),
+                    ),
             ),
             // the endpoint's capped attempt bounds its extra connection too: a second session past a full connection waits what
             // the phase has left, not a whole connect timeout, before the origin
@@ -1156,6 +1331,16 @@ class ConnectionPlanTest {
                 within = listOf(null, 3800.milliseconds),
                 before = { _, i -> if (i == 1) blockedRelay!!.blocked = true },
                 engine = { _ -> http3 { webTransport { maxSessionsPerConnection = 1 } } },
+                waits =
+                    listOf(
+                        listOf(records(1.seconds), quic(1500.milliseconds)),
+                        // wt.test's connection is up, so its extra one is no setup of its own in the pool
+                        listOf(
+                            records(1.seconds),
+                            quic(1500.milliseconds),
+                            Wait(500.milliseconds, then = { blockedRelay!!.blocked = false }) { next("packet") },
+                        ),
+                    ),
             ),
             Row(
                 "T2 WebTransport, a lookup that never answers, not protected: the origin (rv-plat10 MAJOR-D)",
@@ -1167,6 +1352,9 @@ class ConnectionPlanTest {
                 records = Records.Stall,
                 connectTimeout = 2.seconds,
                 within = listOf(4500.milliseconds),
+                // the second call finds the first one's lookup still running, and waits only a moment for it: the pool has a connection
+                waits = listOf(listOf(records(2.seconds)), listOf(Wait(50.milliseconds) {})),
+                servedWith = null,
             ),
             Row(
                 "T2 WebTransport, three dead endpoints, not reliant: the origin after 2 x connectTimeout (rv-plat10 MAJOR-D)",
@@ -1177,6 +1365,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
                 within = listOf(4200.milliseconds),
+                waits = listOf(listOf(quic(1500.milliseconds), quic(1500.milliseconds))),
             ),
             Row(
                 "T2 WebTransport, reliant, three dead endpoints: ConnectTimeoutException after 2 x connectTimeout (rv-plat9 m3)",
@@ -1189,6 +1378,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
                 within = listOf(4200.milliseconds),
+                waits = listOf(listOf(quic(1500.milliseconds), quic(1500.milliseconds))),
             ),
             // the records phase runs out on the last endpoint itself: the first one fails at once, the second takes its ct, and
             // the third gets what the phase has left (its attempt ends with the phase). Before, only a phase found spent
@@ -1206,6 +1396,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
                 within = listOf(4200.milliseconds),
+                waits = listOf(listOf(quicAfterUnresolved(1500.milliseconds), quic(1500.milliseconds))),
             ),
             Row(
                 "H3 H3Only, reliant, a TargetName that does not resolve and two dead endpoints: the phase runs out on the last",
@@ -1216,6 +1407,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
                 within = listOf(4200.milliseconds),
+                waits = listOf(listOf(quicAfterUnresolved(1500.milliseconds), quic(1500.milliseconds))),
             ),
             // an endpoint that starts after one that spent its full ct has less than ct of the phase left, whatever the timers'
             // precision: every timer set from a budget is its whole milliseconds rounded up, so none fires before the
@@ -1234,6 +1426,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
                 within = listOf(4200.milliseconds),
+                waits = listOf(listOf(quic(1500.milliseconds), quic(1500.milliseconds))),
             ),
             Row(
                 "T2 WebTransport, reliant, one dead endpoint started with ct - 200 ms of the phase left: it ends with the phase (rv-t2 MINOR-1)",
@@ -1246,6 +1439,7 @@ class ConnectionPlanTest {
                 atLeast = 2800.milliseconds,
                 within = listOf(4200.milliseconds),
                 engine = { _ -> recordsEndpointForTest = { _, left -> kotlinx.coroutines.delay(left - 1300.milliseconds) } },
+                waits = listOf(listOf(Wait(1700.milliseconds) {}, quic(1300.milliseconds))),
             ),
             Row(
                 "T2 WebTransport, reliant, one dead endpoint started with the whole phase left: its own ct ends, not the phase (rv-t2 MINOR-1)",
@@ -1262,6 +1456,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 atLeast = 1400.milliseconds,
                 within = listOf(2600.milliseconds),
+                waits = listOf(listOf(quic(1500.milliseconds))),
             ),
             Row(
                 "H3 H3Only, reliant, two dead endpoints: the phase runs out on the second (rv-t2 MINOR-1)",
@@ -1272,6 +1467,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
                 within = listOf(4200.milliseconds),
+                waits = listOf(listOf(quic(1500.milliseconds), quic(1500.milliseconds))),
             ),
             Row(
                 "H3 H3Only, reliant, one dead endpoint started with ct - 200 ms of the phase left: it ends with the phase (rv-t2 MINOR-1)",
@@ -1283,6 +1479,7 @@ class ConnectionPlanTest {
                 atLeast = 2800.milliseconds,
                 within = listOf(4200.milliseconds),
                 engine = { _ -> recordsEndpointForTest = { _, left -> kotlinx.coroutines.delay(left - 1300.milliseconds) } },
+                waits = listOf(listOf(Wait(1700.milliseconds) {}, quic(1300.milliseconds))),
             ),
             Row(
                 "H3 H3Only, reliant, one dead endpoint started with the whole phase left: its own ct ends, not the phase (rv-t2 MINOR-1)",
@@ -1299,6 +1496,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 atLeast = 1400.milliseconds,
                 within = listOf(2600.milliseconds),
+                waits = listOf(listOf(quic(1500.milliseconds))),
             ),
             // the other side: the last endpoint's attempt ends with the phase but fails at once (its TargetName does not
             // resolve), with half the phase left; the phase did not run out, and the endpoints could not be reached
@@ -1312,6 +1510,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 atLeast = 1400.milliseconds,
                 within = listOf(2600.milliseconds),
+                waits = listOf(listOf(quic(1500.milliseconds))),
             ),
             Row(
                 "H3 H3Only, reliant, a dead endpoint and a TargetName that does not resolve: not reached, the phase not run out",
@@ -1328,6 +1527,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 atLeast = 1400.milliseconds,
                 within = listOf(2600.milliseconds),
+                waits = listOf(listOf(quic(1500.milliseconds))),
             ),
             Row(
                 "W2 H3Only WebSocket, reliant, the only endpoint without Extended CONNECT: the failure says why (rv-plat10 n2)",
@@ -1362,59 +1562,61 @@ class ConnectionPlanTest {
                 within = listOf(5500.milliseconds),
             ),
             Row(
-                "B1 Preferred, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
+                "B1 Preferred, records 1 s late, a dead endpoint, then a live one whose answers are late: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
                 Http3Discovery.Preferred,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Live)),
                 listOf(Outcome.Served(null, viaRecord = false)),
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
-                receiveDelay = 600.milliseconds,
-                delayUntilQuicFailed = true,
+                cut = true,
                 // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (the engine's mark rule, docs/spec/endpoint-selection.md)
                 unmarked = listOf("ep2.test"),
                 marked = mapOf("ep1.test" to 0),
+                waits = listOf(listOf(records(1.seconds), quic(1500.milliseconds), quic(500.milliseconds, then = { network!!.heal() }))),
             ),
             Row(
-                "B1 H3Only, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
+                "B1 H3Only, records 1 s late, a dead endpoint, then a live one whose answers are late: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
                 Http3Discovery.H3Only,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Live)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
-                receiveDelay = 600.milliseconds,
-                delayUntilQuicFailed = true,
+                cut = true,
                 // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (the engine's mark rule, docs/spec/endpoint-selection.md)
                 unmarked = listOf("ep2.test"),
                 marked = mapOf("ep1.test" to 0),
+                waits = listOf(listOf(records(1.seconds), quic(1500.milliseconds), quic(500.milliseconds, then = { network!!.heal() }))),
             ),
             Row(
-                "B1 Auto, ep2 dual, records 1 s late, a dead endpoint, then a live one over a 600 ms round trip: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
+                "B1 Auto, ep2 dual, records 1 s late, a dead endpoint, then a live one whose answers are late: its handshake cut short by the phase's remainder marks nothing (rv-plat11 MAJOR-3)",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.Live, listOf("h3", "h2"), quicOnly = false)),
                 listOf(Outcome.Served(null)),
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
-                receiveDelay = 600.milliseconds,
-                delayUntilQuicFailed = true,
+                cut = true,
                 // ep2 gets the 0.5 s left, less than its handshake: a timeout under the cap (the engine's mark rule, docs/spec/endpoint-selection.md); TCP wins
                 // the race, and the lost QUIC side settles after the call; a host that takes the 0.5 s for the TCP side too is the next row
                 settleRaceLoser = true,
                 unmarked = listOf("ep2.test"),
                 marked = mapOf("ep1.test" to 0),
+                // after the call, what the lost QUIC side has left
+                waits = listOf(listOf(records(1.seconds), quic(1500.milliseconds), headStart()), listOf(Wait(490.milliseconds) {})),
+                servedWith = 490.milliseconds,
             ),
             Row(
-                "B1 Auto, ep2 dual, records 1 s late, a dead endpoint, then one over a 600 ms round trip whose TCP never completes TLS: both sides cut short by the phase's remainder, the origin, no mark",
+                "B1 Auto, ep2 dual, records 1 s late, a dead endpoint, then one whose answers are late and whose TCP never completes TLS: both sides cut short by the phase's remainder, the origin, no mark",
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep1.test", Ep.Dead), Endpoint("ep2.test", Ep.RejectsTcpHolds, listOf("h3", "h2"), quicOnly = false)),
                 listOf(Outcome.Served(null, viaRecord = false)),
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
-                receiveDelay = 600.milliseconds,
-                delayUntilQuicFailed = true,
+                cut = true,
                 // no race was lost, so nothing settles after the call: the marks stand when it ends
                 settleRaceLoser = true,
                 unmarked = listOf("ep2.test"),
                 marked = mapOf("ep1.test" to 0),
+                waits = listOf(listOf(records(1.seconds), quic(1500.milliseconds), headStart(), tcp(490.milliseconds))),
             ),
             // a call that joins another's setup sets up one of its own only after a shorter budget ran out, and only with what
             // its own has left: no setup outlasts ct, and a dead address gets one setup per window (rv-plat12 MAJOR-2)
@@ -1432,6 +1634,13 @@ class ConnectionPlanTest {
                 // each about 1.6 s (call 2 ends with call 1's setup, at about 1.3 s of its own); a joiner that set up its own
                 // with a full ct took 2.76 s
                 within = listOf(2100.milliseconds),
+                waits =
+                    listOf(
+                        listOf(
+                            Wait(1500.milliseconds, pass = 300.milliseconds) { setUp() },
+                            Wait(1200.milliseconds) { joined(1) },
+                        ),
+                    ),
             ),
             Row(
                 "R1 Preferred, the engine's connect timeout 800 ms, the call's 3 s, records 1 s late: the lookup lives past the engine's timeout and the record serves (rv-plat12 m-A)",
@@ -1441,6 +1650,7 @@ class ConnectionPlanTest {
                 records = Records.Slow,
                 connectTimeout = 800.milliseconds,
                 callConnectTimeout = 3.seconds,
+                waits = listOf(listOf(records(1.seconds))),
             ),
             Row(
                 "RR Auto, an HTTP/2 endpoint that refuses every stream: after the pool's repeats, the next endpoint, as over HTTP/3 (rv-plat12 m-E)",
@@ -1478,7 +1688,7 @@ class ConnectionPlanTest {
                 Http3Discovery.Auto,
                 emptyList(),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 // the alternative's 421 and the origin's answer
                 sends = 2,
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
@@ -1489,7 +1699,7 @@ class ConnectionPlanTest {
                 emptyList(),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
                 records = Records.Off,
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 sends = 2,
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
             ),
@@ -1499,7 +1709,7 @@ class ConnectionPlanTest {
                 emptyList(),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
                 records = Records.Off,
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 sends = 2,
                 engine = { _ ->
                     http3 {
@@ -1513,7 +1723,7 @@ class ConnectionPlanTest {
                 Http3Discovery.Auto,
                 emptyList(),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 sends = 2,
                 engine = { _ ->
                     http3 {
@@ -1527,7 +1737,7 @@ class ConnectionPlanTest {
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Live, listOf("h2"), quicOnly = false)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = true)),
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 altSvcKept = false,
                 sends = 2,
                 ech = true,
@@ -1538,7 +1748,7 @@ class ConnectionPlanTest {
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Live, listOf("h2"), quicOnly = false)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = true)),
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 altSvcKept = false,
                 sends = 2,
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
@@ -1548,7 +1758,7 @@ class ConnectionPlanTest {
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Live, listOf("h3", "h2"), quicOnly = false)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 altSvcMarked = true,
                 altSvcKept = true,
                 sends = 1,
@@ -1559,7 +1769,7 @@ class ConnectionPlanTest {
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Live, quicOnly = true)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 altSvcMarked = true,
                 altSvcKept = true,
                 sends = 1,
@@ -1570,7 +1780,7 @@ class ConnectionPlanTest {
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.Live, listOf("h3", "h2"), quicOnly = false)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0)),
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 altSvcMarked = true,
                 ech = true,
                 sends = 1,
@@ -1581,7 +1791,7 @@ class ConnectionPlanTest {
                 Http3Discovery.Auto,
                 listOf(Endpoint("ep.test", Ep.UnresolvedOnce, listOf("h3", "h2"), quicOnly = false)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false, reason = ProtocolReason.BrokenAlternative)),
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 altSvcMarked = true,
                 sends = 1,
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
@@ -1597,7 +1807,7 @@ class ConnectionPlanTest {
                 ),
                 sequence = listOf(Call.Get, Call.WebSocket),
                 records = Records.Off,
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 misdirectsConnectsOnly = true,
                 altSvcKept = false,
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
@@ -1611,7 +1821,7 @@ class ConnectionPlanTest {
                     Outcome.Served(null, viaRecord = false, fallback = FallbackReason.MisdirectedRequest),
                 ),
                 sequence = listOf(Call.Get, Call.WebSocket),
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 misdirectsConnectsOnly = true,
                 altSvcKept = false,
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
@@ -1623,7 +1833,7 @@ class ConnectionPlanTest {
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
                 call = Call.WebSocket,
                 ech = true,
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 misdirectsConnectsOnly = true,
                 altSvcKept = false,
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
@@ -1655,7 +1865,7 @@ class ConnectionPlanTest {
                 ),
                 sequence = listOf(Call.Get, Call.Get, Call.WebSocket),
                 ech = true,
-                misdirectingAltSvc = Duration.ZERO,
+                misdirectingAltSvc = {},
                 misdirectsConnectsOnly = true,
                 altSvcMarked = true,
                 altSvcMarkedAt = 1,
@@ -1690,6 +1900,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 calls = 2,
                 marked = mapOf("ep.test" to 0),
+                waits = listOf(listOf(headStart(), tcp(1490.milliseconds))),
             ),
             Row(
                 "A2 Auto, a dead dual endpoint and one that works: the second serves, the first is marked",
@@ -1702,6 +1913,7 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 marked = mapOf("ep1.test" to 0),
                 unmarked = listOf("ep2.test"),
+                waits = listOf(listOf(headStart(), tcp(1490.milliseconds))),
             ),
             Row(
                 "A3 Auto, reliant, a cached Alt-Svc alternative whose 421 comes after the records phase: no endpoint is tried, and the phase's timeout is the cause (rv-plat12 o_lastfail)",
@@ -1712,9 +1924,14 @@ class ConnectionPlanTest {
                 // the alternative's 421 alone: the phase is spent when it comes
                 sends = 1,
                 ech = true,
-                misdirectingAltSvc = 3500.milliseconds,
+                misdirectingAltSvc = {
+                    late421.send(Unit)
+                    lateAnswer.receive()
+                },
                 connectTimeout = 1500.milliseconds,
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+                // the alternative has the request, whose socket timeout is the only timer, while the phase's 3 s pass
+                waits = listOf(listOf(Wait(10.seconds, pass = 3.seconds, then = { lateAnswer.send(Unit) }) { late421.receive() })),
             ),
             // MAJOR-1: at most one automatic repeat of a request that went out (RFC 9110 section 9.2.2)
             Row(
@@ -1812,6 +2029,7 @@ class ConnectionPlanTest {
                 // the resolution waits up to the connect timeout (ECH from the records), then the origin
                 within = listOf(4500.milliseconds),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
+                waits = listOf(listOf(records(2.seconds))),
             ),
             Row(
                 "R1 H3Only, the engine's connect timeout 6 s and the call's 1 s, a lookup that never answers: the resolution waits the call's (rv-plat11 MAJOR-2)",
@@ -1824,6 +2042,7 @@ class ConnectionPlanTest {
                 // the resolution within the call's 1 s, then the origin: about 1 s (1.03 s observed); with the phase's 2 s
                 // left instead of one wait's ct, about 2 s; with the engine's 6 s, 6 s
                 within = listOf(1500.milliseconds),
+                waits = listOf(listOf(records(1.seconds))),
             ),
             Row(
                 "H3 H3Only, reliant, three dead endpoints, the engine's connect timeout 6 s and the call's 1 s: the call fails after 2 x the call's (rv-plat11 probe deadEndpointsUnderHttpTimeout)",
@@ -1836,6 +2055,7 @@ class ConnectionPlanTest {
                 // 2 x 1 s (2.03 s observed by the probe); the engine's 6 s would be 12 s
                 atLeast = 1800.milliseconds,
                 within = listOf(3500.milliseconds),
+                waits = listOf(listOf(quic(1.seconds), quic(1.seconds))),
             ),
             Row(
                 "R2 a protected lookup that fails abandons the call",
@@ -1873,6 +2093,7 @@ class ConnectionPlanTest {
                 marked = mapOf("ep.test" to 0),
                 // one lookup per call: the test's source has no cache
                 queries = 3,
+                waits = listOf(listOf(quic(3.seconds))),
             ),
             Row(
                 "A3 Auto, reliant, a dead endpoint: no origin, the failure names section 5.1 (rv-plat11 m-E)",
@@ -1881,6 +2102,7 @@ class ConnectionPlanTest {
                 listOf(Outcome.Fails(kotlinx.io.IOException::class, "RFC 9848 section 5.1", withCause = true)),
                 ech = true,
                 connectTimeout = 1500.milliseconds,
+                waits = listOf(listOf(quic(1500.milliseconds))),
             ),
             Row(
                 "A3 Preferred, reliant, a dead endpoint: no origin, the failure names section 5.1 (rv-plat11 m-E)",
@@ -1889,6 +2111,7 @@ class ConnectionPlanTest {
                 listOf(Outcome.Fails(kotlinx.io.IOException::class, "RFC 9848 section 5.1", withCause = true)),
                 ech = true,
                 connectTimeout = 1500.milliseconds,
+                waits = listOf(listOf(quic(1500.milliseconds))),
             ),
             Row(
                 "A5 H3Only, the kill switch: UnsupportedOperationException, no records asked for (rv-plat11 m-E)",
@@ -2014,6 +2237,7 @@ class ConnectionPlanTest {
                         network { networkId = { "net${net.load()}" } }
                         http3 { expert { raceHeadStart = RaceHeadStart.NoRace } }
                     },
+                    waits = listOf(listOf(quic(1500.milliseconds))),
                 )
             },
             // rv-plat11: the table's gaps
@@ -2224,6 +2448,8 @@ class ConnectionPlanTest {
                         expert { raceHeadStart = RaceHeadStart.NoRace }
                     }
                 },
+                tcpTakes = 1.milliseconds,
+                waits = listOf(listOf(quic(3.seconds))),
             ),
         )
 
@@ -2251,6 +2477,9 @@ class ConnectionPlanTest {
             stream.awaitAnswer(20_000) // ends with the stream
         }
     }
+
+    /** The running row's [Call.LateStreamedPut] went on to `ep.test`. */
+    @kotlin.concurrent.Volatile private var nextLookedUp: CompletableDeferred<Unit>? = null
 
     /** The content of the running row's [Call.WrittenPost] or [Call.StreamedPut] was asked for. */
     @kotlin.concurrent.Volatile private var contentStarts: kotlinx.coroutines.CompletableDeferred<Unit>? = null
@@ -2350,21 +2579,22 @@ class ConnectionPlanTest {
     @Test fun everyRowOfThePlan() {
         // a declared switch per platform, not a probe: where it is true a server that does not come up fails the test
         if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
-        // the rows add up to about two minutes: several wait out connect timeouts on purpose
-        clientTest(6.minutes) {
-            val failed = ArrayList<String>()
-            for (row in plan) {
-                try {
-                    runRow(row)
-                } catch (e: AssertionError) {
-                    failed += "${row.id}: ${e.message}"
-                }
+        val failed = ArrayList<String>()
+        for (row in plan) {
+            try {
+                if (row.waits == null) clientTest { runRow(row, null) } else steppedTest { runRow(row, Steps(this)) }
+            } catch (e: AssertionError) {
+                failed += "${row.id}: ${e.message}"
             }
-            if (failed.isNotEmpty()) fail("${failed.size} row(s) of the plan failed:\n" + failed.joinToString("\n"))
         }
+        if (failed.isNotEmpty()) fail("${failed.size} row(s) of the plan failed:\n" + failed.joinToString("\n"))
     }
 
-    private suspend fun runRow(row: Row) {
+    /** One row; with [steps] on the test's clock, through [Row.waits]. */
+    private suspend fun runRow(
+        row: Row,
+        steps: Steps?,
+    ) {
         val names = Names()
         val keys = if (row.ech && !row.serverWithoutEch) EchServerKeys(listOf(EchKey(EchTestKeys.A))) else null
         // every request a server took: the origin's, and the endpoints' that take one and drop it
@@ -2650,9 +2880,7 @@ class ConnectionPlanTest {
                 row.misdirectingAltSvc?.let { wait ->
                     val h = goAwayServer(keys, extendedConnect = row.misdirectsConnectsOnly)
                     serving.launch {
-                        misdirectEvery(h, sends, connectsOnly = row.misdirectsConnectsOnly) {
-                            if (wait.isPositive()) kotlinx.coroutines.delay(wait)
-                        }
+                        misdirectEvery(h, sends, connectsOnly = row.misdirectsConnectsOnly, wait)
                     }
                     extras += { h.close() }
                     h.localAddress.port
@@ -2714,7 +2942,9 @@ class ConnectionPlanTest {
                 }
             withProxy { proxyPort ->
                 testClient(row.mode, engine = {
+                    seamsForTest = steps?.test?.seams
                     resolverForTest = { h, p ->
+                        if (h == "ep.test") nextLookedUp?.complete(Unit)
                         allLookups.incrementAndFetch()
                         val n = lookups[h]?.incrementAndFetch() ?: 0
                         when {
@@ -2728,8 +2958,14 @@ class ConnectionPlanTest {
                     }
                     connectTimeout = row.connectTimeout
                     val ios = FaultyIos().apply { delayReceived(row.receiveDelay) }
+                    if (row.cut) ios.cut()
                     if (row.receiveDelay.isPositive()) {
                         http3 { endpointIoForTest = { local -> ios.open(local) } }
+                    }
+                    if (steps != null) {
+                        steps.network = ios
+                        http3 { endpointIoForTest = { local -> WatchedIo(ios.open(local), steps::datagramsLeave) } }
+                        quicHandshakeTimeoutForTest = 30.seconds // real time, on which no row waits for it
                     }
                     network {
                         httpsRecords =
@@ -2802,6 +3038,7 @@ class ConnectionPlanTest {
 
                                 Records.Slow -> {
                                     HttpsRecordsForTest { n ->
+                                        steps?.did("records")
                                         kotlinx.coroutines.delay(1.seconds)
                                         if (n == owner) queries.incrementAndFetch()
                                         if (n == owner) recs else emptyList()
@@ -2809,7 +3046,10 @@ class ConnectionPlanTest {
                                 }
 
                                 Records.Stall -> {
-                                    HttpsRecordsForTest { kotlinx.coroutines.awaitCancellation() }
+                                    HttpsRecordsForTest {
+                                        steps?.did("records")
+                                        kotlinx.coroutines.awaitCancellation()
+                                    }
                                 }
 
                                 Records.SecureFails -> {
@@ -2817,7 +3057,10 @@ class ConnectionPlanTest {
                                 }
 
                                 Records.SecureStall -> {
-                                    HttpsRecordSource.Exchange(secure = true) { kotlinx.coroutines.awaitCancellation() }
+                                    HttpsRecordSource.Exchange(secure = true) {
+                                        steps?.did("records")
+                                        kotlinx.coroutines.awaitCancellation()
+                                    }
                                 }
                             }
                     }
@@ -2837,16 +3080,6 @@ class ConnectionPlanTest {
                     observability {
                         eventListener =
                             object : KuicksilverEventListener() {
-                                override fun connectFailed(
-                                    request: io.ktor.client.request.HttpRequestData,
-                                    failure: ConnectFailure,
-                                ) {
-                                    // 127.0.0.1, where the live endpoints are; a dead one is 127.0.0.2
-                                    val address = failure.address?.resolveAddress()
-                                    val live = failure.transport == Transport.Quic && address?.last() == 1.toByte()
-                                    if (row.delayUntilQuicFailed && live) ios.delayReceived(Duration.ZERO)
-                                }
-
                                 override fun retry(
                                     request: io.ktor.client.request.HttpRequestData,
                                     attempt: Int,
@@ -2877,6 +3110,16 @@ class ConnectionPlanTest {
                     // the ECH status of every handshake to the origin's server that served a call of an `ech` row: over TCP the
                     // WebSocket connections (the requests' go back to the pool), over QUIC the pooled connections after the calls
                     val raceLoser = kotlinx.coroutines.CompletableDeferred<Unit>()
+                    if (steps != null) {
+                        val pools = c.engine as KuicksilverEngine
+                        steps.waiters = pools.h3.setupWaitersForTest
+                        pools.h3.beforeSetupForTest = { steps.did("quic") }
+                        pools.h1.tcpConnectForTest = {
+                            steps.packetLeaves()
+                            steps.did("tcp")
+                            if (row.tcpTakes.isPositive()) steps.test.clock.advanceOverSeveral(row.tcpTakes)
+                        }
+                    }
                     if (row.settleRaceLoser) (c.engine as KuicksilverEngine).raceLoserSettledForTest = { raceLoser.complete(Unit) }
                     val echSeen =
                         kotlin.concurrent.atomics
@@ -2910,29 +3153,65 @@ class ConnectionPlanTest {
                             }
                         }
                     }
+
+                    // on the client's clock where the row has it; null: the calls at once
+                    suspend fun waited(
+                        call: Int?,
+                        block: suspend () -> List<Result>,
+                    ): List<Result> {
+                        if (steps == null) return block()
+                        steps.anew()
+                        val running = steps.test.async(steps.test.seams.dispatcher) { block() }
+                        val waits = row.waits.orEmpty()
+                        steps.pass(waits.getOrElse(call ?: 0) { emptyList() })
+                        val given = row.servedWith?.takeIf { (call ?: 0) == minOf(waits.size, row.calls) - 1 }
+                        // the end of a WebSocket over HTTP/1.1 asks the kernel every few milliseconds whether it took the last bytes
+                        val asks =
+                            steps.test.launch {
+                                if (Call.WebSocket !in kindsOfCalls) return@launch
+                                val clock = steps.test.clock
+                                if (given != null) steps.leavesWith(given) // before the clock moves again
+                                while (true) clock.advanceOverSeveral(clock.awaitTimerWithin(10.milliseconds))
+                            }
+                        val served = running.await()
+                        asks.cancel()
+                        if (given != null && served.last().failure == null) {
+                            assertTrue(given in steps.left, "what served call $call did not get $given: ${steps.left}")
+                        }
+                        return served
+                    }
+                    val time = steps?.test?.clock?.time ?: TimeSource.Monotonic
                     val results =
                         if (row.parallel) {
-                            coroutineScope {
-                                (0 until row.calls)
-                                    .map { i ->
-                                        async {
-                                            // a start apart: the later call joins the setup the earlier one opened
-                                            if (i > 0 && row.stagger.isPositive()) kotlinx.coroutines.delay(row.stagger * i)
-                                            timed(c, row, port, i)
-                                        }
-                                    }.awaitAll()
+                            waited(null) {
+                                coroutineScope {
+                                    (0 until row.calls)
+                                        .map { i ->
+                                            async {
+                                                // a start apart: the later call joins the setup the earlier one opened
+                                                if (i > 0 && row.stagger.isPositive()) kotlinx.coroutines.delay(row.stagger * i)
+                                                timed(c, row, port, i, time)
+                                            }
+                                        }.awaitAll()
+                                }
                             }
                         } else {
-                            (0 until row.calls).map { i ->
+                            (0 until row.calls).flatMap { i ->
                                 if (row.altSvcMarked && i == row.altSvcMarkedAt) markAlternative(c.engine as KuicksilverEngine)
                                 row.before?.invoke(c.engine as KuicksilverEngine, i)
-                                timed(c, row, port, i, held)
+                                waited(i) { listOf(timed(c, row, port, i, time, held)) }
                             }
                         }
                     for ((i, r) in results.withIndex()) check(row, i, r)
                     held.forEach { runCatching { it.close(0, "") } }
                     val engine = c.engine as KuicksilverEngine
                     if (row.settleRaceLoser && results.any { it.reason == ProtocolReason.Race }) {
+                        steps?.pass(
+                            row.waits
+                                .orEmpty()
+                                .drop(row.calls)
+                                .flatten(),
+                        ) // the lost side's own deadline
                         assertTrue(withTimeoutOrNull(10.seconds) { raceLoser.await() } != null, "the race's lost QUIC side never settled")
                     }
                     row.attempts?.let { assertEquals(it, results.first().attempts, "the first call's attempts") }
@@ -3029,9 +3308,10 @@ class ConnectionPlanTest {
         row: Row,
         port: Int,
         i: Int,
+        time: TimeSource,
         held: MutableList<io.kuicksilver.http3.WebTransportSession> = ArrayList(),
     ): Result {
-        val m = TimeSource.Monotonic.markNow()
+        val m = time.markNow()
         return try {
             when (row.sequence?.get(i) ?: row.call) {
                 Call.Get -> {
@@ -3089,12 +3369,13 @@ class ConnectionPlanTest {
 
                 Call.LateStreamedPut -> {
                     kotlinx.coroutines.coroutineScope {
+                        val next = CompletableDeferred<Unit>().also { nextLookedUp = it }
                         val late =
                             io.ktor.utils.io
                                 .ByteChannel()
                         val w =
                             launch {
-                                kotlinx.coroutines.delay(5.seconds)
+                                next.await()
                                 late.writeStringUtf8("x")
                                 late.flushAndClose()
                             }
