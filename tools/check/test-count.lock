@@ -7221,6 +7221,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeLimitsTest.pto
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeLimitsTest.ptoProbesStayWithinAmplificationBudget
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeLimitsTest.serverDropsInitialBelow1200
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeLimitsTest.unreadTlsInputCountsTowardHandshakeBuffer
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.aFlightTheSecondAddressesBudgetHoldsLeavesWithItsNextInitial
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.aHandshakeMoveToAZeroRttPathsAddressMergesIt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.aLaterDescriptionOfTheSocketLeavesItsOtherPathsAlone
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.aMigrationAfterAHandshakeTimeIpChangeStillSamplesTheRtt
@@ -9314,6 +9315,7 @@ kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.rebindKeep
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.secondPathIndependentLoss
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.seedStillReproducesRun
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.setMtuMidRunAffectsOnlyLaterDatagrams
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.aLostPathChallengeDoesNotEndTheTransferAfterARebind
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.aSecondConnectIsRefused
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.bandwidthLimitRespected
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.burstLossRecovers
@@ -9326,6 +9328,7 @@ kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.natRebin
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.periodicAddressRebindDownloadKeepsThroughput
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.preferredAddressMidTransferKeepsTransfer
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.realtimeScenarioStreamsAndDatagrams
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.rebindUnderRandomLossFinishes
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.reorderAndDuplicate
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.seedReproducesRun
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.tailLossRecoveredByPto

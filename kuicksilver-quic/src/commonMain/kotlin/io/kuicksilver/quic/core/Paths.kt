@@ -171,7 +171,7 @@ internal class Path(
     /** A validation of this path asked for less than a PTO after its latest PATH_CHALLENGE starts at this time (`revalidatePreviousPath`). */
     var revalidateAt: TimeMark = TimeMark.NEVER
 
-    /** A PATH_CHALLENGE must go out on this path at the next poll. */
+    /** A PATH_CHALLENGE must go out on this path at the next poll that has the window, the anti-amplification budget and an ID for it. */
     var challengePending: Boolean = false
 
     /**

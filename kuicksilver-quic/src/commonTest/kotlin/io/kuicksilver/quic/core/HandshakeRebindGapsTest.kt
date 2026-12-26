@@ -497,6 +497,34 @@ class HandshakeRebindGapsTest {
         }
     }
 
+    /**
+     * A PTO finds the second address without the budget for a full datagram (RFC 9000 section 8.1): the retransmission of the flight
+     * there stays due and leaves with the client's next Initial from it, not at a later PTO, whose interval doubles.
+     */
+    @Test fun aFlightTheSecondAddressesBudgetHoldsLeavesWithItsNextInitial() {
+        val p = EndpointPair()
+        p.use { _ ->
+            val s = midHandshake(p)
+            p.batch.clear()
+            s.poll(p.batch, p.now)
+            val k = mirrored(s)
+            k.amplification.onSent(k.amplification.budget().toInt())
+
+            fun towardsOther(): Int {
+                p.batch.clear()
+                val n = s.poll(p.batch, p.now)
+                return (0 until n).count { p.batch.address(it) == other }
+            }
+            s.handshakeMirrorDue = true
+            assertEquals(0, towardsOther(), "the budget is spent")
+            assertTrue(s.receiver.countOnly(1200, other, PathId.Initial))
+            assertTrue(towardsOther() in 1..3, "the flight leaves with the budget")
+            assertTrue(k.amplification.sent <= 3 * k.amplification.received)
+            assertTrue(s.receiver.countOnly(1200, other, PathId.Initial))
+            assertEquals(0, towardsOther(), "once per PTO, whatever the address sends")
+        }
+    }
+
     /** Retires spare peer IDs of [s] until [keep] are left. */
     private fun leaveSpares(
         s: ConnectionCore,

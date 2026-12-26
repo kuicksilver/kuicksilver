@@ -74,7 +74,7 @@ public class Simulator(
         private set
     private val random = Random(seed)
     private val c2s = SimLink(clientToServer, Random(seed * 31 + 1), "c2s")
-    private val s2c = SimLink(serverToClient, Random(seed * 31 + 2), "s2c")
+    internal val s2c = SimLink(serverToClient, Random(seed * 31 + 2), "s2c")
 
     /** The links to and from the server's preferred address ([connect] with `preferredAddress`): the same impairments. */
     private val c2sPreferred = SimLink(clientToServer, Random(seed * 31 + 3), "c2s-preferred")

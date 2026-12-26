@@ -6,7 +6,7 @@ A path's validation can start, wait and switch in many orders. This page lists t
 from, the event, what the core does, and the RFC 9000 clause it answers to. `PathValidationOrderTest` (kuicksilver-quic,
 commonTest, package `io.kuicksilver.quic.core`) drives one row per order and holds every row to the same invariants.
 
-Scope: the server's paths, where the states below meet (rows 1 to 16, P, U and Z1 to Z5), and the client orders that share their
+Scope: the server's paths, where the states below meet (rows 1 to 16, P, U and Z1 to Z8), and the client orders that share their
 code: a client's probe spaced after the path's last challenge, and a client's probe waiting for an ID (rows C1 to C3). A
 client's other orders (its preferred-address move, its own migration API) are covered by their own tests.
 
@@ -14,6 +14,7 @@ client's other orders (its preferred-address move, its own migration API) are co
 
 | Invariant | RFC 9000 |
 |---|---|
+| No more than three times the bytes received from an address goes there before it is validated. | §8.1 |
 | No datagram goes to a path's address without a peer connection ID usable there. | §9.5 |
 | No PATH_CHALLENGE goes to a path sooner than a PTO after the previous one there, the PTO when it leaves. The one exception is the full-size PATH_CHALLENGE after an undersized challenge's answer, which §8.2.1 requires ("MUST perform a second path validation"). | §8.2.1 |
 | A validation is abandoned at its first PATH_CHALLENGE plus the validation timeout, neither later nor sooner (its start plus the timeout when none could leave). The timeout is the largest seen while the validation runs, at its challenges and at the repeats the PTO gap defers: three times the larger of the current PTO and a new path's, capped at three times the timeout at the first challenge. | §8.2.1, §8.2.4 |
@@ -63,9 +64,12 @@ client's other orders (its preferred-address move, its own migration API) are co
 | U | A new client address with a budget below 1200 bytes | Its undersized PATH_CHALLENGE is answered | A second validation starts at once with a full-size PATH_CHALLENGE | §8.2.1 | U |
 | Z1 | A new client address that sent too little for any PATH_CHALLENGE | Polls | Nothing leaves; `AntiAmplificationLimit` at the start plus the validation timeout | §8.1, §8.2.4 | Z1 |
 | Z2 | As Z1 | The address sends more | The first PATH_CHALLENGE leaves and starts the validation's period and its repeats | §8.2.1, §8.2.4 | Z2 |
-| Z3 | As Z1 | A datagram from the address late in the period, after the backoff's last timer before the deadline | The datagram makes the held first challenge pending (`onPathCredited`): it leaves with the budget, as Z2 | §8.1, §8.2.4 | Z3 |
+| Z3 | As Z1 | A datagram from the address late in the period, after the backoff's last timer before the deadline | The first challenge stayed pending: it leaves with the budget, as Z2 | §8.1, §8.2.4 | Z3 |
 | Z4 | As Z1, a PTO of 3 ms | Polls | The repeat timer keeps its backoff while the budget holds the first challenge: a few dozen firings, not one per PTO | §8.1 | Z4 |
-| Z5 | As Z4, with L from an earlier validation; late in the period the PTO grows so the gap from L ends just before the deadline, the backoff's next firing after it | A datagram brings the budget inside that gap | The repeat timer is pulled in to L + PTO: the first challenge leaves when the gap ends | §8.1, §8.2.1, §8.2.4 | Z5 |
+| Z5 | As Z4, with L from an earlier validation; late in the period the PTO grows so the gap from L ends just before the deadline, the backoff's next firing after it | A datagram brings the budget inside that gap | The repeat timer is set to L + PTO: the first challenge leaves when the gap ends | §8.1, §8.2.1, §8.2.4 | Z5 |
+| Z6 | A download moved to a new address that only acknowledges: each ACK allows about 105 bytes and stream data always waits for them | The first PATH_CHALLENGE is lost | Each repeat falls due with too little budget left, stays pending and leaves before the data with the next ACK: three challenges at 0, 1 and 2 PTO | §8.1, §8.2.4 | Z6 |
+| Z7 | A path that is not the active one, its budget spent on the first challenge | A repeat falls due; later a datagram from the address | The repeat leaves with that datagram, not at the repeat timer's next firing | §8.1, §8.2.4 | Z7 |
+| Z8 | As Z7 | The PTO grows while the budget holds the repeat, then a datagram brings the budget | The repeat waits for the rest of the gap, L plus the larger PTO | §8.1, §8.2.1 | Z8 |
 | C1 | A client's validated path, within a PTO of L | The application probes it | The first PATH_CHALLENGE waits for L + PTO; three or more leave before the validation fails | §8.2.1, §8.2.4 | C1 |
 | C2 | A client's new path, no spare ID of the server's | The application probes it, then NEW_CONNECTION_ID | A, then the validation starts afresh with the ID | §9.5 | C2 |
 | C3 | As C2 | A spare reserved elsewhere is given back unused | The validation starts afresh at the next poll | §9.5 | C3 |
@@ -79,8 +83,9 @@ measured with the PTO when the challenge would leave (the active path's, which c
 
 A validation's period runs from its first PATH_CHALLENGE (§8.2.1: "To initiate path validation, an endpoint sends a
 PATH_CHALLENGE frame"), however late that leaves: spaced after L, held by the anti-amplification limit, or with no poll
-sooner. A first challenge the anti-amplification limit holds leaves with the datagram that raises the address's budget
-(`onPathCredited`), however late in the period; the repeat timer keeps its backoff meanwhile. Three challenges, at 0, 1
+sooner. A challenge the anti-amplification limit holds, first or repeat, stays pending and leaves with the datagram that
+raises the address's budget, ahead of any data that would take it, however late in the period; the repeat timer keeps its
+backoff meanwhile. Three challenges, at 0, 1
 and 2 PTO from the first one, then leave before the validation fails while the PTO allows (§8.2.4: the timeout "allows for
 multiple PTOs to expire prior to failing path validation"). When the PTO grows after the first challenge, the repeats wait
 for the larger PTO (§8.2.1), and the deadline moves with it, at every repeat sent and at every repeat the gap defers, to the
@@ -89,8 +94,8 @@ first challenge plus three times the larger PTO (§8.2.4: "the current PTO"; `Pa
 the validation timeout at that challenge (`Path.firstValidationTimeout`), at least 9.2 s and about 156 s with the largest
 max_ack_delay. The PTO is the peer's to raise, so without the cap a peer that raised it before every repeat could hold a
 validation open with one challenge sent (§8.2.4: "SHOULD abandon path validation based on a timer"). A challenge sent after
-the deadline, first or repeat, does not move it. A first challenge the budget holds inside a §8.2.1 gap leaves when the
-gap ends: the datagram that brings the budget pulls the repeat timer in to that time. The validation in flight is kept
+the deadline, first or repeat, does not move it. A challenge the budget held, and whose §8.2.1 gap grew with the PTO
+meanwhile, leaves when the gap ends: the repeat timer is set to that time (`spaceHeldChallenge`). The validation in flight is kept
 per address, its challenges, their schedule and the last challenge's time, on the handshake-time move that opens or swaps
 the candidate: that move leaves it with the address it moved from, so a PATH_RESPONSE to a challenge sent there still
 validates that address (§8.2.3; `Path.swapChallengesWith`, HandshakeRebindGapsTest). A move to a third address, or one

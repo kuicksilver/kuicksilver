@@ -1233,21 +1233,20 @@ internal fun ConnectionCore.extendForCurrentPto(p: Path) {
 }
 
 /**
- * A datagram from [p]'s address raised its anti-amplification budget (RFC 9000 section 8.1). A validation whose first PATH_CHALLENGE
- * the limit held sends it with the next poll, or when its section 8.2.1 gap ends, instead of at its next repeat timer: the timer
- * keeps its backoff (no wakeup every PTO while the budget stays short), and a budget that comes late in the validation timeout
- * still gets the challenge out, which then starts the validation's period and its repeats ([newChallengeData]).
+ * The pending PATH_CHALLENGE of [p], an address not validated yet, may have waited for anti-amplification budget (RFC 9000 section
+ * 8.1; [PacketBuilder] keeps it pending meanwhile, first or repeat), and the PTO may have grown since it fell due. Section 8.2.1
+ * measures the gap with the PTO the challenge leaves with ("more frequently than it would send an Initial packet"): inside that
+ * gap it is not pending any more, the repeat timer sends it at the gap's end, and true is returned. A budget that comes at any
+ * time in the validation timeout so gets the challenge out, while the timer keeps its backoff (no wakeup every PTO while the
+ * budget stays short).
  */
-internal fun ConnectionCore.onPathCredited(p: Path) {
-    if (p.state != PathState.Validating || p.sentChallengeCount != 0 || p.challengePending || p.awaitingCid) return
-    if (p.amplification.validated || p.amplification.budget() < MIN_PROBE_BUDGET || p.challengeDeadline <= now) return
+internal fun ConnectionCore.spaceHeldChallenge(p: Path): Boolean {
     val last = p.lastChallengeAt
-    if (last != TimeMark.NEVER && now - last < pto()) {
-        // the repeat timer sends it once the gap is met, and no later: its backoff may have put the next firing past the gap's end
-        if (p.nextChallengeAt > last + pto()) p.nextChallengeAt = last + pto()
-        return
-    }
-    p.challengePending = true
+    if (!p.challengePending || p.state != PathState.Validating || last == TimeMark.NEVER || now - last >= pto()) return false
+    p.challengePending = false
+    if (p.sentChallengeCount > 0 && p.challengeDeadline > now) extendForCurrentPto(p) // as the timer does for a repeat it defers
+    p.nextChallengeAt = last + pto()
+    return true
 }
 
 /** The smallest anti-amplification budget a probe datagram is built in ([PacketBuilder]); below it the probe waits. */

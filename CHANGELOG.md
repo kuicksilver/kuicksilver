@@ -236,6 +236,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC server: a download no longer dies when the client's network address changes and one datagram is lost. The server
+  checks a new address with a PATH_CHALLENGE; if that one datagram was lost while the client only acknowledged, the data
+  used up everything the server may send to an unchecked address (three times what it received) and the check was never
+  repeated. The download slowed to a trickle and the connection ended with `NoViablePath` some seconds later. The repeat now
+  goes out before the data.
+- QUIC server: a client whose address changes before it read the server's first reply gets that reply at the new address
+  with its next datagram, also when the server had no budget to send there before; until now it could wait for a later, doubled
+  retransmission timer.
 - Ktor server: a stop that runs out its time returns once the listeners are closed. The HTTP/3 endpoints were closed without
   waiting for them, so with a call still in flight a new server on the same port could fail with "Address already in use",
   and on the JVM a process that ended on SIGTERM could leave empty qlog files. This holds for every pair of grace period and
