@@ -2204,6 +2204,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor client: a `tls { ech { configLists } }` key that no request's host can equal (a port, a URL, a wildcard, a space, an
   empty key, a Unicode name instead of its A-label) fails the engine's creation with an `IllegalArgumentException` that
   names the key and the reason. The keys and lists of `proxies { tls { ech { configLists } } }` are checked the same way.
+- Ktor client: connection coalescing over HTTP/3 tells the certificate verifier that a host's name is hidden also when its
+  ECH configuration comes from its HTTPS record, as over TCP, so the platform's verifier makes no network request about it
+  (RFC 9849 section 10.7). The check of the connection's own origin counts its `configLists` entry in the same way.
 - Ktor client: when one of an origin's HTTPS records has an `ech` parameter this client can use, an endpoint whose `ech` it
   cannot use is not connected to, unless `tls { ech { configLists } }` has an entry for the host; nor is such an `Alt-Svc`
   alternative of an origin whose every endpoint has `ech`. The usable one counts also when its record is for a protocol the

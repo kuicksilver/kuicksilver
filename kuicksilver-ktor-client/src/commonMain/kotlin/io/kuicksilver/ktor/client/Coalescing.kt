@@ -253,8 +253,9 @@ internal suspend fun KuicksilverEngineConfig.checkCoalescing(
                 // a certificate that names other hosts but not this one says nothing about the origins it does name; any other
                 // reason may hold for the connection's own origin, which is asked again
                 if (v.reason is VerifyReason.HostnameMismatch) return Coalesce.No
+                // the own origin's configured list also when dns is a view with a route of another host's record
                 val ownHidden =
-                    peer.echAccepted || dns
+                    peer.echAccepted || tls.ech.listFor(peer.ownHost) != null || dns
                         .echRoute(peer.ownHost, lookupHost, port) { tls.ech.listFor(it) }
                         .offer.list
                         ?.isUsable == true

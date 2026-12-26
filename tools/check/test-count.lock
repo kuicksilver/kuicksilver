@@ -2143,6 +2143,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalesci
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_aRefusalIsNeverUndone
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_aTls12ConnectionNeverCarriesAnEchHost
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_anAltSvcFrameOnACoalescedStreamIsNotTakenForTheConnectionsOrigin
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_anEchHostStaysHiddenInTheCoalescingCheck
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_cookiesAreNeverIndexedOnAConnectionOthersMayShare
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNotReused
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_h2AConnectionThroughAProxyCarriesNoOtherOrigin
@@ -2177,6 +2178,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalesci
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_h3TofuNeverCoalesces
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_onlyDirectHttpsRequestsMayCoalesce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_theChecksInOrder
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_theOwnOriginsConfiguredListHidesItsName
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_tooManyRefusalsRefuseEveryNewHost
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientCoalescingTest.negative_webTransportNeverCoalesces
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientConfigMappingTest.defaults
