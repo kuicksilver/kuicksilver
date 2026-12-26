@@ -290,7 +290,7 @@ extern "C" {
 #define KSL_LEVEL_APPLICATION 3
 #define KSL_EV_CRYPTO_SEND 1      /* buf/len: CRYPTO bytes for `level` */
 #define KSL_EV_KEY 2              /* key: handle for `level`/`direction`, aead set; ownership moves to the caller */
-#define KSL_EV_TRANSPORT_PARAMS 3 /* buf/len: peer transport parameters */
+#define KSL_EV_TRANSPORT_PARAMS 3 /* buf/len: peer transport parameters, once per session */
 #define KSL_EV_HANDSHAKE_DONE 4
 
 /* ksl's own error codes: packed = (lib 0xff << 16) | reason */

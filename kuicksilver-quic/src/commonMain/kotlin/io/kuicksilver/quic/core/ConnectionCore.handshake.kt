@@ -361,12 +361,15 @@ internal fun ConnectionCore.takeReceivedTokens(): List<ByteArray> {
     return kept
 }
 
-/** Server side of a compatible upgrade (RFC 9368 section 2.3): send everything in [chosen] while still reading the client's Original Version Initials. */
-private fun ConnectionCore.switchServerVersion(chosen: VersionProfile) {
-    version = chosen
-    initialReadOriginal = readKeys[0]
-    readKeys[0] = null
+/**
+ * Server side of a compatible upgrade (RFC 9368 section 2.3): send everything in [chosen] while still reading the client's Original
+ * Version Initials. Runs once per connection ([ConnectionHandshakeSink.onPeerTransportParameters]); were it to run again, the read
+ * key of the original version would stay and the one it replaces would be closed.
+ */
+internal fun ConnectionCore.switchServerVersion(chosen: VersionProfile) {
     val (r, w) = crypto.initialProtectors(initialKeyCid.toByteArray(), chosen.version, role)
+    version = chosen
+    if (initialReadOriginal == null) initialReadOriginal = readKeys[0] else readKeys[0]?.close()
     writeKeys[0]?.close()
     readKeys[0] = r
     writeKeys[0] = w
@@ -382,6 +385,8 @@ internal fun ConnectionCore.onVersionNegotiation(offered: IntArray) {
     if (state != ConnectionState.Handshaking || receivedVnVersions != null) return
     if (offered.contains(version.version)) return
     val next = config.versions.firstOrNull { offered.contains(it.version) }
+    // quic-events-04 section 5.1: the packet's versions and the one the next Initial uses, none without an overlap
+    qlog?.versionInformation(server = offered, client = configuredVersions(), chosen = next?.version, now = now)
     if (next ==
         null
     ) {
@@ -424,6 +429,8 @@ internal fun ConnectionCore.onVersionNegotiation(offered: IntArray) {
     installInitialKeys(next)
     tlsDirty = true
 }
+
+private fun ConnectionCore.configuredVersions() = IntArray(config.versions.size) { config.versions[it].version }
 
 /** Client side: the server's Initial arrived in another configured version (RFC 9368 section 2.2). */
 internal fun ConnectionCore.switchClientVersion(profile: VersionProfile): Boolean {
@@ -550,6 +557,14 @@ internal class ConnectionHandshakeSink(
         encoded: ByteArray,
         negotiatedVersion: Int,
     ) {
+        // a server's TLS stack reads the extension of both ClientHellos when it sends a HelloRetryRequest. RFC 8446 section 4.1.2
+        // (RFC 9846 section 4.2.2): the client "MUST send the same ClientHello without modification", but for a few extensions that
+        // this one is not among. So the first parameters are the peer's, on either side: everything below runs once, the choice of
+        // the version included
+        core.peerTpEncoded?.let { first ->
+            if (first.contentEquals(encoded)) return
+            throw QuicWireException(TransportError.crypto(TLS_ILLEGAL_PARAMETER), 0, "the peer sent other transport parameters than before")
+        }
         val tp =
             try {
                 TransportParametersCodec.decode(
@@ -603,6 +618,7 @@ internal class ConnectionHandshakeSink(
             }
             VersionNegotiationValidator.clientCheck(
                 core.originalVersion.version,
+                core.flightVersion.version,
                 core.version.version,
                 tp,
                 core.receivedVnVersions,
@@ -617,6 +633,17 @@ internal class ConnectionHandshakeSink(
         }
         core.peerTp = tp
         core.peerTpEncoded = encoded
+        // qlog transport:version_information (quic-events-04 section 5.1): the version is settled with the peer's parameters
+        core.qlog?.let { q ->
+            val ours = core.configuredVersions()
+            val client = core.role == TlsRole.Client
+            q.versionInformation(
+                server = if (client) tp.availableVersions else ours,
+                client = if (client) ours else tp.availableVersions,
+                chosen = core.version.version,
+                now = core.now,
+            )
+        }
         // qlog transport:parameters_set (quic-events-04 section 5.3): ours and the peer's, once the peer's are accepted (a
         // forged Initial never gets here, so it opens no trace)
         core.qlog?.let { q ->
@@ -704,4 +731,5 @@ internal class ConnectionHandshakeSink(
 
 private const val OPENSSL_LIB_SSL = 20
 private const val ECH_REQUIRED_ALERT = 121
+private const val TLS_ILLEGAL_PARAMETER = 47
 private const val SSL_R_INVALID_MAX_EARLY_DATA = 174

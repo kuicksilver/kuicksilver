@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 /**
  * RFC 9369 section 4.1: "The client learns the negotiated version by observing the first long header Version field that differs
  * from the original version", and once it has, it "SHOULD send subsequent Initial packets using that version"; "If the client
- * receives a CRYPTO frame from the server in the original version, that indicates that the negotiated version is equal to the
+ * receives a CRYPTO frame from the server in the original version, it indicates that the negotiated version is equal to the
  * original version". The client switched its Initial keys for every server Initial of another configured version until it had
  * Handshake keys, before the packet was even authenticated: a packet that failed to decrypt left the switch in place (RFC 9000
  * section 12.2: such a packet is discarded, it changes nothing), and a later Initial of the original version switched back.

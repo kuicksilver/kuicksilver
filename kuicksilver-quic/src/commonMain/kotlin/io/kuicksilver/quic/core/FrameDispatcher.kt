@@ -21,11 +21,53 @@ import io.kuicksilver.tls.TlsRole
 /** Handshake header, legacy_version, random and the legacy_session_id length byte of a ClientHello. */
 private const val HELLO_PREFIX = 39
 
+/** HandshakeType client_hello (RFC 8446 section 4). */
+private const val TLS_CLIENT_HELLO = 1
+
 /** HandshakeType key_update (RFC 8446 section 4). */
 private const val TLS_KEY_UPDATE = 24
 
 /** AlertDescription unexpected_message (RFC 8446 section 6). */
 private const val TLS_UNEXPECTED_MESSAGE = 10
+
+/**
+ * A CRYPTO stream as TLS handshake messages (RFC 8446 section 4: a type byte and a 24-bit length): hands the first [watched] bytes
+ * of each message to [onByte] with the message's type and the position in it, and skips the rest. The bytes arrive in order and
+ * may break anywhere; none are kept.
+ */
+private class TlsMessages(
+    private val watched: Int,
+    private val onByte: (type: Int, position: Int, value: Int) -> Unit,
+) {
+    private var type = 0
+    private var length = 0
+    private var position = 0
+
+    fun read(
+        bytes: ByteArray,
+        n: Int,
+    ) {
+        var i = 0
+        while (i < n) {
+            if (position >= 4 && position >= watched) {
+                val skip = minOf(4 + length - position, n - i)
+                position += skip
+                i += skip
+            } else {
+                val b = bytes[i++].toInt() and 0xff
+                if (position == 0) {
+                    type = b
+                    length = 0
+                } else if (position < 4) {
+                    length = (length shl 8) or b
+                }
+                if (position < watched) onByte(type, position, b)
+                position++
+            }
+            if (position >= 4 && position == 4 + length) position = 0
+        }
+    }
+}
 
 @OptIn(ExperimentalKuicksilverApi::class)
 internal class FrameDispatcher(
@@ -87,73 +129,50 @@ internal class FrameDispatcher(
         if (r.level == 0 && c.role == TlsRole.Client) c.clientVersionFixed = true
         c.cryptoStreams.deliver(r.level) { bytes, n ->
             if (r.level == 0 && c.role == TlsRole.Server) checkClientHello(bytes, n)
-            if (r.level == 3) checkPostHandshakeMessages(bytes, n)
+            if (r.level == 3) postHandshakeMessages.read(bytes, n)
             c.handshake.provide(r.level, bytes, n)
             c.tlsDirty = true
         }
     }
 
-    private var helloPrefix: ByteArray? = ByteArray(HELLO_PREFIX)
-    private var helloPrefixLength = 0
+    private var clientHellos: TlsMessages? = null
+    private var helloVersion = 0
 
     /**
      * RFC 9001 section 8.4: "A server SHOULD treat the receipt of a TLS ClientHello with a non-empty legacy_session_id
-     * field as a connection error of type PROTOCOL_VIOLATION" (TLS would only fail the handshake later, on an alert).
-     * The length byte follows the handshake header (4), legacy_version 0x0303 (2) and random (32); the first 39 bytes
-     * of the Initial stream are collected until they are all there.
+     * field as a connection error of type PROTOCOL_VIOLATION" (TLS would only fail the handshake later, on an alert). It holds
+     * for every ClientHello of the Initial stream, the second one after a HelloRetryRequest included.
      */
     private fun checkClientHello(
         bytes: ByteArray,
         n: Int,
     ) {
-        val prefix = helloPrefix ?: return
-        val take = minOf(n, HELLO_PREFIX - helloPrefixLength)
-        bytes.copyInto(prefix, helloPrefixLength, 0, take)
-        helloPrefixLength += take
-        if (helloPrefixLength < HELLO_PREFIX) return
-        helloPrefix = null
-        val tlsClientHello = prefix[0].toInt() == 1 && prefix[4].toInt() == 3 && prefix[5].toInt() == 3
-        if (tlsClientHello && prefix[HELLO_PREFIX - 1].toInt() != 0) violation("ClientHello with a legacy_session_id")
+        val messages = clientHellos ?: TlsMessages(HELLO_PREFIX, ::onClientHelloByte).also { clientHellos = it }
+        messages.read(bytes, n)
     }
 
-    // the 1-RTT CRYPTO stream as TLS handshake messages (RFC 8446 section 4: a type byte and a 24-bit length): header bytes still
-    // missing, the length being read, and the body bytes left of the current message
-    private var messageHeaderLeft = 4
-    private var messageLength = 0
-    private var messageBodyLeft = 0
+    private fun onClientHelloByte(
+        type: Int,
+        position: Int,
+        value: Int,
+    ) {
+        if (position == 4) helloVersion = value shl 8
+        if (position == 5) helloVersion += value
+        if (position != HELLO_PREFIX - 1 || type != TLS_CLIENT_HELLO) return
+        if (helloVersion == 0x0303 && value != 0) violation("ClientHello with a legacy_session_id")
+    }
 
     /**
      * RFC 9001 section 6: "Endpoints MUST treat the receipt of a TLS KeyUpdate message as a connection error of type 0x010a,
      * equivalent to a fatal TLS alert of unexpected_message". Checked here, ahead of the TLS stack, so the rule holds whatever
-     * [io.kuicksilver.tls.QuicCrypto] provides it (ksl's OpenSSL refuses one too); the bytes arrive in order and may break anywhere.
+     * [io.kuicksilver.tls.QuicCrypto] provides it (ksl's OpenSSL refuses one too).
      */
-    private fun checkPostHandshakeMessages(
-        bytes: ByteArray,
-        n: Int,
-    ) {
-        var i = 0
-        while (i < n) {
-            if (messageBodyLeft > 0) {
-                val skip = minOf(messageBodyLeft, n - i)
-                messageBodyLeft -= skip
-                i += skip
-                continue
-            }
-            val b = bytes[i++].toInt() and 0xff
-            if (messageHeaderLeft == 4) {
-                if (b == TLS_KEY_UPDATE) {
-                    throw QuicWireException(TransportError.crypto(TLS_UNEXPECTED_MESSAGE), r.reader.frameType, "TLS KeyUpdate message")
-                }
-                messageLength = 0
-            } else {
-                messageLength = (messageLength shl 8) or b
-            }
-            if (--messageHeaderLeft == 0) {
-                messageHeaderLeft = 4
-                messageBodyLeft = messageLength
+    private val postHandshakeMessages =
+        TlsMessages(1) { type, _, _ ->
+            if (type == TLS_KEY_UPDATE) {
+                throw QuicWireException(TransportError.crypto(TLS_UNEXPECTED_MESSAGE), r.reader.frameType, "TLS KeyUpdate message")
             }
         }
-    }
 
     override fun newToken(
         token: PacketBuffer,

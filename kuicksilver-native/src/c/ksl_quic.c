@@ -222,11 +222,17 @@ static int negotiate_version(ksl_ssl *s, const uint8_t *peer, size_t peer_len) {
     }
     return 1;
 }
+/* OpenSSL calls this for each ClientHello, so twice around a HelloRetryRequest. The second one has the parameters of the first
+   (ksl_client_hello_cb refuses any other): the version stays the one chosen, as every packet since was sent in it, and nothing is
+   reported again. */
 static int cb_got_transport_params(SSL *ssl, const unsigned char *params, size_t params_len, void *arg) {
     ksl_ssl *s = arg;
     (void)ssl;
-    if (s->owner->role == KSL_SERVER && !s->hs_keys && !negotiate_version(s, params, params_len))
+    if (s->tp_reported)
+        return 1;
+    if (s->owner->role == KSL_SERVER && !negotiate_version(s, params, params_len))
         return 0;
+    s->tp_reported = 1;
     return ksl_push_event(s, KSL_EV_TRANSPORT_PARAMS, params, params_len) != NULL;
 }
 static int cb_alert(SSL *ssl, unsigned char alert_code, void *arg) {

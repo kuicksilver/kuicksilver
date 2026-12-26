@@ -53,6 +53,12 @@ Original row: draft-ietf-quic-qlog-*.
   `qlog.QlogLifecycleTest.aSecondEndWhileClosingLogsNoSecondClose`, `qlog.QlogFramesTest.aPacketSentWhileOneIsReceivedKeepsBothFrameLists`,
   `endpoint.StatelessResetTest.aStatelessResetEndsTheTraceAfterTheDrainingPeriod`,
   `qlog.QlogExternalRecordsTest.transportEnumerationsAreTheDrafts`
+- `transport:version_information` (quic-events-04 section 5.1, Core) with both version lists and the version chosen, on both
+  roles, once the version is settled; on a client also for a Version Negotiation packet it acts on, with the packet's versions
+  and the one the next Initial uses, or none without an overlap (0.3.0 final; before, no record named the QUIC version). Not
+  logged: the client's own first Initial (its version is in its later event) and an Initial of a version the server does not
+  speak, which opens no connection and no trace — `qlog.QlogLifecycleTest.bothSidesLogHowTheVersionWasSettled`,
+  `core.ClientVersionNegotiationTest.aVersionNegotiationIsInTheTrace`
 - `transport:parameters_set` (quic-events-04 section 5.3) for our transport parameters (`owner` local) and the peer's
   (`owner` remote), "two separate event instances", once the peer's are accepted, on both roles: connection IDs, the
   stateless reset token, limits and timers, the preferred address; `max_datagram_frame_size`, `reset_stream_at` and
