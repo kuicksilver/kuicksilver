@@ -1698,10 +1698,13 @@ class EndpointCoreTest {
 
         override fun load(): Long = mark
 
-        override fun store(mark: Long) {
+        override fun advance(
+            from: Long,
+            to: Long,
+        ): Boolean {
             tries++
             if (fail) throw kotlinx.io.IOException("disk full")
-            this.mark = mark
+            return (mark == from).also { if (it) mark = to }
         }
 
         override fun secret(): ByteArray = ByteArray(16) { (it + 1).toByte() }

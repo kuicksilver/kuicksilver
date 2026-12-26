@@ -203,6 +203,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   under the same key. Until now an encrypted configuration could run without one, and the rule then held only if every
   process start was given a key no earlier one had used. **Breaking** for a configuration that relied on that: give it
   a `QuicLbNonceReservation` (a durable high-water mark, one store per key).
+- QUIC-LB (experimental): `QuicLbNonceReservation.store(mark)` is gone, and `advance(from, to): Boolean` takes its place.
+  **Breaking** for implementers of the interface: store `to`, durably, only while the stored mark still is `from`, as one
+  atomic step (a file lock around the comparison and the write, a database's conditional update), and return true;
+  otherwise store nothing and return false. `load()` and `secret()` stay. The QUIC guide has a file store to start from.
 - Contributing, negative controls: a test named `negative_<what>` is a negative control, a test that fails when the
   check it covers is removed; the security checks' controls are listed in the threat model, the others in
   `tools/check/negative-controls.lock`, and `tools/check/negative-controls.py` fails on a `negative_*` test in neither
@@ -226,9 +230,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Fixed
 
 - QUIC-LB (experimental): two processes that overlap on one `nonceReservation` store, as in a rolling update, no longer
-  repeat connection IDs, and the stored mark never goes down. `load()` is read before each block is stored, and the new
-  `QuicLbNonceReservation.advance(from, to)`, with a default, can make the step atomic. The guide says that each server ID
-  has a store of its own, which moves with it: an empty store repeats the connection IDs of before.
+  repeat connection IDs, and the stored mark never goes down, provided that the store's `advance(from, to)` is one atomic step
+  and that both processes run this version (stop one of 0.3.0-rc1 before the new one starts). `load()` is read before each
+  block is stored. The guide says that each server ID has a store of its own, which moves with it: an empty store repeats the
+  connection IDs of before.
 - Ktor client: an HTTP/3 setup the server closes with `INVALID_TOKEN` (it could not open its Retry token: another instance
   behind the name sent the Retry, or the server restarted) no longer marks the alternative broken for 5 minutes. The call
   falls back to TCP once and the next one tries HTTP/3 again, as after `CONNECTION_REFUSED`.

@@ -144,9 +144,10 @@ public class EndpointStats internal constructor(
     @property:ExperimentalKuicksilverApi
     public val loadBalancerNoncesExhausted: Long = 0,
     /**
-     * Failed `QuicLbNonceReservation.store` calls: retried after a back-off counted in receive batches (one, doubling to
-     * 1,024, times the loops; about one store a round, nothing drawn meanwhile); once the reserved nonces are used up, the requests in
-     * between get unroutable IDs. Not counted as exhaustion.
+     * Tries to reserve the next QUIC-LB nonces that failed: `QuicLbNonceReservation.load` or `advance` threw, or other
+     * processes moved the mark at each of a few calls in a row (one failure together). Retried after a back-off counted in
+     * receive batches (one, doubling to 1,024, times the loops; about one try a round, nothing drawn meanwhile); once the
+     * reserved nonces are used up, the requests in between get unroutable IDs. Not counted as exhaustion.
      */
     @property:ExperimentalKuicksilverApi
     public val loadBalancerReservationFailures: Long = 0,

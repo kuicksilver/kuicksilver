@@ -34,7 +34,8 @@ import io.kuicksilver.tls.LoadBalancerKey
  * @param nonceReservation Where the nonce counter of this key and nonce length (in clear: of this nonce length, with a
  * stored permutation secret) survives a restart; see [QuicLbNonceReservation]. Required: a configuration without one is
  * refused with IllegalArgumentException (the parameter keeps its default so that the refusal names the reason). Every
- * configuration that shares the nonce space must bring the same instance, and no configuration of another nonce space may:
+ * configuration that shares the nonce space must bring the same instance,
+ * and no configuration of another nonce space may:
  * an endpoint refuses an instance that the counter of another key or nonce length uses in this process.
  */
 @ExperimentalKuicksilverApi
@@ -107,57 +108,56 @@ public class QuicLbConfig(
  * stored last, and stores the end of the next block once half of the current one is drawn; a new process starts at [load].
  * A crash skips the rest of a block, never reuses one. A nonce space is one key and one nonce length (in clear, one nonce
  * length), and each has its own instance and its own store: one file per key and nonce length, say. A store shared by two
- * spaces keeps one mark for two counters, so the lower one would take the mark of the other down.
+ * spaces keeps one mark for two counters, so each would skip the nonces the other reserved.
  *
  * **One store per server ID.** The servers of a pool share the key and differ in their server IDs, so each has a store of its
- * own: equal nonces make different connection IDs there. Every process that runs under one server ID and key must use the
- * same store. Those that overlap (the new process of a rolling update starts before the old one ended) reserve different
- * blocks, as each reads the mark again before it stores one; [advance] says what a store needs for two that do so at the
- * same moment.
+ * own: equal nonces make different connection IDs there. Every
+ * process that runs under one server ID and key must use the same store. Those that overlap (the new process of a rolling
+ * update starts before the old one ended) reserve different blocks, because [advance] is one atomic step.
  *
  * **The store belongs to the server ID and key.** The nonces follow from the key alone, so an empty store under a server ID and
  * key that were in use before repeats the connection IDs of then, one by one: an endpoint cannot see that. When a server ID
- * moves to another host, move its store too; when the store is lost, use a new key or a server ID never used with this key.
+ * moves to another host, move its store too; when the store is lost, use
+ * a new key or a server ID never used with this key.
  */
 @ExperimentalKuicksilverApi
 public interface QuicLbNonceReservation {
     /**
      * The mark stored last, or 0 when nothing was ever stored: nonces below it may be in use already. Called when the
-     * space is made and before each block is stored; it must read the store each time, not a value kept from before. A store
-     * that cannot be read must throw, never answer 0: the endpoint's build, or the
-     * [QuicEndpoint.updateLoadBalancer], then fails with that exception instead of using nonces again. A mark below 0 is
-     * refused with IllegalArgumentException.
+     * space is made and again before each block is stored, then on an endpoint loop's thread as [advance] is, and in bounded
+     * time as well; it must read the store each time, not a value kept from before. A store that cannot be read must throw,
+     * never answer 0: the endpoint's build, or the [QuicEndpoint.updateLoadBalancer], then fails with that exception instead
+     * of using nonces again (a later call that throws is a failed round, as [advance]'s is). A mark below 0 is refused with
+     * IllegalArgumentException.
      */
     public fun load(): Long
 
     /**
-     * Stores [mark] durably before returning (an fsync'd file, say): nonces below it are about to be used. Called on an
-     * endpoint loop's thread, outside any lock, once per [BLOCK] nonces and ahead of need (the first one when an update
-     * builds the configuration, off the loops). It must return or throw in bounded time: a store that hangs stalls that
-     * loop and holds `QuicEndpoint.updateLoadBalancer`, which cannot be cancelled while it waits; [load] likewise. A throw
-     * is counted in `EndpointStats.loadBalancerReservationFailures` and logged; it is retried after a back-off counted in
-     * receive batches (one, doubling to 1,024, times the loops; about one store a round, nothing drawn meanwhile), and
-     * once the reserved nonces are used up the requests in between get unroutable IDs.
-     */
-    public fun store(mark: Long)
-
-    /**
-     * Stores [to] as [store] does, but only while the stored mark still is [from]; false, and nothing stored, when it is
-     * another one: another process that shares the store reserved a block meanwhile. The endpoint then reserves past that one.
+     * Stores [to] as the mark if the stored mark still is [from], and returns true; returns false and stores nothing when it
+     * is another one: another process that shares the store reserved a block meanwhile, and the endpoint reserves past that
+     * one. [to] is above [from], so the stored mark only goes up.
      *
-     * The default compares [load] and calls [store], which two processes can do at the same moment. A store that
-     * overlapping processes share (a rolling update that starts the new process before the old one ended) should override
-     * it with one atomic step: a file lock held around both, or the database's conditional update. A failure throws, as
-     * [store]'s does.
+     * **One atomic step.** No other process may store between the comparison and the write, or both use the same nonces: a
+     * file store holds an exclusive file lock around both, a database runs one conditional update (`UPDATE … SET mark = :to
+     * WHERE mark = :from`, true when it changed a row). A store that only one process at a time ever uses, not even during an
+     * update, may compare and write without a lock: the endpoints of a process make one call at a time.
+     *
+     * **Durable before it returns** (an fsync'd file, say): the nonces below [to] are used next. A throw means that nothing is
+     * known to be stored; when the write was made after all and only its answer was lost, that is safe: the next [load] shows the
+     * mark, and its block is skipped.
+     *
+     * Called on an endpoint loop's thread, outside any lock, once per [BLOCK] nonces and ahead of need (the first one when an
+     * update builds the configuration, off the loops). It must return or throw in bounded time, so wait for a lock or a
+     * connection with a limit: a store that hangs stalls that loop and holds `QuicEndpoint.updateLoadBalancer`, which cannot
+     * be cancelled while it waits. A throw is counted in `EndpointStats.loadBalancerReservationFailures` and logged; it is
+     * retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one try a round,
+     * nothing drawn meanwhile), and once the reserved nonces are used up the requests in between get unroutable IDs. A few
+     * answers of false in a row count as one such failure.
      */
     public fun advance(
         from: Long,
         to: Long,
-    ): Boolean {
-        if (load() != from) return false
-        store(to)
-        return true
-    }
+    ): Boolean
 
     /**
      * A 16-byte secret made once (random) and stored with the mark, the same in every later process: in clear it keys the
@@ -168,7 +168,7 @@ public interface QuicLbNonceReservation {
 
     /** Holds [BLOCK]. */
     public companion object {
-        /** Nonces reserved per [store]. */
+        /** Nonces reserved per [advance]: how far one call moves the mark, as a rule. */
         public const val BLOCK: Long = 65_536
     }
 }

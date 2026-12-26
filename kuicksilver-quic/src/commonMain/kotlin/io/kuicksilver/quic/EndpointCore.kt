@@ -132,7 +132,7 @@ public class EndpointCore internal constructor(
     /** Times a QUIC-LB configuration's nonces ran out on this loop (`EndpointStats.loadBalancerNoncesExhausted`). */
     internal var lbNoncesExhausted = 0L
 
-    /** Failed `QuicLbNonceReservation.store` calls on this loop (`EndpointStats.loadBalancerReservationFailures`). */
+    /** Failed tries to reserve QUIC-LB nonces on this loop (`EndpointStats.loadBalancerReservationFailures`). */
     internal var lbReservationFailures = 0L
 
     init {

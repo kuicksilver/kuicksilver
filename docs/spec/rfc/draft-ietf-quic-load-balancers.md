@@ -72,9 +72,12 @@ Stateless Resets.
   below the stored mark, the next block of 65,536 is stored ahead of need outside any lock, and a crash skips, never
   reuses. A reservation instance serves one nonce space: one that another space of the process has is refused, and only the
   space instance the registry keeps ever stores. Before each store the mark is read again: one above the last this process
-  knows is the block of another process on the same store (a rolling update that overlaps), so the next block starts there
-  and the stored mark only moves up (`QuicLbNonceReservation.advance`; `QuicLbTest.negative_overlappingProcessesOnOneStoreRepeatNoNonce`,
-  `.negative_anyInterleavingOfProcessesRepeatsNoNonce`). An empty store under a server ID and key used before cannot be
+  knows is the block of another process on the same store (a rolling update that overlaps), so the next block starts there.
+  `QuicLbNonceReservation.advance` stores a mark only while the stored one is the one read, and the interface requires that to be one
+  atomic step (it is the only way to store, with no default); on a store that keeps to it, overlapping processes repeat no nonce and
+  the stored mark only moves up. A write whose answer was lost skips its block (`QuicLbTest.negative_overlappingProcessesOnOneStoreRepeatNoNonce`,
+  `.negative_anyInterleavingOfProcessesRepeatsNoNonce`, `.negative_concurrentLoopsOfOverlappingProcessesRepeatNoNonce`,
+  `.negative_aLostAnswerOfAStoredMarkRepeatsNoNonce`). An empty store under a server ID and key used before cannot be
   told from a new one: the guide and the KDoc say to move the store with the server ID. `load()` answering a mark below 0
   (a damaged store) is refused before anything is stored. The first block is
   stored when an update builds the configuration, on `Dispatchers.IO`, off the loops (one update at a time; a stale

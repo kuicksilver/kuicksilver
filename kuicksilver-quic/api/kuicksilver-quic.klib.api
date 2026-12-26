@@ -379,10 +379,9 @@ abstract interface io.kuicksilver.quic/QuicEndpoint : kotlin/AutoCloseable { // 
 }
 
 abstract interface io.kuicksilver.quic/QuicLbNonceReservation { // io.kuicksilver.quic/QuicLbNonceReservation|null[0]
+    abstract fun advance(kotlin/Long, kotlin/Long): kotlin/Boolean // io.kuicksilver.quic/QuicLbNonceReservation.advance|advance(kotlin.Long;kotlin.Long){}[0]
     abstract fun load(): kotlin/Long // io.kuicksilver.quic/QuicLbNonceReservation.load|load(){}[0]
     abstract fun secret(): kotlin/ByteArray // io.kuicksilver.quic/QuicLbNonceReservation.secret|secret(){}[0]
-    abstract fun store(kotlin/Long) // io.kuicksilver.quic/QuicLbNonceReservation.store|store(kotlin.Long){}[0]
-    open fun advance(kotlin/Long, kotlin/Long): kotlin/Boolean // io.kuicksilver.quic/QuicLbNonceReservation.advance|advance(kotlin.Long;kotlin.Long){}[0]
 
     final object Companion { // io.kuicksilver.quic/QuicLbNonceReservation.Companion|null[0]
         final const val BLOCK // io.kuicksilver.quic/QuicLbNonceReservation.Companion.BLOCK|{}BLOCK[0]

@@ -250,10 +250,13 @@ class QuicLbTest {
 
         override fun load(): Long = mark
 
-        override fun store(mark: Long) {
-            stores += mark
+        override fun advance(
+            from: Long,
+            to: Long,
+        ): Boolean {
+            stores += to
             if (fail) throw kotlinx.io.IOException("disk full")
-            this.mark = mark
+            return (mark == from).also { if (it) mark = to }
         }
 
         override fun secret(): ByteArray = secretBytes.copyOf()
@@ -401,9 +404,14 @@ class QuicLbTest {
     ) : io.kuicksilver.quic.QuicLbNonceReservation {
         override fun load(): Long = disk.mark
 
-        override fun store(mark: Long) {
-            disk.marks += mark
-            disk.mark = mark
+        override fun advance(
+            from: Long,
+            to: Long,
+        ): Boolean {
+            if (disk.mark != from) return false
+            disk.marks += to
+            disk.mark = to
+            return true
         }
 
         override fun secret(): ByteArray = ByteArray(16) { 7 }
@@ -521,16 +529,45 @@ class QuicLbTest {
         space.draw(10, seen)
     }
 
-    /** A store that answers its first mark for good (a cached value) still gets marks that only go up. */
-    @Test fun aStoreThatCachesItsMarkStillReservesAhead() {
+    /** A store whose load() answers an old mark for good reserves nothing over the stored one: it fails, and is counted. */
+    @Test fun negative_aStoreThatAnswersAnOldMarkReservesNothingMore() {
         val disk = Disk()
         val cached =
             object : View(disk) {
                 override fun load(): Long = 0
             }
         val space = QuicLbNonceSpace(4, ByteArray(4), null, cached, 0).also { it.prime() }
-        space.draw(200_000, HashSet())
-        assertEquals(listOf(65_536L, 131_072L, 196_608L, 262_144L), disk.marks)
+        space.draw(65_536, HashSet())
+        var failures = 0
+        space.tick(onStoreFailed = { failures++ }) // the back-off after the try at half the block
+        assertEquals(1, failures)
+        assertNull(space.next(null))
+        assertEquals(listOf(65_536L), disk.marks)
+    }
+
+    /** The mark was stored and only the answer was lost: the block it reserved is skipped, and no process uses it. */
+    @Test fun negative_aLostAnswerOfAStoredMarkRepeatsNoNonce() {
+        val disk = Disk()
+        var loseAnswer = false
+        val view =
+            object : View(disk) {
+                override fun advance(
+                    from: Long,
+                    to: Long,
+                ): Boolean = super.advance(from, to).also { if (loseAnswer) throw kotlinx.io.IOException("connection lost") }
+            }
+        val seen = HashSet<Long>()
+        val space = QuicLbNonceSpace(4, ByteArray(4), null, view, 0).also { it.prime() }
+        loseAnswer = true
+        space.draw(65_536, seen) // half way the next block is stored, unanswered
+        assertEquals(131_072L, disk.mark)
+        loseAnswer = false
+        val other = disk.process()
+        other.draw(1_000, seen)
+        repeat(4) { space.tick() }
+        space.draw(100_000, seen)
+        other.draw(100_000, seen)
+        assertFalse(seen.any { it in 65_536L until 131_072L }, "the unanswered block is skipped")
     }
 
     /** The other processes took the rest of the space: this one uses its own block up, reads the store no more, and is spent. */
@@ -667,7 +704,7 @@ class QuicLbTest {
     }
 
     /**
-     * A mark below 0 is not one [io.kuicksilver.quic.QuicLbNonceReservation.store] was given: a damaged store, whose nonces in
+     * A mark below 0 is not one [io.kuicksilver.quic.QuicLbNonceReservation.advance] was given: a damaged store, whose nonces in
      * use are not known. The configuration is refused, naming load(), and nothing is stored over it; a repaired store works.
      */
     @Test fun negative_aStoredMarkBelowZeroIsRefused() {

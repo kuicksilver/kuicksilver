@@ -1284,18 +1284,13 @@ public final class io/kuicksilver/quic/QuicLbConfig {
 public abstract interface class io/kuicksilver/quic/QuicLbNonceReservation {
 	public static final field BLOCK J
 	public static final field Companion Lio/kuicksilver/quic/QuicLbNonceReservation$Companion;
-	public fun advance (JJ)Z
+	public abstract fun advance (JJ)Z
 	public abstract fun load ()J
 	public abstract fun secret ()[B
-	public abstract fun store (J)V
 }
 
 public final class io/kuicksilver/quic/QuicLbNonceReservation$Companion {
 	public static final field BLOCK J
-}
-
-public final class io/kuicksilver/quic/QuicLbNonceReservation$DefaultImpls {
-	public static fun advance (Lio/kuicksilver/quic/QuicLbNonceReservation;JJ)Z
 }
 
 public abstract interface class io/kuicksilver/quic/QuicPath {

@@ -51,9 +51,10 @@ internal class MemoryNonceReservation : io.kuicksilver.quic.QuicLbNonceReservati
 
     override fun load(): Long = mark
 
-    override fun store(mark: Long) {
-        this.mark = mark
-    }
+    override fun advance(
+        from: Long,
+        to: Long,
+    ): Boolean = (mark == from).also { if (it) mark = to }
 
     override fun secret(): ByteArray = ByteArray(16) { (it * 5 + 9).toByte() }
 }

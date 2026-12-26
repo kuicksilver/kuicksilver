@@ -7961,7 +7961,6 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.NewTokenTest.tokenA
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.NewTokenTest.tokenBoundToIpNotPort
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.NewTokenTest.tokenFromOneLoopValidOnAnother
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.NewTokenTest.validTokenSkipsRetryAndLiftsAmplification
-kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.aStoreThatCachesItsMarkStillReservesAhead
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.decodeRejectsOtherConfigOrLength
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.encryptedVector1
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.encryptedVector2
@@ -7970,10 +7969,12 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.encrypte
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.encryptionExample
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.everyLengthRoundTrips
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.expandMatchesExample
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_aLostAnswerOfAStoredMarkRepeatsNoNonce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_aMarkMovedDuringTheStoreIsNotStoredOver
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_aRestartRepeatsNoNonceOfAnyLength
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_aSecretOfZerosIsRefused
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_aSpaceTakenByOthersIsSpentAfterTheOwnBlock
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_aStoreThatAnswersAnOldMarkReservesNothingMore
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_aStoredMarkBelowZeroIsRefused
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_anyInterleavingOfProcessesRepeatsNoNonce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.endpoint.QuicLbTest.negative_concurrentLoopsOfOverlappingProcessesRepeatNoNonce
@@ -8877,6 +8878,10 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.VersionInformationTest.
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.VersionInformationTest.validNegotiationPasses
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.VersionInformationTest.versionInformationLengthNotMultipleOf4Rejected
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.wire.VersionInformationTest.versionInformationRoundTrip
+kuicksilver-quic/src/jvmTest	io.kuicksilver.guide.quic.FileNonceReservationTest.negative_aFileThatIsGoneOrCutShortIsNoMarkOfZero
+kuicksilver-quic/src/jvmTest	io.kuicksilver.guide.quic.FileNonceReservationTest.negative_aLockedFileFailsTheCall
+kuicksilver-quic/src/jvmTest	io.kuicksilver.guide.quic.FileNonceReservationTest.negative_storesNothingOverAnotherMark
+kuicksilver-quic/src/jvmTest	io.kuicksilver.guide.quic.FileNonceReservationTest.storesTheMarkAndKeepsTheSecret
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.DatagramApiAllocationTest.trySendNeverSuspendsOrAllocatesPerCall
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.FixtureThreadTest.negative_aCorePairClosedOnAnotherThreadSaysSo
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.FixtureThreadTest.negative_anEndpointPairClosedOnAnotherThreadSaysSo

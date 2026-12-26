@@ -251,8 +251,9 @@ internal inline fun <T> SpinLock.locked(block: () -> T): T = withLock(block)
  *
  * With a [reservation] the counter resumes past the mark the last process stored, and nonces are used only below the mark
  * stored last. Only the instance [QuicLbNonceSpaces] keeps ever stores (a losing one is dropped unused), and each store starts
- * from the mark the store holds then: processes that overlap on one store reserve different blocks, and the mark never goes down. [prime] stores the first block when the space is made (off the loops: an update builds its
- * configuration before it switches to it); later blocks are stored ahead of need, once half of the current one is drawn,
+ * from the mark the store holds then: as `advance` is one atomic step, processes that overlap on one store reserve
+ * different blocks and the mark never goes down. [prime] stores the first block when the space is made (off the loops: an
+ * update builds its configuration before it switches to it); later blocks are stored ahead of need, once half of the current one is drawn,
  * by the thread that crosses it, outside any lock. While no reserved nonce is left, [next] draws nothing: it tries one
  * store if one is due and returns null otherwise. After a failed store the next try waits [tick]s (one per receive batch of
  * every loop that issues from this space; requests do not count, so a flood of them cannot drive the store): 1, doubling

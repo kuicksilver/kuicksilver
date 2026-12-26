@@ -118,7 +118,7 @@ public interface QuicEndpoint : AutoCloseable {
      * get one ID and `disable_active_migration`, live ones keep theirs. Deliver the configuration to the load balancers
      * first (section 3.1). The configuration is built on `Dispatchers.IO` (a nonce reservation's first store may fsync) and
      * switched to on the endpoint's loops, one update at a time; once switched, cancelling the caller does not undo it.
-     * The call waits for the configuration's nonce reservation (its first `store`) and for the loop it switches on, and
+     * The call waits for the configuration's nonce reservation (its first `advance`) and for the loop it switches on, and
      * cannot be cancelled while it does: a `QuicLbNonceReservation` that hangs, or a wedged loop, holds it and every later
      * update. In a group the switch happens on loop 0, and the other loops move their connections after the call returns
      * (in the background, without the caller waiting on any of them); a loop that does not do so within 5 s is logged at
