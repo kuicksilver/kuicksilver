@@ -491,7 +491,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>228 controls in 66 test classes</summary>
+<details><summary>230 controls in 67 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientBodyCancellationTest`: `negative_aBodyThatCancelsItselfFailsTheCallWithItsReasonH1`, `negative_aCancelledCallWithABodyStaysCancelledH1`
@@ -529,7 +529,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `JobCancellationCauseTest`: `negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH1`, `negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH3`, `negative_aCancelledCallsBodyFailsInAnotherReaderH1`, `negative_aCancelledCallsBodyFailsInAnotherReaderH3`, `negative_aChunkedUploadCutByAJobCancellationGetsNoLastChunk`, `negative_aChunkedUploadCutByAJobCancellationKeepsItsCauseAgainstTheEncodersCancellation`, `negative_anUploadCutByAJobCancellationIsNotCompleteH1`, `negative_anUploadCutByAJobCancellationIsResetH3`
 - `OwnResponseFieldsTest`: `negative_a400OfThisLayerCarriesThem`, `negative_a431OfThisLayerCarriesThem`, `negative_theApplicationsFieldIsNotDoubled`
 - `ProxyBasicCredentialsTest`: `negative_colonInUserIdOrControlCharactersAreRefusedForBasic`
-- `ProxyResolverTest`: `negative_aBypassEntryCoversEverySpellingOfItsHost`, `negative_aDotlessNumericHostIsNotLocalToWinInet`, `negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules`, `negative_aMappedHostMeetsItsIpv4Entries`, `negative_brokenPercentEncodingInUserInfoKeepsTheSecretOutOfTheMessage`, `negative_isIpLiteralTakesTheOneParser`, `negative_textBeforeColonSlashSlashThatIsNoSchemeIsNotRepeated`, `negative_theLoopbackRuleTakesTheResolutionsLocalhostNames`, `negative_theProxyRulesTakeTheConnectPathsLiterals`
+- `ProxyResolverTest`: `negative_aBypassEntryCoversEverySpellingOfItsHost`, `negative_aDotlessNumericHostIsNotLocalToWinInet`, `negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules`, `negative_aMappedHostMeetsItsIpv4Entries`, `negative_aPacScriptGetsOneSpellingOfAHost`, `negative_brokenPercentEncodingInUserInfoKeepsTheSecretOutOfTheMessage`, `negative_isIpLiteralTakesTheOneParser`, `negative_textBeforeColonSlashSlashThatIsNoSchemeIsNotRepeated`, `negative_theLoopbackRuleTakesTheResolutionsLocalhostNames`, `negative_theProxyRulesTakeTheConnectPathsLiterals`
 - `ReadEndAfterSendFailureTest`: `negative_anEndReadAfterAFailedSendFailsTheReadChannelAfterItsBytes`, `negative_anEndReadDuringTheFailingSendWaitsForIt`
 - `ReadLoopCancellationTest`: `negative_aCancelledTcpReadLoopFailsTheReadSide`
 - `ReadSideFailureTest`: `negative_aResetTheReadGetsKeepsTheBytesReceivedBefore`, `negative_anAbortSendsNoFinAheadOfItsReset`
@@ -554,6 +554,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerResponseLengthTest`: `negative_aLengthWithoutItsContentIsNoCompleteResponse`, `negative_lengthsThatDisagreeNeverGoOut`, `negative_noResponseWithoutALengthOnAConnectionThatGoesOn`
 - `ServerSentFieldsTest`: `negative_aClientSendsNoFieldAgainstTheGrammar`, `negative_aClientSendsNoMethodAgainstTheGrammar`, `negative_aServerSendsNoFieldAgainstTheGrammar`
 - `Socks5Test`: `negative_authReplyVersionMustBe1`, `negative_socksEmptyPasswordRejected`, `negative_socksNoAcceptableMethodFails`, `negative_socksReplyNonZeroReservedFails`, `negative_socksUnofferedMethodFails`, `negative_truncatedReplyFails`
+- `SystemProxyJvmTest`: `negative_nonProxyHostsCoverEverySpellingOfAHost`
 - `TcpSocketContractTest`: `negative_aReadLoopCancelledOnItsOwnFailsTheReadSide`
 - `TcpSocketsNativeTest`: `negative_aFailedSelectFailsTheReadChannel`, `negative_aResetFailsTheReadChannel`
 - `TlsCloseNotifyRuleTest`: `negative_aClientStillOpenGetsNoEndFromTheServersByte`

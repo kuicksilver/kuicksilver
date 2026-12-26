@@ -268,6 +268,7 @@
 3.18 negative_aNonAsciiHostIsRefusedBeforeThePolicyIsAsked
 3.18 negative_aNonAsciiNameIsRefused
 3.20 negative_aNumericHostGoesToSocks5hAsItsAddress
+3.20 negative_aPacScriptGetsOneSpellingOfAHost
 3.10 negative_aPacketDroppedOnTheOriginalAddressDoesNotCommitAKeyUpdate
 3.16 negative_aPacketTooBigInsideABatchUnderTls
 3.16 negative_aPacketTooBigInsideAClientBatchIsNoOversizedDatagram
@@ -1249,6 +1250,7 @@
 3.20.1 negative_nonMinimalLengthClosesWith1002
 3.20 negative_nonOwsWhitespaceInFramingFieldsFails
 3.20 negative_nonOwsWhitespaceInFramingFieldsIsRejected
+3.20 negative_nonProxyHostsCoverEverySpellingOfAHost
 3.6a negative_non_minimal_enumerated
 3.6a negative_non_minimal_length
 3.5 negative_nonceUnder4Rejected

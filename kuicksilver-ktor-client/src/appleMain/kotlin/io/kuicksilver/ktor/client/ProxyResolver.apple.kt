@@ -63,7 +63,7 @@ internal object AppleSystemProxyResolver : WarningProxyResolver {
     ): ResolvedProxy? {
         val host = socketHost(url.host)
         if (isLoopback(host)) return null
-        val target = "${if (url.protocol.isSecure()) "https" else "http"}://${uriHost(host)}:${url.port}/"
+        val target = "${if (url.protocol.isSecure()) "https" else "http"}://${uriHost(policyHost(url.host))}:${url.port}/"
         val scriptHost = pacHost(url)
         val settings = withContext(Dispatchers.IO) { systemProxySettings(target) }
         val entries = settings.entries

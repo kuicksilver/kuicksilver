@@ -1013,6 +1013,22 @@ class ProxyResolverTest {
         assertEquals("2001:db8::a", pacHost(Url("wss://[2001:DB8::A]/x")))
     }
 
+    /** An address reaches a script in one spelling, as from a browser, and a name without its final dot, so a rule for it holds. */
+    @Test fun negative_aPacScriptGetsOneSpellingOfAHost() {
+        for ((url, host) in listOf(
+            "http://[2001:DB8:0:0::1]/" to "2001:db8::1",
+            "http://[fe80::1%25en0]/" to "fe80::1",
+            "http://[::ffff:a00:1]/" to "10.0.0.1",
+            "http://167772161/" to "10.0.0.1",
+            "http://10.1/" to "10.0.0.1",
+            "http://Git.corp.test./" to "git.corp.test",
+            "http://my_service/" to "my_service",
+        )) {
+            assertEquals(host, pacHost(Url(url)), url)
+            assertEquals("http://${uriHost(host)}/", pacTarget(Url(url)), url)
+        }
+    }
+
     /** The engine's `proxies { pacFullWebSocketUrl }` reaches the system resolver; off by default. */
     @Test fun pacFullWebSocketUrlReachesTheSystemResolver() =
         runBlocking {

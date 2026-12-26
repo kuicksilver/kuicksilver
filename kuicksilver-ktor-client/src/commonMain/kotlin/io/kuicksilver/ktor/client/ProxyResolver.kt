@@ -700,8 +700,12 @@ internal const val PAC_FAILED: String =
  */
 internal const val PAC_TIMEOUT_MILLIS: Long = 5_000
 
-/** The `host` a PAC script's `FindProxyForURL` gets for [url]: unbracketed and in lower case, as Chromium passes it. */
-internal fun pacHost(url: Url): String = socketHost(url.host).lowercase()
+/**
+ * The `host` a PAC script's `FindProxyForURL` gets for [url]: [policyHost], so an address without brackets and in one
+ * spelling, as browsers pass it (their URL parser writes it so), and a name in lower case; a browser would keep a name's
+ * final dot and an IPv4-mapped address's IPv6 form, which a script's rule for the host misses.
+ */
+internal fun pacHost(url: Url): String = policyHost(url.host)
 
 /**
  * Whether a PAC script fetched from [pacUrl] reaches the device out of the local network's reach: `https` (the server's

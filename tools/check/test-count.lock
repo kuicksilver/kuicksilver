@@ -3463,6 +3463,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aLookupFromTheOldNetworkIsNotJoinedNorKeptAfterAChange
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aMappedHostMeetsItsIpv4Entries
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aPacScriptGetsOneSpellingOfAHost
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_aWpadDetectionFromTheOldNetworkMarksNoFailure
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_brokenPercentEncodingInUserInfoKeepsTheSecretOutOfTheMessage
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.negative_failedPacFallsToTheNextEntryWithAWarning
@@ -4140,6 +4141,7 @@ kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.LiveEchTest.https
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SkipTestJvmTest.negative_aSkipIsReportedNotPassed
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.hostsJavaNetUriTakesForNoServerNameAreAskedAbout
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.negative_blockingSelectorFailsAtConnectTimeout
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.negative_nonProxyHostsCoverEverySpellingOfAHost
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.selectorGetsAWebSocketsResourceName
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.systemResolverFollowsDefaultProxySelector
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ZeroRttGuideSamplesTest.clientCheckSeesZeroRtt
