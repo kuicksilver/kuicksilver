@@ -207,7 +207,7 @@ internal class WebSocketLifetime(
     private val track: WebSocketCallTrack? = data.attributes.getOrNull(WebSocketCallTrackKey)
 
     /** The clock of the waits: the one their timers run on ([callTimers], [runHandlers]). */
-    private val time: TimeSource = track?.sessions?.seams?.time ?: TimeSource.Monotonic
+    val time: TimeSource = track?.sessions?.seams?.time ?: TimeSource.Monotonic
     private val events: EngineEvents? = track?.events
 
     /** The engine's in-flight job of the call stays incomplete until this completes, after the end handlers. */

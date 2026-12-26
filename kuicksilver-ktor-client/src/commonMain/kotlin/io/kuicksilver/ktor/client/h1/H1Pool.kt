@@ -428,13 +428,14 @@ internal class H1Connection(
         serverClosedForTest: (suspend () -> Unit)? = null,
         within: suspend (kotlin.time.Duration, suspend () -> Unit) -> Boolean = { d, b -> completedWithin(d) { b() } != null },
         engineClosed: () -> Boolean = { false },
+        time: kotlin.time.TimeSource = kotlin.time.TimeSource.Monotonic, // the clock [within]'s timers run on
         onEvent: (String) -> Unit = {},
     ) {
         if (!claimClose()) return
         try {
             // in a coroutine of its own, which [close] cancels (abortClaimedClose): the end handler that runs this goes on
             coroutineScope {
-                val work = launch { closeInOrder(waitMillis, inputDone, serverClosedForTest, within, engineClosed, onEvent) }
+                val work = launch { closeInOrder(waitMillis, inputDone, serverClosedForTest, within, engineClosed, time, onEvent) }
                 lingering = work
                 if (abortRequested) work.cancel()
                 work.join()
@@ -461,11 +462,10 @@ internal class H1Connection(
         serverClosedForTest: (suspend () -> Unit)?,
         within: suspend (kotlin.time.Duration, suspend () -> Unit) -> Boolean,
         engineClosed: () -> Boolean,
+        time: kotlin.time.TimeSource,
         onEvent: (String) -> Unit,
     ) {
-        val deadline =
-            kotlin.time.TimeSource.Monotonic
-                .markNow() + waitMillis.milliseconds
+        val deadline = time.markNow() + waitMillis.milliseconds
 
         fun left() = (-deadline.elapsedNow()).inWholeMilliseconds.coerceAtLeast(0)
         try {
@@ -2302,6 +2302,7 @@ internal class H1Pool(
                                                                 webSocketServerEndForTest,
                                                                 { d, b -> ws.lifetime.serverWithin(d, afterOwnEnd = true) { b() } != null },
                                                                 { ws.lifetime.isHurried },
+                                                                ws.lifetime.time,
                                                             ) { webSocketClosingForTest?.invoke(it) }
                                                         }
 
