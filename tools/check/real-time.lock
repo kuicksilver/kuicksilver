@@ -39,7 +39,6 @@ clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/C
 clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientWebSocketConnectingTest.kt	1
 clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientWebSocketHeldEndTest.kt	3
 clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientWebTransportTest.kt	1
-clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ConnectTimeoutMessageTest.kt	1
 clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ConnectionPlanTest.kt	2
 clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/MsquicProvisionalScidTest.kt	6
 clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/contract/DownloadTest.kt	1
