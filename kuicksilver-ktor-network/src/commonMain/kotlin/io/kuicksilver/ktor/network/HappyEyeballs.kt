@@ -93,6 +93,18 @@ public fun parseIpv4Literal(name: String): ByteArray? {
 }
 
 /**
+ * Whether a failed TCP connect ([connectTcpAddress]) says that the address was reached: a refusal (RFC 9293 section 3.10.7.3, a
+ * RST in answer to the SYN). By the system's error code on Kotlin/Native, whose text for it is the system's own (Windows has
+ * another one); by the message on the JVM, which has no code: "Connection refused" on every system. Anything else is no answer.
+ */
+@InternalKuicksilverApi
+public fun refusedByPeer(e: Throwable): Boolean =
+    generateSequence(e) { it.cause }.take(8).any { hasRefusedCode(it) || "refused" in it.message.orEmpty().lowercase() }
+
+/** Whether [e] carries the system's error code of a refused connection. */
+internal expect fun hasRefusedCode(e: Throwable): Boolean
+
+/**
  * Opens a TCP connection to exactly [address], as [connectTcp] does for one resolved address (on Kotlin/Native a socket
  * of this module, not ktor-network's native connect: Ktor issue KTOR-10017, security, under coordinated disclosure).
  * Fails with an [IOException] when the connection cannot be made; a cancelled connect closes its socket.

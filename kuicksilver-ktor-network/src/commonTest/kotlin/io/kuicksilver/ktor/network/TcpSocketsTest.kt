@@ -23,8 +23,10 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -53,6 +55,20 @@ class TcpSocketsTest {
             println("skipped: needs an IPv6 loopback ($it)")
             null
         }
+
+    /** The system's own refusal of a loopback port nobody listens on, whatever its text (Windows has another one). */
+    @Test fun aRefusedConnectIsAnAnswer() =
+        tcpTest { selector ->
+            val closed = bindTcp(selector, "127.0.0.1", 0).let { s -> s.boundPort.also { s.close() } }
+            val e = assertFailsWith<IOException> { connectTcpAddress(selector, TcpAddress(byteArrayOf(127, 0, 0, 1), closed)).close() }
+            assertTrue(refusedByPeer(e), "$e, caused by ${e.cause}")
+        }
+
+    @Test fun negative_anUnreachableNetworkIsNoAnswer() {
+        assertTrue(refusedByPeer(IOException("Failed to connect to 192.0.2.1:1.", IllegalStateException("Connection refused"))))
+        assertFalse(refusedByPeer(IOException("Network is unreachable")))
+        assertFalse(refusedByPeer(IOException()))
+    }
 
     private val ServerSocket.boundPort: Int get() = (localAddress as InetSocketAddress).port
 

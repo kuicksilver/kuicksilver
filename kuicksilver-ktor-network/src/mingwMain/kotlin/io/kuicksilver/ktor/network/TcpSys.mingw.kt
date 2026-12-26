@@ -50,6 +50,7 @@ import platform.posix.SO_EXCLUSIVEADDRUSE
 import platform.posix.SO_LINGER
 import platform.posix.SO_RCVBUF
 import platform.posix.WSADATA
+import platform.posix.WSAECONNREFUSED
 import platform.posix.WSAECONNRESET
 import platform.posix.WSAEINPROGRESS
 import platform.posix.WSAEINTR
@@ -225,6 +226,8 @@ internal actual fun tcpConnectedNow(fd: Int): Boolean {
 }
 
 internal actual fun tcpWouldBlock(error: Int): Boolean = error == WSAEWOULDBLOCK || error == WSAEINPROGRESS
+
+internal actual fun tcpRefused(error: Int): Boolean = error == WSAECONNREFUSED
 
 internal actual fun tcpDualStack(fd: Int) {
     memScoped {

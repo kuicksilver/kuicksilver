@@ -32,6 +32,7 @@ import platform.posix.AI_NUMERICHOST
 import platform.posix.AI_NUMERICSERV
 import platform.posix.EAGAIN
 import platform.posix.ECONNABORTED
+import platform.posix.ECONNREFUSED
 import platform.posix.EINPROGRESS
 import platform.posix.EINTR
 import platform.posix.EWOULDBLOCK
@@ -160,6 +161,8 @@ internal actual fun tcpPendingError(fd: Int): Int =
 internal actual fun tcpConnectedNow(fd: Int): Boolean = runCatching { tcpAddressOf(fd, peer = true) }.isSuccess
 
 internal actual fun tcpWouldBlock(error: Int): Boolean = error == EAGAIN || error == EWOULDBLOCK || error == EINPROGRESS
+
+internal actual fun tcpRefused(error: Int): Boolean = error == ECONNREFUSED
 
 internal actual fun tcpDualStack(fd: Int) {
     memScoped {

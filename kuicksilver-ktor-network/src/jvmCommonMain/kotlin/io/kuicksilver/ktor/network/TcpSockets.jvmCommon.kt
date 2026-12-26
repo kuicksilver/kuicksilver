@@ -281,3 +281,5 @@ internal actual fun platformSourceAddress(destination: TcpAddress): TcpAddress? 
             TcpAddress(local.address, 0, (local as? java.net.Inet6Address)?.scopeId ?: 0) // a link-local source keeps its zone
         }
     }
+
+internal actual fun hasRefusedCode(e: Throwable): Boolean = false

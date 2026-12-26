@@ -85,6 +85,7 @@ import io.kuicksilver.ktor.network.bytesSent
 import io.kuicksilver.ktor.network.discardToEnd
 import io.kuicksilver.ktor.network.isAtWebSocketFrameBoundary
 import io.kuicksilver.ktor.network.openDeliveringReadChannel
+import io.kuicksilver.ktor.network.refusedByPeer
 import io.kuicksilver.ktor.network.tls
 import io.kuicksilver.tls.SessionCache
 import io.kuicksilver.tls.TlsConnection
@@ -3417,11 +3418,3 @@ internal fun routeKeyOf(
     url: io.ktor.http.Url,
     proxyRouteKey: String?,
 ): String = canonicalOrigin(asciiLowercase(url.protocol.name), url.host, url.port) + "|$proxyRouteKey"
-
-/**
- * Whether a failed TCP connect says that the address was reached: a refusal (RFC 9293 section 3.10.7.3, a RST in answer to
- * the SYN). Read from the message, "Connection refused" on the JVM and in every POSIX system's and Ktor's text; a text that
- * is not known counts as no answer.
- */
-internal fun refusedByPeer(e: Throwable): Boolean =
-    generateSequence(e) { it.cause }.take(8).any { "refused" in it.message.orEmpty().lowercase() }

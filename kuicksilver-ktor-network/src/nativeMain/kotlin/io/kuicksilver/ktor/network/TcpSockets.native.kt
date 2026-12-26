@@ -1058,3 +1058,5 @@ internal actual fun platformSourceAddress(destination: TcpAddress): TcpAddress? 
     tcpStartup()
     return udpSourceAddress(Sockaddr.of(destination))?.toTcpAddress()?.let { TcpAddress(it.bytes, 0, it.scopeId) }
 }
+
+internal actual fun hasRefusedCode(e: Throwable): Boolean = e is PosixException && tcpRefused(e.errno)

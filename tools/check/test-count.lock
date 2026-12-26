@@ -3597,7 +3597,6 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverT
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.windowsRunsPacBeforeTheFixedProxy
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.wininetProxySchemeAnyCase
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ProxyResolverTest.wininetProxyStringParsed
-kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.QuicRaceFailureTest.aRefusedTcpConnectIsAnAnswer
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.QuicRaceFailureTest.aTimeoutCarriesEveryAttempt
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.QuicRaceFailureTest.anAnswerIsToldFromSilence
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.QuicRaceFailureTest.everyAddressRefusedIsARefusal
@@ -4513,12 +4512,14 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketCon
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketContractTest.negative_anAbortInsideAttachForReadingReleasesTheSocket
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketContractTest.negative_anAbortInsideAttachForWritingReleasesTheSocket
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketContractTest.negative_theAcceptGoesOnPastConnectionsThatAreGone
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.aRefusedConnectIsAnAnswer
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.bracketedLiteralConnects
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.connectReachesTheIpv6Listener
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.everyIpv4AddressTakesNoIpv6Client
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.failedConnectThrows
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.ipv4MappedLiteralReachesTheIpv4Listener
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.ipv4WorksAsBefore
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.negative_anUnreachableNetworkIsNoAnswer
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.negative_connectToAnotherIpv6AddressDoesNotReachTheListener
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpSocketsTest.negative_ipv6ListenerDoesNotAcceptIpv4
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.TcpThreadsTest.aConnectionIsMadeWhileTheIoThreadsAreBlocked
