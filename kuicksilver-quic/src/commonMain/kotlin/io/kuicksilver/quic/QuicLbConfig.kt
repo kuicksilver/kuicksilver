@@ -105,16 +105,26 @@ public class QuicLbConfig(
  * (draft-ietf-quic-load-balancers-21 section 9.6). With it, the nonce sequence is fixed (derived from the configuration key,
  * or in clear from [secret]), and the endpoint reserves nonces in blocks of [BLOCK]: it uses nonces only below the mark it
  * stored last, and stores the end of the next block once half of the current one is drawn; a new process starts at [load].
- * A crash skips the rest of a block, never reuses one. Every process that uses the nonce space must share the store, and
- * only one process may use it at a time. A nonce space is one key and one nonce length (in clear, one nonce length), and
- * each has its own instance and its own store: one file per key and nonce length, say. A store shared by two spaces keeps
- * one mark for two counters, so the lower one would take the mark of the other down.
+ * A crash skips the rest of a block, never reuses one. A nonce space is one key and one nonce length (in clear, one nonce
+ * length), and each has its own instance and its own store: one file per key and nonce length, say. A store shared by two
+ * spaces keeps one mark for two counters, so the lower one would take the mark of the other down.
+ *
+ * **One store per server ID.** The servers of a pool share the key and differ in their server IDs, so each has a store of its
+ * own: equal nonces make different connection IDs there. Every process that runs under one server ID and key must use the
+ * same store. Those that overlap (the new process of a rolling update starts before the old one ended) reserve different
+ * blocks, as each reads the mark again before it stores one; [advance] says what a store needs for two that do so at the
+ * same moment.
+ *
+ * **The store belongs to the server ID and key.** The nonces follow from the key alone, so an empty store under a server ID and
+ * key that were in use before repeats the connection IDs of then, one by one: an endpoint cannot see that. When a server ID
+ * moves to another host, move its store too; when the store is lost, use a new key or a server ID never used with this key.
  */
 @ExperimentalKuicksilverApi
 public interface QuicLbNonceReservation {
     /**
-     * The mark stored last, or 0 when nothing was ever stored: nonces below it may be in use already. Called once per
-     * process and nonce space. A store that cannot be read must throw, never answer 0: the endpoint's build, or the
+     * The mark stored last, or 0 when nothing was ever stored: nonces below it may be in use already. Called when the
+     * space is made and before each block is stored; it must read the store each time, not a value kept from before. A store
+     * that cannot be read must throw, never answer 0: the endpoint's build, or the
      * [QuicEndpoint.updateLoadBalancer], then fails with that exception instead of using nonces again. A mark below 0 is
      * refused with IllegalArgumentException.
      */
@@ -130,6 +140,24 @@ public interface QuicLbNonceReservation {
      * once the reserved nonces are used up the requests in between get unroutable IDs.
      */
     public fun store(mark: Long)
+
+    /**
+     * Stores [to] as [store] does, but only while the stored mark still is [from]; false, and nothing stored, when it is
+     * another one: another process that shares the store reserved a block meanwhile. The endpoint then reserves past that one.
+     *
+     * The default compares [load] and calls [store], which two processes can do at the same moment. A store that
+     * overlapping processes share (a rolling update that starts the new process before the old one ended) should override
+     * it with one atomic step: a file lock held around both, or the database's conditional update. A failure throws, as
+     * [store]'s does.
+     */
+    public fun advance(
+        from: Long,
+        to: Long,
+    ): Boolean {
+        if (load() != from) return false
+        store(to)
+        return true
+    }
 
     /**
      * A 16-byte secret made once (random) and stored with the mark, the same in every later process: in clear it keys the

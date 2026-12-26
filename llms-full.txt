@@ -9154,11 +9154,24 @@ configuration brings a `nonceReservation` (`reservation` above: your implementat
 key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key and nonce length),
 one block of 65,536 nonces ahead of need, and the next process starts past it; in clear it also keeps a 16-byte random
 `secret()` that keys the permutation. It holds one mark, so each key and nonce length (in clear, each nonce length) needs
-its own instance and its own file: an instance that another one uses is refused with `IllegalArgumentException`. When the file
+its own instance and its own file: an instance that another one uses is refused with `IllegalArgumentException`. When the store
+holds more than this process stored last, another process reserved a block meanwhile: this one goes on past that block, and
+the mark never goes down. So the old and the new process of a rolling update may overlap on one store. Reading and storing are
+two steps by default; when two processes may do them at the same moment, override
+`QuicLbNonceReservation.advance(from, to)` with one atomic step (a file lock around both, a conditional update). When the file
 cannot be read, `load()` must throw, never answer 0 (a mark below 0 is refused). A crash skips the rest of a block and never reuses one. A failed `store` is
 retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one store a round, nothing drawn
 meanwhile) and counted in `EndpointStats.loadBalancerReservationFailures`; once the reserved nonces are used up, the
 requests in between get an unroutable ID.
+
+**One store per server.** The servers of a pool share the key and differ in their server IDs, and each server keeps a store of
+its own, which goes with its server ID and key:
+
+- When a server ID moves to another host, move its store with it. **An empty store under a server ID and key that were in use
+  before repeats the connection IDs of then, one by one** (the nonces follow from the key), and the endpoint cannot notice it.
+- When a store is lost, use a new key, or a server ID never used with this key.
+- Do not use one server ID first in clear and then encrypted, or the other way round (draft section 9.7): the endpoint
+  refuses it only as long as the process runs.
 
 To roll out a new configuration (a new key, say), give it to the load balancers first, then to each server:
 

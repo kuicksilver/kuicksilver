@@ -223,6 +223,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC-LB (experimental): two processes that overlap on one `nonceReservation` store, as in a rolling update, no longer
+  repeat connection IDs, and the stored mark never goes down. `load()` is read before each block is stored, and the new
+  `QuicLbNonceReservation.advance(from, to)`, with a default, can make the step atomic. The guide says that each server ID
+  has a store of its own, which moves with it: an empty store repeats the connection IDs of before.
 - Ktor client: an HTTP/3 setup the server closes with `INVALID_TOKEN` (it could not open its Retry token: another instance
   behind the name sent the Retry, or the server restarted) no longer marks the alternative broken for 5 minutes. The call
   falls back to TCP once and the next one tries HTTP/3 again, as after `CONNECTION_REFUSED`.

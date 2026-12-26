@@ -10,6 +10,7 @@ import io.kuicksilver.quic.QuicLbConfig
 import io.kuicksilver.tls.LoadBalancerKey
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.fetchAndIncrement
 import kotlin.concurrent.atomics.incrementAndFetch
@@ -249,8 +250,8 @@ internal inline fun <T> SpinLock.locked(block: () -> T): T = withLock(block)
  * either switch to a different configuration, or if none exists, use the 4-tuple routing config rotation codepoint").
  *
  * With a [reservation] the counter resumes past the mark the last process stored, and nonces are used only below the mark
- * stored last. Only the instance [QuicLbNonceSpaces] keeps ever stores (a losing one is dropped unused), so the stored mark
- * never goes down. [prime] stores the first block when the space is made (off the loops: an update builds its
+ * stored last. Only the instance [QuicLbNonceSpaces] keeps ever stores (a losing one is dropped unused), and each store starts
+ * from the mark the store holds then: processes that overlap on one store reserve different blocks, and the mark never goes down. [prime] stores the first block when the space is made (off the loops: an update builds its
  * configuration before it switches to it); later blocks are stored ahead of need, once half of the current one is drawn,
  * by the thread that crosses it, outside any lock. While no reserved nonce is left, [next] draws nothing: it tries one
  * store if one is due and returns null otherwise. After a failed store the next try waits [tick]s (one per receive batch of
@@ -266,8 +267,23 @@ internal class QuicLbNonceSpace(
 ) {
     private val seed = seed.copyOf()
     private val limit: Long = if (length >= 8) Long.MAX_VALUE else 1L shl (8 * length)
-    private val drawn = AtomicLong(maxOf(start, reservation?.let(::storedMark) ?: 0L))
-    private val reservedUpTo = AtomicLong(drawn.load())
+
+    /** The mark in the store as this process last read or wrote it; after the constructor the refilling thread only. */
+    private var knownMark = reservation?.let(::storedMark) ?: 0L
+
+    /** Other processes reserved the space to its end: this one's block is its last, and the store is not asked again before it is used up. */
+    private var takenToTheEnd = false
+    private val drawn = AtomicLong(maxOf(start, knownMark))
+    private val block = AtomicReference(Block(drawn.load(), drawn.load()))
+
+    /** The nonces this process reserved last and may use: from [from] up to, not including, [to]. */
+    private class Block(
+        val from: Long,
+        val to: Long,
+    ) {
+        operator fun contains(n: Long): Boolean = n in from until to
+    }
+
     private val refilling = AtomicInt(0)
     private val ticks = AtomicLong(0)
     private val retryAtTick = AtomicLong(Long.MIN_VALUE)
@@ -281,7 +297,7 @@ internal class QuicLbNonceSpace(
     internal fun spendForTest() = drawn.store(limit)
 
     /** Test hook: the reserved nonces are used up but for [left] (the draw after them needs a store). */
-    internal fun useUpReservationForTest(left: Long = 0) = reservedUpTo.store(drawn.load() + left)
+    internal fun useUpReservationForTest(left: Long = 0) = block.store(Block(block.load().from, drawn.load() + left))
 
     /** Test hook: the counter. */
     internal val drawnForTest: Long get() = drawn.load()
@@ -290,7 +306,7 @@ internal class QuicLbNonceSpace(
     val exhausted: Boolean get() = drawn.load().let { it < 0 || it >= limit }
 
     /** A nonce could be drawn now without a store: there is no reservation, or the counter is below the stored mark. */
-    fun hasReserved(): Boolean = !exhausted && (reservation == null || drawn.load() < reservedUpTo.load())
+    fun hasReserved(): Boolean = !exhausted && (reservation == null || drawn.load() < block.load().to)
 
     /**
      * One receive batch of a loop that issues from this space went by (every loop of a group ticks, so a quiet loop 0 never
@@ -303,7 +319,7 @@ internal class QuicLbNonceSpace(
     ) {
         if (reservation == null) return
         ticks.incrementAndFetch()
-        if (!exhausted && drawn.load() >= reservedUpTo.load()) refill(drawn.load(), force = true, loops, onStoreFailed)
+        if (!exhausted && drawn.load() >= block.load().to) refill(drawn.load(), force = true, loops, onStoreFailed)
     }
 
     /** Stores the first block. Called once, by the instance's creator, after it won the registry's insertion. */
@@ -314,8 +330,9 @@ internal class QuicLbNonceSpace(
 
     /**
      * Stores the next block when [next], the first nonce not yet drawn, is within half a block of the mark (or [force]);
-     * after a failure only once the back-off's ticks went by. Never lowers the mark: the next one is computed from the
-     * current one and the draw.
+     * after a failure only once the back-off's ticks went by. The store is read again first: a mark above the one this
+     * process knows is another process's block, so the next one starts there, and what is left of this one is skipped. The
+     * mark is never lowered.
      */
     private fun refill(
         next: Long,
@@ -324,15 +341,11 @@ internal class QuicLbNonceSpace(
         onStoreFailed: (Throwable) -> Unit,
     ) {
         val r = reservation ?: return
-        val reserved = reservedUpTo.load()
+        val reserved = block.load().to
         if (reserved >= limit || (!force && next <= reserved - BLOCK / 2)) return
         if (ticks.load() < retryAtTick.load() || !refilling.compareAndSet(0, 1)) return
         try {
-            // after an outage the draws ran past the mark: the next block starts at the draw, not at the stale mark
-            val mark = minOf(limit, maxOf(reservedUpTo.load(), next) + BLOCK)
-            if (mark <= reservedUpTo.load()) return
-            r.store(mark)
-            reservedUpTo.store(mark)
+            if (force || !takenToTheEnd) reserve(r, next, force)
             retryAtTick.store(Long.MIN_VALUE)
             backoffTicks = FIRST_BACKOFF_TICKS
         } catch (e: Exception) {
@@ -342,6 +355,43 @@ internal class QuicLbNonceSpace(
         } finally {
             refilling.store(0)
         }
+    }
+
+    /** [refill]'s store: advances the mark from what the store holds now, again when another process moved it meanwhile. */
+    private fun reserve(
+        r: io.kuicksilver.quic.QuicLbNonceReservation,
+        next: Long,
+        force: Boolean,
+    ) {
+        val own = block.load()
+        repeat(ADVANCE_TRIES) {
+            val stored = storedMark(r)
+            val foreign = stored > knownMark
+            if (foreign && stored >= limit) {
+                takenToTheEnd = true
+                if (force) drawn.store(limit) // the own block is used up as well: spent
+                return
+            }
+            // after an outage the draws ran past the mark: the next block starts at the draw, not at the stale mark
+            val base = if (foreign) maxOf(stored, next) else maxOf(own.to, next)
+            val mark = maxOf(stored, if (base > limit - BLOCK) limit else base + BLOCK)
+            if (!foreign && mark <= own.to) return
+            if (r.advance(stored, mark)) {
+                knownMark = mark
+                if (foreign) {
+                    // the counter first: whoever sees the new block draws from it
+                    while (true) {
+                        val d = drawn.load()
+                        if (d >= base || drawn.compareAndSet(d, base)) break
+                    }
+                }
+                block.store(Block(if (foreign) base else own.from, mark))
+                return
+            }
+        }
+        throw IllegalStateException(
+            "another process moved the mark of the nonceReservation at each of $ADVANCE_TRIES tries to store the next one",
+        )
     }
 
     /**
@@ -356,11 +406,12 @@ internal class QuicLbNonceSpace(
         if (reservation != null) {
             primeFailure?.let { e -> if (primeReported.compareAndSet(0, 1)) onStoreFailed(e) }
             if (exhausted) return null
-            if (drawn.load() >= reservedUpTo.load()) {
+            if (drawn.load() >= block.load().to) {
                 refill(drawn.load(), force = true, loops, onStoreFailed)
-                if (drawn.load() >= reservedUpTo.load()) return null // nothing drawn while nothing is reserved
+                if (drawn.load() >= block.load().to) return null // nothing drawn while nothing is reserved
             }
         }
+        val seen = block.load() // before the draw, so n is not below its start
         val n = drawn.fetchAndIncrement()
         if (n < 0 || n >= limit) {
             drawn.store(limit) // stays spent; no wrap of the counter itself
@@ -368,7 +419,7 @@ internal class QuicLbNonceSpace(
         }
         if (reservation != null) {
             refill(n + 1, loops = loops, onStoreFailed = onStoreFailed) // ahead of need
-            if (n >= reservedUpTo.load()) return null // another loop drew the last reserved one first: this one is skipped
+            if (n !in seen && n !in block.load()) return null // another loop drew the last reserved one first: this one is skipped
         }
         // seed + n, big-endian, modulo 2^(8 x length)
         val out = ByteArray(length)
@@ -398,6 +449,9 @@ internal class QuicLbNonceSpace(
         }
 
         const val FIRST_BACKOFF_TICKS = 1L
+
+        /** Tries to advance a mark that other processes move at the same time, before it counts as a failed store. */
+        const val ADVANCE_TRIES = 4
         const val MAX_BACKOFF_TICKS = 1_024L
     }
 }
