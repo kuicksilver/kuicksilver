@@ -651,6 +651,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_targetPayloadTooLargeForTheClientIsDropped
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_targetUnreachableClosesTheTunnel
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_theProxysOwnAddressIsRefused
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_theProxysPreferredAddressesAreRefused
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_theSystemResolverAnswersLocalhostNamesItself
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_theSystemResolverBoundsItsBlockedLookups
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.connectudp.ConnectUdpTest.negative_tunnelLimitsAreEnforced
@@ -6571,6 +6572,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LinkLocalTargetTest.nega
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LocalAddressTest.aPathOnThePreferredAddressDoesNotInheritTheReportedAddress
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LocalAddressTest.aPathOnThePreferredAddressShowsThatAddress
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LocalAddressTest.anAddressLearnedLaterShowsInThePathList
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LocalAddressTest.ownAddressesNameBothPreferredAddressesWhereverTheClientIs
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.LocalAddressTest.ownAddressesNameTheEndpointsAddressOnce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.aPacketReadAfterASleepKeepsTheConnectionOnEverySocket
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.MigrationApiTest.aServerPathDroppedForAFifthAddressClosesItsRuntimeBeforeTheNextEvent

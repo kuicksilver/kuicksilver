@@ -1260,8 +1260,9 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   loopback, private, shared, link-local, multicast, broadcast and 240.0.0.0/4 refused; IPv6 only 2000::/3 less its special
   blocks; mapped, NAT64 and 6to4 addresses judged by their IPv4 address), applied to every resolved address, and the socket
   sends only to the address that passed, so a second DNS answer is never used. A refusal comes before any socket exists.
-  The proxy's own addresses are refused by default (`refuseOwnAddresses`: the address the request's connection reached and
-  the listener's own, also in their IPv4-mapped, NAT64 and 6to4 forms); other addresses of the host (NAT aliases, other interfaces) are added by the operator
+  The proxy's own addresses are refused by default (`refuseOwnAddresses`: the addresses the request's connection reached, on
+  its current path, its other paths and the one it was opened on, the listener's own when it is bound to one, and the server's
+  preferred addresses of both families, wherever the client is; also in their IPv4-mapped, NAT64 and 6to4 forms); other addresses of the host (NAT aliases, other interfaces) are added by the operator
   (`UdpTargetFilter.excluding`, which covers the same embedded forms of an IPv4 address); `AllowAll` is `@DelicateKuicksilverApi`. Strict parsing: the template (RFC 9298 §2) and the target (§3: IP literal or LDH DNS name,
   last label not numeric, ports 1..65535) in one bounded pass; a DATAGRAM capsule is judged by its Context ID before its
   value is buffered, an unknown context or a payload above the link's limit is skipped as it arrives, more than 65527 bytes

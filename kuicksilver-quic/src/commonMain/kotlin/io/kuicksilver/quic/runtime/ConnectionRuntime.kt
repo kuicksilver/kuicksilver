@@ -403,6 +403,9 @@ internal class ConnectionRuntime(
     /** The address the endpoint is bound to, whatever path this connection is on. */
     internal val endpointAddress: InetSocketAddress get() = loop.localAddress
 
+    /** The addresses of the endpoint's preferred-address sockets, one per family offered, whatever path this connection is on. */
+    internal val endpointPreferredAddresses: List<InetSocketAddress> get() = loop.preferredAddresses
+
     override suspend fun addPath(io: DatagramIo): QuicPath = adoptPath(io)
 
     /**

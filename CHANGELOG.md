@@ -1981,8 +1981,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   included (RFC 9000 section 8.2.2). It stayed on the route's choice of source, which on a host with several addresses can be
   one the client does not take answers from. A known address never changes.
 - QUIC server with a preferred address: after a client's move there, `PathInfo.localAddress` and `QuicPath.localAddress` of that path
-  name the preferred address, and a CONNECT-UDP proxy (`refuseOwnAddresses`, RFC 9298 section 7) refuses it as a target together
-  with the address the connection was opened on. They named the original address, and the proxy let the preferred one through.
+  name the preferred address, not the original one.
+- CONNECT-UDP proxy on a server with a preferred address: `refuseOwnAddresses` (RFC 9298 section 7) refuses the preferred
+  addresses of both families as targets, whether the client moved there or not, together with the address the connection was
+  opened on. The proxy let them through.
 - QUIC server on macOS and iOS: a wildcard socket knows every IPv4 address of the host as one to answer from. It kept the
   first 16, and a datagram to a later one was answered from the route's choice of source.
 - QUIC client: `connect` to an IPv6 link-local address (`fe80::/10`) on the accelerated socket, whose addresses carry no zone,

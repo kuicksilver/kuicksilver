@@ -19,6 +19,7 @@ import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.activePath
 import io.kuicksilver.quic.ownAddresses
+import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -56,6 +57,8 @@ class LocalAddressTest {
     private fun connected(
         serverIo: (MemoryNetwork, InetSocketAddress) -> DatagramIo,
         configure: QuicServerConfig.Builder.() -> Unit = {},
+        loops: Int = 1,
+        follows: Boolean = true,
         block: suspend (server: QuicEndpoint, atServer: QuicConnection, atClient: QuicConnection) -> Unit,
     ) = runBlocking<Unit> {
         val net = MemoryNetwork()
@@ -66,6 +69,7 @@ class LocalAddressTest {
                     .Builder()
                     .apply {
                         this.server = QuicServerConfig.Builder(CoreFixtures.server()).apply(configure).build()
+                        this.loops = loops
                         runtime { crypto = KslQuicCrypto }
                         runtime { io = { at -> serverIo(net, at) } }
                     }.build(),
@@ -83,7 +87,12 @@ class LocalAddressTest {
         try {
             withTimeout(30.seconds) {
                 val accepted = async { server.accept() }
-                val c = client.connect(serverAt, QuicClientConfig.Builder(CoreFixtures.client()).build())
+                val transport = quicConfig { migration { followPreferredAddress = follows } }
+                val c =
+                    client.connect(
+                        serverAt,
+                        QuicClientConfig.Builder(CoreFixtures.client()).apply { quic = transport }.build(),
+                    )
                 block(server, accepted.await(), c)
             }
         } finally {
@@ -140,6 +149,29 @@ class LocalAddressTest {
             assertTrue(serverAt in s.ownAddresses, "the endpoint is still bound to its own address: ${s.ownAddresses}")
             if (vip != null) assertTrue(vip in s.ownAddresses, "nor did it lose the one the connection was opened on")
             assertEquals(s.ownAddresses.toSet().size, s.ownAddresses.size)
+        }
+    }
+
+    /**
+     * The preferred addresses are this host's from the start: a client may stay where it is, and moves to one of the two families at
+     * most. A group's loops, each with a view of the preferred sockets, name them too.
+     */
+    @Test fun ownAddressesNameBothPreferredAddressesWhereverTheClientIs() {
+        val v4 = InetSocketAddress("10.0.0.3", 4433)
+        val v6 = InetSocketAddress("2001:db8::3", 4433)
+        for (moves in listOf(false, true)) {
+            for (loops in 1..2) {
+                connected(
+                    { net, at -> net.open(at) },
+                    { preferredAddress = PreferredAddress(v4, v6) },
+                    loops,
+                    moves,
+                ) { _, s, _ ->
+                    if (moves) while (shown(s) != v4) yield()
+                    assertEquals(setOf(serverAt, v4, v6), s.ownAddresses.toSet(), "moves: $moves, loops: $loops")
+                    assertEquals(if (moves) v4 else serverAt, s.ownAddresses.first(), "the current path's first")
+                }
+            }
         }
     }
 

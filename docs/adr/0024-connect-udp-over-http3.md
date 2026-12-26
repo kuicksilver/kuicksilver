@@ -53,8 +53,8 @@ its targets (section 7). A client that wants QUIC through the tunnel needs the t
   It leaves from the address the target sent to: the datagram's destination, which the accelerated socket reports on a
   wildcard bind (`IP_PKTINFO`), else the socket's own address when it is bound to one; a wildcard socket that reports no
   destination (the portable one) sends none (`packetTooBigNoSource`).
-- The proxy refuses its own addresses by default (the address a request's connection reached, the listener's own); the
-  host's other addresses (NAT aliases, other interfaces) are the operator's to add (`UdpTargetFilter.excluding`).
+- The proxy refuses its own addresses by default (the addresses a request's connection reached, the listener's own, the
+  server's preferred addresses); the host's other addresses (NAT aliases, other interfaces) are the operator's to add (`UdpTargetFilter.excluding`).
 - Limits are per client as well as per tunnel: an IPv6 client is its /64, its tunnels share one rate, and a silent
   target's unanswered budget is the client's across tunnels. The system resolver runs at most 16 blocking lookups.
 - The Ktor client keeps tunnelled connections' session tickets per proxy route, never shared with direct connections.

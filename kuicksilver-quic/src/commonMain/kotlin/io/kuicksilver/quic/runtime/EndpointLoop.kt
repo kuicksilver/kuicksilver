@@ -119,6 +119,9 @@ internal class EndpointLoop private constructor(
     /** The preferred-address sockets; emptied when the preferred address goes down ([dropPreferred]). Loop dispatcher only. */
     internal var preferredIos: List<DatagramIo> = preferredIos
 
+    /** The addresses of [preferredIos], still this host's once the preferred address went down; any thread. */
+    internal val preferredAddresses: List<InetSocketAddress> = preferredIos.map { it.localAddress }
+
     /** The accelerated sockets of this loop alone, for [stats] on any thread (a group's shared ones are its dispatchers'). */
     private val zoneless: List<ZonelessAddresses> = (preferredIos + io).filterIsInstance<ZonelessAddresses>()
 
