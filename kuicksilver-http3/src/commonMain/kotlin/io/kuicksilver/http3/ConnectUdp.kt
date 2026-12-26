@@ -169,7 +169,8 @@ public interface UdpTunnel {
  * before anything is sent (section 2), and so is the target (section 3): [IllegalArgumentException] otherwise. Any answer
  * other than a 2xx fails the call with [Http3Exception.ConnectRejected], whose headers carry the proxy's `proxy-status`
  * (section 3.5: "Any response other than a successful response indicates that the request has failed"); a server without
- * Extended CONNECT fails it with [Http3Exception.Settings]. Datagrams may be sent once this returns.
+ * Extended CONNECT fails it with [Http3Exception.Settings]. Datagrams may be sent once this returns. Neither the wait for
+ * the peer's SETTINGS nor the one for its answer has a bound of its own: bound the call (`withTimeout`).
  *
  * [closeTimeout] bounds [UdpTunnel.close].
  */
