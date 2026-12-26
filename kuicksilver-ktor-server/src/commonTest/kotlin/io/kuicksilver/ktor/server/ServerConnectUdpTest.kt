@@ -217,8 +217,13 @@ class ServerConnectUdpTest {
                 }
             try {
                 h3(port) { c ->
+                    // a plain request, read to its end: `connectUdp` stops the stream at the 501, which may cut the response
+                    val connect =
+                        http3Request("CONNECT", "server.test", "/.well-known/masque/udp/127.0.0.1/9/") { protocol = "connect-udp" }
                     for (status in statuses) {
-                        assertEquals(501, assertFailsWith<Http3Exception.ConnectRejected> { c.connectUdp(template, "127.0.0.1", 9) }.status)
+                        val r = withTimeout(10.seconds) { c.request(connect) }
+                        assertEquals(501, r.status, "$status")
+                        assertEquals(0, withTimeout(10.seconds) { r.body.readFullBody() }.size, "$status")
                         assertNull(withTimeout(10.seconds) { responses.receive() }.exceptionOrNull(), "$status")
                     }
                 }
