@@ -213,7 +213,7 @@ The Ktor server engine can watch the CA file too: `tls { clientCaFile(path); rel
 
 A server's `sniSelector` chooses each handshake's identity from the ClientHello (RFC 6066 section 3), over TCP
 (`TlsConnection`) and QUIC (`QuicTlsSession`, HTTP/3) alike. It sees a `ClientHelloInfo` (the server name, null without
-SNI; the ALPN offer; the signature schemes) while the handshake is paused, and returns a
+SNI, in lower case and without a final dot, so compare it with lower-case names; the ALPN offer; the signature schemes) while the handshake is paused, and returns a
 `ServerTlsOverride(identity, alpn, clientAuth, trust)` (with `ocspStapling` and `keyExchangeGroups`, experimental) or
 null:
 
@@ -367,7 +367,19 @@ ship your roots with `TrustConfig.AnchoredCa`.
 `TrustConfig.Tofu` stores the first key seen for a name. When several connections reach a new name at once, the first to
 complete its handshake stores its key and the others must have the same, or they fail with `PinMismatch`. Within a process
 Kuicksilver sees to that for each `TofuStore` instance; a store that several processes or instances write to must refuse
-(throw from) a `put` for a name that has another pin by then.
+(throw from) a `put` for a name that has another pin by then; the connection then fails with `PinMismatch` as well.
+
+The store's names are host names without a port, so all services of a host share one key; a host whose services have keys of
+their own needs a `TofuStore` for each. An IPv6 address has one name, the text RFC 5952 recommends (`2001:db8::1`, no
+brackets), however the URL spells it. Up to 0.3.0-rc1 the store was given the URL's spelling. An entry of that time is still
+found: when the store has none under the address's name, it is asked for the spelling of the connection and for the
+address's usual spellings, at most 134 (no `::` or one for any run of zero groups; leading zeros in all groups, in none, or
+in the non-zero groups up to one of them, as in `2001:0db8::1`; the last 32 bits in hex or as an IPv4 address), and the key found
+is stored under the address's name once a handshake with it completed. Only a spelling that pads otherwise
+(`2001:db8:0:00::1`) is not found from another one; if your store may hold one, rename it to `HostName.normalize(name).value`.
+Kuicksilver deletes nothing: the older entry stays and decides again if the new one goes, so to rename an entry or to
+forget a host, delete the older spelling too. The lookups run one after another within the handshake and count in its
+timeout and in the Ktor client's connect timeout; keep the names in memory if one lookup is slow.
 
 `TrustConfig.Custom` hands trust to your verifier and still
 runs the shared name check afterwards (it is marked `@DelicateKuicksilverApi` for that reason).

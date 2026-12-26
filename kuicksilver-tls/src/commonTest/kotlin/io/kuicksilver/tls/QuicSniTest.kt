@@ -103,6 +103,45 @@ class QuicSniTest {
         }
     }
 
+    /**
+     * RFC 6066 section 3: "DNS hostnames are case-insensitive", "without a trailing dot". The selector and what the server
+     * holds requests to get one spelling of a name, whatever the client sent; only ASCII case and one final dot go.
+     */
+    @Test fun theSelectorSeesOneSpellingOfAName() {
+        val sent =
+            listOf(
+                "SERVER.TEST" to "server.test",
+                "server.test." to "server.test",
+                "Server.Test." to "server.test",
+                "server.test.." to "server.test.",
+                " server.test" to " server.test",
+                "\u212aey.test" to "\u212aey.test", // KELVIN SIGN: lower case k in Unicode, no ASCII letter
+                "." to ".",
+            )
+        for ((wire, expected) in sent) {
+            val seen = ArrayList<String?>()
+            sniSpellingForTest = { wire }
+            try {
+                val p =
+                    handshake(
+                        Fixtures.client(),
+                        server { h ->
+                            seen += h.serverName
+                            ServerTlsOverride(a)
+                        },
+                    )
+                try {
+                    assertEquals(listOf<String?>(expected), seen, "'$wire'")
+                    assertEquals(expected, p.s.sniSelectedFor, "'$wire'")
+                } finally {
+                    p.close()
+                }
+            } finally {
+                sniSpellingForTest = null
+            }
+        }
+    }
+
     /** RFC 6066 section 3: a ClientHello for an address carries no server_name; the selector sees null and the default answers. */
     @Test fun noSniUsesTheDefaultIdentity() {
         val names = ArrayList<String?>()

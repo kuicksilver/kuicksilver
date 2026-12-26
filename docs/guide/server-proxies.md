@@ -29,7 +29,7 @@ The host is checked as a client checks it: against the subjectAltName of the cer
 The port is not checked: a certificate names none. On a connector with an `sniSelector`, which may give each name its own
 certificate, client-certificate requirement and trust, a request must also be for the name the connection was set up for
 (its SNI name, or an IP address when the client sent no SNI), so a request cannot reach a name that requires a client
-certificate over a connection that asked for none. So a certificate must name every host the server is reached under,
+certificate over a connection that asked for none. That holds for an HTTP/1.1 `CONNECT` too, by its target. So a certificate must name every host the server is reached under,
 `localhost` and the addresses included where clients use them.
 
 Behind a gateway that terminates TLS and forwards requests for names the certificate here does not carry (it re-encrypts

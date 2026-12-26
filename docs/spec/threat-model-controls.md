@@ -135,7 +135,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>261 controls in 67 test classes</summary>
+<details><summary>274 controls in 68 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_anEvaluationThatThrowsIsARejection`, `negative_pinsNeverReplaceThePlatformBase`
@@ -144,9 +144,10 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ChainSecurityLevelTest`: `negative_chainTooLongIsUnknownIssuerWithItsAlert`, `negative_platformPathWithGenericAlertsSendsHandshakeFailure`
 - `ClientAlertJdkServerTest`: `negative_aJdkServerReadsTheAlertOfAClientThatRefusesItsCertificate`
 - `ClientCaFileWatcherTest`: `negative_bundleWithoutAValidCertificateKeepsOldAndWarnsOnce`
-- `ClientHostPinsTest`: `negative_aMismatchFailsOnEveryProtocolNamingTheHostAndTheChain`, `negative_aRedirectMeetsTheNewHostsPins`, `negative_aResumedConnectionIsHeldToThePins`, `negative_aTunnelCarriesTheOriginsPinsAndTheProxyHopItsOwn`, `negative_anAltSvcAlternativeMeetsTheOriginsPins`, `negative_anHttpsRecordTargetMeetsTheOriginsPins`, `negative_coalescingNeedsEqualPins`, `negative_h2CoalescesOnlyHostsWithEqualPins`, `negative_h3CoalescesOnlyHostsWithEqualPins`, `negative_noSpellingOfAPinnedHostEscapesThePins`, `negative_pinsNeverReplaceTheTrust`, `negative_pinsOnTofuOrCustomAreRefused`, `negative_pinsWithAPinnedTrustAreRefused`, `negative_proxyPinsWithAPinnedProxyTrustAreRefused`, `negative_theScopeIsLeafByDefault`, `negative_zeroRttIsHeldToThePins`
+- `ClientHostPinsTest`: `negative_aMismatchFailsOnEveryProtocolNamingTheHostAndTheChain`, `negative_aRedirectMeetsTheNewHostsPins`, `negative_aResumedConnectionIsHeldToThePins`, `negative_aTunnelCarriesTheOriginsPinsAndTheProxyHopItsOwn`, `negative_aZonedAddressMeetsTheAddressesPins`, `negative_anAltSvcAlternativeMeetsTheOriginsPins`, `negative_anHttpsRecordTargetMeetsTheOriginsPins`, `negative_coalescingNeedsEqualPins`, `negative_h2CoalescesOnlyHostsWithEqualPins`, `negative_h3CoalescesOnlyHostsWithEqualPins`, `negative_noSpellingOfAPinnedHostEscapesThePins`, `negative_pinsNeverReplaceTheTrust`, `negative_pinsOnTofuOrCustomAreRefused`, `negative_pinsWithAPinnedTrustAreRefused`, `negative_proxyPinsWithAPinnedProxyTrustAreRefused`, `negative_theScopeIsLeafByDefault`, `negative_zeroRttIsHeldToThePins`
 - `ClientTls12JdkServerTest`: `negative_pinsHoldOverTls12`
 - `ClientTls12KslServerTest`: `negative_pinsHoldOverTls12`
+- `ClientTofuAddressTest`: `negative_aTofuKeyHoldsForEverySpellingOfAnAddress`, `negative_http3KnowsAnAddressByOneName`, `negative_theTlsLayerWritesAnAddressAsTheOriginsDo`
 - `DetachedVerifierTest`: `negative_aCallCancelledBeforeItsThreadNeverRuns`, `negative_aCancelledCallerDoesNotWaitForTheVerifier`, `negative_theHandshakeDeadlineDoesNotWaitForTheVerifier`
 - `EngineMainTest`: `negative_clientAuthKeyWithoutTheIdentityFilesRefused`
 - `GivenUpConnectionTest`: `negative_aCallerCancelledAfterTheHandshakeSendsAnAlertOrCloseNotify`, `negative_aClientThatMissesThePinsReadsAnAlertUnderBothVersions`, `negative_aContextCancelledAfterTheHandshakeSendsAnAlertOrCloseNotify`, `negative_aDeadlineThatPassesAfterTheHandshakeSendsAnAlertOrCloseNotify`, `negative_aFirstContactRefusedAsItIsStoredNamesItsAlertOrSendsCloseNotify`, `negative_aJobThatEndsWithTheHandshakeSendsAnAlertOrCloseNotify`, `negative_aRefusalReachesThePeerOverANarrowTransport`, `negative_aServerThatMissesThePinsReadsAnAlertUnderBothVersions`, `negative_aServersDeadlineThatPassesAfterTheHandshakeSendsAnAlertOrCloseNotify`, `negative_aServersRefusalAfterTheHandshakeNamesItsAlertOrSendsCloseNotify`, `negative_aStoreThatFailsAfterTheHandshakeEndsWithAnAlertOrCloseNotify`
@@ -154,7 +155,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `H1CloseNotifyRuleTest`: `negative_aResponseRecordTheClientCannotDecryptEndsWithItsAlertAndAFin`, `negative_aWebSocketCloseThatCannotSendCloseNotifyResetsTheConnection`, `negative_anOrderlyClosePastItsBoundResetsTheConnection`
 - `HandshakeTest`: `negative_serverDefersOneRttUntilFinished`
 - `HostMatchTest`: `negative_aNameOutsideAsciiMatchesNothing`, `negative_commonNameIsNeverUsed`, `negative_dnsNameSpellingAnAddressIsNoIpId`, `negative_ipv4WithLeadingZerosIsNoAddress`, `negative_matchesWhatOpenSslMatches`, `negative_namesAndAddressesTheLeafDoesNotCarry`, `negative_partialWildcardMatchesNothing`
-- `HostNameTest`: `negative_nonAsciiHostRejected`, `negative_sloppyIdentifiersRejected`
+- `HostNameTest`: `negative_anIpv6AddressHasOneSpelling`, `negative_nonAsciiHostRejected`, `negative_sloppyIdentifiersRejected`
 - `HostPinsTest`: `negative_badPatternsAreRefused`, `negative_badPinsAreRefusedWithTheReason`, `negative_hostSpellingsDoNotEscapeThePins`
 - `HttpPairSuite`: `negative_untrustedServerIsRefused`
 - `IdentityFileWatcherTest`: `negative_expiredChainKeepsOldAndWarnsOnce`
@@ -195,7 +196,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `TlsTransportEndTest`: `negative_aReadChannelOpenedAfterTheOutputFailedIsNoLocalClose`, `negative_aWriteAfterTheInputFailedIsNoLocalClose`, `negative_channelsOpenedAfterTheInputFailedAreNoLocalClose`
 - `TlsWriteFailureTest`: `negative_aCancelledTransportInputFailsTheInputWithATlsException`, `negative_aCancelledTransportOutputFailsTheOutput`, `negative_aCancelledTransportOutputMetByTheDrainerFailsBothChannels`, `negative_aFailedOutputOverAFullTransportIsBounded`, `negative_aTransportCancelledDuringTheHandshakeIsATlsFailure`, `negative_anOutputCancelledUnderHeldInputEndsTheInputWithItsCause`, `negative_anOutputCancelledWithACancellationFailsTheConnection`, `negative_plaintextReceivedBeforeAFailedDrainIsDelivered`, `negative_plaintextReceivedBeforeAFailedWriteIsDelivered`, `negative_whatAServerReceivedBeforeAFailedDrainIsDelivered`
 - `TofuCommitTest`: `negative_tcpStoreThatFailsFailsTheConnection`
-- `TofuOverlapTest`: `negative_aFirstContactWaitsForTheOneBeingStored`, `negative_aStoreThatCannotBeReadAgainFailsTheConnection`, `negative_aTcpConnectionWithAnotherKeyThanTheOneStoredMeanwhileFails`, `negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey`
+- `TofuOverlapTest`: `negative_aFailedPutWithoutAnotherKeyIsTheStoresFailure`, `negative_aFirstContactWaitsForTheOneBeingStored`, `negative_aKeyAnotherWriterStoredMeanwhileIsAMismatch`, `negative_aKeyUnderAnOlderSpellingIsNoFirstContact`, `negative_aStoreThatCannotBeReadAgainFailsTheConnection`, `negative_aTcpConnectionWithAnotherKeyThanTheOneStoredMeanwhileFails`, `negative_anIrregularSpellingIsFoundByItself`, `negative_anOlderEntryDoesNotReplaceANewerKey`, `negative_oneKeyForEverySpellingOfAnAddress`, `negative_theAddressesOwnEntryDecides`, `negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey`, `negative_theUsualSpellingsOfAnAddressAreAskedFor`
 - `TofuRuntimeTest`: `negative_aConnectionClosedAtOncePinsItsKeyAndAnotherKeyIsRefused`, `negative_aStoreThatFailsFailsTheConnection`, `negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout`
 - `TrailingBytesVerifyTest`: `negative_aLongerThanMinimalOuterLengthIsRefused`, `negative_applicationVerifierIsNotAskedAboutBytesAfterACertificate`, `negative_platformTrustRefusesBytesAfterACertificate`
 - `TrustConfigTest`: `negative_pinnedOverExpectedNameCustomIsConfigError`
@@ -461,13 +462,13 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-18"></a>3.18 Fallback to TCP and protocol confusion (RFC 9308 §2, §17; RFC 9114 §10.2)
 
-<details><summary>23 controls in 9 test classes</summary>
+<details><summary>25 controls in 9 test classes</summary>
 
 - `AltSvcTest`: `negative_inMemoryStoreClearForgetsEverything`
 - `CleartextPolicyHostTest`: `negative_aHostBeginningWithADotIsRefused`, `negative_aLiteralThatDoesNotParseFails`, `negative_aNonAsciiNameIsRefused`, `negative_otherIpv4EmbeddingsStayIpv6`
 - `ClientH1Test`: `negative_aNonAsciiHostIsRefusedBeforeThePolicyIsAsked`, `negative_aRuleForAnIpv4AddressHoldsForItsMappedLiteral`, `negative_aRuleForAnIpv6AddressHoldsForEverySpellingOfIt`, `negative_anAmbiguousNumericHostIsRefusedBeforeThePolicyIsAsked`, `negative_h3OnlyRefusesHttpUrls`
 - `ClientWebTransportTest`: `negative_plainHttpRefused`
-- `FileAltSvcStoreTest`: `negative_clearRemovesEveryOriginOnDisk`, `negative_networkIdSurvivesANewInstance`
+- `FileAltSvcStoreTest`: `negative_clearRemovesEveryOriginOnDisk`, `negative_networkIdSurvivesANewInstance`, `negative_nothingIsReadBehindAnOriginWithAZone`, `negative_whatNoRecordCanHoldIsNotWritten`
 - `Http3EndpointAlpnTest`: `negative_clientRefusesServerThatChoseAnotherProtocol`
 - `ServerSniTcpAlpnTest`: `negative_aClientWithoutAlpnIsRefusedForANameWithoutHttp11`, `negative_anH2NameWithoutH3GetsNoAltSvcFrame`, `negative_anH3OnlyNameIsRefusedOverTcpWithNoApplicationProtocol`, `negative_h3IsNeverSelectedOverTcp`
 - `ServerTls12JdkClientTest`: `negative_aTls12ClientWithoutAlpnIsRefusedForANameWithoutHttp11`
@@ -490,7 +491,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-20"></a>3.20 HTTP/1.1 framing and proxies (RFC 9112 §6, §11; RFC 9110 §9.3.6, §11.7.2)
 
-<details><summary>227 controls in 66 test classes</summary>
+<details><summary>230 controls in 67 test classes</summary>
 
 - `ChunkedBodyTest`: `negative_bareLfInTrailersOnlyWhereAllowed`, `negative_malformedBodyIsNoTruncation`, `negative_malformedTrailerLinesAreRejected`, `negative_obsFoldInTrailersOnlyWhereAccepted`, `negative_trailerSectionOverTheLimitIsRejected`, `negative_truncatedBodyIsThePeersEnd`, `negative_whitespaceBeforeTheLineEndIsRejected`
 - `ClientBodyCancellationTest`: `negative_aBodyThatCancelsItselfFailsTheCallWithItsReasonH1`, `negative_aCancelledCallWithABodyStaysCancelledH1`
@@ -528,7 +529,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `JobCancellationCauseTest`: `negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH1`, `negative_aCancelledCallsBodyFailsInAReaderThatReadsOnAfterTheCallH3`, `negative_aCancelledCallsBodyFailsInAnotherReaderH1`, `negative_aCancelledCallsBodyFailsInAnotherReaderH3`, `negative_aChunkedUploadCutByAJobCancellationGetsNoLastChunk`, `negative_aChunkedUploadCutByAJobCancellationKeepsItsCauseAgainstTheEncodersCancellation`, `negative_anUploadCutByAJobCancellationIsNotCompleteH1`, `negative_anUploadCutByAJobCancellationIsResetH3`
 - `OwnResponseFieldsTest`: `negative_a400OfThisLayerCarriesThem`, `negative_a431OfThisLayerCarriesThem`, `negative_theApplicationsFieldIsNotDoubled`
 - `ProxyBasicCredentialsTest`: `negative_colonInUserIdOrControlCharactersAreRefusedForBasic`
-- `ProxyResolverTest`: `negative_aDotlessNumericHostIsNotLocalToWinInet`, `negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules`, `negative_aMappedHostMeetsItsIpv4Entries`, `negative_brokenPercentEncodingInUserInfoKeepsTheSecretOutOfTheMessage`, `negative_isIpLiteralTakesTheOneParser`, `negative_textBeforeColonSlashSlashThatIsNoSchemeIsNotRepeated`, `negative_theLoopbackRuleTakesTheResolutionsLocalhostNames`, `negative_theProxyRulesTakeTheConnectPathsLiterals`
+- `ProxyResolverTest`: `negative_aBypassEntryCoversEverySpellingOfItsHost`, `negative_aDotlessNumericHostIsNotLocalToWinInet`, `negative_aLeadingZeroOctetIsNoLiteralToTheProxyRules`, `negative_aMappedHostMeetsItsIpv4Entries`, `negative_aPacScriptGetsOneSpellingOfAHost`, `negative_brokenPercentEncodingInUserInfoKeepsTheSecretOutOfTheMessage`, `negative_isIpLiteralTakesTheOneParser`, `negative_textBeforeColonSlashSlashThatIsNoSchemeIsNotRepeated`, `negative_theLoopbackRuleTakesTheResolutionsLocalhostNames`, `negative_theProxyRulesTakeTheConnectPathsLiterals`
 - `ReadEndAfterSendFailureTest`: `negative_anEndReadAfterAFailedSendFailsTheReadChannelAfterItsBytes`, `negative_anEndReadDuringTheFailingSendWaitsForIt`
 - `ReadLoopCancellationTest`: `negative_aCancelledTcpReadLoopFailsTheReadSide`
 - `ReadSideFailureTest`: `negative_aResetTheReadGetsKeepsTheBytesReceivedBefore`, `negative_anAbortSendsNoFinAheadOfItsReset`
@@ -553,6 +554,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerResponseLengthTest`: `negative_aLengthWithoutItsContentIsNoCompleteResponse`, `negative_lengthsThatDisagreeNeverGoOut`, `negative_noResponseWithoutALengthOnAConnectionThatGoesOn`
 - `ServerSentFieldsTest`: `negative_aClientSendsNoFieldAgainstTheGrammar`, `negative_aClientSendsNoMethodAgainstTheGrammar`, `negative_aServerSendsNoFieldAgainstTheGrammar`
 - `Socks5Test`: `negative_authReplyVersionMustBe1`, `negative_socksEmptyPasswordRejected`, `negative_socksNoAcceptableMethodFails`, `negative_socksReplyNonZeroReservedFails`, `negative_socksUnofferedMethodFails`, `negative_truncatedReplyFails`
+- `SystemProxyJvmTest`: `negative_nonProxyHostsCoverEverySpellingOfAHost`
 - `TcpSocketContractTest`: `negative_aReadLoopCancelledOnItsOwnFailsTheReadSide`
 - `TcpSocketsNativeTest`: `negative_aFailedSelectFailsTheReadChannel`, `negative_aResetFailsTheReadChannel`
 - `TlsCloseNotifyRuleTest`: `negative_aClientStillOpenGetsNoEndFromTheServersByte`
@@ -704,12 +706,12 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ### <a id="s3-23-2"></a>3.23.2 Connection coalescing on the client (RFC 9113 §9.1.1, RFC 9114 §3.3; CWE-295, CWE-346)
 
-<details><summary>20 controls in 4 test classes</summary>
+<details><summary>28 controls in 4 test classes</summary>
 
 - `ClientH3ConnectionReuseTest`: `negative_alternativeOfAnotherAddressIsNotReused`, `negative_originsAtOneAddressGetAConnectionAndTlsConfigurationEach`
 - `ConnectionReuseTest`: `negative_noChainOrAServerConfigurationIsRefused`
 - `ServerIdentityReloadTest`: `negative_misdirectedCheckUsesEachConnectionsOwnLeaf`
-- `ServerMisdirectedRequestTest`: `negative_h1CertificateChosenBySniIsTheOneChecked`, `negative_h1HostTheCertificateDoesNotNameGets421`, `negative_h1HostsTheCertificateDoesNotName`, `negative_h1HttpTargetForStricterSniPolicyGets421`, `negative_h1HttpTargetOnTlsConnectionIsChecked`, `negative_h1MisdirectedNeverRunsTheApplicationPipelines`, `negative_h1MisdirectedWithContentThenPipelinedRequest`, `negative_h1MisdirectedWithExpectContinueSendsNo100AndCloses`, `negative_h1RequestForAnotherSniPolicyOnStrictConnectionGets421`, `negative_h1RequestForStricterSniPolicyOnLaxConnectionGets421`, `negative_h2CoalescedRequestGets421AndConnectionStaysUsable`, `negative_h2HttpSchemeOnTlsConnectionIsChecked`, `negative_h2RequestForAnotherSniPolicyGets421`, `negative_h3CoalescedRequestGets421AndConnectionStaysUsable`, `negative_h3RequestForAnotherSniPolicyGets421`, `negative_plainConnectorRejectsAbsoluteFormHttps`
+- `ServerMisdirectedRequestTest`: `negative_aResumedConnectionServesItsOwnNameOnly`, `negative_h1AbsoluteFormOfAnySchemeIsForItsAuthority`, `negative_h1CertificateChosenBySniIsTheOneChecked`, `negative_h1ConnectForAnotherSniPolicyGets421`, `negative_h1ConnectIsForItsTargetAndNotForItsHost`, `negative_h1HostTheCertificateDoesNotNameGets421`, `negative_h1HostsTheCertificateDoesNotName`, `negative_h1HttpTargetForStricterSniPolicyGets421`, `negative_h1HttpTargetOnTlsConnectionIsChecked`, `negative_h1MisdirectedNeverRunsTheApplicationPipelines`, `negative_h1MisdirectedWithContentThenPipelinedRequest`, `negative_h1MisdirectedWithExpectContinueSendsNo100AndCloses`, `negative_h1PolicyOfANameHoldsForEverySpellingOfTheSni`, `negative_h1RequestForAnotherSniPolicyOnStrictConnectionGets421`, `negative_h1RequestForStricterSniPolicyOnLaxConnectionGets421`, `negative_h1TargetUriWithoutAHostGets421`, `negative_h2CoalescedRequestGets421AndConnectionStaysUsable`, `negative_h2HttpSchemeOnTlsConnectionIsChecked`, `negative_h2PolicyOfANameHoldsForEverySpellingOfTheSni`, `negative_h2RequestForAnotherSniPolicyGets421`, `negative_h3CoalescedRequestGets421AndConnectionStaysUsable`, `negative_h3PolicyOfANameHoldsForEverySpellingOfTheSni`, `negative_h3RequestForAnotherSniPolicyGets421`, `negative_plainConnectorRejectsAbsoluteFormHttps`
 
 </details>
 

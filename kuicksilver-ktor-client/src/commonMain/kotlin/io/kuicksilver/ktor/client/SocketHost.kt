@@ -48,6 +48,54 @@ private fun percentDecoded(text: String): String {
 }
 
 /**
+ * [host] (a URL host) as the client's own rules compare it: proxy bypass lists, [HostPort] entries, what a proxy script or
+ * the system's proxy settings are asked about, the cleartext policy's and the pins' addresses, one connecting WebSocket per
+ * host. One text for one remote host, so that a rule for it cannot be missed by another spelling:
+ * - an address in any form the client connects to without a lookup ([literalAddressOf]) as a dotted quad or in the text RFC
+ *   5952 recommends, without brackets and without its zone (which is this host's own, [wireHost]), an IPv4-mapped one as the
+ *   IPv4 address the connection goes to;
+ * - a name in lower case (ASCII letters) without one final dot, as DNS and the TLS layer compare it.
+ *
+ * It never goes on the wire, and it is no key of a connection: a certificate tells an IPv4-mapped address from the IPv4
+ * one, a socket one zone from another, and an origin `a.test.` from `a.test` ([canonicalHost]).
+ */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class) // TcpAddress.hostText
+internal fun policyHost(host: String): String {
+    val bare = socketHost(host)
+    literalAddressOf(bare)?.let {
+        return io.kuicksilver.ktor.network
+            .TcpAddress(unmapped(it), 0)
+            .hostText
+    }
+    return asciiLowercase(bare).removeSuffix(".")
+}
+
+/**
+ * [host] (a URL host) as origins and pooled connections are told apart, a host that can be used as one: a name in lower case
+ * (ASCII letters, RFC 6454 section 4), its final dot kept (`example.com.` and `example.com` are two origins), an IPv6 address
+ * in brackets in the text RFC 5952 recommends, an IPv4-mapped one an address of its own, its zone kept as given behind
+ * [zoneMark]: the default is a URL's, so that [socketHost] of the result is the host given.
+ */
+@OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class) // TcpAddress.hostText
+internal fun canonicalHost(
+    host: String,
+    zoneMark: String = "%25",
+): String {
+    val raw = socketHost(host)
+    if (':' !in raw) return asciiLowercase(raw)
+    // the zone (an interface name, `%eth0`) is split off first and keeps its case
+    val zoneAt = raw.indexOf('%')
+    val zone = if (zoneAt >= 0) zoneMark + raw.substring(zoneAt + 1) else ""
+    val literal = asciiLowercase(if (zoneAt >= 0) raw.substring(0, zoneAt) else raw)
+    val ip = parseIpLiteral(literal)?.takeIf { it.size == 16 } ?: return "[$literal$zone]"
+    val text =
+        io.kuicksilver.ktor.network
+            .TcpAddress(ip, 0)
+            .hostText
+    return "[$text$zone]"
+}
+
+/**
  * [host] (a URL host) as it goes in a request: in Host, `:authority`, a CONNECT target, the absolute-form, so to a server
  * or a proxy. An IPv6 literal goes without its zone: a zone identifier has meaning only on the node that wrote it (RFC
  * 4007 section 6; RFC 9844, which obsoletes RFC 6874's zones in URIs). Accepting a zone in a URL host at all is a

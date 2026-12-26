@@ -93,7 +93,10 @@ public abstract class KuicksilverEventListener {
         h3Failure: Throwable?,
     ) {}
 
-    /** [request] goes to the HTTP/3 alternative [alternative] (`host:port`) the origin announced with `Alt-Svc` (RFC 7838). */
+    /**
+     * [request] goes to the HTTP/3 alternative [alternative] (`host:port`, an IPv6 address in brackets) the origin announced
+     * with `Alt-Svc` (RFC 7838).
+     */
     public open fun altSvcUsed(
         request: HttpRequestData,
         alternative: String,

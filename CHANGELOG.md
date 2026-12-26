@@ -113,6 +113,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Ktor client: the system's proxy settings and a PAC script are asked about a host in one spelling: an address as
+  browsers write it (`10.1` is `10.0.0.1`, an IPv6 address in the text RFC 5952 recommends, without a zone), an
+  IPv4-mapped one as IPv4, a name in lower case without a final dot. An exception or an `http.nonProxyHosts` entry
+  written that way holds for every spelling in a URL. One written another way (`[2001:db8:0:0:0:0:0:1]`,
+  `git.corp.test.`) matched a URL with that same spelling and matches none now: write it as above.
 - Ktor 3.6.3 (was 3.6.1). Its fixes that reach an application on these engines: a redirect to another host no longer
   carries the `Cookie` header and other sensitive headers (KTOR-9905), a crash at start on Android that 3.6.1 brought is gone
   (KTOR-10160), and installing two WebSocket extensions that use the same RSV bit fails at once (KTOR-3145). Ktor's own
@@ -267,6 +272,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   request on it. Such a request was not sent, so it goes on another connection, or waits for a free stream within the
   connect timeout, whatever its method, at most twice. If its streamed body has already been read from, it fails with
   `RequestBodyConsumedException`.
+- QUIC: a UDP port in use no longer logs "accelerated UDP socket refused ... no QUIC server without it" at `Warn`. A
+  server on port 0 tries another pair of ports then, and serves HTTP/3; the once-per-process warning is kept for an
+  accelerated socket that was refused itself.
+- Ktor client: WebSockets to one address in several spellings connect one after the other also through a proxy that
+  resolves names, as RFC 6455 section 4.1 asks for one remote host.
+- Ktor client: an IPv6 address has one HTTP/3 connection, one mark as a broken alternative and one resumption backoff
+  however a URL spells it (`https://[2001:db8::1]/`, `https://[2001:DB8:0::1]/`), as its HTTP/1.1 and HTTP/2
+  connections had. Diagnostics and log lines write an IPv6 alternative in brackets (`[2001:db8::1]:443`).
+- Ktor client: `HostPort` (`http3 { hints }`, `http2 { priorKnowledge }`, `http1 { knownServers }`) compares hosts, not
+  spellings: `HostPort("2001:db8::1", 443)` covers `https://[2001:db8::1]/`, which it did not without the brackets, and
+  another form of an address or a final dot of a name makes no difference.
+- Ktor client on Windows: an entry of the system's proxy bypass list covers its host however the URL spells it, as an
+  entry of `no_proxy` does (`git.corp.test.`, `10.1` and `[::ffff:10.0.0.1]` for `10.0.0.1`, an IPv6 address in
+  another spelling), and an entry may have an IPv6 address in brackets.
 - Ktor client: in a build without ECH (a system OpenSSL) the `ech` parameter of HTTPS records is ignored: a request whose
   endpoints all have one falls back to the origin, and does not wait for the records longer than
   `network { httpsRecordWait }` (RFC 9848 section 5.1 is for ECH-capable clients).
@@ -465,6 +484,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   key for it. The first to complete its handshake stores its key; another must have the same key, or it fails with
   `VerifyReason.PinMismatch`, and the stored key stays. `TofuStore.get` is therefore called a second time right before
   `put`. A store that several processes or instances write to must refuse a `put` for a name that has another pin.
+  When it does, `get` is asked once more and the connection fails with `PinMismatch` too.
 - TLS: the handshake's deadline and a cancellation no longer wait for a platform verifier that is waiting for the network
   (Windows' chain building, a JDK trust manager that checks revocation, a manager given to
   `TrustConfig.fromTrustManager`). The attempt fails when its time is up, and the verifier's call ends by itself, on
@@ -2090,6 +2110,28 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Security
 
+- Ktor server over HTTP/1.1: a request is for its request-target, whatever its Host field says (RFC 9112 sections 3.2.2
+  and 3.3). A CONNECT is judged by the authority it names, with or without a Host field, and so is an absolute-form target
+  of any scheme (before, only `http` and `https`): the 421 check, the replay check and the application's
+  `call.request.local` host, port and uri use the same authority. An absolute URI that names no host (`urn:x`) gets 421,
+  `http:/x`, and `ws` and `wss` targets with userinfo or without a host, get 400, and `wss` over a plain connection gets
+  421 as `https` does.
+- TLS and Ktor client: `HostName.normalize` writes an IPv6 address in the text RFC 5952 recommends (`[2001:DB8:0::1]` is
+  `2001:db8::1`; an IPv4-mapped address stays an IPv6 one), so `TrustConfig.Tofu`, cached TLS sessions and a verifier's
+  `serverName` know an address by one name however a URL spells it. A key a `TofuStore` has under another usual
+  spelling of the address, `2001:0db8::1` among them, is found and then stored under that name; see `TofuStore` for the
+  forms that are not.
+- Ktor client: an IPv6 zone in a URL (`[fe80::1%25en0]`) may hold only ASCII letters, digits, `-`, `.`, `_` and
+  `~`, also where it is percent-encoded; any other character is refused with an `IOException` before a route is chosen.
+  This is the engine's own restriction (RFC 6874 let a zone have any, encoded). An interface whose name has another one, a
+  space for example, is reached by its number: `[fe80::1%254]` for number 4.
+  `FileAltSvcStore` writes only records it would read back, so an origin with a zone is kept in memory only, and reads
+  nothing after an origin with a zone in a file an earlier version wrote.
+- TLS servers with an `sniSelector`: `ClientHelloInfo.serverName` is the client's server name in lower case and without a
+  final dot (RFC 6066 section 3: "DNS hostnames are case-insensitive"), over TCP and QUIC, so the settings a selector gives
+  a name, a client certificate included, apply however the client spells it. The check that answers 421 to a request for
+  another name compares the same text, session tickets are bound to it, and the check covers an HTTP/1.1 `CONNECT`. A
+  selector whose `else` branch answers `null` was not affected.
 - Ktor client: a host's `tls { ech { configLists } }` entry is offered also when the HTTPS record its connection goes to has
   an `ech` parameter without an ECHConfig this client can use, over TCP and QUIC, for WebSockets and WebTransport sessions,
   through proxies and in 0-RTT. Such a record's `ech` counts as none; a usable one still goes before the entry.

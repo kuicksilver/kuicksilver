@@ -324,6 +324,10 @@ private fun checkRequestTarget(
         refuse("Invalid characters in the request-target")
     }
     if (!ascii || !isAbsoluteUri(target)) refuse("The request-target is no origin-form and no absolute-URI")
+    // `http:/x`: the scheme's URIs have an authority (RFC 9110 sections 4.2.1 and 4.2.2, RFC 6455 section 3)
+    if (isWebScheme(target.substringBefore(':').lowercase()) && splitAbsoluteForm(target) == null) {
+        refuse("No authority in an absolute-form target")
+    }
     return null
 }
 
@@ -426,7 +430,7 @@ private fun isPathAndQuery(s: String): Boolean {
 
 /**
  * absolute-URI = scheme ":" hier-part [ "?" query ] (RFC 3986 section 4.3): a scheme, then either `//` an authority
- * (userinfo, which RequestFraming refuses for http and https, `@` a Host-like `uri-host [ ":" port ]`) and a path, or
+ * (userinfo, which RequestFraming refuses for http, https, ws and wss, `@` a Host-like `uri-host [ ":" port ]`) and a path, or
  * a path; then a query. No fragment.
  */
 private fun isAbsoluteUri(s: String): Boolean {

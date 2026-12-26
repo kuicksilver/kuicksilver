@@ -83,6 +83,15 @@ URL's path; Firefox strips it):
 | `ws://h/p?q` | `ws://h/p?q` (WinHTTP: as `http://` when it refuses `ws`) | `http://h:80/p?q` |
 | `http://h/p?q` | `http://h/` | `http://h:80/` |
 
+A script, the JDK's or Android's `ProxySelector` and CFNetwork get a host in one spelling, whatever the URL has, so that a
+rule, an exception or an `http.nonProxyHosts` entry in that spelling cannot be missed: a name in lower case without a final
+dot, an IPv4 address as a dotted quad (`10.1` and `[::ffff:10.0.0.1]` as `10.0.0.1`), an IPv6 address in the text RFC 5952
+recommends without a zone. Browsers write addresses so too, but keep a final dot and an IPv4-mapped address's IPv6 form.
+Write the entry so too: `[2001:db8::1]` and `*.corp.test` match, `[2001:db8:0:0:0:0:0:1]` and `git.corp.test.` match no
+request. The URL's own spelling is not asked about as well, since a pattern could then match it and mean another
+address: `10.10*` is not for `http://10.10/`, which goes to 10.0.0.10.
+A `ProxyResolver` of your own gets the request's URL as it is.
+
 RFC 6455 section 4.1 asks for a WebSocket's whole URI, resource name included; for `wss` the engine departs from that
 by default for this reason. `engine { proxies { pacFullWebSocketUrl = true } }` (*experimental, delicate*) gives the whole `wss` URI to the
 script the system settings name, given inline (Apple) or by an `https://` or local `file:///` URL (Windows: the "Use setup
@@ -128,6 +137,8 @@ is never bypassed.
 An IPv6 address with a zone (`https://[fe80::1%25en0]/`) goes through no proxy: a zone means something on this host
 only (RFC 4007 section 6), and the proxy would take the address on its own link, another node. Such a request fails with
 an `IOException` instead of being sent; exempt the address from the proxy to reach it directly.
+The engine takes a zone of ASCII letters, digits, `-`, `.`, `_` and `~` only; an interface whose name has another character
+(`Ethernet 2`) is reached by its number, `https://[fe80::1%254]/` for number 4.
 
 How a proxy is used. An HTTP proxy gets `CONNECT` tunnels for `https` and for WebSockets, `ws://` included (RFC 6455
 section 4.1, as browsers), and absolute-form requests for plain `http`; a SOCKS proxy is SOCKS5 (RFC 1928, CONNECT only;

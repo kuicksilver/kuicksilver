@@ -369,11 +369,14 @@ int ksl_client_hello_sni(SSL *ssl, const unsigned char **name, size_t *len) {
     return 0; /* none; OpenSSL refuses a malformed extension itself (decode_error) */
 }
 /* The tag a ticket carries for its server name: SHA-256 of a presence byte and the host name in ASCII lower case (DNS names
-   compare case-insensitively, RFC 4343 section 3), so that no name and every distinct name have distinct tags. */
+   compare case-insensitively, RFC 4343 section 3) without one final dot (RFC 6066 section 3), the spelling the SNI selector is
+   given (SniSelection.kt, clientHelloInfo), so that no name and every distinct name have distinct tags. */
 static int sni_tag(SSL *ssl, uint8_t out[32]) {
     const unsigned char *name;
     size_t len;
     uint8_t has = (uint8_t)ksl_client_hello_sni(ssl, &name, &len);
+    if (len > 1 && name[len - 1] == '.')
+        len--;
     unsigned int ol = 0;
     EVP_MD_CTX *m = EVP_MD_CTX_new();
     int ok = m && EVP_DigestInit_ex(m, EVP_sha256(), NULL) == 1 && EVP_DigestUpdate(m, &has, 1) == 1;

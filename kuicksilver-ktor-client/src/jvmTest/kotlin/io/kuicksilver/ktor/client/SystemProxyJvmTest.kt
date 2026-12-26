@@ -98,6 +98,46 @@ class SystemProxyJvmTest {
     }
 
     /**
+     * `http.nonProxyHosts` holds for a host however the URL spells it: the selector gets one spelling, which an entry has to
+     * have. The URL's own is not asked about: a pattern that matches its text may be for another address.
+     */
+    @Test fun negative_nonProxyHostsCoverEverySpellingOfAHost() {
+        val keys = listOf("http.proxyHost", "http.proxyPort", "http.nonProxyHosts")
+        val before = keys.associateWith { System.getProperty(it) }
+        try {
+            System.setProperty("http.proxyHost", "p.test")
+            System.setProperty("http.proxyPort", "1")
+            System.setProperty("http.nonProxyHosts", "*.corp.test|10.*|[2001:db8::1]")
+
+            fun proxied(urls: List<String>) =
+                urls.filter { kotlinx.coroutines.runBlocking { JvmSystemProxyResolver.proxyFor(io.ktor.http.Url(it)) } != null }
+            assertEquals(
+                emptyList(),
+                proxied(
+                    listOf(
+                        "http://git.corp.test/",
+                        "http://GIT.corp.test/",
+                        "http://git.corp.test./",
+                        "http://10.1/",
+                        "http://167772161/",
+                        "http://[::ffff:10.0.0.1]/",
+                        "http://[2001:db8::1]/",
+                        "http://[2001:DB8:0::1]/",
+                    ),
+                ),
+            )
+            val others = listOf("http://corp.test/", "http://11.1/", "http://[2001:db8::2]/")
+            assertEquals(others, proxied(others))
+            // `10.10` is 10.0.0.10 and `168430090` 10.10.10.10; the entries in another spelling match nothing
+            System.setProperty("http.nonProxyHosts", "10.10*|1684*|[2001:db8:0:0:0:0:0:1]|git.corp.test.")
+            val otherwise = listOf("http://10.10/", "http://[2001:db8:0:0:0:0:0:1]/", "http://git.corp.test./")
+            assertEquals(otherwise, proxied(otherwise + "http://168430090/"))
+        } finally {
+            for ((k, v) in before) if (v == null) System.clearProperty(k) else System.setProperty(k, v)
+        }
+    }
+
+    /**
      * A host that is no Internet host name to `java.net.URI` (`my_service`, a container's name; a label that ends with `-`)
      * is asked about like any other: the selector gets it as the URI's authority, and its answer is used.
      */

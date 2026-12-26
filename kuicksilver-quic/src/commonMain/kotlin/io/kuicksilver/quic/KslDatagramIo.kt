@@ -519,7 +519,8 @@ internal class KslDatagramIo private constructor(
          * Opens the accelerated socket on [local]; null where `ksl_udp` cannot open its socket or the address cannot be
          * resolved. A single socket (no [reusePort]) the kernel refuses (a sandbox, limits), or a process whose
          * loopback probe failed ([KslUdpSocket.unsupportedReason]), also answers null: the caller takes the portable
-         * socket, said once per process to [logger] at [LogLevel.Warn]; [refused] gets that refusal: a refused bind is a
+         * socket, said once per process to [logger] at [LogLevel.Warn], unless only the port was refused, for one in use say
+         * (at [LogLevel.Debug] then); [refused] gets that refusal: a refused bind is a
          * `kotlinx.io.IOException`, another failure of `ksl` a `KslException`, a process whose loopback probe failed or a
          * socket the system gave no DF an [Unavailable] that is [Unavailable.permanent] (neither changes for the process;
          * [Unavailable.noDf] tells the second). With [reusePort] (`loops` above 1, which has no portable socket to
@@ -578,6 +579,12 @@ internal class KslDatagramIo private constructor(
                 socketOpener(addr, flags) { e ->
                     if (reusePort) throw e // loops > 1 must see why the shared port failed
                     refused(e)
+                    if (local.port != 0 && opensOnAnotherPort(ip, flags)) {
+                        // the port is taken or not allowed, as it is for the portable socket: the caller's bind fails with it, or
+                        // it takes another port (a server's TCP + UDP pair)
+                        logger.emit(LogLevel.Debug) { "UDP port ${local.port} on $local is not available (${e.message})" }
+                        return@socketOpener
+                    }
                     warnFallback(logger) {
                         if (portableNext) {
                             "accelerated UDP socket refused on $local (${e.message}); using the portable socket"
@@ -638,6 +645,15 @@ internal class KslDatagramIo private constructor(
             }
             return KslDatagramIo(socket)
         }
+
+        /**
+         * Whether the accelerated socket opens on [ip] with a port of the system's choice: the refusal of a fixed port was then
+         * about that port. The system's error is no common number for it (`EADDRINUSE`, WSA codes, `EACCES` below 1024).
+         */
+        private fun opensOnAnotherPort(
+            ip: ByteArray,
+            flags: Int,
+        ): Boolean = socketOpener(KslUdpSocket.encodeAddress(ip, 0), flags) {}?.also { it.close() } != null
 
         /** Whether [ip] is 0.0.0.0. */
         internal fun isIpv4Wildcard(ip: ByteArray): Boolean = ip.size == 4 && ip.all { it == 0.toByte() }

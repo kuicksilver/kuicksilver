@@ -177,7 +177,7 @@ public class TlsConnection private constructor(
 
     /**
      * A server whose [TlsConfig.sniSelector] chose this connection's identity and settings: the server_name of the
-     * ClientHello it chose them for (RFC 6066 section 3; unverified input), null when the ClientHello carried none or no
+     * ClientHello it chose them for ([ClientHelloInfo.serverName]; unverified input), null when the ClientHello carried none or no
      * selector ran. The server engine holds requests on the connection to that name (RFC 9110 section 7.4).
      */
     @InternalKuicksilverApi
@@ -557,8 +557,8 @@ public class TlsConnection private constructor(
     private suspend fun selectIdentity() {
         if (config.sniSelector == null) throw TlsException.Config("ksl paused for SNI without a selector")
         val ch = Ksl.sslClientHello(s())
-        val info = ClientHelloInfo(ch.serverName, parseAlpn(ch.alpnWire), parseU16List(ch.signatureAlgorithmsWire))
-        selectedFor = ch.serverName
+        val info = clientHelloInfo(ch)
+        selectedFor = info.serverName
         // decided first, resumed once: what the selector or the override's context throws is an alert to the client (RFC
         // 9846 section 6.2), never an exception that leaves the handshake paused and the client waiting
         var override: ServerTlsOverride? = null
@@ -2163,8 +2163,11 @@ public class SessionCache(
             ech: Boolean = false,
             revocation: RevocationPolicy = RevocationPolicy.StapledIfPresent,
         ): String =
-            "$sni|$reference|${trust.cacheKey()}|id:${identity?.chain?.firstOrNull()?.spkiSha256 ?: "none"}" +
+            "${sni?.let(::nameKey)}|$reference|${trust.cacheKey()}|id:${identity?.chain?.firstOrNull()?.spkiSha256 ?: "none"}" +
                 (if (ech) "|ech" else "") + if (revocation == RevocationPolicy.Off) "|no-status" else ""
+
+        /** [serverName] as the keys have it: a host's sessions are its own however it was spelled. */
+        private fun nameKey(serverName: String): String = runCatching { HostName.normalize(serverName).value }.getOrDefault(serverName)
     }
 
     /** Removes and returns the newest live ticket of [key]: a ticket is used at most once (RFC 9846 appendix C.4). */
@@ -2305,13 +2308,14 @@ public class SessionCache(
     @ExperimentalKuicksilverApi
     public suspend fun dropQuic(serverName: String): Int =
         mutex.withLock {
+            val name = nameKey(serverName)
             var n = 0
             val it = entries.entries.iterator()
             while (it.hasNext()) {
                 val (k, l) = it.next()
                 // "quic|<alpn>|<sni>|...": an ALPN list is joined with commas, never with "|"
                 val parts = k.split('|', limit = 4)
-                if (parts.size < 3 || parts[0] != "quic" || parts[2] != serverName) continue
+                if (parts.size < 3 || parts[0] != "quic" || parts[2] != name) continue
                 l.forEach { e -> e.close() }
                 n += l.size
                 count -= l.size

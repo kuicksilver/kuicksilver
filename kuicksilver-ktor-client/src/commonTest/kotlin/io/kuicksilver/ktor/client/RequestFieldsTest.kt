@@ -437,6 +437,27 @@ class RequestFieldsTest {
         assertEquals("API.Example.com:443", HostPort("API.Example.com", 443).toString())
     }
 
+    /** One address or name is one [HostPort], in the spelling of a URL host or without its brackets. */
+    @Test fun negative_hostPortComparesHostsNotSpellings() {
+        for ((a, b) in listOf(
+            "2001:db8::1" to
+                io.ktor.http
+                    .Url("https://[2001:DB8:0::1]/")
+                    .host,
+            "10.0.0.1" to "10.1",
+            "10.0.0.1" to "[::ffff:10.0.0.1]",
+            "api.example.com" to "api.example.com.",
+            "fe80::1" to "[fe80::1%25en0]",
+        )) {
+            assertEquals(HostPort(a, 443), HostPort(b, 443))
+            assertEquals(true, HostPort(b, 443) in setOf(HostPort(a, 443)), b)
+        }
+        assertEquals(false, HostPort("2001:db8::1", 443) == HostPort("2001:db8::10", 443))
+        assertEquals(false, HostPort("::10.0.0.1", 443) == HostPort("10.0.0.1", 443))
+        assertEquals(false, HostPort("b\u212a.test", 443) == HostPort("bk.test", 443), "ASCII letters only")
+        assertEquals("[2001:DB8:0::1]", HostPort("[2001:DB8:0::1]", 443).host, "as given")
+    }
+
     /** Whether an application's Host field names another authority than the URL's: what the engine warns about once. */
     @Test fun hostFieldDiffersComparesAuthorities() {
         fun differs(

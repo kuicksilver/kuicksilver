@@ -215,4 +215,194 @@ class TofuOverlapTest {
             server.close()
             cache.close()
         }
+
+    /** A connection to an address whose peer presented [one], the leaf that names `::1`. */
+    private suspend fun contact(
+        store: TofuStore,
+        host: String,
+    ): Pair<Verification, VerifyResult> {
+        val v = Verification(TcpFixtures.client { trust = TrustConfig.Tofu(store) })
+        return v to v.verify(listOf(one), HostName.normalize(host))
+    }
+
+    private val spellings =
+        listOf(
+            "::1",
+            "[::1]",
+            "0:0:0:0:0:0:0:1",
+            "0:0:0:0:0:0:0:0001",
+            "[0:0::1]",
+            "::0001",
+            "0000:0000:0000:0000:0000:0000:0000:0001",
+            "::0.0.0.1",
+            "0::1",
+        )
+
+    /** An IPv6 address is one name however it is spelled: a key stored for it holds for all of its spellings. */
+    @Test fun negative_oneKeyForEverySpellingOfAnAddress(): Unit =
+        runBlocking {
+            for (first in spellings) {
+                val store = Store()
+                val (v, r) = contact(store, first)
+                assertIs<VerifyResult.Accepted>(r, first)
+                v.commitTrust()
+                assertEquals(setOf("::1"), store.m.keys, first)
+                for (then in spellings) {
+                    store.m["::1"] = two.spkiSha256
+                    assertIs<VerifyResult.Rejected>(contact(store, then).second, "$first, then $then")
+                    store.m["::1"] = one.spkiSha256
+                    assertIs<VerifyResult.Accepted>(contact(store, then).second, "$first, then $then")
+                }
+            }
+        }
+
+    /**
+     * Up to 0.3.0-rc1 the store was given the address as the URL spelled it. Such an entry decides as the address's own, whatever
+     * spelling is asked for now, and its key is stored under the address's name once a handshake with it completed.
+     */
+    @Test fun negative_aKeyUnderAnOlderSpellingIsNoFirstContact(): Unit =
+        runBlocking {
+            for (old in spellings.map { it.trim('[', ']') }) {
+                for (now in spellings) {
+                    val store = Store().apply { m[old] = two.spkiSha256 }
+                    val (_, refused) = contact(store, now)
+                    val reason = assertIs<VerifyReason.PinMismatch>(assertIs<VerifyResult.Rejected>(refused, "$old, $now").reason)
+                    assertEquals("::1", reason.host)
+                    assertEquals(mapOf(old to two.spkiSha256), store.m, "a refused key changes nothing")
+                    store.m[old] = one.spkiSha256
+                    val (v, r) = contact(store, now)
+                    assertIs<VerifyResult.Accepted>(r, "$old, $now")
+                    v.commitTrust()
+                    assertEquals(one.spkiSha256, store.m["::1"], "$old, $now")
+                }
+            }
+        }
+
+    /**
+     * The spellings people write: every group padded or none, the groups of the prefix padded and the rest not, all but the zero
+     * groups padded; each with every `::`. How many there are is bounded for every address.
+     */
+    @Test fun negative_theUsualSpellingsOfAnAddressAreAskedFor() {
+        fun of(text: String) = ipv6Spellings(ipLiteralBytes(HostName.normalize(text).value)!!)
+        for (old in listOf(
+            "2001:0db8::1",
+            "2001:0db8::0001",
+            "2001:0db8:0:0:0:0:0:1",
+            "2001:0db8:0:0:0:0:0:0001",
+            "2001:0db8:0:0::1",
+            "2001:0db8:0000:0000:0000:0000:0000:0001",
+            "2001:0db8:85a3:0:0:8a2e:0370:7334",
+            "2001:0db8:85a3::8a2e:0370:7334",
+            "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
+            "2001:0db8:0a:0:1::5",
+            "64:ff9b::192.0.2.33",
+            "0064:ff9b::192.0.2.33",
+            "0064:ff9b:0:0:0:0:c000:0221",
+            "fe80::0202:b3ff:fe1e:8329",
+        )) {
+            val padded = old.replace(":0a:", ":000a:")
+            assertTrue(padded in of(old), padded)
+        }
+        // every pattern of zero and short groups, up to the kind of the others
+        val most = (0 until 256).maxOf { bits -> of((0 until 8).joinToString(":") { if (bits shr it and 1 == 0) "0" else "1" }).size }
+        assertEquals(134, most)
+    }
+
+    /** The key under the address's name is the one that counts; an entry an older version left beside it is not asked for. */
+    @Test fun negative_theAddressesOwnEntryDecides(): Unit =
+        runBlocking {
+            val store = Store()
+            store.m["::1"] = two.spkiSha256
+            store.m["0:0::1"] = one.spkiSha256
+            assertIs<VerifyResult.Rejected>(contact(store, "[0:0::1]").second)
+            store.m["::1"] = one.spkiSha256
+            store.m["0:0::1"] = two.spkiSha256
+            assertIs<VerifyResult.Accepted>(contact(store, "[0:0::1]").second)
+        }
+
+    /** A spelling no other can be led back to (one group of several padded) is found for a URL that has it. */
+    @Test fun negative_anIrregularSpellingIsFoundByItself(): Unit =
+        runBlocking {
+            val store = Store().apply { m["0:00:0:000:0:0:0:1"] = two.spkiSha256 }
+            assertIs<VerifyResult.Rejected>(contact(store, "[0:00:0:000:0:0:0:1]").second)
+            store.m["0:00:0:000:0:0:0:1"] = one.spkiSha256
+            val (v, r) = contact(store, "[0:00:0:000:0:0:0:1]")
+            assertIs<VerifyResult.Accepted>(r)
+            v.commitTrust()
+            assertEquals(one.spkiSha256, store.m["::1"], "known under the address's name from then on")
+        }
+
+    /** The connection was trusted on the older entry: a store that cannot take the second name does not end it. */
+    @Test fun aStoreThatCannotTakeTheNewNameKeepsWorking(): Unit =
+        runBlocking {
+            val store = Store { throw IllegalStateException("read-only") }.apply { m["0:0::1"] = one.spkiSha256 }
+            val (v, r) = contact(store, "::1")
+            assertIs<VerifyResult.Accepted>(r)
+            v.commitTrust()
+            assertEquals(1, store.puts)
+            assertEquals(setOf("0:0::1"), store.m.keys)
+        }
+
+    /** Another connection's first contact came between: the address has another key by now. */
+    @Test fun negative_anOlderEntryDoesNotReplaceANewerKey(): Unit =
+        runBlocking {
+            val store = Store().apply { m["0:0::1"] = one.spkiSha256 }
+            val (v, r) = contact(store, "::1")
+            assertIs<VerifyResult.Accepted>(r)
+            store.m["::1"] = two.spkiSha256
+            assertFailsWith<TlsException.Verify> { v.commitTrust() }
+            assertEquals(two.spkiSha256, store.m["::1"])
+        }
+
+    /**
+     * A store with another writer (a second process) refuses a `put` for a name that has another pin by then, as its contract
+     * says: the connection's key is not the first one seen, a mismatch and no failure of the store.
+     */
+    @Test fun negative_aKeyAnotherWriterStoredMeanwhileIsAMismatch(): Unit =
+        runBlocking {
+            for (older in listOf(false, true)) {
+                lateinit var store: Store
+                store =
+                    Store {
+                        store.m["::1"] = two.spkiSha256
+                        throw IllegalStateException("has another pin")
+                    }
+                if (older) store.m["0:0::1"] = one.spkiSha256
+                val (v, r) = contact(store, "::1")
+                assertIs<VerifyResult.Accepted>(r)
+                val e = assertFailsWith<TlsException.Verify>("older entry: $older") { v.commitTrust() }
+                assertEquals(listOf(one.spkiSha256), assertIs<VerifyReason.PinMismatch>(e.reason).chainPins)
+                assertEquals(listOf(one.spkiSha256), e.chain.map { it.spkiSha256 })
+                assertEquals(1, store.puts)
+                assertEquals(0, TofuTurns.underWay())
+            }
+        }
+
+    /** A store that failed and has no other key now failed: its own exception, whatever the look after it does. */
+    @Test fun negative_aFailedPutWithoutAnotherKeyIsTheStoresFailure(): Unit =
+        runBlocking {
+            for (after in listOf("nothing", "the key", "a failure")) {
+                val boom = IllegalStateException("disk full")
+                var put = false
+                val store =
+                    object : TofuStore {
+                        override suspend fun get(name: String): SpkiSha256? =
+                            when {
+                                !put || after == "nothing" -> null
+                                after == "the key" -> one.spkiSha256
+                                else -> error("no look either")
+                            }
+
+                        override suspend fun put(
+                            name: String,
+                            pin: SpkiSha256,
+                        ) {
+                            put = true
+                            throw boom
+                        }
+                    }
+                val e = assertFailsWith<TlsException.Protocol>(after) { contact(store, one).commitTrust() }
+                assertSame(boom, e.cause, after)
+            }
+        }
 }

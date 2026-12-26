@@ -513,7 +513,8 @@ no such second socket: QUIC is not used there ([below](#quic-is-not-used-dontfra
 
 - When a bind of the accelerated socket is refused, the logger says once per process at `Warn`: "accelerated UDP socket
   refused on <address> (<reason>); using the portable socket". The reason is the failing system call and its error
-  ("<step>: <strerror>", on Windows "<step>: WSA error <n>").
+  ("<step>: <strerror>", on Windows "<step>: WSA error <n>"). A port that is in use is no such refusal: the bind fails
+  with it, and a server on port 0 tries another pair of ports.
 - When the one-time loopback probe fails, for example because a sandbox refuses every `bind`, the same once-per-process
   warning reads "accelerated UDP socket unavailable (<reason>); using the portable socket". Without a logger line (a
   `KuicksilverLogger.None` endpoint), tell by `QuicConnection.stats.pathMtu` staying at 1200 and `ecnState` never
@@ -857,9 +858,10 @@ The client's per-host pins are checked when they are added (`add`) and when the 
 - "<block> cannot be combined with trust = <trust>": pins never sit on `TrustConfig.Tofu` or `TrustConfig.Custom`
   (also inside `ExpectedName`), which decide alone (ADR-0011).
 
-With pins configured, a request whose host the TLS layer cannot take as a server name (`https://127.1/`, `2130706433`, an
-IPv6 zone, a non-ASCII host) fails with `TlsException.Config` ("invalid host name …" and the like) before it connects:
-pins fail closed, never open.
+With pins configured, a request whose host the TLS layer cannot take as a server name (`https://127.1/`, `2130706433`, a
+name with `_`) fails with `TlsException.Config` ("invalid host name …" and the like) instead of going unpinned: pins fail
+closed, never open. (A non-ASCII host is refused with an `IOException` with or without pins.) The zone of an IPv6 address
+does not count: `https://[fe80::1%25en0]/` meets the pins of `fe80::1`.
 
 ### `TrustConfig.fromPemFile` refuses the file
 

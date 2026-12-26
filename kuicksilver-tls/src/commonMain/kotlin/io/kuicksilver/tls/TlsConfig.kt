@@ -341,7 +341,7 @@ public class TlsConfig private constructor(
 
         /**
          * Server, over TCP and QUIC alike: called with the ClientHello while the handshake is paused, it chooses this
-         * connection's identity and settings. Null from it with SNI present ends the handshake with `unrecognized_name` (RFC
+         * connection's identity and settings; compare [ClientHelloInfo.serverName] with lower-case names. Null from it with SNI present ends the handshake with `unrecognized_name` (RFC
          * 6066 section 3); without SNI the default [identity] is used, and without one either the handshake ends with
          * `missing_extension` (RFC 9846 section 9.2). A session ticket resumes only under the server name and the certificate
          * it was issued under, so a ticket of one identity never resumes under another (RFC 6066 section 3, RFC 9846 section
@@ -642,7 +642,9 @@ public inline fun tlsConfig(
 /**
  * What a server's [TlsConfig.sniSelector] sees.
  *
- * @property serverName the host name from the client's SNI extension (RFC 6066), or null when it sent none; unverified input.
+ * @property serverName the host name from the client's SNI extension (RFC 6066 section 3), in lower case and without a final
+ *   dot however the client wrote it, since DNS names have no case; null when it sent none. Unverified input. Compare it with
+ *   lower-case names.
  * @property alpn the protocols the client offers (RFC 7301), in its preference order; empty without ALPN.
  * @property signatureSchemes the TLS SignatureScheme code points of `signature_algorithms` (RFC 9846 section 4.3.3), e.g.
  *   `0x0403` for ecdsa_secp256r1_sha256, so the selector can pick an identity whose key the client can verify.

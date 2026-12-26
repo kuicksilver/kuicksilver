@@ -1844,13 +1844,13 @@ internal class KuicksilverEngine(
 
     /**
      * The key of an alternative (a broken mark's, a tried endpoint's): `host:port` with the host as an [H3Target] keeps
-     * it, in lower case, so a mark made for a connection's target is found for the name an `Alt-Svc` field, an HTTPS record
+     * it, so a mark made for a connection's target is found for the name an `Alt-Svc` field, an HTTPS record
      * or a URL spells otherwise.
      */
     private fun altKey(
         host: String,
         port: Int,
-    ): String = "${asciiLowercase(host)}:$port"
+    ): String = "${canonicalHost(host)}:$port"
 
     /**
      * `Auto` (RFC 7838): HTTP/3 to a live alternative the origin announced, with `Alt-Used`; otherwise HTTP/1.1,

@@ -1769,6 +1769,15 @@ URL's path; Firefox strips it):
 | `ws://h/p?q` | `ws://h/p?q` (WinHTTP: as `http://` when it refuses `ws`) | `http://h:80/p?q` |
 | `http://h/p?q` | `http://h/` | `http://h:80/` |
 
+A script, the JDK's or Android's `ProxySelector` and CFNetwork get a host in one spelling, whatever the URL has, so that a
+rule, an exception or an `http.nonProxyHosts` entry in that spelling cannot be missed: a name in lower case without a final
+dot, an IPv4 address as a dotted quad (`10.1` and `[::ffff:10.0.0.1]` as `10.0.0.1`), an IPv6 address in the text RFC 5952
+recommends without a zone. Browsers write addresses so too, but keep a final dot and an IPv4-mapped address's IPv6 form.
+Write the entry so too: `[2001:db8::1]` and `*.corp.test` match, `[2001:db8:0:0:0:0:0:1]` and `git.corp.test.` match no
+request. The URL's own spelling is not asked about as well, since a pattern could then match it and mean another
+address: `10.10*` is not for `http://10.10/`, which goes to 10.0.0.10.
+A `ProxyResolver` of your own gets the request's URL as it is.
+
 RFC 6455 section 4.1 asks for a WebSocket's whole URI, resource name included; for `wss` the engine departs from that
 by default for this reason. `engine { proxies { pacFullWebSocketUrl = true } }` (*experimental, delicate*) gives the whole `wss` URI to the
 script the system settings name, given inline (Apple) or by an `https://` or local `file:///` URL (Windows: the "Use setup
@@ -1814,6 +1823,8 @@ is never bypassed.
 An IPv6 address with a zone (`https://[fe80::1%25en0]/`) goes through no proxy: a zone means something on this host
 only (RFC 4007 section 6), and the proxy would take the address on its own link, another node. Such a request fails with
 an `IOException` instead of being sent; exempt the address from the proxy to reach it directly.
+The engine takes a zone of ASCII letters, digits, `-`, `.`, `_` and `~` only; an interface whose name has another character
+(`Ethernet 2`) is reached by its number, `https://[fe80::1%254]/` for number 4.
 
 How a proxy is used. An HTTP proxy gets `CONNECT` tunnels for `https` and for WebSockets, `ws://` included (RFC 6455
 section 4.1, as browsers), and absolute-form requests for plain `http`; a SOCKS proxy is SOCKS5 (RFC 1928, CONNECT only;
@@ -2668,7 +2679,7 @@ The host is checked as a client checks it: against the subjectAltName of the cer
 The port is not checked: a certificate names none. On a connector with an `sniSelector`, which may give each name its own
 certificate, client-certificate requirement and trust, a request must also be for the name the connection was set up for
 (its SNI name, or an IP address when the client sent no SNI), so a request cannot reach a name that requires a client
-certificate over a connection that asked for none. So a certificate must name every host the server is reached under,
+certificate over a connection that asked for none. That holds for an HTTP/1.1 `CONNECT` too, by its target. So a certificate must name every host the server is reached under,
 `localhost` and the addresses included where clients use them.
 
 Behind a gateway that terminates TLS and forwards requests for names the certificate here does not carry (it re-encrypts
@@ -2946,8 +2957,9 @@ label that is not all digits. An internationalized name is written as its A-labe
 `bücher.example`, as IDNA's ToASCII or `idn2` gives it): a non-ASCII pattern is refused, as the TLS layer refuses a
 non-ASCII host, and an `xn--` label must be valid Punycode. The host is the request URL's: the pins of every pattern
 that matches it count, and one match is enough. A host no pattern matches has no pins; once any pin is configured, a
-request whose host the TLS layer cannot take as a name (`127.1`, `2130706433`, an IPv6 zone) fails with
-`TlsException.Config` rather than going unpinned. A `*` anywhere else or in front of an IP literal, a `sha1/` pin (use the
+request whose host the TLS layer cannot take as a name (`127.1`, `2130706433`, a name with `_`) fails with
+`TlsException.Config` rather than going unpinned. An IPv6 address with a zone (`[fe80::1%25en0]`) meets the pins of the
+address, `fe80::1`; a pattern has no zone. A `*` anywhere else or in front of an IP literal, a `sha1/` pin (use the
 `sha256/` pin of the same key) or a pin that is not 32 bytes fails when the client is built.
 
 **When no pin matches**, the handshake fails with `TlsException.Verify` whose `reason` is `VerifyReason.PinMismatch`;
@@ -3244,7 +3256,9 @@ protocol, and the `Alt-Svc` its TCP responses carry leads to a QUIC endpoint tha
 function: it may look the identity up (a cache, a store); on QUIC it runs off the connection's loop while that handshake
 waits, and a handshake that times out meanwhile cancels it. On QUIC it runs for each new connection's ClientHello, before
 the client's address is validated (as RFC 9001 section 4.3 notes, a server that parses the ClientHello to decide can
-require a Retry first): keep it cheap, or let `http3 { endpoint { admission } }` ask unvalidated clients for a Retry. A ClientHello without a server name (a client that connected
+require a Retry first): keep it cheap, or let `http3 { endpoint { admission } }` ask unvalidated clients for a Retry. The name comes in lower case and
+without a final dot however the client wrote it (RFC 6066 section 3: "DNS hostnames are case-insensitive"), so compare it
+with lower-case names. A ClientHello without a server name (a client that connected
 to an address) reaches it with `serverName == null`, and `null` from it then means the connector's own identity
 (`defaultIdentity`). An answer's `alpn` restricts its name: without one the name gets every protocol of the connector;
 with one TCP negotiates from that list without `h3` (which identifies HTTP/3 over QUIC only, RFC 9114 section 3.1; a list
@@ -4111,7 +4125,7 @@ never fails a call.
 Every response of the client engine carries a `ProtocolDiagnostics` (experimental): `response.kuicksilverDiagnostics`
 (the call attribute `KuicksilverDiagnosticsKey`) says which `protocol` served the call, the `reason` that
 `protocolSelected` heard last, and, when the call did not go over HTTP/3, why (`fallback`, a `FallbackReason`), with
-the HTTP/3 `alternative` (`host:port`) and its `alternativeSource` (`AltSvc`, `QuicHint`, `Preferred`, `H3Only`, `HttpsRecord`),
+the HTTP/3 `alternative` (`host:port`, an IPv6 address in brackets, `[2001:db8::1]:443`) and its `alternativeSource` (`AltSvc`, `QuicHint`, `Preferred`, `H3Only`, `HttpsRecord`),
 whether the setups `raced` and HTTP/3's `headStart`, the HTTP/3 failure itself (`h3Failure`) when there was one, and
 the number of `attempts`: the first, plus one per repeat by the engine (a request the server did not process after
 GOAWAY or `H3_REQUEST_REJECTED`, or that `closeHttp3Connections()` stopped before it went out; a stale pooled HTTP/1.1
@@ -5926,7 +5940,7 @@ limits `webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initialMaxDa
 |---|---|---|---|---|---|---|
 | `enabled` | `Boolean` | `true` | 0.3.0 | stable | | `false`: every request goes over TCP (HTTP/2 or HTTP/1.1); with `discovery = H3Only` the engine's creation fails |
 | `discovery` | `Http3Discovery` | `Http3Discovery.Auto` | 0.2.0 | stable | | `Auto` (TCP first, HTTP/3 after `Alt-Svc`), `Preferred` (HTTP/3 first, TCP fallback), `H3Only` (no TCP); proxied requests never use HTTP/3 |
-| `hints` | `Set<HostPort>` | empty | 0.3.0 | stable | | origins known to speak HTTP/3 (Cronet's `addQuicHint`): HTTP/3 from their first request, as `Preferred`; `HostPort(host, port)` compares the host as in URLs, without regard to case |
+| `hints` | `Set<HostPort>` | empty | 0.3.0 | stable | | origins known to speak HTTP/3 (Cronet's `addQuicHint`): HTTP/3 from their first request, as `Preferred`; `HostPort(host, port)` compares hosts, not their spelling: case, a final dot, the form of an IP address and an IPv6 zone make no difference |
 | `altSvcStore` | `AltSvcStore` | `InMemoryAltSvcStore()` | 0.2.0 | stable | | where alternatives live; `FileAltSvcStore(path)` keeps them across restarts (on the JVM and Android also `FileAltSvcStore(file)` with a `java.io.File`, from API 24) |
 | `allowed` | `() -> Boolean` | `{ true }` | 0.3.0 | stable | | kill switch read once per `https://` request and `webTransport` call: false sends a request over TCP, HTTP/2 included (`H3Only` requests and `webTransport` fail with `UnsupportedOperationException`); a switch that throws allows HTTP/3 and is logged at most once per 5 minutes ([Turning HTTP/3 off remotely](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#turning-http3-off-remotely)) |
 | `migration` | `Http3ConnectionMigration?` | `null` (connections stay on the network they were opened on) | 0.3.0 | experimental | | pooled HTTP/3 connections follow the network (RFC 9000 section 9): `Http3ConnectionMigration.followDefaultNetwork(connectivity)` on Android, `followDefaultNetwork()` on iOS and macOS; while `network { networkId }` is not set, its networks are the engine's network ([Connection migration](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client-http3.md#connection-migration)) |
@@ -7455,7 +7469,8 @@ no such second socket: QUIC is not used there ([below](#quic-is-not-used-dontfra
 
 - When a bind of the accelerated socket is refused, the logger says once per process at `Warn`: "accelerated UDP socket
   refused on <address> (<reason>); using the portable socket". The reason is the failing system call and its error
-  ("<step>: <strerror>", on Windows "<step>: WSA error <n>").
+  ("<step>: <strerror>", on Windows "<step>: WSA error <n>"). A port that is in use is no such refusal: the bind fails
+  with it, and a server on port 0 tries another pair of ports.
 - When the one-time loopback probe fails, for example because a sandbox refuses every `bind`, the same once-per-process
   warning reads "accelerated UDP socket unavailable (<reason>); using the portable socket". Without a logger line (a
   `KuicksilverLogger.None` endpoint), tell by `QuicConnection.stats.pathMtu` staying at 1200 and `ecnState` never
@@ -7799,9 +7814,10 @@ The client's per-host pins are checked when they are added (`add`) and when the 
 - "<block> cannot be combined with trust = <trust>": pins never sit on `TrustConfig.Tofu` or `TrustConfig.Custom`
   (also inside `ExpectedName`), which decide alone (ADR-0011).
 
-With pins configured, a request whose host the TLS layer cannot take as a server name (`https://127.1/`, `2130706433`, an
-IPv6 zone, a non-ASCII host) fails with `TlsException.Config` ("invalid host name …" and the like) before it connects:
-pins fail closed, never open.
+With pins configured, a request whose host the TLS layer cannot take as a server name (`https://127.1/`, `2130706433`, a
+name with `_`) fails with `TlsException.Config` ("invalid host name …" and the like) instead of going unpinned: pins fail
+closed, never open. (A non-ASCII host is refused with an `IOException` with or without pins.) The zone of an IPv6 address
+does not count: `https://[fe80::1%25en0]/` meets the pins of `fe80::1`.
 
 #### `TrustConfig.fromPemFile` refuses the file
 
@@ -9963,7 +9979,7 @@ The Ktor server engine can watch the CA file too: `tls { clientCaFile(path); rel
 
 A server's `sniSelector` chooses each handshake's identity from the ClientHello (RFC 6066 section 3), over TCP
 (`TlsConnection`) and QUIC (`QuicTlsSession`, HTTP/3) alike. It sees a `ClientHelloInfo` (the server name, null without
-SNI; the ALPN offer; the signature schemes) while the handshake is paused, and returns a
+SNI, in lower case and without a final dot, so compare it with lower-case names; the ALPN offer; the signature schemes) while the handshake is paused, and returns a
 `ServerTlsOverride(identity, alpn, clientAuth, trust)` (with `ocspStapling` and `keyExchangeGroups`, experimental) or
 null:
 
@@ -10117,7 +10133,19 @@ ship your roots with `TrustConfig.AnchoredCa`.
 `TrustConfig.Tofu` stores the first key seen for a name. When several connections reach a new name at once, the first to
 complete its handshake stores its key and the others must have the same, or they fail with `PinMismatch`. Within a process
 Kuicksilver sees to that for each `TofuStore` instance; a store that several processes or instances write to must refuse
-(throw from) a `put` for a name that has another pin by then.
+(throw from) a `put` for a name that has another pin by then; the connection then fails with `PinMismatch` as well.
+
+The store's names are host names without a port, so all services of a host share one key; a host whose services have keys of
+their own needs a `TofuStore` for each. An IPv6 address has one name, the text RFC 5952 recommends (`2001:db8::1`, no
+brackets), however the URL spells it. Up to 0.3.0-rc1 the store was given the URL's spelling. An entry of that time is still
+found: when the store has none under the address's name, it is asked for the spelling of the connection and for the
+address's usual spellings, at most 134 (no `::` or one for any run of zero groups; leading zeros in all groups, in none, or
+in the non-zero groups up to one of them, as in `2001:0db8::1`; the last 32 bits in hex or as an IPv4 address), and the key found
+is stored under the address's name once a handshake with it completed. Only a spelling that pads otherwise
+(`2001:db8:0:00::1`) is not found from another one; if your store may hold one, rename it to `HostName.normalize(name).value`.
+Kuicksilver deletes nothing: the older entry stays and decides again if the new one goes, so to rename an entry or to
+forget a host, delete the older spelling too. The lookups run one after another within the handshake and count in its
+timeout and in the Ktor client's connect timeout; keep the names in memory if one lookup is slow.
 
 `TrustConfig.Custom` hands trust to your verifier and still
 runs the shared name check afterwards (it is marked `@DelicateKuicksilverApi` for that reason).

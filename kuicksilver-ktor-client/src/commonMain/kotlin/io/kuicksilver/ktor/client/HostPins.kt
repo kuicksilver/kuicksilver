@@ -46,8 +46,9 @@ import io.kuicksilver.tls.TlsException
  * HTTP/1.1, through a proxy's tunnel (the origin's pins, never the proxy's), for an `Alt-Svc` alternative (which must present
  * the origin's certificate, RFC 7838 section 2.1) and after a redirect (the new host's set). A connection carries requests of
  * another host (`pool { coalescing }`, RFC 9113 section 9.1.1, RFC 9114 section 3.3) only when both hosts have the same set.
- * Once any pin is configured, a request whose host is no reference identifier (a malformed IPv4 form such as `127.1`, an
- * IPv6 zone, a non-ASCII name) fails with `TlsException.Config` instead of going unpinned.
+ * Once any pin is configured, a request whose host is no reference identifier (an IPv4 form such as `127.1`, a name with
+ * `_`) fails with `TlsException.Config` instead of going unpinned. An IPv6 address with a zone (`[fe80::1%25en0]`) meets
+ * the pins of the address: a zone is this host's own and no part of the name a certificate or a pin has.
  *
  * **Refused** when the engine is created: pins together with `trust = TrustConfig.Pinned(…)` (two sources of pins: use
  * one), and with a `trust` pins cannot sit on (`Tofu`, `Custom`, `ExpectedName` over `Custom`, as for `Pinned`); in [add],
@@ -188,7 +189,7 @@ internal object PinHosts {
                 throw IllegalArgumentException(e.message, e)
             }
         require(prefix.isEmpty() || !name.isIpLiteral) { "a wildcard in front of an IP literal" }
-        if (name.isIpLiteral) return ipText(name.value)
+        if (name.isIpLiteral) return policyHost(name.value)
         for (label in name.value.split('.')) {
             if (label.startsWith("xn--")) require(Punycode.roundTrips(label.substring(4))) { "$label is not a valid A-label" }
         }
@@ -203,36 +204,7 @@ internal object PinHosts {
      */
     fun canonicalHost(host: String): String {
         val name = HostName.normalize(host)
-        return if (name.isIpLiteral) ipText(name.value) else name.value
-    }
-
-    private fun ipText(literal: String): String {
-        val b = parseIpLiteral(literal) ?: throw IllegalArgumentException("$literal is not an IP literal")
-        if (b.size == 4) return b.joinToString(".") { (it.toInt() and 0xff).toString() }
-        val mapped = (0 until 10).all { b[it].toInt() == 0 } && (b[10].toInt() and 0xff) == 0xff && (b[11].toInt() and 0xff) == 0xff
-        if (mapped) return (12 until 16).joinToString(".") { (b[it].toInt() and 0xff).toString() }
-        val w = IntArray(8) { ((b[2 * it].toInt() and 0xff) shl 8) or (b[2 * it + 1].toInt() and 0xff) }
-        // RFC 5952 section 4.2: the longest run of two or more zero groups as `::`, the first on a tie
-        var bestStart = -1
-        var bestLen = 1
-        var i = 0
-        while (i < 8) {
-            if (w[i] != 0) {
-                i++
-                continue
-            }
-            var j = i
-            while (j < 8 && w[j] == 0) j++
-            if (j - i > bestLen) {
-                bestStart = i
-                bestLen = j - i
-            }
-            i = j
-        }
-        if (bestStart < 0) return w.joinToString(":") { it.toString(16) }
-        val left = (0 until bestStart).joinToString(":") { w[it].toString(16) }
-        val right = (bestStart + bestLen until 8).joinToString(":") { w[it].toString(16) }
-        return "$left::$right"
+        return if (name.isIpLiteral) policyHost(name.value) else name.value
     }
 
     /** OkHttp's `Pin.matchesHostname`, on canonical forms. */

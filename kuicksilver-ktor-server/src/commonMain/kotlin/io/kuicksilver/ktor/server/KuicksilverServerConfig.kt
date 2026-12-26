@@ -218,7 +218,8 @@ public class ServerTlsConfig internal constructor() {
      * `no_application_protocol`. Return the same `TrustConfig` and `OcspStapling` objects for a name, so that its handshakes
      * share one TLS context. Null with SNI present refuses the handshake (`unrecognized_name`); null for a ClientHello
      * without SNI leaves [identity] to answer it. A request on such a connection must be for the name its identity was
-     * chosen for (else 421, RFC 9110 section 7.4). Null by default.
+     * chosen for (else 421, RFC 9110 section 7.4). [ClientHelloInfo.serverName] is in lower case and without a final dot:
+     * compare it with lower-case names. Null by default.
      */
     public var sniSelector: (suspend (ClientHelloInfo) -> ServerTlsOverride?)? = null
 

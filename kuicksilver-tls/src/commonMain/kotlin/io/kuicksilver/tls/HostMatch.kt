@@ -97,3 +97,60 @@ internal fun ipLiteralBytes(s: String): ByteArray? {
     val all = h + List(if (doubleColon >= 0) zeros else 0) { 0 } + t
     return ByteArray(16) { i -> (all[i / 2] shr (if (i % 2 == 0) 8 else 0)).toByte() }
 }
+
+/** The eight 16-bit groups of the IPv6 address [ip]. */
+private fun ipv6Groups(ip: ByteArray): List<Int> = List(8) { ((ip[2 * it].toInt() and 0xff) shl 8) or (ip[2 * it + 1].toInt() and 0xff) }
+
+/** The last four of [ip]'s 16 bytes as a dotted quad. */
+private fun dottedTail(ip: ByteArray): String = (12 until 16).joinToString(".") { (ip[it].toInt() and 0xff).toString() }
+
+/**
+ * The text RFC 5952 recommends for the IPv6 address [ip] (16 bytes): lower-case hex without leading zeros, the longest run of
+ * two or more zero groups, the first of equal ones, as `::` (section 4), an IPv4-mapped address as `::ffff:a.b.c.d` (section 5).
+ */
+internal fun ipv6Text(ip: ByteArray): String {
+    val groups = ipv6Groups(ip)
+    if (groups.take(5).all { it == 0 } && groups[5] == 0xffff) return "::ffff:" + dottedTail(ip)
+    val run = zeroRuns(groups).filter { it.count() > 1 }.maxByOrNull { it.count() } // the first of equal ones
+    return joinGroups(groups.map { it.toString(16) }, run)
+}
+
+/** Every range of [groups] whose groups are all zero, the parts of a longer one included, from the first group on. */
+private fun zeroRuns(groups: List<Int>): List<IntRange> =
+    groups.indices.flatMap { from ->
+        (from until groups.size).takeWhile { groups[it] == 0 }.map { from..it }
+    }
+
+/** [groups] joined with colons, those of [run] as `::`. */
+private fun joinGroups(
+    groups: List<String>,
+    run: IntRange?,
+): String =
+    if (run == null) {
+        groups.joinToString(":")
+    } else {
+        groups.take(run.first).joinToString(":") + "::" + groups.drop(run.last + 1).joinToString(":")
+    }
+
+/**
+ * The usual spellings of the IPv6 address [ip] (16 bytes), in lower case: the groups with all their leading zeros, or the
+ * non-zero ones of the first so many padded and the rest without leading zeros (none, a prefix as in `2001:0db8::1`, all as in
+ * `2001:0db8:0:0::0001`); the last two in hex or as a dotted quad; no `::` or one for any run of zero groups (RFC 4291
+ * section 2.2). At most 134, which `TofuOverlapTest` counts. A spelling that pads otherwise is not among them.
+ */
+internal fun ipv6Spellings(ip: ByteArray): Set<String> {
+    val groups = ipv6Groups(ip)
+    val out = LinkedHashSet<String>()
+    for (dotted in listOf(false, true)) {
+        val hex = if (dotted) groups.take(6) else groups
+        val tail = if (dotted) listOf(dottedTail(ip)) else emptyList()
+        val plain = hex.map { it.toString(16) }
+        val padded = plain.map { it.padStart(4, '0') }
+        val prefixes = (0..hex.size).map { n -> hex.indices.map { if (it < n && hex[it] != 0) padded[it] else plain[it] } }
+        val runs = listOf(null) + zeroRuns(hex)
+        for (text in (prefixes + listOf(padded)).distinct()) {
+            for (run in runs) out += joinGroups(text + tail, run)
+        }
+    }
+    return out
+}

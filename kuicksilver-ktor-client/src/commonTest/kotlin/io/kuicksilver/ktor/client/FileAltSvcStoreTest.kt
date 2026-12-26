@@ -294,6 +294,63 @@ class FileAltSvcStoreTest {
     }
 
     /**
+     * What the file would not read back as it stands is kept in memory only: an origin or an entry with a line end or a tab
+     * in it would else be read as records of its own, of an origin it never was.
+     */
+    @Test fun negative_whatNoRecordCanHoldIsNotWritten() {
+        val p = tmp()
+        val s = FileAltSvcStore(p) { now }
+        val forged = "https://other.test:443\th3\talt.test\t443\t9999999999999\t1"
+        val odd =
+            listOf(
+                "https://[2001:db8::1%x\n$forged\n]:443",
+                "https://a.test:443\th3\t\t443\t9999999999999\t0\n$forged\nhttps://a.test:443",
+                "$forged\nhttps://a.test:443",
+                "https://a.test\r:443",
+                "https://[fe80::1%en0]:443",
+                "http://a.test:80",
+                "network\t6162",
+            )
+        for (o in odd) s.put(o, listOf(entry(8443)))
+        s.put(
+            "https://b.test:443",
+            listOf(
+                AltSvcEntry("h3\t\t1\t9999999999999\t1\n$forged\n", null, 1, now + 60_000, false),
+                AltSvcEntry("h3", "alt.test\t443\t9999999999999\t1\n$forged", 1, now + 60_000, false),
+                entry(9443),
+            ),
+        )
+        for (o in odd) assertEquals(listOf(8443), s.get(o).map { it.port }, "in memory: $o")
+        assertEquals("https://b.test:443\th3\t\t9443\t${now + 60_000}\t0\n", text(p))
+        val again = FileAltSvcStore(p) { now }
+        assertEquals(emptyList(), again.get("https://other.test:443"))
+        assertEquals(listOf(9443), again.get("https://b.test:443").map { it.port })
+    }
+
+    /**
+     * An older version wrote an origin's zone as the URL gave it, line ends decoded: from such an origin on nothing of the
+     * file is taken, as what follows may be the zone's text and no record. The next change writes the file without it.
+     */
+    @Test fun negative_nothingIsReadBehindAnOriginWithAZone() {
+        val good = "https://a.test:443\th3\t\t8443\t${now + 60_000}\t1\n"
+        val forged = "https://other.test:443\th3\talt.test\t443\t9999999999999\t1\n"
+        for (zoned in listOf(
+            "https://[2001:db8::1%x\n$forged]:443\th3\t\t443\t${now + 60_000}\t0\n",
+            // the zone's text completes the record itself, brackets included
+            "https://[2001:db8::1%x]:443\th3\t\t443\t${now + 60_000}\t0\n$forged]:443\th3\t\t443\t${now + 60_000}\t0\n",
+            "HTTPS://[2001:db8::1%x\r\n$forged",
+        )) {
+            val p = tmp()
+            write(p, good + zoned)
+            val s = FileAltSvcStore(p) { now }
+            assertEquals(emptyList(), s.get("https://other.test:443"), zoned)
+            assertEquals(listOf(8443), s.get("https://a.test:443").map { it.port }, "what stands before it: $zoned")
+            s.remove("https://none.test:443") // changes nothing in memory; the file holds what the store does not
+            assertEquals(good, text(p))
+        }
+    }
+
+    /**
      * A store file is read up to 8 MiB, which a full store never reaches (8000 records of bounded fields): the records before
      * the limit are kept, the rest of a larger file, and the line the limit cuts, are not read. Before, a file over the limit
      * was dropped whole. Reading writes nothing: the file keeps its bytes until something changes.

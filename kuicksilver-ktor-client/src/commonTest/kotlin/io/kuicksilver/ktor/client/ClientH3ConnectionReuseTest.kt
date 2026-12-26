@@ -525,4 +525,40 @@ class ClientH3ConnectionReuseTest {
         assertNotEquals(origin.key, H3Target("server.test", "alt.server.test", 443).key)
         assertNotEquals(origin.key, H3Target("a.wild.test", "server.test", 443).key, "another origin: another TLS configuration")
     }
+
+    /** One address has one key; what a connection or a certificate tells apart has two. */
+    @Test fun negative_poolKeysOneAddressOnce() {
+        fun key(host: String) = H3Target(host, host, 443).key
+        for (h in listOf("[0:0::1]", "[::0001]", "::1", "[0:0:0:0:0:0:0:1]")) assertEquals(key("[::1]"), key(h))
+        assertEquals(key("[fe80::a%25en0]"), key("[FE80:0::A%25en0]"))
+        assertEquals(key("[::ffff:10.0.0.1]"), key("[::FFFF:a00:1]"))
+        val apart =
+            listOf(
+                "[::ffff:10.0.0.1]",
+                "10.0.0.1",
+                "[fe80::a%25en0]",
+                "[fe80::a%25en1]",
+                "[fe80::a%25EN1]",
+                "[fe80::a]",
+                "a.test",
+                "a.test.",
+            )
+        assertEquals(apart.size, apart.map(::key).toSet().size, "${apart.map(::key)}")
+    }
+
+    /** A target made from another's host is the same one: a zone of digits is not decoded twice. */
+    @Test fun negative_aTargetsHostKeepsItsMeaning() {
+        for (h in listOf("[fe80::1%25254]", "[fe80::1%2525]", "[fe80::1%25en0]", "[2001:DB8::1]", "A.test.", "127.0.0.1")) {
+            val t = H3Target(h, h, 443)
+            assertEquals(t.key, H3Target(t.host, t.host, 443).key, h)
+            assertEquals(
+                io.kuicksilver.ktor.client
+                    .socketHost(h)
+                    .lowercase(),
+                io.kuicksilver.ktor.client
+                    .socketHost(t.host),
+                "what is connected to",
+            )
+        }
+    }
 }

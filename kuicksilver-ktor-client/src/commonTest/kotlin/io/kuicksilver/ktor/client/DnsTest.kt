@@ -101,6 +101,18 @@ class DnsTest {
             "fe80::1%en%00",
             "[fe80::1%25%C3%A9]",
             "[fe80::1%25en%80]",
+            // an octet that decodes to no unreserved character, which this engine does not take: a line end or a tab would end a
+            // record the origin is written into, `]`, `/` or `%` change what the host reads as
+            "[2001:db8::1%25x%0Ahttps%3A%2F%2Fother.test%3A443%09h3]",
+            "[fe80::1%25a%0D]",
+            "[fe80::1%25a%09b]",
+            "[fe80::1%25a%20b]",
+            "[fe80::1%25a%5D]",
+            "[fe80::1%25a%3a]",
+            "[fe80::1%25a%2f]",
+            "[fe80::1%25a%252e]",
+            "[fe80::1%25a%7f]",
+            "fe80::1%a%7C",
         )) {
             assertFailsWith<IOException>(host) { requireOneReading(host) }
         }
@@ -112,10 +124,16 @@ class DnsTest {
             "[fe80::1%25en0]",
             "fe80::1%eth0",
             "fe80::1%3",
+            "[fe80::1%254]",
             "[fe80::1%25a%2Eb]",
+            "[fe80::1%25%61%5f%7e%2D9]",
         )) {
             requireOneReading(host)
         }
+        // an interface named so is reached by its number, as the refusal says
+        val refused = assertFailsWith<IOException> { requireOneReading("[fe80::1%25Ethernet%202]") }.message.orEmpty()
+        assertTrue("write its number, as in [fe80::1%254]" in refused, refused)
+        assertEquals("fe80::1%4", socketHost("[fe80::1%254]"))
     }
 
     /**

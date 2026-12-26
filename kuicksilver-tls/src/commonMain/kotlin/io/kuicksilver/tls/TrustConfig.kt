@@ -387,10 +387,25 @@ public class VerificationContext internal constructor(
  * Within a process, connections that share an instance take turns for a name: one [get] and, when it answers null, the [put],
  * with no other in between. A storage with several writers (processes, or several instances over one file) must keep the first
  * key itself: a [put] for a name that has another pin by then must throw and change nothing.
+ * After a [put] that throws, [get] is asked once more: another pin fails the connection with [VerifyReason.PinMismatch].
+ *
+ * A name is a [HostName.value]: a DNS name in lower case without a final dot, or an address, an IPv6 one in the text RFC 5952
+ * recommends (`2001:db8::1`), without brackets. Up to 0.3.0-rc1 an IPv6 address came as the caller spelled it. For an address
+ * the store does not know, [get] is therefore asked for its other usual spellings too (at most 134, before a
+ * first contact only), a key found so decides as the address's own, and it is [put] under the address's name once a
+ * handshake with it completed. A spelling that pads otherwise than the usual ones (every group, or the non-zero groups of a
+ * prefix as in `2001:0db8::1`) is found only for a connection that spells it so: a store that may hold one should rename it to `HostName.normalize(name).value`.
+ * The engine deletes nothing, so the older entry stays beside the new one and decides again should that go: to rename an entry
+ * or to forget a host, delete the older spelling too. These lookups run one after another within the handshake, so their time
+ * counts in its timeout and in the Ktor client's connect timeout: a store that asks a disk or a network for each may keep
+ * its IPv6 names in memory.
+ *
+ * The name has no port: every service of a host shares its key, whatever port it is reached on, as the
+ * pins the Ktor client has per host do. Hosts whose services have different keys on different ports need a store for each.
  */
 public interface TofuStore {
     /**
-     * The pin stored for [name] (a normalized host name), or null on first contact; may be called concurrently. A first contact
+     * The pin stored for [name], or null on first contact; may be called concurrently. A first contact
      * asks twice: when it verifies the server's key and again right before [put].
      */
     public suspend fun get(name: String): SpkiSha256?

@@ -46,11 +46,11 @@ import io.kuicksilver.ktor.server.h1.H1RequestScope
 import io.kuicksilver.ktor.server.h1.NEW_CONNECTION_FIRST_BYTE
 import io.kuicksilver.ktor.server.h1.endedByItself
 import io.kuicksilver.ktor.server.h1.failureAfterPipeline
+import io.kuicksilver.ktor.server.h1.h1Target
 import io.kuicksilver.ktor.server.h1.httpDateNow
 import io.kuicksilver.ktor.server.h1.keptCallFailure
 import io.kuicksilver.ktor.server.h1.requestEndsConnection
 import io.kuicksilver.ktor.server.h1.sendStallTimeout
-import io.kuicksilver.ktor.server.h1.splitAbsoluteForm
 import io.kuicksilver.ktor.server.h1.startH1Pipeline
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.ipLiteral
@@ -810,16 +810,15 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
         // final statuses the head alone determines, answered by the engine as over HTTP/2 and HTTP/3: no call is made, so
         // neither the application's routing nor its send pipeline (StatusPages, logging, compression) runs, and no 100 goes
         // out before them (RFC 9110 section 10.1.1)
-        // RFC 9110 section 7.4: the target URI's authority is the absolute-form's, else Host (RFC 9112 section 3.3), and its
-        // scheme the absolute-form's, else the connection's; CONNECT's authority-form names a tunnel's destination, not an
-        // origin
-        val absolute = splitAbsoluteForm(request.uri.toString())
-        val targetScheme = if (absolute != null) request.uri.toString().substringBefore(':') else scheme
+        // RFC 9110 section 7.4: the target URI is the absolute-form, else the connection's scheme and Host (RFC 9112 section
+        // 3.3); CONNECT's authority-form names a tunnel's destination, not an origin
+        val target = h1Target(request.method.value, request.uri.toString(), fields[HttpHeaders.Host])
+        val targetScheme = target.scheme ?: scheme
         val misdirected =
-            if (request.method.value == "CONNECT") {
-                null
-            } else {
-                authorityCheck.rejection(targetScheme, absolute?.first ?: request.headers[HttpHeaders.Host]?.toString())
+            when {
+                target.withoutHost -> "421 Misdirected Request: the target URI of scheme $targetScheme names no host"
+                request.method.value == "CONNECT" -> authorityCheck.connectRejection(target.authority)
+                else -> authorityCheck.rejection(targetScheme, target.authority)
             }
         if (misdirected != null) {
             log.debug(misdirected)
@@ -830,8 +829,8 @@ private suspend fun KuicksilverApplicationEngine.handleRequest(
             !declaredReplayable(
                 method = request.method.value,
                 scheme = targetScheme,
-                authority = absolute?.first ?: fields[HttpHeaders.Host],
-                path = absolute?.second ?: request.uri.toString(),
+                authority = target.authority,
+                path = target.uri,
                 fields = fields.flattenEntries(),
                 remote = { clientAddress(remoteAddress?.let { InetSocketAddress(it.host, it.port) }, proxy) },
             )
@@ -928,7 +927,7 @@ private suspend fun respondFromEngine(
 ) {
     try {
         val close =
-            scope.closing() ||
+            scope.closing() || request.method.value == "CONNECT" || // RFC 9931 section 8: a refused CONNECT ends it
                 requestEndsConnection(HttpProtocolVersion.parse(request.version), scope.fields.getAll(HttpHeaders.Connection).orEmpty())
         val head =
             "HTTP/1.1 ${status.value} ${status.description}\r\nDate: ${httpDateNow()}\r\nContent-Length: 0\r\n" +

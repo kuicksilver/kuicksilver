@@ -65,8 +65,8 @@ public class KuicksilverPlainConnector internal constructor(
         public var port: Int = 80
 
         /**
-         * False by default: a request whose target is in absolute form with the `https` scheme (`GET https://host/ HTTP/1.1`)
-         * is answered `421 Misdirected Request` and never reaches the application, since a request for an "https" resource
+         * False by default: a request whose target is in absolute form with the `https` or `wss` scheme
+         * (`GET https://host/ HTTP/1.1`) is answered `421 Misdirected Request` and never reaches the application, since a request for an "https" resource
          * "MUST be rejected unless it has been received over a connection that has been secured via a certificate valid for
          * that target URI's origin" (RFC 9110 section 7.4). Origin-form requests, which a gateway in front of the server
          * sends, are served whatever their `Host`. True accepts such targets (and, when the engine serves this connector

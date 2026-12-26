@@ -5,6 +5,7 @@
 package io.kuicksilver.tls
 
 import io.kuicksilver.annotations.InternalKuicksilverApi
+import io.kuicksilver.native.KslClientHello
 import io.kuicksilver.native.KslConst
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -18,8 +19,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * [close] releases it when the selection is never resumed (the connection ended meanwhile); [QuicTlsSession.resumeSni] takes
  * it over, and closes it on every path.
  *
- * @property serverName the ClientHello's server name the selection was made for (RFC 6066 section 3; unverified input), null
- *   when it carried none.
+ * @property serverName the ClientHello's server name the selection was made for ([ClientHelloInfo.serverName]; unverified
+ *   input), null when it carried none.
  */
 public class SniSelection internal constructor(
     internal val session: Any,
@@ -51,12 +52,33 @@ public class SniSelection internal constructor(
 
 /**
  * Server: the server_name of the ClientHello the configuration's `sniSelector` chose this session's identity and settings
- * for (RFC 6066 section 3; unverified input), null when it carried none, no selector ran, or the session is not the
+ * for ([ClientHelloInfo.serverName]; unverified input), null when it carried none, no selector ran, or the session is not the
  * OpenSSL-backed one. The server engine holds requests on the connection to that name (RFC 9110 section 7.4), as over TCP
  * (`TlsConnection.sniSelectedFor`).
  */
 @InternalKuicksilverApi
 public val QuicTlsSession.sniSelectedFor: String? get() = (this as? KslQuicTlsSession)?.sniSelectedName
+
+/**
+ * What the `sniSelector` is asked for a ClientHello, over TCP and QUIC alike: the one place a server takes the client's
+ * server_name from, so that the selector, [sniSelectedFor] and the server engine's 421 check compare the same text. The
+ * name comes in ASCII lower case without one final dot: RFC 6066 section 3 says "DNS hostnames are case-insensitive" and
+ * that HostName has no trailing dot. Nothing else is taken away: a name with a space or a second dot is another name, and
+ * must stay one for everybody who compares it.
+ */
+@OptIn(InternalKuicksilverApi::class)
+internal fun clientHelloInfo(ch: KslClientHello): ClientHelloInfo =
+    ClientHelloInfo(
+        ch.serverName?.let(::oneSpelling),
+        TlsConnection.parseAlpn(ch.alpnWire),
+        TlsConnection.parseU16List(ch.signatureAlgorithmsWire),
+    )
+
+private fun oneSpelling(name: String): String {
+    val n = if (name.length > 1) name.removeSuffix(".") else name
+    // ASCII only: Unicode lower case turns other characters into letters (KELVIN SIGN into k)
+    return if (n.none { it in 'A'..'Z' }) n else n.map { if (it in 'A'..'Z') it + 32 else it }.joinToString("")
+}
 
 /** What a server does once its `sniSelector` answered `override` for `hello` (TCP and QUIC alike). */
 internal sealed interface SniVerdict {

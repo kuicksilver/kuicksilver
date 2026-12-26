@@ -21,7 +21,8 @@ import kotlin.random.Random
  * application's main thread (Android: `Application.onCreate`, dependency injection) reads no disk there. It is input like a
  * header, so every field is checked again (the origin's `https://host:port` form, the protocol token, the host as the
  * `Alt-Svc` parser takes it, the ports, the expiry, the persist flag) and a record failing a check is dropped, as is an
- * expired one; at most 1000 origins of 8 alternatives are kept, and of a file over 8 MiB only the records in its first
+ * expired one, and what follows an origin with an IPv6 zone is not read (an older version wrote those); what would not be
+ * read back is not written either (an IPv6 address with a zone, a text with a line end) and is kept in memory only; at most 1000 origins of 8 alternatives are kept, and of a file over 8 MiB only the records in its first
  * 8 MiB are read (a full store takes less than that). The
  * engine also checks each entry it uses as it checks a header's. The file is rewritten after every change
  * through a uniquely named temporary file and an atomic move, so a crash leaves either the old or the new content
@@ -199,9 +200,10 @@ public class FileAltSvcStore(
                 network?.encodeToByteArray()?.takeIf { it.size <= MAX_FIELD }?.let { append("$NETWORK_RECORD\t${it.toHexString()}\n") }
                 for ((origin, entries) in map) {
                     for (e in entries) {
-                        append(
-                            "$origin\t${e.protocol}\t${e.host ?: ""}\t${e.port}\t${e.expiresAtEpochMillis}\t${if (e.persist) 1 else 0}\n",
-                        )
+                        val persist = if (e.persist) 1 else 0
+                        val line = "$origin\t${e.protocol}\t${e.host ?: ""}\t${e.port}\t${e.expiresAtEpochMillis}\t$persist"
+                        // whoever put it (the store is public API): no field may end its record and begin another one
+                        if (recordOf(line) != null) append(line).append('\n')
                     }
                 }
             }
@@ -237,6 +239,8 @@ public class FileAltSvcStore(
                 lines.drop(1) // the network line is no record: it does not cost the last one
             } ?: lines
         for (line in records.take(maxLines)) {
+            // an older version wrote an origin's zone decoded, line ends included: what comes after one may be its text
+            if ('%' in line.substringBefore('\t')) break
             val (origin, e) = recordOf(line) ?: continue
             if (e.expiresAtEpochMillis <= now) continue
             val had = map.remove(origin).orEmpty()
