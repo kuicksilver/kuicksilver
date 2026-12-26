@@ -3,10 +3,14 @@
 package io.kuicksilver.testkit
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -24,7 +28,7 @@ internal fun withinRealTime(
     limit: Duration,
     test: () -> Unit,
 ) {
-    val thread = newSingleThreadContext("test")
+    val thread = idleThreads.take() ?: newSingleThreadContext("test")
     val stack = CompletableDeferred<() -> String>()
     val run =
         GlobalScope.async(thread) {
@@ -36,8 +40,23 @@ internal fun withinRealTime(
             ?: throw AssertionError(
                 "the test's thread did not come back within $limit and is left behind; it was at\n${runBlocking { stack.await() }()}",
             )
-    thread.close()
+    idleThreads.put(thread)
     result.getOrThrow()
+}
+
+/**
+ * The threads of the tests that came back, for the next ones: on Kotlin/Native the end of a thread that ran something takes 0.1 s,
+ * more than most virtual tests. One at a time is in use, more only where a test runs another; a test that never came back keeps its
+ * own.
+ */
+private val idleThreads = IdleThreads()
+
+private class IdleThreads {
+    private val idle = MutableStateFlow(emptyList<CoroutineDispatcher>())
+
+    fun take(): CoroutineDispatcher? = idle.getAndUpdate { it.drop(1) }.firstOrNull()
+
+    fun put(thread: CoroutineDispatcher) = idle.update { it + thread }
 }
 
 /** The real time a test with [timeout] may take in all: its body, then as much for what it left behind, and room for a slow host. */
