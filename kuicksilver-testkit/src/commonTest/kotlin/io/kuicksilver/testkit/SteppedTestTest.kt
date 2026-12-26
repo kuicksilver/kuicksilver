@@ -92,6 +92,20 @@ class SteppedTestTest {
             waits.cancel()
         }
 
+    /** A wait of unknown length: one that is too long is not it, and one an advance brings within the limit is. */
+    @Test fun awaitTimerWithinSaysWhatTheNextTimerHasLeft() =
+        steppedTest(timeout = 20.seconds) {
+            val component = CoroutineScope(Job() + seams.dispatcher)
+            val waits = listOf(7.seconds, 9.seconds).map { component.launch { delay(it) } }
+            for (t in listOf(7.seconds, 9.seconds)) clock.awaitTimer(t)
+            val seen = async(start = CoroutineStart.UNDISPATCHED) { clock.awaitTimerWithin(5.seconds) }
+            clock.advance(1.seconds)
+            assertFalse(seen.isCompleted)
+            clock.advance(2.seconds)
+            assertEquals(4.seconds, seen.await())
+            waits.forEach { it.cancel() }
+        }
+
     @Test fun advancesAtTheSameTimeAddUp() =
         steppedTest {
             val movers = List(8) { launch(Dispatchers.Default) { repeat(1_000) { clock.advance(1.milliseconds) } } }

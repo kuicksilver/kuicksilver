@@ -98,6 +98,18 @@ public class SteppedClock internal constructor() {
         changes.first { lock.withLock { timers.count { it.at - now == remaining.inWholeNanoseconds } } >= count }
     }
 
+    /**
+     * Returns once a timer is armed that ends within [limit], with what the next one has left: for a wait whose end also depends
+     * on real time (that of a QUIC endpoint), so that no test can say how long exactly it is.
+     */
+    public suspend fun awaitTimerWithin(limit: Duration): Duration {
+        while (true) {
+            val seen = changes.value
+            armed().firstOrNull()?.takeIf { it <= limit }?.let { return it }
+            changes.first { it != seen }
+        }
+    }
+
     /** What each armed timer has left, the next one first. */
     public fun armed(): List<Duration> = lock.withLock { timers.map { (it.at - now).nanoseconds } }.sorted()
 
