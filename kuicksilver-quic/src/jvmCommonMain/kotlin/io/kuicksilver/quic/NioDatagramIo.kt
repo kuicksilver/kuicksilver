@@ -36,7 +36,8 @@ internal class NioDatagramIo private constructor(
     askedHost: String? = null,
 ) : BlockingReceive(),
     GroupReceive,
-    DfFamilyRestricted {
+    DfFamilyRestricted,
+    RefusedSlots {
     override val localAddress: InetSocketAddress =
         (channel.localAddress as java.net.InetSocketAddress).let {
             InetSocketAddress(askedHost ?: checkNotNull(it.address.hostAddress) { "the local address has no host address" }, it.port)
@@ -331,6 +332,7 @@ internal class NioDatagramIo private constructor(
     private val leakId = LeakRegistry.open("udp.socket")
 
     override suspend fun send(batch: PacketBatch): Int {
+        startBatch()
         var sent = sendFrom(batch, 0)
         val full = lastFull
         if (sent < batch.count && full != null && channels.all { it.isOpen }) {
@@ -349,11 +351,29 @@ internal class NioDatagramIo private constructor(
     /** The channel the latest [sendFrom] stopped on, its buffer full; null when it sent the whole batch. */
     private var lastFull: DatagramChannel? = null
 
-    override fun trySend(batch: PacketBatch): Int = sendFrom(batch, 0)
+    override fun trySend(batch: PacketBatch): Int {
+        startBatch()
+        return sendFrom(batch, 0)
+    }
+
+    /** What became of the current batch's slots: refused by the system for good ([takeRefused]), and left. */
+    private var refused = 0
+    private var left = 0
+
+    override fun takeRefused(): Int = refused.also { refused = 0 }
+
+    private fun startBatch() {
+        refused = 0
+        left = 0
+    }
 
     /**
-     * Sends the slots of [batch] from [from] in order until the socket refuses one (a full buffer); returns the index of the first
-     * slot not sent. A slot to an address family without DF is skipped and reported ([takeDfRefusals]).
+     * Sends the slots of [batch] from [from] in order until the socket's buffer is full; returns the index of the first slot not
+     * sent. A slot to an address family without DF is skipped and reported ([takeDfRefusals]). One the system refuses (port 0,
+     * no route, a filter, too large) says nothing about the others, which go to other clients in a stateless batch: it is lost
+     * and counted ([takeRefused]), and the batch goes on, as on the accelerated socket. The call fails with the first refusal
+     * when no datagram of the batch left, so a socket nothing leaves from still says so; with a [PathMtuRefusedException]
+     * whatever left, since that path cannot carry QUIC; and at once when the channel is closed.
      */
     private fun sendFrom(
         batch: PacketBatch,
@@ -368,6 +388,8 @@ internal class NioDatagramIo private constructor(
         batch: PacketBatch,
         from: Int,
     ): Int {
+        var failure: Exception? = null
+        var full = -1
         for (i in from until batch.count) {
             val a =
                 batch.address(i) ?: continue // nothing to send: not a refusal
@@ -382,16 +404,39 @@ internal class NioDatagramIo private constructor(
             }
             val ch = channelFor(to)
             val n =
-                sendRefusalAware(batch.length(i), a, emsgsizeText) {
-                    view.position(0)
-                    ch.send(view, to)
+                try {
+                    sendRefusalAware(batch.length(i), a, emsgsizeText) {
+                        view.position(0)
+                        ch.send(view, to)
+                    }
+                } catch (e: java.io.IOException) {
+                    // a closed channel's ClosedChannelException is neither: it fails the call
+                    if (e !is java.net.SocketException && e !is PathMtuRefusedException) throw e
+                    if (failure == null || (e is PathMtuRefusedException && failure !is PathMtuRefusedException)) failure = e
+                    refused++
+                    continue
+                } catch (e: IllegalArgumentException) {
+                    // an address that did not resolve, or of a family the channel does not know
+                    if (failure == null) failure = e
+                    refused++
+                    continue
                 }
             if (n == 0 && batch.length(i) > 0) {
                 lastFull = ch
-                return i // a non-blocking channel takes all or nothing
+                full = i // a non-blocking channel takes all or nothing
+                break
             }
+            left++
         }
-        return batch.count
+        if (failure is PathMtuRefusedException) {
+            refused = 0
+            throw if (left == 0) failure else PathMtuRefusedException(failure.size, failure.destination, failure.cause, left)
+        }
+        if (failure != null && left == 0 && full < 0) {
+            refused = 0
+            throw failure
+        }
+        return if (full < 0) batch.count else full
     }
 
     /** A receive or a send running now on another thread closes the socket as it ends ([ChannelCalls]), else it is closed here. */

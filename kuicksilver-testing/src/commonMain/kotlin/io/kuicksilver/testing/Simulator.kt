@@ -61,6 +61,9 @@ public class SimConnection internal constructor(
  * so a run reproduces byte for byte with [NullCryptoProvider] (OpenSSL draws its own randomness for key shares).
  * Its batch and both endpoint cores hold native memory on Kotlin/Native: [close] it (`use {}`) when the run is over. One
  * simulator runs one connection: a second [connect] fails.
+ *
+ * Link parameters that would do nothing are refused with an IllegalArgumentException: an [EcnMarking] other than
+ * [EcnMarking.Pass] when `pathCapabilities` (by default those of a plain socket) mark no datagram.
  */
 @OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
 public class Simulator(
@@ -70,11 +73,21 @@ public class Simulator(
     private val crypto: QuicCrypto = NullCryptoProvider,
     private val pathCapabilities: io.kuicksilver.quic.IoCapabilities = io.kuicksilver.quic.IoCapabilities.Portable,
 ) : AutoCloseable {
+    init {
+        requireEcn(clientToServer)
+        requireEcn(serverToClient)
+    }
+
+    private fun requireEcn(link: LinkParams) =
+        require(pathCapabilities.ecnSend || link.ecn == EcnMarking.Pass || (link.ecn as? EcnMarking.CeRate)?.rate == 0.0) {
+            "$link marks or bleaches ECN, but the endpoints send no ECN mark: pass pathCapabilities with ecnSend"
+        }
+
     public var now: TimeMark = TimeMark(1_000_000_000L)
         private set
     private val random = Random(seed)
     private val c2s = SimLink(clientToServer, Random(seed * 31 + 1), "c2s")
-    private val s2c = SimLink(serverToClient, Random(seed * 31 + 2), "s2c")
+    internal val s2c = SimLink(serverToClient, Random(seed * 31 + 2), "s2c")
 
     /** The links to and from the server's preferred address ([connect] with `preferredAddress`): the same impairments. */
     private val c2sPreferred = SimLink(clientToServer, Random(seed * 31 + 3), "c2s-preferred")
@@ -152,6 +165,7 @@ public class Simulator(
         local: InetSocketAddress,
         params: LinkParams,
     ): Int {
+        requireEcn(params)
         val k = extraPaths.size + 1
         extraPaths +=
             ClientPath(

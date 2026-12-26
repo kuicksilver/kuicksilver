@@ -49,6 +49,7 @@ public final class io/kuicksilver/testing/MemoryNetwork {
 	public final fun getMtu ()I
 	public final fun getReceiveBuffer ()I
 	public final fun open (Lio/ktor/network/sockets/InetSocketAddress;)Lio/kuicksilver/quic/DatagramIo;
+	public final fun open (Lio/ktor/network/sockets/InetSocketAddress;Lio/kuicksilver/quic/IoCapabilities;)Lio/kuicksilver/quic/DatagramIo;
 	public final fun restore (Lio/ktor/network/sockets/InetSocketAddress;)V
 	public final fun setMtu (I)V
 }

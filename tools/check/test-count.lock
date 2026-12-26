@@ -6571,6 +6571,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.oneThreadWa
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.portableSocketsOnLoopback
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.ReceiveGroupTest.socketsWithoutAWaitReceiveThemselves
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.aLaterCauseIsLoggedAfterAnEarlyOne
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.aPortableSocketsRefusedSlotsAloneCountAsDropped
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.eachErrnoIsLoggedOnceUpToTheBound
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.negative_loopsThatRaceForAnErrnoLogItOnce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.RefusedDatagramTest.refusedDatagramsAreTakenOnceAndTheErrnoIsHandedOutOncePerSocket
@@ -6958,6 +6959,8 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TokenStoreTest.tokenRetu
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TransportClosedMessageTest.namesTheTlsAlertOfACryptoError
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TransportClosedMessageTest.namesTheTransportError
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TransportClosedMessageTest.negative_anUnknownCodeKeepsTheHexCode
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.UnspecifiedTargetTest.negative_connectingToTheUnspecifiedAddressFailsAtOnce
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.UnspecifiedTargetTest.negative_otherTargetsAreTried
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.acceptedEarlyRequestsCancelledAndNeverAcknowledgedLetTheirWrappersGo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.acceptedEarlyStreamsResetAndNeverAcknowledgedLetTheirWrappersGo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.connectEarlySendsRequestIn0Rtt
@@ -7243,6 +7246,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeLimitsTest.pto
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeLimitsTest.ptoProbesStayWithinAmplificationBudget
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeLimitsTest.serverDropsInitialBelow1200
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeLimitsTest.unreadTlsInputCountsTowardHandshakeBuffer
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.aFlightTheSecondAddressesBudgetHoldsLeavesWithItsNextInitial
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.aHandshakeMoveToAZeroRttPathsAddressMergesIt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.aLaterDescriptionOfTheSocketLeavesItsOtherPathsAlone
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.HandshakeRebindGapsTest.aMigrationAfterAHandshakeTimeIpChangeStillSamplesTheRtt
@@ -9078,6 +9082,7 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NetworkMigratorConcurrencyTest.
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NetworkMigratorConcurrencyTest.concurrentStartRunsOnce
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.aFailedProbeIsNotAPermanentLackOfDf
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.aRefusalFailsThePathOnlyWhenTheRetryIsRefusedToo
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.aRefusedSlotLeavesTheRestOfTheBatch
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.aSplitSocketTakesOnePortForBothChannels
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.aWildcardWithoutDfOnTheDualStackIpv4HalfIsTwoChannels
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.anIpv4BindTakesAfInetOnlyWithDf
@@ -9089,6 +9094,7 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.emptyDatagram
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.inetChannelOnlyWhereItGetsDf
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.loopbackSendReceive
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.messageTooLongPerPlatform
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.negative_aBatchRefusedWholeOrAClosedSocketFailsTheSend
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.negative_aCancelledReceiveEnds
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.negative_aDualStackSocketWithoutDfOnItsIpv4HalfRefusesIpv4Sends
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.NioDatagramIoTest.negative_aFailedCloseOfTheDroppedChannelClosesTheKeptOne
@@ -9331,8 +9337,11 @@ kuicksilver-testing/src/commonTest	io.kuicksilver.testing.GlitchHonestTransferTe
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkChurnTest.cutsAndRestoresOnEightThreadsAtOnceLeaveNoAddressCut
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkChurnTest.ephemeralPortsTakenAndFreedOnEightThreadsAtOnceAreEachBoundOnce
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkChurnTest.socketsOpenedAndClosedOnEightThreadsAtOnceKeepTheTableWhole
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.aWildcardSocketTakesEveryAddressAndAnswersFromTheOneReached
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.capabilitiesCarryMarksAndBatches
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.cutAddressDropsTraffic
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.echoOverMemoryNetworkWithRealTls
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.ecnIsValidatedOverTheNetwork
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.ephemeralPortIsAssigned
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.ephemeralPortKeepsTheLiteral
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.fullReceiveBufferDropsAndCounts
@@ -9340,16 +9349,24 @@ kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.guid
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.ipv6SpellingsAreOneAddress
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.ipv6ZonesAreDistinctAddresses
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.migrationOverMemoryNetworkWithRealTls
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.negative_aTooLargeDatagramDoesNotEndTheBatch
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.openTwiceOnSameAddressFails
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.quicOverWildcardSockets
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.whatIsSentToTheUnspecifiedAddressGoesToTheLoopback
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MemoryNetworkTest.wildcardPortsAndCuts
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.MonteCarloTest.randomLinksNeverViolateInvariants
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.bleachClearsEcn
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.ceRateMarksEctOnly
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.everyParameterChangesTheRun
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.jitterAppliesOnALimitedLink
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.mtuDropsLargerDatagrams
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.negative_ecnImpairmentsNeedAnEndpointThatMarks
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.rebindChangesSourceAddressSeenByServer
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.rebindKeepsTheLiteral
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.secondPathIndependentLoss
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.seedStillReproducesRun
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimLinkTest.setMtuMidRunAffectsOnlyLaterDatagrams
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.aLostPathChallengeDoesNotEndTheTransferAfterARebind
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.aSecondConnectIsRefused
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.bandwidthLimitRespected
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.burstLossRecovers
@@ -9362,6 +9379,7 @@ kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.natRebin
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.periodicAddressRebindDownloadKeepsThroughput
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.preferredAddressMidTransferKeepsTransfer
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.realtimeScenarioStreamsAndDatagrams
+kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.rebindUnderRandomLossFinishes
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.reorderAndDuplicate
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.seedReproducesRun
 kuicksilver-testing/src/commonTest	io.kuicksilver.testing.SimulatorTest.tailLossRecoveredByPto

@@ -18,6 +18,7 @@ import io.kuicksilver.quic.NonSuspendingSend
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PacketTooBigSource
 import io.kuicksilver.quic.QueuedReceive
+import io.kuicksilver.quic.RefusedSlots
 import io.kuicksilver.quic.UdpThreads
 import io.kuicksilver.quic.endpoint.CidRoute
 import io.kuicksilver.quic.endpoint.DispatchRoute
@@ -203,7 +204,8 @@ internal open class LoopInbox(
     DirectReceive,
     QueuedReceive,
     PacketTooBigSource,
-    DfFamilyRestricted {
+    DfFamilyRestricted,
+    RefusedSlots {
     private val size = SocketDispatcher.RING
     private val data: Array<ByteArray> = Array(size) { ByteArray(EndpointLoop.SLOT_SIZE) }
     private val lengths = IntArray(size)
@@ -368,6 +370,8 @@ internal open class LoopInbox(
 
     override fun takeDfRefusals(): List<InetSocketAddress> = (sender as? DfFamilyRestricted)?.takeDfRefusals() ?: emptyList()
 
+    override fun takeRefused(): Int = (sender as? RefusedSlots)?.takeRefused() ?: 0
+
     /** This loop is done with the socket: its sender closes, and the last inbox to close closes the socket. */
     override fun close() {
         if (!closed.compareAndSet(0, 1)) return
@@ -393,8 +397,6 @@ internal class AcceleratedLoopInbox(
     NonSuspendingSend {
     override fun takeEmsgsize(): Int = (sender as NonSuspendingSend).takeEmsgsize()
 
-    override fun takeRefused(): Int = (sender as NonSuspendingSend).takeRefused()
-
     override fun refusalToLog(): Int = (sender as NonSuspendingSend).refusalToLog()
 }
 
@@ -407,7 +409,8 @@ internal class SerializedSender(
     private val io: DatagramIo,
     private val lock: Mutex,
 ) : DatagramIo,
-    DfFamilyRestricted {
+    DfFamilyRestricted,
+    RefusedSlots {
     override val localAddress: InetSocketAddress get() = io.localAddress
     override val capabilities: StateFlow<IoCapabilities> get() = io.capabilities
 
@@ -415,6 +418,11 @@ internal class SerializedSender(
 
     /** This loop's slots the shared socket skipped for want of DF, taken under the lock so another loop's are not mixed in. */
     private val refused = ArrayList<InetSocketAddress>(2)
+
+    /** The slots of this loop's latest batch the system refused, taken under the lock too. */
+    private var refusedSlots = 0
+
+    override fun takeRefused(): Int = refusedSlots.also { refusedSlots = 0 }
 
     override val noDfFamily: io.kuicksilver.quic.IpFamily? get() = (io as? DfFamilyRestricted)?.noDfFamily
 
@@ -429,6 +437,7 @@ internal class SerializedSender(
 
     private fun collectRefusals() {
         (io as? DfFamilyRestricted)?.let { refused += it.takeDfRefusals() }
+        refusedSlots = (io as? RefusedSlots)?.takeRefused() ?: 0
     }
 
     // the refusals are collected even when the send throws part-way through a batch: they belong to this loop's batch
@@ -442,6 +451,7 @@ internal class SerializedSender(
         }
 
     override fun trySend(batch: PacketBatch): Int {
+        refusedSlots = 0
         if (!lock.tryLock()) return 0
         try {
             return io.trySend(batch)

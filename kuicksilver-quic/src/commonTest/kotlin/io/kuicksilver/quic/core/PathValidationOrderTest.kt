@@ -14,6 +14,7 @@ import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PathChangeReason
 import io.kuicksilver.quic.PathFailureReason
 import io.kuicksilver.quic.PathState
+import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.endpoint.EndpointPair
 import kotlin.test.BeforeTest
@@ -33,6 +34,7 @@ import kotlin.time.Duration.Companion.seconds
  * invariants ([Watch]):
  *
  * - RFC 9000 section 9.5: no datagram to the path's address without an ID usable there;
+ * - section 8.1: no more than 3 x the bytes received from an address not validated;
  * - section 8.2.1: no PATH_CHALLENGE to the path sooner than a PTO after the previous one, but for the full-size one an
  *   undersized challenge's answer calls for ([Watch.answerUndersized]);
  * - section 8.2.4: a validation is abandoned at its first PATH_CHALLENGE (its start when none could leave) plus the validation
@@ -122,6 +124,10 @@ class PathValidationOrderTest {
                     val n = s.poll(out, s.now)
                     val toK = (0 until n).count { out.address(it) == k.remote && out.path(it) == k.socket }
                     datagrams += toK
+                    val limit = k.amplification
+                    if (!limit.validated && limit.sent > 3 * limit.received) {
+                        violations += "8.1: ${limit.sent} bytes sent for ${limit.received} received at ${s.now}"
+                    }
                     if (toK > 0 && !ok) violations += "9.5: $toK datagram(s) to ${k.remote} at ${s.now} with no ID usable there"
                 } finally {
                     out.close()
@@ -673,6 +679,62 @@ class PathValidationOrderTest {
                     drive(200.milliseconds, step = 1.milliseconds)
                     if (challenges == 0) violations += "no PATH_CHALLENGE once the budget came and the gap ended"
                     drive(s.validationTimeout() + 1.seconds)
+                }
+            },
+            // Z6 (i15 f1): a download moves to a new client address, whose ACKs are all it sends (35 bytes each, so 105 may leave), and
+            // the first PATH_CHALLENGE is lost. Stream data always waits and takes each budget as it comes, so every repeat falls due
+            // with less than a datagram's budget left: it leaves before the data with the next ACK, not at a later repeat timer
+            Row("Z6 a repeat the budget holds, stream data always waiting", listOf(timeout)) { s ->
+                val k = newAddress(s, budget = 35)
+                k.state = PathState.Unknown
+                s.switchPath(k, PathChangeReason.PeerMigration, challengeOld = false)
+                s.startValidation(k)
+                repeat(30) { k.rtt.onSample(20.milliseconds, Duration.ZERO, true, Duration.ZERO) } // a PTO near 50 ms
+                val id = s.openStream(false, StreamPriority.Default)
+                s.writeStream(id, ByteArray(200_000), 0, 200_000, false)
+                Watch(s, k).apply {
+                    repeat(60) {
+                        drive(10.milliseconds, step = 1.milliseconds)
+                        s.receiver.countOnly(35, k.remote, k.socket)
+                    }
+                    if (datagrams <= 10) violations += "setup: $datagrams datagrams, the data does not use the budget"
+                    if (challenges < 3) violations += "$challenges PATH_CHALLENGEs in 600 ms (PTO ${s.pto()}), not 3"
+                    drive(vt + 2.seconds)
+                }
+            },
+            // Z7 (i15 f1): as Z6 on a path that is not the active one, where nothing but path frames leaves: the repeat fell due with
+            // no budget and leaves with the datagram that brings it, long before the repeat timer's next firing
+            Row("Z7 a repeat the budget holds, a path not active", listOf(timeout)) { s ->
+                val k = newAddress(s, budget = 22) // 66 bytes may leave: one PATH_CHALLENGE
+                s.startValidation(k)
+                Watch(s, k).apply {
+                    drive(20.milliseconds)
+                    while (k.challengeRetries < 4 && violations.isEmpty() && k.state == PathState.Validating) drive(10.milliseconds)
+                    if (challenges != 1) violations += "setup: $challenges challenges before the budget"
+                    if (k.nextChallengeAt - s.now < 50.milliseconds) violations += "setup: the repeat timer is due anyway"
+                    s.receiver.countOnly(35, k.remote, k.socket)
+                    drive(10.milliseconds)
+                    if (challenges != 2) violations += "$challenges PATH_CHALLENGEs once the budget came, not 2"
+                    drive(vt + 2.seconds)
+                }
+            },
+            // Z8: as Z7, the PTO grows while the budget holds the repeat: the datagram that brings the budget comes less than the new
+            // PTO after the challenge before, and the repeat waits for the rest of that gap (section 8.2.1)
+            Row("Z8 a repeat the budget holds, the PTO grows meanwhile", listOf(timeout)) { s ->
+                val k = newAddress(s, budget = 22) // 66 bytes may leave: one PATH_CHALLENGE
+                s.startValidation(k)
+                Watch(s, k).apply {
+                    drive(20.milliseconds)
+                    while (k.challengeRetries < 3 && violations.isEmpty() && k.state == PathState.Validating) drive(10.milliseconds)
+                    val l = k.lastChallengeAt
+                    val active = s.paths.active
+                    active.rtt.onSample(2500.milliseconds, Duration.ZERO, true, 25.milliseconds)
+                    s.receiver.countOnly(1200, k.remote, k.socket)
+                    drive(10.milliseconds)
+                    if (challenges != 1) violations += "$challenges PATH_CHALLENGEs inside the gap"
+                    drive(l + s.pto() + 20.milliseconds - s.now)
+                    if (challenges != 2) violations += "$challenges PATH_CHALLENGEs at the gap's end, not 2"
+                    drive(s.validationTimeout() * 2)
                 }
             },
             // 6c: the active path's PTO grows right after the first PATH_CHALLENGE left: the validation timeout follows it (section

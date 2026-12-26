@@ -590,6 +590,24 @@ static void udp_gso_error_cases(void) {
             if (!ok)
                 printf("    errno %d\n", transient[i]);
         }
+        /* udp_gso_refused_segment_size_goes_one_by_one: a run of datagrams above 1200 bytes refused for its segment size (a link
+           narrower than the path MTU estimate) is one GSO send and then its datagrams, never ever shorter runs; with IP_RECVERR
+           EMSGSIZE too, which an ICMP message can set as well. GSO stays on for the next run */
+        for (int i = 0; i < 4; i++) {
+            ksl_udp *s = i & 1 ? g : p;
+            int err = i & 2 ? EMSGSIZE : EINVAL;
+            ksl_udp_fail_gso_for_test(s, err, 100);
+            s0 = ksl_udp_syscalls_for_test(s);
+            int ok = send_n(s, lh, 6, 1300, &sent) == KSL_OK && sent == 6 && ksl_udp_syscalls_for_test(s) - s0 == 7 &&
+                     recv_mask(h, 0x3f) == 0x3f;
+            ksl_udp_fail_gso_for_test(s, 0, 0);
+            s0 = ksl_udp_syscalls_for_test(s);
+            ok = ok && (caps_of(s, NULL) & KSL_UDP_GSO) && send_n(s, lh, 6, 1200, &sent) == KSL_OK && sent == 6 &&
+                 ksl_udp_syscalls_for_test(s) - s0 == 1 && recv_mask(h, 0x3f) == 0x3f;
+            CHECK(ok, "udp_gso_refused_segment_size_goes_one_by_one");
+            if (!ok)
+                printf("    errno %d, IP_RECVERR %d\n", err, i & 1);
+        }
         /* udp_gso_kept_when_a_filter_refuses_a_run: EPERM on the GSO send, on the datagram sent alone, and on the next GSO send: only
            the refused datagram is lost */
         ksl_udp_fail_gso_for_test(p, EPERM, 2);

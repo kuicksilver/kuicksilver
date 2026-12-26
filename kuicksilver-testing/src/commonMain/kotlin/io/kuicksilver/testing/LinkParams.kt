@@ -25,6 +25,7 @@ public sealed interface EcnMarking {
 /** Impairments of one direction of the simulated link. */
 public class LinkParams(
     public val delay: Duration = 10.milliseconds,
+    /** Extra delay of each datagram, uniform from 0 to below this, after its time on a limited link; it can reorder them. */
     public val jitter: Duration = Duration.ZERO,
     public val bandwidthBitsPerSecond: Long? = null,
     public val lossRate: Double = 0.0,
@@ -36,6 +37,7 @@ public class LinkParams(
     public val corruptRate: Double = 0.0,
     /** Datagrams longer than this are dropped silently (an MTU black hole); null — no limit. */
     public val mtu: Int? = null,
+    /** What happens to the ECN marks; a [Simulator] takes anything but [EcnMarking.Pass] only with capabilities that mark. */
     public val ecn: EcnMarking = EcnMarking.Pass,
     /**
      * Bottleneck buffer in bytes when [bandwidthBitsPerSecond] is set: a datagram that finds this many bytes waiting for the

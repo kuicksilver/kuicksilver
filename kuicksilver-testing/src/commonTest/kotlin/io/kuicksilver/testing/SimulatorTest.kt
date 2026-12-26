@@ -246,6 +246,52 @@ class SimulatorTest {
         }
     }
 
+    /** The client's port changes during a transfer of 256 KiB, the server's next [lost] datagrams to the new one are lost. */
+    private fun rebind(
+        seed: Long,
+        link: LinkParams,
+        download: Boolean,
+        lost: Int = 0,
+    ): String? =
+        Simulator(seed, link).use { sim ->
+            var left = lost
+            val r =
+                SimScenario.transfer(sim, 256 shl 10, atBytes = 64L shl 10, fromServer = download, midway = {
+                    if (left > 0) sim.s2c.dropNext = true
+                    sim.rebindClient(port = 40001)
+                }, onStep = {
+                    // [SimLink.dropNext] is taken by the datagram it drops
+                    if (sim.clientAddress.port == 40001 && left > 0 && !sim.s2c.dropNext && --left > 0) sim.s2c.dropNext = true
+                })
+            if (r.finished && r.violations.isEmpty() && r.elapsed < 10.seconds) return@use null
+            "seed $seed, $link, download $download, lost $lost: finished ${r.finished} after ${r.elapsed}: ${r.violations.take(2)}"
+        }
+
+    /**
+     * A NAT rebinding during a transfer, and the server's first PATH_CHALLENGEs to the new address are lost. The repeats still leave
+     * while a download takes every byte the anti-amplification limit gives: RFC 9000 section 8.2.4 sets the timeout "so that loss of a single
+     * PATH_CHALLENGE or PATH_RESPONSE frame does not cause path validation failure".
+     */
+    @Test fun aLostPathChallengeDoesNotEndTheTransferAfterARebind() {
+        val failures =
+            listOf(true, false).flatMap { download ->
+                (0..2).mapNotNull { rebind(50, LinkParams(delay = 20.milliseconds), download, it) }
+            }
+        assertTrue(failures.isEmpty(), failures.joinToString("\n"))
+    }
+
+    /** Rebind and random loss together, both directions of the transfer. */
+    @Test fun rebindUnderRandomLossFinishes() {
+        val failures = ArrayList<String>()
+        for (download in listOf(true, false)) {
+            for (loss in listOf(0.0, 0.02, 0.05, 0.1)) {
+                val link = LinkParams(delay = 20.milliseconds, bandwidthBitsPerSecond = 20_000_000, lossRate = loss)
+                for (seed in 1L..(if (loss == 0.0) 1 else 12)) rebind(seed, link, download)?.let { failures += it }
+            }
+        }
+        assertTrue(failures.isEmpty(), "${failures.size} of 74:\n" + failures.joinToString("\n"))
+    }
+
     @Test fun realtimeScenarioStreamsAndDatagrams() {
         // the real-time shape of samples/realtime-telemetry: a control stream, latest-wins sensor datagrams and a media stream over a 5% lossy link — the streams arrive whole, each sensor key ends with its final value
         Simulator(seed = 17, LinkParams(delay = 20.milliseconds, lossRate = 0.05)).use { sim ->

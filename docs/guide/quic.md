@@ -309,7 +309,8 @@ USO/URO and ECN where the Windows version grants them (`io.capabilities` tells),
 `SO_REUSEPORT` (several loops share one socket); a wildcard address gives a dual-stack socket there too (on a host without IPv6,
 `0.0.0.0` falls back to an IPv4 socket). That goes for a server's endpoint too: `QuicEndpoint.bind` and `Http3Endpoint.bind`
 on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
-([Ktor server engine](server.md)). A server on a wildcard address answers each client from the address the client sent to,
+([Ktor server engine](server.md)). A wildcard address is one to bind, not to connect to: `connect` to `0.0.0.0` or `::`
+fails at once with `QuicException.ConnectionLost.NoViablePath`; for a server on the same host use `127.0.0.1` or `::1`. A server on a wildcard address answers each client from the address the client sent to,
 with the `ksl` socket only: with the portable socket, on a host with several addresses, bind an endpoint to each address
 clients use ([Reply addresses](deployment.md#reply-addresses)). The `ksl` socket does not reach IPv6 link-local peers
 (`fe80::/10`), whose addresses mean nothing without an interface: `connect` to one fails at once with
@@ -1346,7 +1347,10 @@ ports. `cut(address)` makes an address go dark (and `restore` brings it back), `
 counts what vanished; it is safe to share between endpoint loops on different threads. Like a UDP socket, each socket
 holds at most `receiveBuffer` unread datagrams (256 by default) and drops what arrives on top, a datagram larger than the
 receiver's slot is dropped rather than truncated, and `open` on port 0 binds a free ephemeral port (49152 and up) unless
-`assignEphemeralPorts = false`. Marks are always bleached: sockets report no ECN.
+`assignEphemeralPorts = false`. A socket on `0.0.0.0` or `::` takes its port at every address without a socket of its own and
+answers from the address reached, as real ones do; to connect to it, name any address (`10.0.0.2`, `127.0.0.1`), not
+`0.0.0.0`. Sockets behave as plain ones: no ECN marks, one datagram per receive. `open(address, capabilities)`
+(experimental) gives one that carries ECN marks, takes several datagrams per receive or has path MTU discovery on.
 
 ```kotlin
 // guide:quic:memory-network

@@ -543,6 +543,84 @@ class NioDatagramIoTest {
             }
         }
 
+    /** [n] datagrams of 100 + i bytes, slot i to [nowhere] when in [refused], else to [to]. The JDK refuses port 0 on every system. */
+    private fun batchWithRefused(
+        n: Int,
+        to: InetSocketAddress,
+        refused: Set<Int>,
+        nowhere: InetSocketAddress = InetSocketAddress("127.0.0.1", 0),
+    ): PacketBatch {
+        val out = PacketBatch(n)
+        for (i in 0 until n) {
+            out.buffer(i).copyFrom(ByteArray(100 + i), 0, 0, 100 + i)
+            out.setLength(i, 100 + i)
+            out.setAddress(i, if (i in refused) nowhere else to)
+        }
+        return out
+    }
+
+    /**
+     * A datagram the system refuses costs its own slot only, wherever it stands in the batch: the others, which in a stateless
+     * batch answer other clients, still leave. The accelerated and the portable socket alike, `send` and `trySend`.
+     */
+    @Test fun aRefusedSlotLeavesTheRestOfTheBatch() =
+        runBlocking {
+            for (prefer in IoPreference.entries) {
+                val a = DatagramIo.open(InetSocketAddress("127.0.0.1", 0), prefer)
+                val b = one()
+                // macOS takes port 0 from the accelerated socket; IPv6 from an IPv4 socket is refused everywhere
+                val nowhere = InetSocketAddress(if (a is NioDatagramIo) "127.0.0.1" else "::1", if (a is NioDatagramIo) 0 else 9)
+                val inb = PacketBatch(8)
+                try {
+                    for (refused in listOf(emptySet(), setOf(0), setOf(1), setOf(3), setOf(0, 2, 3))) {
+                        for (suspending in listOf(true, false)) {
+                            val name = "$prefer, refused $refused, suspending $suspending"
+                            val out = batchWithRefused(4, b.localAddress, refused, nowhere)
+                            assertEquals(4, if (suspending) a.send(out) else a.trySend(out), name)
+                            assertEquals(refused.size, (a as RefusedSlots).takeRefused(), name)
+                            assertEquals(0, a.takeRefused(), "$name: taken once")
+                            val got = ArrayList<Int>()
+                            withTimeout(5.seconds) {
+                                while (got.size < 4 - refused.size) {
+                                    inb.clear()
+                                    val n = b.receive(inb)
+                                    for (i in 0 until n) got += inb.length(i) - 100
+                                }
+                            }
+                            assertEquals((0..3).filter { it !in refused }, got, name)
+                            out.close()
+                        }
+                    }
+                } finally {
+                    inb.close()
+                    a.close()
+                    b.close()
+                }
+            }
+        }
+
+    /** A socket nothing leaves from says so: a batch refused whole fails the call, and so does any batch on a closed socket. */
+    @Test fun negative_aBatchRefusedWholeOrAClosedSocketFailsTheSend() =
+        runBlocking<Unit> {
+            val a = one()
+            val b = one()
+            val whole = batchWithRefused(3, b.localAddress, setOf(0, 1, 2))
+            val mixed = batchWithRefused(3, b.localAddress, setOf(1))
+            try {
+                assertFailsWith<java.net.SocketException> { a.send(whole) }
+                assertFailsWith<java.net.SocketException> { a.trySend(whole) }
+                assertEquals(0, (a as RefusedSlots).takeRefused(), "the loop counts a failed call's whole batch")
+                assertEquals(3, a.send(mixed), "the socket still works")
+                a.close()
+                assertFailsWith<java.io.IOException> { a.trySend(mixed) }
+            } finally {
+                a.close()
+                b.close()
+                whole.close()
+                mixed.close()
+            }
+        }
+
     /**
      * An IPv4 bind keeps the AF_INET channel when DF took on it, else the dual-stack one, whose IPv4 sends are refused. The
      * JDK's option exists from JDK 19 only (`jdk.net.ExtendedSocketOptions.IP_DONTFRAGMENT`): below, a stub saying it took

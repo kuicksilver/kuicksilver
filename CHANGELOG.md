@@ -242,6 +242,31 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Testing (`kuicksilver-testing`, not published): a `MemoryNetwork` socket on `0.0.0.0` or `::` behaves as a real one. It takes
+  what is sent to its port at any address, reports that address and answers from it; until now it could be reached only as
+  `0.0.0.0` itself, which no real client can do. New `open(local, capabilities)` (`@ExperimentalKuicksilverApi`) makes a socket
+  that carries ECN marks and takes several datagrams per receive.
+- Testing (`kuicksilver-testing`, not published): the simulator applies `LinkParams.jitter` on a link with a bandwidth limit too,
+  where it did nothing, and refuses `EcnMarking.Bleach` and `CeRate` when its endpoints mark no datagram (the default
+  capabilities): such a run looked like a test of ECN and was none.
+- `QuicEndpoint.connect` and `Http3Endpoint.connect` to `0.0.0.0` or `::` fail at once with `ConnectionLost.NoViablePath` and
+  a message that says why. These addresses are for binding and name no host. Until now the call waited for the handshake timeout
+  (10 s) and blamed the network. If you connect to `server.localAddress` of a server bound to `0.0.0.0`, use `127.0.0.1` and
+  its port. The Ktor client engine refused such addresses already, over TCP too.
+- QUIC on the JVM with the portable socket (`IoPreference.Portable`, or where the accelerated one is not available): a
+  datagram the system refuses to send is lost alone. Until now it took the rest of its group with it, which could hold
+  datagrams for other clients, and those already sent were counted in `datagramsDroppedSocket` too.
+- QUIC on Linux and Android: when the system refuses a group of datagrams for their size (a link narrower than expected), the
+  group is sent one datagram at a time. It was tried again as an ever shorter group before each datagram, which cost up to
+  twice the system calls.
+- QUIC server: a download no longer dies when the client's network address changes and one datagram is lost. The server
+  checks a new address with a PATH_CHALLENGE; if that one datagram was lost while the client only acknowledged, the data
+  used up everything the server may send to an unchecked address (three times what it received) and the check was never
+  repeated. The download slowed to a trickle and the connection ended with `NoViablePath` some seconds later. The repeat now
+  goes out before the data.
+- QUIC server: a client whose address changes before it read the server's first reply gets that reply at the new address
+  with its next datagram, also when the server had no budget to send there before; until now it could wait for a later, doubled
+  retransmission timer.
 - Ktor server: a stop that runs out its time returns once the listeners are closed. The HTTP/3 endpoints were closed without
   waiting for them, so with a call still in flight a new server on the same port could fail with "Address already in use",
   and on the JVM a process that ended on SIGTERM could leave empty qlog files. This holds for every pair of grace period and

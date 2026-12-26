@@ -17,6 +17,7 @@ import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PathId
 import io.kuicksilver.quic.PathMtuRefusedException
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.RefusedSlots
 import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.core.earliestDeadlineName
@@ -80,9 +81,9 @@ private fun EndpointLoop.sendsNeverSuspend(): Boolean {
 /**
  * A send that throws (EPERM from a filter, an unreachable route, a socket closed under a closing endpoint) loses this batch,
  * one that takes only part of it (a full send buffer) loses the rest, and one the kernel refused for single datagrams loses
- * those ([NonSuspendingSend.takeRefused]); loss detection repairs them, and [rt]'s connection
- * counts them (a throwing send counts its whole batch, so the count may exceed what was really lost when the socket
- * fails mid-batch). It never propagates: it would end a loop coroutine.
+ * those ([RefusedSlots.takeRefused], [PathMtuRefusedException.left]); loss detection repairs them, and [rt]'s connection
+ * counts them (any other throwing send counts its whole batch, so the count may exceed what was really lost when a caller's
+ * own socket fails mid-batch). It never propagates: it would end a loop coroutine.
  */
 private suspend fun EndpointLoop.sendOrLose(
     target: DatagramIo,
@@ -128,8 +129,8 @@ private inline fun EndpointLoop.sendOrLoseWith(
                 }
                 if (sent < batch.count && !full) fullThisFlush.add(target)
                 // the socket answers for a datagram the kernel refused as for one it sent (ADR-0006, slot loss): only counted here
-                val refused = if (target is NonSuspendingSend) target.takeRefused().coerceIn(0, sent) else 0
-                if (refused > 0) logRefusal(target)
+                val refused = if (target is RefusedSlots) target.takeRefused().coerceIn(0, sent) else 0
+                if (refused > 0 && target is NonSuspendingSend) logRefusal(target)
                 counted = sent - refused
                 observer.datagramsSent += counted
                 batch.count - counted
@@ -141,7 +142,8 @@ private inline fun EndpointLoop.sendOrLoseWith(
             } catch (e: PathMtuRefusedException) {
                 sendFailures++
                 if (rt != null && e.size <= PATH_MTU_FLOOR) rt.onPathMtuRefused(e.size, target, e.destination)
-                batch.count
+                observer.datagramsSent += e.left
+                batch.count - e.left
             } catch (e: SocketDefunctException) {
                 sendFailures++
                 // a server's own socket serves every client: one refused destination must not take it down
@@ -170,7 +172,7 @@ private inline fun EndpointLoop.sendOrLoseWith(
     if (lost > 0) lose(lost, rt)
 }
 
-/** A datagram of [target] the system refused, said once per errno and socket: nothing else tells an address that left the host from loss. */
+/** A datagram of [target], a [NonSuspendingSend], the system refused, said once per errno and socket: nothing else tells an address that left the host from loss. */
 private fun EndpointLoop.logRefusal(target: DatagramIo) {
     val errno = (target as NonSuspendingSend).refusalToLog()
     if (errno == 0) return

@@ -91,10 +91,13 @@ internal class SimLink(
             payload[k] =
                 (payload[k].toInt() xor (1 + random.nextInt(255))).toByte()
         }
-        var arrival =
-            now + params.delay +
-                (if (params.jitter.isPositive()) (random.nextLong(params.jitter.inWholeNanoseconds)).nanoseconds else 0.nanoseconds)
-        extraDelayByTag?.let { arrival += it(tag) }
+        // what the path adds once the datagram left the link: with a bandwidth limit too, where a jitter above the time one
+        // datagram takes on the wire reorders
+        val onThePath =
+            params.delay +
+                (if (params.jitter.isPositive()) (random.nextLong(params.jitter.inWholeNanoseconds)).nanoseconds else Duration.ZERO) +
+                (extraDelayByTag?.invoke(tag) ?: Duration.ZERO)
+        var arrival = now + onThePath
         var aqmMark = false
         bandwidth?.let { bw ->
             val waiting = if (linkFree > now) ((linkFree - now).inWholeNanoseconds.toDouble() * bw / 8e9).toLong() else 0L
@@ -116,8 +119,7 @@ internal class SimLink(
                 }
             ; val tx = (payload.size * 8L * 1_000_000_000L / bw).nanoseconds
             linkFree = start + tx
-            arrival =
-                linkFree + params.delay + (extraDelayByTag?.invoke(tag) ?: Duration.ZERO)
+            arrival = linkFree + onThePath
         }
         if (aggregation.isPositive()) {
             val q = aggregation.inWholeNanoseconds

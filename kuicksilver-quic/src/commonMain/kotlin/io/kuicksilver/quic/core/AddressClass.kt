@@ -31,6 +31,12 @@ internal object AddressClass {
         }
     }
 
+    /** `0.0.0.0`, `::` and `::ffff:0.0.0.0`: every address of this host to a bind, no address at all as a destination. */
+    fun isUnspecified(a: InetSocketAddress): Boolean {
+        val b = ipBytes(a)
+        return (b.size == 4 || b.size == 16) && (if (b.size == 16 && isV4Mapped(b)) b.copyOfRange(12, 16) else b).all { it.toInt() == 0 }
+    }
+
     fun isLinkLocal(a: InetSocketAddress): Boolean {
         val b = ipBytes(a)
         return when (b.size) {

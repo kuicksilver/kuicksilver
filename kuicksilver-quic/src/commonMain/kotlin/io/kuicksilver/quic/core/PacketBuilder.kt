@@ -216,13 +216,14 @@ internal class PacketBuilder(
                 if (!target.amplification.validated) {
                     val budget = target.amplification.budget()
                     if (budget < MIN_PROBE_BUDGET) {
-                        // section 8.1: our own challenge waits for its retry timer, the responses owed there for the address's next
-                        // datagram (section 8.2.2: "MUST respond"); a first challenge held back leaves with the datagram that
-                        // raises the budget (onPathCredited)
-                        target.challengePending = false
+                        // section 8.1: what is owed there waits for the address's next datagram: the responses (section 8.2.2: "MUST
+                        // respond") and our own challenge, first or repeat, which stays pending and so leaves ahead of the data that
+                        // takes the next budget (section 8.2.4: "loss of a single PATH_CHALLENGE ... does not cause path validation
+                        // failure"). This poll goes on without the path; nothing polls again before a datagram or a timer
                         target.responsesHeldInPoll = pollSeq
                         continue
                     }
+                    if (c.spaceHeldChallenge(target)) continue
                     limit = minOf(limit.toLong(), budget).toInt()
                 }
                 val dcid = c.dcidFor(target)
@@ -390,9 +391,10 @@ internal class PacketBuilder(
         val levels = intArrayOf(0, 2)
         // data the active path has not sent yet goes there first (it would be pulled behind the retransmitted ranges): once it has
         if (levels.any { c.cryptoStreams.send[it].hasUnsent }) return 0
-        c.handshakeMirrorDue = false
-        // nothing is queued unless at least one full datagram can go there now; more budget comes only with what X sends
+        // nothing is queued unless at least one full datagram can go there now; more budget comes only with what X sends, and the
+        // flight stays due until then: the next PTO may be far off (its interval doubles)
         if (!(k.amplification.validated || k.amplification.budget() >= 1200)) return 0
+        c.handshakeMirrorDue = false
         val saved = Array(2) { c.cryptoStreams.send[levels[it]].saveRetransmit() }
         try {
             // what the flight has outstanding, queued again for this address only: the active path's own probes are not affected
