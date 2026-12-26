@@ -4,6 +4,8 @@ package io.kuicksilver.testing
 
 import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
+import io.kuicksilver.quic.ConnectionCore
+import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsIdentity
@@ -38,6 +40,19 @@ public object SimScenario {
         stream: Int,
         offset: Long,
     ): Byte = ((offset * 7 + stream * 13 + (offset ushr 8)) and 0xff).toByte()
+
+    /** What [stream] has to read: also what came before the connection ended, then 0, where [ConnectionCore.readStream] throws. */
+    private fun readUntilEnd(
+        core: ConnectionCore,
+        stream: Long,
+        into: ByteArray,
+    ): Int =
+        try {
+            core.readStream(stream, into, 0, into.size)
+        } catch (e: IllegalStateException) {
+            if (core.state < ConnectionState.Closing) throw e
+            0
+        }
 
     /** Moves [bytes] from the client to the server over [streams] streams; [atBytes] runs [midway] once that many bytes have been read (scenario hooks such as a NAT rebind). */
     public fun transfer(
@@ -77,7 +92,7 @@ public object SimScenario {
                 if (conn.handshakeDone) {
                     for (i in 0 until streams) {
                         if (ids[i] < 0) ids[i] = c.openStream(true, StreamPriority.Default)
-                        if (ids[i] >= 0 && written[i] < per) {
+                        if (ids[i] >= 0 && written[i] < per && c.state < ConnectionState.Closing) {
                             val n = minOf(chunk.size.toLong(), per - written[i]).toInt()
                             for (k in 0 until n) {
                                 chunk[k] =
@@ -95,7 +110,7 @@ public object SimScenario {
                         for (i in 0 until streams) {
                             if (ids[i] < 0) continue
                             while (true) {
-                                val n = s.readStream(ids[i], inBuf, 0, inBuf.size)
+                                val n = readUntilEnd(s, ids[i], inBuf)
                                 if (n <= 0) break
                                 for (k in 0 until n) {
                                     if (inBuf[k] != byteAt(i, read[i] + k) &&
