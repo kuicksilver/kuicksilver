@@ -735,6 +735,10 @@ public class KuicksilverApplicationEngine(
     @Volatile
     internal var pluginEndWait: Duration = PLUGIN_END_WAIT
 
+    /** How long a stop whose time is up still waits for its listeners to be closed; tests of a slow close lengthen it. */
+    @Volatile
+    internal var stopReleaseWait: Duration = STOP_RELEASE_WAIT
+
     init {
         // HTTP/1.1 calls: a body timeout answered 408, an unread body left to the connection (h1/H1CallPhase.kt)
         pipeline.installH1CallHandling()
@@ -798,7 +802,7 @@ public class KuicksilverApplicationEngine(
                 // the listeners are not
                 serverJob.cancel()
                 val up = listening
-                releaseWithin(STOP_RELEASE_WAIT) { if (up != null) release(up) else serverJob.join() }
+                releaseWithin(stopReleaseWait) { if (up != null) release(up) else serverJob.join() }
             }
             // the ECH keys EngineMain read (`kuicksilver.tls.echKeys`) are the engine's own: their native set is freed with it
             @OptIn(ExperimentalKuicksilverApi::class)

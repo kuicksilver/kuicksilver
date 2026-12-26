@@ -85,13 +85,17 @@ class ServerStopReleaseTest {
         }
     }
 
-    /** A server on [port] with an endless call over HTTP/3 in flight, its sink [slow], and [stop], which is to have ended it. */
+    /**
+     * A server on [port] with an endless call over HTTP/3 in flight, its sink [slow], and [stop], which is to have ended it.
+     * The stop waits [releaseWait] for the endpoint, long enough for a slow host unless the test is about that bound.
+     */
     internal fun stopped(
         slow: SlowSink = SlowSink(),
         sink: QlogSink = slow,
         loops: Int = 1,
         log: CapturedLog? = null,
         preparing: () -> Unit = {},
+        releaseWait: Duration = 20.seconds,
         stop: suspend (Server) -> Unit,
     ) = h3ServerTest {
         val inHandler = CompletableDeferred<Unit>()
@@ -108,6 +112,7 @@ class ServerStopReleaseTest {
                     }
                 }
             }
+        server.engine.stopReleaseWait = releaseWait
         val client = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
         try {
             coroutineScope {
@@ -236,7 +241,7 @@ class ServerStopReleaseTest {
     @Test fun negative_aCloseThatHangsDoesNotHoldTheStop() {
         val sink = SlowSink(limit = 30.seconds)
         val log = CapturedLog()
-        stopped(sink, log = log) {
+        stopped(sink, log = log, releaseWait = STOP_RELEASE_WAIT) {
             val start = TimeSource.Monotonic.markNow()
             it.stopSuspend(100, 200)
             val took = start.elapsedNow()
