@@ -308,7 +308,8 @@ keeps its own family. On Windows (Kotlin/Native and the JVM) the `ksl` socket is
 USO/URO and ECN where the Windows version grants them (`io.capabilities` tells), DF, an exclusive bind and no
 `SO_REUSEPORT` (several loops share one socket); a wildcard address gives a dual-stack socket there too (on a host without IPv6,
 `0.0.0.0` falls back to an IPv4 socket). That goes for a server's endpoint too: `QuicEndpoint.bind` and `Http3Endpoint.bind`
-on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
+on `0.0.0.0` also take IPv6 clients. A wildcard address is one to bind, not to connect to: `connect` to `0.0.0.0` or `::` fails at
+once with `QuicException.ConnectionLost.NoViablePath`; for a server on the same host use `127.0.0.1` or `::1`. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
 ([Ktor server engine](server.md)). A server on a wildcard address answers each client from the address the client sent to,
 with the `ksl` socket only: with the portable socket, on a host with several addresses, bind an endpoint to each address
 clients use ([Reply addresses](deployment.md#reply-addresses)). The `ksl` socket does not reach IPv6 link-local peers

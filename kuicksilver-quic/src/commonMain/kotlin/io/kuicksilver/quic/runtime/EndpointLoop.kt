@@ -731,11 +731,22 @@ internal class EndpointLoop private constructor(
     }
 
     /**
-     * [remote], unless it is an IPv6 link-local address and the socket is the accelerated one (a group's loop sees it as its inbox, a
+     * [remote], unless no datagram can or may go there. The unspecified address (`0.0.0.0`, `::`) names no host, whatever the
+     * socket: RFC 1122 section 3.2.1.3 and RFC 4291 section 2.5.2 forbid it as a destination. Where the system delivers to this
+     * host all the same, the server answers from the address it was reached at, which is not the one the client asked (RFC 9000
+     * section 9: dropped), and the handshake timed out. Nor an IPv6 link-local address when the socket is the accelerated one (a group's loop sees it as its inbox, a
      * [NonSuspendingSend] too): its addresses have no zone, so every datagram there would be refused and every answer dropped, until
      * the handshake timed out. A portable socket or an application's own may reach the peer.
      */
     private fun reachable(remote: InetSocketAddress): InetSocketAddress {
+        if (AddressClass.isUnspecified(remote)) {
+            throw QuicException.ConnectionLost.NoViablePath(
+                kotlinx.io.IOException(
+                    "the connect target $remote is the unspecified address, which names no host and is never a destination (RFC 1122 " +
+                        "section 3.2.1.3, RFC 4291 section 2.5.2): use an address of the server, 127.0.0.1 or ::1 for one on this host",
+                ),
+            )
+        }
         if (io !is NonSuspendingSend || !AddressClass.isLinkLocal(remote) || ipFamilyOf(remote) != IpFamily.V6) return remote
         throw QuicException.ConnectionLost.NoViablePath(
             kotlinx.io.IOException(

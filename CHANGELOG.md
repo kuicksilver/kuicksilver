@@ -236,6 +236,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- `QuicEndpoint.connect` and `Http3Endpoint.connect` to `0.0.0.0` or `::` fail at once with `ConnectionLost.NoViablePath` and
+  a message that says why. These addresses are for binding and name no host. Until now the call waited for the handshake timeout
+  (10 s) and blamed the network. If you connect to `server.localAddress` of a server bound to `0.0.0.0`, use `127.0.0.1` and
+  its port. The Ktor client engine refused such addresses already, over TCP too.
 - QUIC on the JVM with the portable socket (`IoPreference.Portable`, or where the accelerated one is not available): a
   datagram the system refuses to send is lost alone. Until now it took the rest of its group with it, which could hold
   datagrams for other clients, and those already sent were counted in `datagramsDroppedSocket` too.

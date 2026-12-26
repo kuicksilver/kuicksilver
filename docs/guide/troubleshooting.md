@@ -40,6 +40,7 @@ Search this page for the exact text or code you see; the table sends you to the 
 | `no_application_protocol`, TLS alert 120 (`TransportClosed(code = 0x0178)`), `the server chose ALPN`, `ALPN h3 required` | [ALPN mismatch](#the-handshake-fails-with-an-alpn-mismatch) |
 | `"Idle timeout after 30s"`, `StatelessReset`, `ApplicationClosed` | [connections that end](#connections-that-end) |
 | `ConnectionLost.ZeroRttRejected`, `StreamError.EarlyDataRejected`, `fallback = ZeroRttRejected` | [0-RTT is rejected](#0-rtt-is-rejected) |
+| `NoViablePath` with "is the unspecified address" | [connecting to 0.0.0.0](#connecting-to-0000-or--fails) |
 | `NoViablePath` with "is an IPv6 link-local address, which needs a zone" | [link-local addresses](#connecting-to-an-ipv6-link-local-address-fails) |
 | `Http11RequiredException`, `fallback = H2Refused`, `Http2Exception` | [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |
 | a Ktor client SSE session (`client.sse {}`, `serverSentEventsSession()`) that gets no events and ends without an error over HTTP/3 | [SSE sessions without events](#an-sse-session-gets-no-events-over-http3) |
@@ -496,6 +497,14 @@ search for 60 s, unless one probe of the old size gets through once the peer ans
   socket (at most eight lines per socket): "the system refused to send a datagram on the UDP socket <address> (errno <n>)".
   One line need not concern every client: an ICMP error about a single peer can cause it too.
 - **ECN**: `ConnectionStats.ecnState` is `Failed` when a path bleached or mangled marks; that is harmless, ECN is just off.
+
+### Connecting to 0.0.0.0 or :: fails
+
+`NoViablePath` with "the connect target ... is the unspecified address": `0.0.0.0` and `::` are what a server binds to listen on
+every address of its host; they name no host to connect to (RFC 1122 section 3.2.1.3, RFC 4291 section 2.5.2). Connect to an
+address of the server, `127.0.0.1` or `::1` when it runs on the same host. The usual way in is
+`connect(server.localAddress)` with a server bound to `0.0.0.0`: take the port from it, not the address. `connect` ran into the
+handshake timeout there before 0.3.0.
 
 ### Connecting to an IPv6 link-local address fails
 

@@ -6937,6 +6937,8 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TokenStoreTest.tokenRetu
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TransportClosedMessageTest.namesTheTlsAlertOfACryptoError
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TransportClosedMessageTest.namesTheTransportError
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.TransportClosedMessageTest.negative_anUnknownCodeKeepsTheHexCode
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.UnspecifiedTargetTest.negative_connectingToTheUnspecifiedAddressFailsAtOnce
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.UnspecifiedTargetTest.negative_otherTargetsAreTried
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.acceptedEarlyRequestsCancelledAndNeverAcknowledgedLetTheirWrappersGo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.acceptedEarlyStreamsResetAndNeverAcknowledgedLetTheirWrappersGo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.ZeroRttApiTest.connectEarlySendsRequestIn0Rtt
