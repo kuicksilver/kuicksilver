@@ -353,4 +353,56 @@ class TofuOverlapTest {
             assertFailsWith<TlsException.Verify> { v.commitTrust() }
             assertEquals(two.spkiSha256, store.m["::1"])
         }
+
+    /**
+     * A store with another writer (a second process) refuses a `put` for a name that has another pin by then, as its contract
+     * says: the connection's key is not the first one seen, a mismatch and no failure of the store.
+     */
+    @Test fun negative_aKeyAnotherWriterStoredMeanwhileIsAMismatch(): Unit =
+        runBlocking {
+            for (older in listOf(false, true)) {
+                lateinit var store: Store
+                store =
+                    Store {
+                        store.m["::1"] = two.spkiSha256
+                        throw IllegalStateException("has another pin")
+                    }
+                if (older) store.m["0:0::1"] = one.spkiSha256
+                val (v, r) = contact(store, "::1")
+                assertIs<VerifyResult.Accepted>(r)
+                val e = assertFailsWith<TlsException.Verify>("older entry: $older") { v.commitTrust() }
+                assertEquals(listOf(one.spkiSha256), assertIs<VerifyReason.PinMismatch>(e.reason).chainPins)
+                assertEquals(listOf(one.spkiSha256), e.chain.map { it.spkiSha256 })
+                assertEquals(1, store.puts)
+                assertEquals(0, TofuTurns.underWay())
+            }
+        }
+
+    /** A store that failed and has no other key now failed: its own exception, whatever the look after it does. */
+    @Test fun negative_aFailedPutWithoutAnotherKeyIsTheStoresFailure(): Unit =
+        runBlocking {
+            for (after in listOf("nothing", "the key", "a failure")) {
+                val boom = IllegalStateException("disk full")
+                var put = false
+                val store =
+                    object : TofuStore {
+                        override suspend fun get(name: String): SpkiSha256? =
+                            when {
+                                !put || after == "nothing" -> null
+                                after == "the key" -> one.spkiSha256
+                                else -> error("no look either")
+                            }
+
+                        override suspend fun put(
+                            name: String,
+                            pin: SpkiSha256,
+                        ) {
+                            put = true
+                            throw boom
+                        }
+                    }
+                val e = assertFailsWith<TlsException.Protocol>(after) { contact(store, one).commitTrust() }
+                assertSame(boom, e.cause, after)
+            }
+        }
 }

@@ -271,7 +271,8 @@ internal class Verification(
      * time for a name ([TofuTurns]): the key it has now is the first one seen, and this connection must have the same, or it
      * fails with a [TlsException.Verify] ([VerifyReason.PinMismatch]) and the store keeps what it has. A store that fails,
      * also with a [CancellationException] of its own, fails with a [TlsException.Protocol] that has the store's failure as
-     * its cause; only the caller's own cancellation goes on. A key the store had under an older spelling of an address
+     * its cause; only the caller's own cancellation goes on. A `put` that fails because another writer of the storage was
+     * first ([putFirst]) is a mismatch like the other. A key the store had under an older spelling of an address
      * is stored under its name the same way, but a store that does not take it fails nothing: the connection was trusted
      * on the entry it has, which stays.
      */
@@ -280,13 +281,36 @@ internal class Verification(
         pendingTofu = null
         val stored =
             try {
-                TofuTurns.inTurn(p.store, p.name) { p.store.get(p.name) ?: p.pin.also { p.store.put(p.name, it) } }
+                TofuTurns.inTurn(p.store, p.name) { p.store.get(p.name) ?: putFirst(p) }
             } catch (t: Throwable) {
                 if (t is CancellationException) currentCoroutineContext().ensureActive()
                 if (p.known) return
                 throw TlsException.Protocol(null, "the TofuStore could not remember the key of ${p.name}", t)
             }
         if (stored != p.pin) throw TlsException.Verify(VerifyReason.PinMismatch(listOf(p.pin), p.name), p.presented)
+    }
+
+    /**
+     * Stores [p]'s key; the key the name has now. A storage with several writers must refuse the `put` for a name that got another
+     * pin since the look ([TofuStore]), so after a failure it is asked again: another pin is the answer, anything else leaves
+     * the failure as it was.
+     */
+    private suspend fun putFirst(p: PendingTofu): SpkiSha256 {
+        try {
+            p.store.put(p.name, p.pin)
+        } catch (t: Throwable) {
+            currentCoroutineContext().ensureActive()
+            val now =
+                try {
+                    p.store.get(p.name)
+                } catch (_: Throwable) {
+                    currentCoroutineContext().ensureActive()
+                    null
+                }
+            if (now == null || now == p.pin) throw t
+            return now
+        }
+        return p.pin
     }
 
     /**

@@ -135,7 +135,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-6"></a>3.6 Certificate substitution / MITM
 
-<details><summary>271 controls in 68 test classes</summary>
+<details><summary>273 controls in 68 test classes</summary>
 
 - `AppleBuiltPathTest`: `negative_customRefusesTheWeakCrossCertificate`, `negative_secTrustRefusalOfAWeakChainIsBadCertificate`
 - `AppleTrustAsyncTest`: `negative_pinsNeverReplaceThePlatformBase`
@@ -196,7 +196,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `TlsTransportEndTest`: `negative_aReadChannelOpenedAfterTheOutputFailedIsNoLocalClose`, `negative_aWriteAfterTheInputFailedIsNoLocalClose`, `negative_channelsOpenedAfterTheInputFailedAreNoLocalClose`
 - `TlsWriteFailureTest`: `negative_aCancelledTransportInputFailsTheInputWithATlsException`, `negative_aCancelledTransportOutputFailsTheOutput`, `negative_aCancelledTransportOutputMetByTheDrainerFailsBothChannels`, `negative_aFailedOutputOverAFullTransportIsBounded`, `negative_aTransportCancelledDuringTheHandshakeIsATlsFailure`, `negative_anOutputCancelledUnderHeldInputEndsTheInputWithItsCause`, `negative_anOutputCancelledWithACancellationFailsTheConnection`, `negative_plaintextReceivedBeforeAFailedDrainIsDelivered`, `negative_plaintextReceivedBeforeAFailedWriteIsDelivered`, `negative_whatAServerReceivedBeforeAFailedDrainIsDelivered`
 - `TofuCommitTest`: `negative_tcpStoreThatFailsFailsTheConnection`
-- `TofuOverlapTest`: `negative_aFirstContactWaitsForTheOneBeingStored`, `negative_aKeyUnderAnOlderSpellingIsNoFirstContact`, `negative_aStoreThatCannotBeReadAgainFailsTheConnection`, `negative_aTcpConnectionWithAnotherKeyThanTheOneStoredMeanwhileFails`, `negative_anIrregularSpellingIsFoundByItself`, `negative_anOlderEntryDoesNotReplaceANewerKey`, `negative_oneKeyForEverySpellingOfAnAddress`, `negative_theAddressesOwnEntryDecides`, `negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey`, `negative_theUsualSpellingsOfAnAddressAreAskedFor`
+- `TofuOverlapTest`: `negative_aFailedPutWithoutAnotherKeyIsTheStoresFailure`, `negative_aFirstContactWaitsForTheOneBeingStored`, `negative_aKeyAnotherWriterStoredMeanwhileIsAMismatch`, `negative_aKeyUnderAnOlderSpellingIsNoFirstContact`, `negative_aStoreThatCannotBeReadAgainFailsTheConnection`, `negative_aTcpConnectionWithAnotherKeyThanTheOneStoredMeanwhileFails`, `negative_anIrregularSpellingIsFoundByItself`, `negative_anOlderEntryDoesNotReplaceANewerKey`, `negative_oneKeyForEverySpellingOfAnAddress`, `negative_theAddressesOwnEntryDecides`, `negative_theSecondOfTwoFirstContactsMustHaveTheFirstsKey`, `negative_theUsualSpellingsOfAnAddressAreAskedFor`
 - `TofuRuntimeTest`: `negative_aConnectionClosedAtOncePinsItsKeyAndAnotherKeyIsRefused`, `negative_aStoreThatFailsFailsTheConnection`, `negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout`
 - `TrailingBytesVerifyTest`: `negative_aLongerThanMinimalOuterLengthIsRefused`, `negative_applicationVerifierIsNotAskedAboutBytesAfterACertificate`, `negative_platformTrustRefusesBytesAfterACertificate`
 - `TrustConfigTest`: `negative_pinnedOverExpectedNameCustomIsConfigError`

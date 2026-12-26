@@ -387,6 +387,7 @@ public class VerificationContext internal constructor(
  * Within a process, connections that share an instance take turns for a name: one [get] and, when it answers null, the [put],
  * with no other in between. A storage with several writers (processes, or several instances over one file) must keep the first
  * key itself: a [put] for a name that has another pin by then must throw and change nothing.
+ * After a [put] that throws, [get] is asked once more: another pin fails the connection with [VerifyReason.PinMismatch].
  *
  * A name is a [HostName.value]: a DNS name in lower case without a final dot, or an address, an IPv6 one in the text RFC 5952
  * recommends (`2001:db8::1`), without brackets. Up to 0.3.0-rc1 an IPv6 address came as the caller spelled it. For an address

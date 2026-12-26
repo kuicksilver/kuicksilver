@@ -9975,7 +9975,7 @@ ship your roots with `TrustConfig.AnchoredCa`.
 `TrustConfig.Tofu` stores the first key seen for a name. When several connections reach a new name at once, the first to
 complete its handshake stores its key and the others must have the same, or they fail with `PinMismatch`. Within a process
 Kuicksilver sees to that for each `TofuStore` instance; a store that several processes or instances write to must refuse
-(throw from) a `put` for a name that has another pin by then.
+(throw from) a `put` for a name that has another pin by then; the connection then fails with `PinMismatch` as well.
 
 The store's names are host names without a port, so all services of a host share one key; a host whose services have keys of
 their own needs a `TofuStore` for each. An IPv6 address has one name, the text RFC 5952 recommends (`2001:db8::1`, no
