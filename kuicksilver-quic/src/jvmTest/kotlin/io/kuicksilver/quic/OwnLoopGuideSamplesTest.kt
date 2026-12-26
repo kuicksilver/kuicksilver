@@ -86,6 +86,7 @@ class OwnLoopGuideSamplesTest {
         fun receiveOrWaitUntil(deadline: TimeMark): Received? {
             last?.close()
             last = null
+            check(channel.isOpen) { "the test is over" } // a loop that a failed test left behind ends here
             if (junk) return Received(PacketBuffer.of(ByteArray(40) { 0x41 }).also { last = it }, 40, address)
             var from = receive()
             if (from == null) {

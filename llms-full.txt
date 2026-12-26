@@ -8363,7 +8363,7 @@ Kuicksilver's QUIC layer (`io.kuicksilver:kuicksilver-quic`) implements QUIC v1 
 configured, the compatible version negotiation of RFC 9368/9369 towards QUIC v2 (RFC 9369). There are two levels of
 API: a coroutine wrapper (`QuicEndpoint`/`QuicConnection`/`QuicStream`) for applications, and a sans-IO core
 (`ConnectionCore`/`EndpointCore`) for callers with their own event loop (ADR-0004). The code blocks below compile and
-run as `GuideSamplesTest` (`kuicksilver-quic/src/jvmTest`).
+run as `GuideSamplesTest` and `OwnLoopGuideSamplesTest` (`kuicksilver-quic/src/jvmTest`).
 
 ### A complete example: custom ALPN, streams and datagrams
 
