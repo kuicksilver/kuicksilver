@@ -271,7 +271,7 @@ internal fun EchClientConfig.checkConfigLists(
             try {
                 Triple(key, hostOfEchKey(key), list)
             } catch (e: Exception) {
-                throw IllegalArgumentException("$path[\"$key\"]: no host can equal this key: ${e.message}", e)
+                throw IllegalArgumentException("$path[\"$key\"]: this key cannot be used: ${e.message}", e)
             }
         }
     hosts.groupBy { it.second }.values.firstOrNull { it.size > 1 }?.let { same ->

@@ -2205,11 +2205,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   empty key, a Unicode name instead of its A-label) fails the engine's creation with an `IllegalArgumentException` that
   names the key and the reason. The keys and lists of `proxies { tls { ech { configLists } } }` are checked the same way.
 - Ktor client: an IP address as a `tls { ech { configLists } }` key fails the engine's creation too, also in `proxies { }`:
-  ECH hides a host name, and a connection to an address names none. Before, requests to that address failed, or over HTTP/3
+  ECH hides a host name, and a connection to an address names none. Before, requests to that address failed, or
   went without ECH when they spelled it another way. A host given as an address needs no entry and works as before.
 - Ktor client: connection coalescing over HTTP/3 tells the certificate verifier that a host's name is hidden also when its
   ECH configuration comes from its HTTPS record, as over TCP, so the platform's verifier makes no network request about it
-  (RFC 9849 section 10.7). The check of the connection's own origin counts its `configLists` entry in the same way.
+  (RFC 9849 section 10.7). The check of the connection's own origin counts its `configLists` entry in the same way,
+  and no longer the ECH of the other host, over TCP too: a verifier kept from the network for that reason could refuse the
+  origin's own certificate, and the connection was closed to new requests with a warning in the log.
 - Ktor client: when one of an origin's HTTPS records has an `ech` parameter this client can use, an endpoint whose `ech` it
   cannot use is not connected to, unless `tls { ech { configLists } }` has an entry for the host; nor is such an `Alt-Svc`
   alternative of an origin whose every endpoint has `ech`. The usable one counts also when its record is for a protocol the

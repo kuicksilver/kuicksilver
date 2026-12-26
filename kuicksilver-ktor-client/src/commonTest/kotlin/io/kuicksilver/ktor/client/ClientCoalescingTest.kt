@@ -2099,7 +2099,8 @@ class ClientCoalescingTest {
     /**
      * A refusal is checked against the connection's own origin too, whose name stays hidden from the verifier's network
      * requests (RFC 9849 section 10.7) when that origin has a configured ECH list, whatever the request's own endpoint, a
-     * record of another host, offers by now.
+     * record of another host, offers by now. Without one it is not hidden because the other host is: its name went out in the
+     * clear, and a verifier kept from the network would refuse a chain it accepted before, which retires a good connection.
      */
     @Test fun negative_theOwnOriginsConfiguredListHidesItsName() =
         runBlocking {
@@ -2130,22 +2131,33 @@ class ClientCoalescingTest {
                         return VerifyResult.Rejected(io.kuicksilver.tls.VerifyReason.Revoked)
                     }
                 }
-            val config =
+
+            fun config(ownEntry: Boolean) =
                 KuicksilverEngineConfig().apply {
                     tls {
                         trust = TrustConfig.Custom(verifier)
-                        ech { configLists = mapOf("a.wild.test" to list) }
+                        if (ownEntry) ech { configLists = mapOf("a.wild.test" to list) }
                     }
                     network { dns = MapDns() }
                 }
-            // the other host's endpoint has turned ECH off for this request
-            val route = EchRoute(list)
-            assertNotNull(route.rejected(route.offer, TlsException.EchRejected(null)))
             val here = Destination(byteArrayOf(127, 0, 0, 1), 443, 0)
-            val peer = CoalescingPeer("a.wild.test", here, listOf(Certificate(TestCerts.server)), 0L, false, CoalescedHosts())
-            val view = config.newRequestDns().connectTo("b.wild.test", 443, route)
-            assertEquals(Coalesce.No, config.checkCoalescing(peer, "b.wild.test", 443, view, listOf("h2", "http/1.1")))
-            assertEquals(mapOf<String?, Boolean>("b.wild.test" to false, "a.wild.test" to true), hidden.toMap())
+
+            suspend fun check(
+                ownEntry: Boolean,
+                route: EchRoute,
+            ): Map<String?, Boolean> {
+                hidden.clear()
+                val config = config(ownEntry)
+                val peer = CoalescingPeer("a.wild.test", here, listOf(Certificate(TestCerts.server)), 0L, false, CoalescedHosts())
+                val view = config.newRequestDns().connectTo("b.wild.test", 443, route)
+                assertEquals(Coalesce.No, config.checkCoalescing(peer, "b.wild.test", 443, view, listOf("h2", "http/1.1")))
+                return hidden.toMap()
+            }
+            // the other host's endpoint has turned ECH off for this request
+            val off = EchRoute(list)
+            assertNotNull(off.rejected(off.offer, TlsException.EchRejected(null)))
+            assertEquals(mapOf<String?, Boolean>("b.wild.test" to false, "a.wild.test" to true), check(ownEntry = true, off))
+            assertEquals(mapOf<String?, Boolean>("b.wild.test" to true, "a.wild.test" to false), check(ownEntry = false, EchRoute(list)))
         }
 
     /**

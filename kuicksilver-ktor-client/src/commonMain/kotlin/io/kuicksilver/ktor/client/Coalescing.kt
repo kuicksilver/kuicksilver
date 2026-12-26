@@ -207,7 +207,7 @@ internal class CoalescingPeer(
  *   the version (RFC 9113 section 9.1.1).
  *
  * A refusal for any reason but the name is checked against the connection's own origin too ([CoalescingPeer.ownHost], its
- * name hidden as for the new host): when that fails as well, the decision is [Coalesce.Retire], and [onRetire] gets the own
+ * name hidden when the connection's ECH was accepted or it has a configured list): when that fails as well, the decision is [Coalesce.Retire], and [onRetire] gets the own
  * origin's reason and the new host's, once per connection (the audit log RFC 9110 section 4.3.4 asks automated clients for);
  * when it passes, the reason was the new host's alone (its verifier, its pins) and the
  * connection stays. A lookup or a verifier that fails decides No (the request takes a connection of its own, which
@@ -253,12 +253,9 @@ internal suspend fun KuicksilverEngineConfig.checkCoalescing(
                 // a certificate that names other hosts but not this one says nothing about the origins it does name; any other
                 // reason may hold for the connection's own origin, which is asked again
                 if (v.reason is VerifyReason.HostnameMismatch) return Coalesce.No
-                // the own origin's configured list also when dns is a view with a route of another host's record
-                val ownHidden =
-                    peer.echAccepted || tls.ech.listFor(peer.ownHost) != null || dns
-                        .echRoute(peer.ownHost, lookupHost, port) { tls.ech.listFor(it) }
-                        .offer.list
-                        ?.isUsable == true
+                // not by dns: its route is the new host's, and hiding an origin whose name went out in the clear only keeps the
+                // verifier from fetching what it needs (a missing intermediate), which would retire a good connection
+                val ownHidden = peer.echAccepted || tls.ech.listFor(peer.ownHost) != null
                 when (val own = tlsConfigFor(peer.ownHost, alpn, quic).verifyForReuse(peer.chain, peer.stapleUntil, ownHidden)) {
                     is VerifyResult.Accepted -> {
                         Coalesce.No
