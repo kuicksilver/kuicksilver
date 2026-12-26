@@ -5499,8 +5499,6 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTes
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.negative_aTlsConfigurationQuicRefusesFailsTheStartBeforeItsPortIsBound
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStartTest.theHttp3ListenerIsRegisteredBeforeItsAcceptLoopRuns
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStopBeforeStartTest.negative_anEngineStoppedBeforeItsStartOpensNoPort
-kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStopOrderTest.aCallInFlightFindsTheScopeOfTheApplication
-kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStopOrderTest.aCallInFlightFindsWhatTheApplicationClosesOnStopping
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStopReleaseTest.aHandlerThatStopsTheServerAndIsCancelledCutsNoOtherCall
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStopReleaseTest.aSecondStopWaitsForTheFirst
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerStopReleaseTest.aSecondStopWithLessTimeEndsTheFirst
@@ -6225,6 +6223,9 @@ kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h2.H2PrefaceDrain
 kuicksilver-ktor-server/src/nativeTest	io.kuicksilver.ktor.server.NativeServerH3Test.h3ServedAndAdvertisedOnNative
 kuicksilver-ktor-server/src/nativeTest	io.kuicksilver.ktor.server.NativeStartReleaseTest.negative_aFailedStartHasReleasedEveryListenerWhenItThrows
 kuicksilver-ktor-server/src/nativeTest	io.kuicksilver.ktor.server.NativeStartReleaseTest.negative_aStopHasReleasedTheListenerWhenItReturns
+kuicksilver-ktor-server/src/nativeTest	io.kuicksilver.ktor.server.NativeStopOrderTest.aCallInFlightFindsTheScopeOfTheApplication
+kuicksilver-ktor-server/src/nativeTest	io.kuicksilver.ktor.server.NativeStopOrderTest.aCallInFlightFindsWhatTheApplicationClosesOnStopping
+kuicksilver-ktor-server/src/nativeTest	io.kuicksilver.ktor.server.NativeStopOrderTest.negative_aFailedModuleOpensNoPort
 kuicksilver-native/src/commonTest	io.kuicksilver.config.RateLimitTest.equalityIsByValue
 kuicksilver-native/src/commonTest	io.kuicksilver.config.RateLimitTest.smallestValuesAreOne
 kuicksilver-native/src/commonTest	io.kuicksilver.config.RateLimitTest.zeroOrNegativeBurstIsRefusedWithItsName

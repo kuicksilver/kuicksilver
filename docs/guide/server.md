@@ -596,6 +596,7 @@ application one after the other:
 |---|---|---|---|
 | JVM | first: `shutdownTimeout`, plus 1 s when it runs out | after it, at most another `shutdownTimeout` | 2 × `shutdownTimeout` + 1 s |
 | Kotlin/Native | second: `shutdownTimeout`, plus 1 s when it runs out | before it, with no bound | the application's own time + `shutdownTimeout` + 1 s |
+| Kotlin/Native with [the engine first](#stopping-a-kotlinnative-server) | first, and once more after the application: at once, or as long again when a handler still blocks its thread | between the two, with no bound | the application's own time + 2 × (`shutdownTimeout` + 1 s) |
 
 Subscribers of `ApplicationStopping` and `ApplicationStopped` come on top on both: nothing bounds them. An idle server whose
 application has nothing left to do stops at once.
@@ -614,7 +615,7 @@ seconds before SIGTERM lets it notice first.
 On Kotlin/Native Ktor (3.6.1) closes the application before it stops the engine, on the JVM after it. So there, for every
 engine, a call in flight finds closed what the application closes on `ApplicationStopping` (a connection pool, a client),
 and `call.application.async { }` fails in it, however long the grace period is. To have the engine stopped first, subscribe
-before the start, and so before the application's modules do:
+before the start, and so before the application's modules do. This is for the `main` of a Kotlin/Native program only:
 
 ```kotlin
 // guide:ktor:stop-engine-first
@@ -636,13 +637,19 @@ server.start(wait = true)
 The engine does not do this by itself, because of one difference: the subscriber does not see the arguments of
 `server.stop(gracePeriodMillis, timeoutMillis)`, so with it every stop on Kotlin/Native takes the configured two values, an
 explicit `server.stop(100, 200)` too. Where you stop the server yourself with other values, call `server.engine.stop` with them
-first, then `server.stop`. In common code the subscriber can stay on the JVM: the engine has stopped by then, and
-the call returns at once. It needs the server object, so it is for `embeddedServer`, not `EngineMain`.
+first, then `server.stop`. Ktor stops the engine a second time after
+the application. That returns at once, unless a handler blocks its thread, which cannot be cancelled: then it takes the
+same time again, so where handlers block, 2000 and 3000 are the values for the 10 s of `docker stop`.
+
+Leave the subscriber out on the JVM. The engine is stopped first there anyway, a handler that blocks its thread makes the
+stop wait for a second `shutdownTimeout`, and `server.reload()`, which closes the application to load it again, would stop
+the engine for good. It needs the server object, so it is for `embeddedServer`, not `EngineMain`.
 
 Do not call `server.stop()` in the application's own scope (`call.application.launch { server.stop() }`) on Kotlin/Native: it
 waits for the application's coroutines, its own included, and never returns, and the server goes on serving. Use a scope of
 your own (`CoroutineScope(Dispatchers.Default).launch { server.stop() }`). With the subscriber above the engine does stop and
-`start(wait = true)` returns; the call of `stop` still does not.
+`start(wait = true)` returns; the call of `stop` still does not. On the JVM such a call returns, after a whole
+`shutdownTimeout` spent on waiting for itself.
 
 ### Failing in a module
 

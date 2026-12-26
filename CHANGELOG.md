@@ -18,7 +18,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   from the JVM (several servers, `start(wait = false)`, during the start, exit codes, `exitProcess`).
 - Server guide: a module that has to give up throws; `exitProcess` in it hangs the process on the JVM, with any Ktor engine.
 - Server guide: "Stopping a Kotlin/Native server". Ktor closes the application there before it stops the engine, so calls
-  in flight lose what the application closes; a subscriber that gives the order of the JVM, and where not to call `stop`.
+  in flight lose what the application closes; a subscriber, for Kotlin/Native only, that gives the order of the JVM, and where not
+  to call `stop`.
 - Server and deployment guides: how long a process can take to end on SIGTERM, which is more than `shutdownTimeout` (up to
   twice that and 1 s on the JVM), with values that fit `docker stop` and Kubernetes.
 - Ktor engines: `allowNonAsciiFieldValues` on the client and on the server (`kuicksilver.allowNonAsciiFieldValues` for

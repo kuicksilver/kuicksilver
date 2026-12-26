@@ -28,13 +28,15 @@ import kotlin.concurrent.Volatile
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
 /**
  * What a call in flight finds while the server stops. On Kotlin/Native Ktor closes the application before it stops the
- * engine (docs/guide/server.md, "Stopping a Kotlin/Native server"): the guide's subscriber gives it the JVM's order.
+ * engine (docs/guide/server.md, "Stopping a Kotlin/Native server"): the guide's subscriber, which is for Kotlin/Native
+ * only, gives it the JVM's order.
  */
-class ServerStopOrderTest {
+class NativeStopOrderTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     /** What an application keeps open while it runs: a database pool, a client. */
@@ -97,7 +99,7 @@ class ServerStopOrderTest {
         }
     }
 
-    private suspend fun recipe(path: String): String {
+    private fun recipe(module: Application.() -> Unit): Server {
         val identity = ServerFixtures.identity()
         // guide:ktor:stop-engine-first
         val server =
@@ -115,10 +117,25 @@ class ServerStopOrderTest {
         }
         server.start(wait = false)
 
-        return answerDuringStop(server, path)
+        return server
     }
 
-    @Test fun aCallInFlightFindsWhatTheApplicationClosesOnStopping() = h3ServerTest { assertEquals("the pool is open", recipe("/pool")) }
+    private suspend fun answer(path: String) = answerDuringStop(recipe { module() }, path)
 
-    @Test fun aCallInFlightFindsTheScopeOfTheApplication() = h3ServerTest { assertEquals("the scope is active", recipe("/scope")) }
+    @Test fun aCallInFlightFindsWhatTheApplicationClosesOnStopping() = h3ServerTest { assertEquals("the pool is open", answer("/pool")) }
+
+    @Test fun aCallInFlightFindsTheScopeOfTheApplication() = h3ServerTest { assertEquals("the scope is active", answer("/scope")) }
+
+    /** A module that fails has Ktor close the application, and so the subscriber stop an engine that never started. */
+    @Test fun negative_aFailedModuleOpensNoPort() =
+        serverTest {
+            lateinit var engine: KuicksilverApplicationEngine
+            assertFailsWith<IllegalStateException> {
+                recipe {
+                    engine = this.engine as KuicksilverApplicationEngine
+                    error("no database")
+                }
+            }
+            assertEquals(emptyList(), engine.tcpSelectorsForTest, "connectors opened by the stop")
+        }
 }
