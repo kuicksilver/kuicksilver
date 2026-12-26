@@ -387,10 +387,11 @@ public suspend fun <S> raceAddresses(
                 }
             }
 
-            // [due]: an attempt failed or the attempt delay passed, so the next one may start now
+            // [due]: an attempt failed or the attempt delay passed, so the next one may start now; an attempt without a route
+            // holds none back
             fun maybeStart(due: Boolean) {
                 if (!firstAllowed()) return
-                if (!(due || inFlight == 0 || delayOver)) return
+                if (!(due || routedInFlight == 0 || delayOver)) return
                 if (!gapOpen) {
                     startWhenGapOpens = true
                     return

@@ -276,6 +276,34 @@ class HappyEyeballsResolutionTest {
             assertEquals(listOf(true, false), r.asked)
         }
 
+    /**
+     * An address of a late answer is started at once while only attempts without a route run, also when only a failure starts
+     * the next attempt ([kotlin.time.Duration.INFINITE]): here the A answer of the last resort, after the one address with a
+     * route failed. A silent attempt without a route never fails, so the address was never tried.
+     */
+    @Test fun negative_aLateAnswerDoesNotWaitForAttemptsWithoutARoute() =
+        runTest {
+            for (attemptDelay in listOf(250.milliseconds, kotlin.time.Duration.INFINITE)) {
+                val r = Fake(ipv6Only = true)
+                val end =
+                    backgroundScope.async {
+                        raceAddresses("example.test", r, attemptDelay, order, connect = { a ->
+                            when (a) {
+                                v6a -> awaitCancellation()
+                                v6b -> throw IOException("refused")
+                                else -> a
+                            }
+                        }, close = {}, noRoute = { it == v6a })
+                    }
+                r.aaaa.complete(listOf(v6a, v6b))
+                r.a.complete(listOf(v4a)) // asked for 2 s after the last attempt started, at 10 ms
+                testScheduler.advanceTimeBy(10_000.milliseconds)
+                testScheduler.runCurrent()
+                assertTrue(end.isCompleted, "$attemptDelay: the A answer's address was not tried")
+                assertSame(v4a, end.await())
+            }
+        }
+
     /** Another IPv6 address of the same answer is not held back. */
     @Test fun aReachableIpv6AddressStartsAtOnceBeforeAnUnreachableOne() =
         runTest {
