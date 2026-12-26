@@ -15,6 +15,7 @@ import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.DatagramPacketWriter
 import io.kuicksilver.quic.DatagramSender
+import io.kuicksilver.quic.Ecn
 import io.kuicksilver.quic.NewReno
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PathChangeReason
@@ -485,6 +486,100 @@ class PathTest {
             assertEquals(listOf(PathChangeReason.NatRebinding), p.changes(s).map { it.reason })
             assertEquals(a, s.paths.active.local)
             assertEquals(a, p.serverSentLocal.last())
+        }
+    }
+
+    /**
+     * The destination of the client's first Initial was unknown (the kernel could not say), that of every later datagram is known, and
+     * the client takes answers from that address alone (RFC 9000 section 9): the server learns it and the handshake completes.
+     */
+    @Test fun aConnectionOpenedWithAnUnknownDestinationLearnsIt() {
+        val a = InetSocketAddress("192.0.2.10", 443)
+        val p = EndpointPair()
+        p.use { _ ->
+            p.filterToServer = { i, _ ->
+                if (i >= 1) p.serverLocal = a
+                true
+            }
+            p.filterToClient = { _, _ ->
+                p.server
+                    .connections()
+                    .firstOrNull()
+                    ?.paths
+                    ?.active
+                    ?.local == a
+            }
+            val c = p.connect()
+            assertTrue(p.confirmed(c), "the client's repeated Initials name the address")
+        }
+    }
+
+    /** RFC 9000 section 8.2.2: a PATH_CHALLENGE is answered on the path it came in on, so from the address it reached. */
+    @Test fun aChallengeOnAPathWithoutALocalAddressIsAnsweredFromWhereItArrived() {
+        val a = InetSocketAddress("192.0.2.10", 443)
+        val b = InetSocketAddress("192.0.2.11", 443)
+        val p = EndpointPair()
+        p.use { _ ->
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            p.settle()
+            val before = p.serverSentLocal.size
+            p.serverLocal = a
+            c.startValidation(c.paths.active, spaced = false)
+            p.settle(10)
+            val after = p.serverSentLocal.drop(before)
+            assertTrue(after.isNotEmpty() && after.all { it == a }, "sources: $after")
+            assertTrue(p.changes(p.server()).isEmpty(), "the address became known: no path change")
+            // once known it is fixed
+            p.serverLocal = b
+            send(c)
+            p.settle(10)
+            assertEquals(
+                a,
+                p
+                    .server()
+                    .paths.active.local,
+            )
+        }
+    }
+
+    /**
+     * An unknown address is learned from a packet that passes its AEAD only, the first time it is seen: a forged 1-RTT datagram, and a
+     * copy of a packet the server already has (an attacker can send either from the client's address to any of ours), teach it
+     * nothing. An Initial is another matter: its keys follow from the first one's connection ID (RFC 9001 section 5.2), so whoever saw
+     * that one can forge it.
+     */
+    @Test fun negative_aForgedOrRepeatedOneRttDatagramDoesNotTeachTheLocalAddress() {
+        val b = InetSocketAddress("192.0.2.11", 443)
+        val p = EndpointPair()
+        p.use { _ ->
+            var last = ByteArray(0)
+            p.filterToServer = { _, bytes ->
+                last = bytes
+                true
+            }
+            val c = p.connect()
+            assertTrue(p.confirmed(c))
+            send(c)
+            p.settle(10)
+            val s = p.server()
+            assertEquals(0, last[0].toInt() and 0x80, "a 1-RTT packet")
+
+            fun copyTo(bytes: ByteArray) {
+                val buf = PacketBuffer.of(bytes)
+                try {
+                    p.server.handleDatagram(buf, bytes.size, p.clientAddr, Ecn.NotEct, p.now, PathId.Initial, b)
+                } finally {
+                    buf.close()
+                }
+            }
+            copyTo(last)
+            assertNull(s.paths.active.local, "a duplicate")
+            copyTo(last.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() })
+            assertNull(s.paths.active.local, "a forged one")
+            send(c)
+            p.settle(10)
+            assertTrue(p.serverSentLocal.all { it == null }, "every answer still from the socket's own choice")
         }
     }
 

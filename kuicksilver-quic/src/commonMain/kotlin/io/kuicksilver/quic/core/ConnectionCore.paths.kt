@@ -524,12 +524,35 @@ private fun ConnectionCore.admitNewPath(
     gate.path = p
     gate.active = paths.active
     if (!readmitted) pathAdmittedForTest?.invoke(p) // a path made again for the same packet is no new path of the budget
-    // a new client address: our end is the address its datagram reached; one the socket could not tell keeps the current source
-    p.local = serverLocal(receiver.local) ?: paths.active.local
+    // a new client address: our end is the address its datagram reached; one the socket could not tell keeps the current source, but
+    // never on another socket: the preferred address's (section 9.6) is not the address the connection was opened on
+    p.local = serverLocal(receiver.local) ?: if (socket == paths.active.socket) paths.active.local else null
     p.amplification.onReceived(datagramBytes)
     if (datagramBytes > 0) receiver.markDatagramCredited()
     p.opened = false
     return true
+}
+
+/**
+ * Server: the path of an authenticated packet that came from [from] on [socket] and reached our address [local] (null: the socket
+ * did not say) takes that address when it has none yet: its first datagram's was unknown, and the route's choice of source, all it had
+ * so far, need not be the address the client sends to. A known one never changes here ([Path.local]).
+ * "Authenticated" says little of an Initial, whose keys are public (RFC 9001 section 5.2): who saw the client's first one can forge one
+ * that teaches another address of this host, as they can end that handshake in other ways.
+ * No new connection ID (section 9.5): a client takes packets from the address it sends to alone (section 9), so on a connection that got
+ * this far the route's choice was that address, and what an earlier choice sent the client dropped.
+ */
+internal fun ConnectionCore.learnLocalAddress(
+    socket: PathId,
+    from: InetSocketAddress,
+    local: InetSocketAddress?,
+) {
+    val at = serverLocal(local) ?: return
+    val all = paths.all
+    for (i in 0 until all.size) { // by index: per packet, an iterator would be its only allocation
+        val p = all[i]
+        if (p.local == null && p.socket == socket && p.isRemote(from)) p.local = at
+    }
 }
 
 /**

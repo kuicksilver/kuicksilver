@@ -17,8 +17,10 @@ import io.kuicksilver.quic.Ecn
 import io.kuicksilver.quic.EndpointCore
 import io.kuicksilver.quic.EndpointStats
 import io.kuicksilver.quic.IoPreference
+import io.kuicksilver.quic.IpFamily
 import io.kuicksilver.quic.KslDatagramIo
 import io.kuicksilver.quic.LogLevel
+import io.kuicksilver.quic.NonSuspendingSend
 import io.kuicksilver.quic.PREFERRED_SOCKET
 import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.quic.PathId
@@ -31,6 +33,7 @@ import io.kuicksilver.quic.Releaser
 import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TransportError
+import io.kuicksilver.quic.ZonelessAddresses
 import io.kuicksilver.quic.addressLookup
 import io.kuicksilver.quic.core.AddressClass
 import io.kuicksilver.quic.core.failAt
@@ -38,6 +41,7 @@ import io.kuicksilver.quic.core.failInternal
 import io.kuicksilver.quic.core.zeroRttWritable
 import io.kuicksilver.quic.emit
 import io.kuicksilver.quic.ipBytesNoDns
+import io.kuicksilver.quic.ipFamilyOf
 import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.quic.ipText
 import io.kuicksilver.quic.openDatagramIo
@@ -114,6 +118,12 @@ internal class EndpointLoop private constructor(
 
     /** The preferred-address sockets; emptied when the preferred address goes down ([dropPreferred]). Loop dispatcher only. */
     internal var preferredIos: List<DatagramIo> = preferredIos
+
+    /** The addresses of [preferredIos], still this host's once the preferred address went down; any thread. */
+    internal val preferredAddresses: List<InetSocketAddress> = preferredIos.map { it.localAddress }
+
+    /** The accelerated sockets of this loop alone, for [stats] on any thread (a group's shared ones are its dispatchers'). */
+    private val zoneless: List<ZonelessAddresses> = (preferredIos + io).filterIsInstance<ZonelessAddresses>()
 
     /** Lifecycle counters, the connection listener and the logger of this loop (docs/guide/quic.md, "Observability"). */
     internal val observer = LoopObserver(config.logger, config.listener)
@@ -618,12 +628,12 @@ internal class EndpointLoop private constructor(
     override suspend fun connect(
         remote: InetSocketAddress,
         config: QuicClientConfig,
-    ): QuicConnection = connectResolved(resolveOnce(remote), config, early = false)
+    ): QuicConnection = connectResolved(reachable(resolveOnce(remote)), config, early = false)
 
     override suspend fun connectEarly(
         remote: InetSocketAddress,
         config: QuicClientConfig,
-    ): QuicConnection = connectResolved(resolveOnce(remote), config, early = true)
+    ): QuicConnection = connectResolved(reachable(resolveOnce(remote)), config, early = true)
 
     /**
      * The connect target as an IP literal, resolved once here: the socket reports peers as IP literals, Kotlin/Native's
@@ -649,6 +659,21 @@ internal class EndpointLoop private constructor(
                 throw unresolvable(remote, e)
             } ?: throw unresolvable(remote, null)
         return InetSocketAddress(ipText(bytes), remote.port)
+    }
+
+    /**
+     * [remote], unless it is an IPv6 link-local address and the socket is the accelerated one (a group's loop sees it as its inbox, a
+     * [NonSuspendingSend] too): its addresses have no zone, so every datagram there would be refused and every answer dropped, until
+     * the handshake timed out. A portable socket or an application's own may reach the peer.
+     */
+    private fun reachable(remote: InetSocketAddress): InetSocketAddress {
+        if (io !is NonSuspendingSend || !AddressClass.isLinkLocal(remote) || ipFamilyOf(remote) != IpFamily.V6) return remote
+        throw QuicException.ConnectionLost.NoViablePath(
+            kotlinx.io.IOException(
+                "the connect target $remote is an IPv6 link-local address, which needs a zone (interface), and the accelerated UDP " +
+                    "socket's addresses carry none: use a global, unique local or IPv4 address of the peer",
+            ),
+        )
     }
 
     private fun unresolvable(
@@ -804,8 +829,12 @@ internal class EndpointLoop private constructor(
 
     // ---- observability and graceful shutdown ----
 
-    override val stats: EndpointStats get() =
-        core.stats + observer.snapshot(acceptOverflows, uncaughtFailures.load(), sendFailures, socketDrops)
+    override val stats: EndpointStats
+        get() {
+            val s = core.stats + observer.snapshot(acceptOverflows, uncaughtFailures.load(), sendFailures, socketDrops)
+            val dropped = zoneless.sumOf { it.linkLocalDropped }
+            return if (dropped == 0L) s else s + EndpointStats(0, 0, 0, 0, 0, 0, 0, datagramsDroppedStateless = dropped)
+        }
 
     /** Set once on the loop by [beginShutdown]: `connect` refuses, the core refuses new clients. */
     @Volatile internal var shuttingDown = false

@@ -384,7 +384,7 @@ internal open class LoopInbox(
     }
 }
 
-/** A [LoopInbox] whose sender is the accelerated socket's clone: sends never suspend, EMSGSIZE hints reach the loop. */
+/** A [LoopInbox] whose sender is the accelerated socket's clone: sends never suspend, EMSGSIZE hints and refusals reach the loop. */
 internal class AcceleratedLoopInbox(
     dispatcher: SocketDispatcher,
     index: Int,
@@ -392,6 +392,10 @@ internal class AcceleratedLoopInbox(
 ) : LoopInbox(dispatcher, index, sender),
     NonSuspendingSend {
     override fun takeEmsgsize(): Int = (sender as NonSuspendingSend).takeEmsgsize()
+
+    override fun takeRefused(): Int = (sender as NonSuspendingSend).takeRefused()
+
+    override fun refusalToLog(): Int = (sender as NonSuspendingSend).refusalToLog()
 }
 
 /**

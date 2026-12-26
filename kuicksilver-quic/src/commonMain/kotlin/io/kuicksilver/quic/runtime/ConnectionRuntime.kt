@@ -255,6 +255,9 @@ internal class ConnectionRuntime(
     private val shownStates = arrayOfNulls<PathState>(SHOWN_PATHS)
     private val shownActive = BooleanArray(SHOWN_PATHS)
     private val shownRemotes = arrayOfNulls<InetSocketAddress>(SHOWN_PATHS)
+
+    /** Bit i: path i had a known local address, which a server's path may learn once ([io.kuicksilver.quic.core.Path.local]). */
+    private var shownLocalsKnown = 0
     private val shownLocalSeqs = LongArray(SHOWN_PATHS)
     private val shownRemoteCids = arrayOfNulls<io.kuicksilver.quic.wire.ConnectionId>(SHOWN_PATHS)
     private var shown = -1 // -1: nothing published yet
@@ -270,7 +273,7 @@ internal class ConnectionRuntime(
                 val p = all[i]
                 if (shownIds[i] != p.id.value || shownStates[i] != p.state || shownActive[i] != (p === active) ||
                     shownRemotes[i] !== p.remote || shownLocalSeqs[i] != core.localCidSeqOn(p) ||
-                    shownRemoteCids[i] !== core.remoteCidOn(p)
+                    shownRemoteCids[i] !== core.remoteCidOn(p) || (shownLocalsKnown ushr i and 1 == 1) != (p.local != null)
                 ) {
                     changed = true
                     break
@@ -278,7 +281,9 @@ internal class ConnectionRuntime(
             }
         }
         if (!changed) return
+        if (openedOn == null) openedOn = active.local
         val n = minOf(all.size, shownIds.size)
+        shownLocalsKnown = 0
         for (i in 0 until n) {
             val p = all[i]
             shownIds[i] = p.id.value
@@ -287,6 +292,7 @@ internal class ConnectionRuntime(
             shownRemotes[i] = p.remote
             shownLocalSeqs[i] = core.localCidSeqOn(p)
             shownRemoteCids[i] = core.remoteCidOn(p)
+            if (p.local != null) shownLocalsKnown = shownLocalsKnown or (1 shl i)
         }
         for (i in n until shownIds.size) {
             shownStates[i] = null
@@ -309,7 +315,7 @@ internal class ConnectionRuntime(
         val localSeq = core.localCidSeqOn(p)
         val localCid = core.localCidBySeq(localSeq)
         val remoteCid = core.remoteCidOn(p)
-        val local = p.local ?: pathList.firstOrNull { it.id == p.id }?.localAddress ?: loop.localAddress
+        val local = p.local ?: pathList.firstOrNull { it.id == p.id }?.localAddress ?: localOf(p)
         return io.kuicksilver.quic.PathInfo(
             p.id,
             local,
@@ -382,9 +388,23 @@ internal class ConnectionRuntime(
     private fun pathRuntime(id: PathId): PathRuntime =
         pathList.firstOrNull {
             it.id == id
-        } ?: PathRuntime(this, loop, id, loop.localAddress, null, lastRemote(id)).also {
+        } ?: PathRuntime(this, loop, id, localOf(core.paths.byId(id)), null, lastRemote(id)).also {
             pathList = pathList + it
-        } // a path the peer moved to (server side) shares the endpoint's socket
+        } // a path the peer moved to (server side) is on one of the endpoint's sockets, the preferred address's too
+
+    /** Our address on [p]: the one its datagrams reached where the socket tells, else the address of its socket. */
+    private fun localOf(p: io.kuicksilver.quic.core.Path?): InetSocketAddress =
+        p?.local ?: p?.let { loop.ioOf(this, it) }?.localAddress ?: loop.localAddress
+
+    /** The first address of ours the peer is known to have reached: still this host's once the connection moved to another path. */
+    @Volatile internal var openedOn: InetSocketAddress? = null
+        private set
+
+    /** The address the endpoint is bound to, whatever path this connection is on. */
+    internal val endpointAddress: InetSocketAddress get() = loop.localAddress
+
+    /** The addresses of the endpoint's preferred-address sockets, one per family offered, whatever path this connection is on. */
+    internal val endpointPreferredAddresses: List<InetSocketAddress> get() = loop.preferredAddresses
 
     override suspend fun addPath(io: DatagramIo): QuicPath = adoptPath(io)
 

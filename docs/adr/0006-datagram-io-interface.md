@@ -126,7 +126,11 @@ Every send error falls into one of four classes, on every platform (POSIX codes 
    retry budget is restored after a successful send. With `IP_RECVERR` (Linux, Android) an errno an ICMP message can set
    (below) belongs to another datagram: the send goes once more, and one that meets such an errno again loses its slot. On Windows the same set with Winsock codes (`WSAEMSGSIZE`,
    `WSAEACCES`, `WSAENETUNREACH`, `WSAEHOSTUNREACH`, `WSAENOBUFS`, `WSAECONNRESET`, `WSAENETRESET`, `WSAECONNREFUSED`,
-   `WSAENETDOWN`), without the `EPERM` retry.
+   `WSAENETDOWN`), without the `EPERM` retry. `*sent` answers for a lost slot as for a sent one, and loss detection alone
+   reacts: congestion control and the PTO see an ordinary loss. `ksl_udp_refused` counts the lost slots (each segment of a
+   refused GSO run that goes one by one) with the latest errno; the loop takes them off `datagramsSent`, adds them to
+   `datagramsDroppedSocket` and logs each distinct errno once per socket, eight at most, so that an early
+   refusal of one destination does not hide a later cause (a local address that left the host). `EMSGSIZE` is counted and not logged: DPLPMTUD expects it.
 3. **Feature fallback** — the kernel refuses a feature, which is switched off for the socket and withdrawn from the
    grant: `EIO`/`ENOTSUP` on a GSO send (the segments then go one by one; with `IP_RECVERR`, `ENOTSUP`, which is
    `EOPNOTSUPP` on Linux, is an ICMP message's errno and withdraws nothing); `EINVAL` on GSO only if the first segment then
@@ -138,6 +142,10 @@ Every send error falls into one of four classes, on every platform (POSIX codes 
    `WSAEINVAL` the single-datagram probe pins on the USO cmsg, switch USO off; any other error resends that run one by one
    and keeps USO for the next run.
 4. **Socket error** — anything else is `KSL_ERROR` and fails the endpoint's send, not the process.
+
+IPv6 link-local peers: the 20-byte address has no scope id, so none can be named. A datagram to one is a lost slot, one from
+one is dropped and counted (`KSL_UDP_GET_LINK_LOCAL`, in `EndpointStats.datagramsDroppedStateless`), and since 0.3.0 `connect`
+to one fails at once with `NoViablePath` on this socket (`EndpointLoop.reachable`) instead of at the handshake timeout.
 
 Queued ICMP errors (Linux and Android, `IP_RECVERR`): the kernel sets the errno of an ICMP message on the socket and the
 next receive or send reports it once. One table (`icmp_errno`, `ksl_udp_internal.h`) holds every errno the kernel's ICMP
@@ -280,9 +288,9 @@ unspecified address): `ksl_udp_recv_dst` reports each datagram's destination (`I
 `ksl_udp_send_src` sends a slot from a named source (`IP_PKTINFO` with `ipi_spec_dst` for IPv4, also on a dual-stack socket,
 `IPV6_PKTINFO` for IPv6; `IN_PKTINFO` / `IN6_PKTINFO` through `WSASendMsg`). No interface index travels: the 20-byte address
 has no room for it, and with index 0 the kernel routes from the named source. Slots with different sources never share a GSO
-run. Multicast, broadcast (subnet-directed: Linux `ipi_spec_dst`, Darwin a check against the interface addresses, read at most once a second and limited to the first 16 IPv4 addresses, so a datagram to a later one is answered from the route's choice; an interface's own address counts as one even where it is also a broadcast address, as for an alias with a /32 netmask, Windows `MSG_BCAST`) and IPv6
+run. Multicast, broadcast (subnet-directed: Linux `ipi_spec_dst`, Darwin a check against the interface addresses, read at most once a second, however many there are; an interface's own address counts as one even where it is also a broadcast address, as for an alias with a /32 netmask, Windows `MSG_BCAST`) and IPv6
 link-local destinations are reported as unknown. `KslDatagramIo` carries the address as `PacketBatch.localAddress`; the core fixes
-it per server path when the path is made (as quinn-proto and quic-go) and names it on every datagram of that path ([RFC 9000 details](../spec/rfc/9000.md#s9-local-address-of-a-server-path)). The portable sockets (NIO,
+it per server path once known, normally when the path is made (as quinn-proto and quic-go), and names it on every datagram of that path ([RFC 9000 details](../spec/rfc/9000.md#s9-local-address-of-a-server-path)). The portable sockets (NIO,
 ktor-network) have no such call: on a multi-address host a server there binds the address clients use. Tests: `test_udp.c`
 `udp_pktinfo_*`, `test_udp_win.c` `udp_win_pktinfo_*`, `KslDatagramIoTest.wildcardSocketReportsTheDestinationAndRepliesFromIt`,
 `wildcardServerHandshakesOnTheSecondAddress`.

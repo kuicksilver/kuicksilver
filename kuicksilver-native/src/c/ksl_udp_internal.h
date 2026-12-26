@@ -84,10 +84,10 @@ struct ksl_udp {
     /* receiver thread only, telling an IPv4 destination that is an address of this host from a subnet-directed broadcast one: Linux
        reads ipi_spec_dst next to ipi_addr (the IP_PKTINFO cmsg arrives on a dual-stack socket too, v4_spec); Darwin, whose
        ipi_spec_dst is not filled on receive, checks against the interfaces' IPv4 addresses and broadcast addresses, read at most once a
-       second and kept for 10 s (16 of each) */
+       second and kept for 10 s (tables that grow with the host's addresses; the receiver's) */
     int v4_spec;
-    uint8_t if_addr[16][4], if_bcast[16][4];
-    int if_n_addr, if_n_bcast;
+    uint8_t (*if_addr)[4], (*if_bcast)[4];
+    int if_n_addr, if_n_bcast, if_cap_addr, if_cap_bcast;
     int64_t ifs_at;
     uint32_t last_errno;
     char last_msg[KSL_MSG];
@@ -104,7 +104,8 @@ struct ksl_udp {
     int closed,
         in_recv; /* atomics: closed with KSL_ALOAD and the exchange in ksl_udp_shutdown, in_recv with __atomic_* */
     uint32_t sends, recvs, gso_fallbacks, polls,
-        waits; /* KSL_COUNT / KSL_RELAXED; waits: before each poll (KSL_UDP_GET_WAITS) */
+        waits;           /* KSL_COUNT / KSL_RELAXED; waits: before each poll (KSL_UDP_GET_WAITS) */
+    uint64_t link_local; /* datagrams dropped for their link-local source (KSL_UDP_GET_LINK_LOCAL), an atomic */
     /* ICMP hints (ADR-0006): recverr is on with DF on Linux; the receiver fills the Packet Too Big ring, ksl_udp_take_ptb empties it
        (ptb_mu); the sender counts EMSGSIZE (atomics) */
     int recverr;
@@ -126,6 +127,9 @@ struct ksl_udp {
     uint32_t unreach_head, unreach_count;
     uint64_t emsgsize;
     uint32_t emsgsize_last;
+    /* datagrams sends lost because the kernel refused them (ksl_udp_refused), and the errno of the latest (0: EMSGSIZE); atomics */
+    uint64_t refused;
+    uint32_t refused_errno;
     /* sender clones (ksl_udp_sender): base is the socket a clone sends on (NULL on the socket ksl_udp_open made); refs, on that
        socket, counts its owner and its clones not yet closed (__atomic): the last ksl_udp_close of the group closes fd and wake */
     struct ksl_udp *base;

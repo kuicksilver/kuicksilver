@@ -15,6 +15,7 @@ import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.Releaser
+import io.kuicksilver.quic.ZonelessAddresses
 import io.kuicksilver.quic.emit
 import io.kuicksilver.quic.endpoint.SipKey
 import io.kuicksilver.quic.withLiteralHost
@@ -194,6 +195,7 @@ internal class LoopGroup private constructor(
                     0,
                     ptbIgnored = dispatchers.sumOf { it.ptbDropped },
                     datagramsDispatchDropped = dispatchers.sumOf { it.dropped },
+                    datagramsDroppedStateless = dispatchers.sumOf { d -> (d.io as? ZonelessAddresses)?.linkLocalDropped ?: 0 },
                 )
         }
 

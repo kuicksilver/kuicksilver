@@ -155,6 +155,12 @@ static int slot_lost(int e) {
            e == ENETDOWN || e == EHOSTDOWN || e == ENOMEM || e == ECONNREFUSED;
 }
 
+/* the kernel refused this datagram for good (never backpressure, which leaves it to the caller) */
+static void count_refused(ksl_udp *u, int e) {
+    __atomic_store_n(&u->refused_errno, e == EMSGSIZE ? 0 : (uint32_t)e, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&u->refused, 1, __ATOMIC_RELAXED);
+}
+
 int ksl_udp_send(ksl_udp *u, uint8_t *const *bufs, const uint32_t *lens, const uint8_t *addrs, const uint8_t *ecn,
                  uint32_t n, uint32_t *sent) {
     return ksl_udp_send_src(u, bufs, lens, addrs, NULL, ecn, n, sent);
@@ -288,6 +294,7 @@ int ksl_udp_send_src(ksl_udp *u, uint8_t *const *bufs, const uint32_t *lens, con
         /* met twice, an errno an ICMP message can set is still no error of the socket: a second message came in between, or the
            destination is refused (EACCES) */
         if (slot_lost(e) || pending_icmp(u, e)) {
+            count_refused(u, e);
             i++;
             (*sent)++;
             icmp_retried = 0;

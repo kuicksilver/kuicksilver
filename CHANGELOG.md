@@ -2003,6 +2003,25 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   they hold `quic { flowControl { maxConnectionWindow } }` (15 MiB) together. With the default windows two unread
   responses of 512 KiB or more held up every other request on the connection. Each stream still stops at its own window,
   and a server's connection window follows its application's reading as before.
+- QUIC over the accelerated socket: single datagrams the system refuses to send (a firewall, a missing route, a local address
+  that left the host, a size above the MTU the system knows) count in `datagramsDroppedSocket` of the connection and the
+  endpoint and no longer in `EndpointStats.datagramsSent`, and a refusal for another reason than the size is logged
+  at `Warn` with its errno, each errno once per socket and at most eight per socket. They were counted as sent, so nothing told them from loss in the network. Loss
+  recovery and congestion control treat them as before.
+- QUIC server on a wildcard address: a connection whose first datagram came without a known destination address takes the
+  address from the first packet that decrypts and has one, and answers from it from then on, a PATH_CHALLENGE in that packet
+  included (RFC 9000 section 8.2.2). It stayed on the route's choice of source, which on a host with several addresses can be
+  one the client does not take answers from. A known address never changes.
+- QUIC server with a preferred address: after a client's move there, `PathInfo.localAddress` and `QuicPath.localAddress` of that path
+  name the preferred address, not the original one.
+- CONNECT-UDP proxy on a server with a preferred address: `refuseOwnAddresses` (RFC 9298 section 7) refuses the preferred
+  addresses of both families as targets, whether the client moved there or not, together with the address the connection was
+  opened on. The proxy let them through.
+- QUIC server on macOS and iOS: a wildcard socket knows every IPv4 address of the host as one to answer from. It kept the
+  first 16, and a datagram to a later one was answered from the route's choice of source.
+- QUIC client: `connect` to an IPv6 link-local address (`fe80::/10`) on the accelerated socket, whose addresses carry no zone,
+  fails at once with `QuicException.ConnectionLost.NoViablePath` that says why, not at the handshake timeout. A server counts
+  the datagrams it drops from such addresses in `EndpointStats.datagramsDroppedStateless`.
 
 ### Security
 

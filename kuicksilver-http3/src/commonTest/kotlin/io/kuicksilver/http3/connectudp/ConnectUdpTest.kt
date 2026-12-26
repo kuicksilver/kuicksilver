@@ -47,6 +47,7 @@ import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.IpFamily
 import io.kuicksilver.quic.PacketTooBigSender
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.activePath
 import io.kuicksilver.quic.ipLiteral
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -65,6 +66,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlinx.io.IOException
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -2581,6 +2583,38 @@ class ConnectUdpTest {
                 rig.pair.client
                     .connectUdp(template, "10.0.0.2", 53)
                     .close()
+            }
+        }
+
+    /**
+     * Section 7: the server's preferred addresses (RFC 9000 section 9.6) are the proxy's own from the start, whether the client moves
+     * there or stays, and the one of the family it did not move to as well.
+     */
+    @Test fun negative_theProxysPreferredAddressesAreRefused() =
+        h3Test {
+            val v4 = InetSocketAddress("10.0.0.3", 4433)
+            val v6 = InetSocketAddress("2001:db8::3", 4433)
+            for (moves in listOf(false, true)) {
+                val pair =
+                    H3Pair.open(
+                        serverSettings = proxySettings,
+                        clientQuic = io.kuicksilver.quic.quicConfig { migration { followPreferredAddress = moves } },
+                        preferredAddress = io.kuicksilver.quic.PreferredAddress(v4, v6),
+                    )
+                ProxyRig(pair, configure = ::allowAll).also { it.serveAll() }.use { rig ->
+                    val atServer = pair.server.quic
+                    if (moves) while (atServer.activePath?.localAddress != v4) yield()
+                    for (target in listOf("10.0.0.3", "2001:db8::3", "::ffff:10.0.0.3", "10.0.0.2")) {
+                        val e =
+                            assertFailsWith<Http3Exception.ConnectRejected>("$target, moves: $moves") {
+                                pair.client.connectUdp(template, target, 53)
+                            }
+                        assertEquals(403, e.status, target)
+                        assertEquals("proxy; error=destination_ip_prohibited", e.headers["proxy-status"], target)
+                    }
+                    assertEquals(if (moves) v4 else InetSocketAddress("10.0.0.2", 443), atServer.activePath?.localAddress)
+                    assertEquals(0, rig.socketsOpened.load())
+                }
             }
         }
 

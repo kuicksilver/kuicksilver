@@ -76,10 +76,17 @@ public class EndpointStats internal constructor(
     /** UDP datagrams received on the endpoint's sockets (a migrating client's extra sockets included). */
     @property:ExperimentalKuicksilverApi
     public val datagramsReceived: Long = 0,
-    /** UDP datagrams handed to the endpoint's sockets, stateless answers included. */
+    /**
+     * UDP datagrams the endpoint's sockets sent, stateless answers included; those the system refused are not among them but in
+     * [datagramsDroppedSocket][EndpointStats.datagramsDroppedSocket].
+     */
     @property:ExperimentalKuicksilverApi
     public val datagramsSent: Long = 0,
-    /** Datagrams the sockets did not take: a send that failed or took only part of a batch (see [sendFailures][EndpointStats.sendFailures]); loss recovery repairs them. */
+    /**
+     * Datagrams the sockets did not take: a send that failed (see [sendFailures][EndpointStats.sendFailures]) or took only part of a
+     * batch, and single datagrams the system refused (a filter, an unreachable route, a local address that left this host, a size
+     * above the MTU the system knows); loss recovery repairs them.
+     */
     @property:ExperimentalKuicksilverApi
     public val datagramsDroppedSocket: Long = 0,
     /** Datagrams dropped because a bounded queue was full: the Initial admission queue (`expert { initialAdmissionQueue }`) or a loop's queue of datagrams forwarded by another loop. */
@@ -90,7 +97,8 @@ public class EndpointStats internal constructor(
     public val datagramsDroppedUndecryptable: Long = 0,
     /**
      * Datagrams no connection took that got no answer: unknown connection IDs without a Stateless Reset, packets the cheap Initial checks
-     * discard, answers withheld by the rate limit, and datagrams for a preferred address that went down ([preferredAddressFailures][EndpointStats.preferredAddressFailures]).
+     * discard, answers withheld by the rate limit, datagrams for a preferred address that went down ([preferredAddressFailures][EndpointStats.preferredAddressFailures]),
+     * and those the accelerated socket dropped because they came from an IPv6 link-local address, which it cannot answer.
      */
     @property:ExperimentalKuicksilverApi
     public val datagramsDroppedStateless: Long = 0,

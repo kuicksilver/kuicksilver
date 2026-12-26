@@ -1,6 +1,10 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(ExperimentalKuicksilverApi::class, InternalKuicksilverApi::class)
+@file:OptIn(
+    ExperimentalKuicksilverApi::class,
+    InternalKuicksilverApi::class,
+    kotlin.concurrent.atomics.ExperimentalAtomicApi::class,
+)
 
 package io.kuicksilver.quic
 
@@ -39,11 +43,14 @@ import kotlinx.coroutines.yield
 internal class KslDatagramIo private constructor(
     private val socket: KslUdpSocket,
     granted: Int = socket.grantedFlags,
+    /** Which refusals of this socket were logged ([refusalToLog]); one for the socket and its [sender]s. */
+    private val refusalLog: RefusalLog = RefusalLog(),
 ) : BlockingReceive(),
     UnreachableReports,
     DirectReceive,
     GroupReceive,
     NonSuspendingSend,
+    ZonelessAddresses,
     EmsgsizeReports,
     PacketTooBigSource,
     DfFamilyRestricted {
@@ -357,16 +364,51 @@ internal class KslDatagramIo private constructor(
     private val emsgLast = IntArray(1)
     private var emsgSeen = 0L
 
+    /** [noteRefused] saw refusals since the last [takeEmsgsize]: an EMSGSIZE is one of them, so without any there is none to ask for. */
+    private var emsgMayHaveMoved = false
+
     /**
      * The length of the latest datagram the kernel refused as too large (EMSGSIZE) since the previous call, or 0 (every accelerated
      * socket). The loop asks after each connection's send, so the refusal belongs to that connection; a CONNECT-UDP tunnel asks
      * after each payload ([EmsgsizeReports]). The sender's thread only.
      */
     override fun takeEmsgsize(): Int {
+        if (!emsgMayHaveMoved) return 0
+        emsgMayHaveMoved = false
         val n = socket.emsgsize(emsgLast)
         if (n == emsgSeen) return 0
         emsgSeen = n
         return emsgLast[0]
+    }
+
+    private val refusedErrno = IntArray(1)
+    private var refusedSeen = 0L
+    private var refused = 0
+
+    /**
+     * After a send that answered for [sent] slots of [batch] (0: it threw): notes how many of them the system refused. The slots
+     * lost for want of DF are among the socket's refusals too and are reported on their own ([takeDfRefusals]).
+     */
+    private fun noteRefused(
+        batch: PacketBatch,
+        sent: Int,
+    ) {
+        val n = socket.refused(refusedErrno)
+        var d = (n - refusedSeen).toInt()
+        refused = 0
+        if (d <= 0) return
+        refusedSeen = n
+        emsgMayHaveMoved = true
+        val noDf = noDfFamily
+        if (noDf != null) for (i in 0 until sent) if (batch.address(i)?.let(::ipFamilyOf) == noDf) d--
+        if (sent > 0) refused = d.coerceIn(0, sent)
+    }
+
+    override fun takeRefused(): Int = refused.also { refused = 0 }
+
+    override fun refusalToLog(): Int {
+        val errno = refusedErrno[0]
+        return if (errno != 0 && refusalLog.first(errno)) errno else 0
     }
 
     private var sends = 0
@@ -393,7 +435,12 @@ internal class KslDatagramIo private constructor(
             }
         }
         // no source named (a client, a batch of the socket's own choice): the plain send, no array crosses to C
-        val sent = defunctAware { socket.send(s.bufs, s.lens, s.addrs, s.ecn, n, if (anyLocal) s.locals else null) }
+        var sent = 0
+        try {
+            sent = defunctAware { socket.send(s.bufs, s.lens, s.addrs, s.ecn, n, if (anyLocal) s.locals else null) }
+        } finally {
+            noteRefused(batch, sent)
+        }
         if (++sends and (REFRESH - 1) == 0 || sent < n) refreshCaps()
         return sent
     }
@@ -419,7 +466,10 @@ internal class KslDatagramIo private constructor(
     /** Marks are per datagram: the core stops marking the failed path itself, so one peer that bleaches ECN does not turn it off for every connection on this socket. */
     override fun disableEcnMarking() {}
 
+    override val linkLocalDropped: Long get() = socket.linkLocalDropped
+
     override fun close() {
+        socket.linkLocalDropped // read once more: the endpoint's stats outlive the socket
         socket.close()
     }
 
@@ -427,7 +477,7 @@ internal class KslDatagramIo private constructor(
      * A send-only view of this socket for another thread ([KslUdpSocket.sender]): the same port and capabilities, its own send
      * scratch and caches. Its `receive` fails; this socket's receiver alone reads. Closing it leaves this socket open.
      */
-    internal fun sender(): KslDatagramIo = KslDatagramIo(socket.sender())
+    internal fun sender(): KslDatagramIo = KslDatagramIo(socket.sender(), refusalLog = refusalLog)
 
     internal fun statsForTest(): KslUdpSocket.Stats = socket.stats
 

@@ -759,6 +759,11 @@ public actual object Ksl {
         return KslNative.udpTakePtb(udp, quote, meta, dst)
     }
 
+    public actual fun udpRefused(
+        udp: Long,
+        lastErrno: IntArray,
+    ): Long = KslNative.udpRefused(udp, lastErrno)
+
     public actual fun udpEmsgsize(
         udp: Long,
         lastSize: IntArray,

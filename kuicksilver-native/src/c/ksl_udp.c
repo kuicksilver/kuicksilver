@@ -803,6 +803,15 @@ int ksl_udp_get(ksl_udp *u, int what, uint8_t *out, size_t cap, size_t *len) {
         be32(out, KSL_RELAXED(u->waits));
         *len = 4;
         return KSL_OK;
+    case KSL_UDP_GET_LINK_LOCAL: {
+        if (cap < 8)
+            return KSL_ERROR;
+        uint64_t n = KSL_RELAXED(u->link_local);
+        be32(out, (uint32_t)(n >> 32));
+        be32(out + 4, (uint32_t)n);
+        *len = 8;
+        return KSL_OK;
+    }
     case KSL_UDP_GET_ERROR: {
         if (cap < 4)
             return KSL_ERROR;
@@ -858,6 +867,8 @@ static void udp_release(ksl_udp *u) {
     pthread_mutex_destroy(&u->ptb_mu);
     free(u->scratch);
     free(u->tx);
+    free(u->if_addr);
+    free(u->if_bcast);
     /* no stale descriptors or pointers left in the freed block: OPENSSL_cleanse, which the compiler keeps */
     OPENSSL_cleanse(u, sizeof *u);
     free(u);
@@ -912,6 +923,13 @@ uint64_t ksl_udp_emsgsize(ksl_udp *u, uint32_t *last_size) {
     if (last_size)
         *last_size = __atomic_load_n(&u->emsgsize_last, __ATOMIC_RELAXED);
     return __atomic_load_n(&u->emsgsize, __ATOMIC_RELAXED);
+}
+uint64_t ksl_udp_refused(ksl_udp *u, uint32_t *last_errno) {
+    if (!u)
+        return 0;
+    if (last_errno)
+        *last_errno = __atomic_load_n(&u->refused_errno, __ATOMIC_RELAXED);
+    return __atomic_load_n(&u->refused, __ATOMIC_RELAXED);
 }
 int ksl_udp_take_unreachable(ksl_udp *u, uint8_t dst[KSL_UDP_ADDR_LEN], uint8_t *quote, uint32_t cap,
                              uint32_t *quote_len, uint32_t *kind) {
@@ -1200,6 +1218,12 @@ uint64_t ksl_udp_emsgsize(ksl_udp *u, uint32_t *last_size) {
     (void)u;
     if (last_size)
         *last_size = 0;
+    return 0;
+}
+uint64_t ksl_udp_refused(ksl_udp *u, uint32_t *last_errno) {
+    (void)u;
+    if (last_errno)
+        *last_errno = 0;
     return 0;
 }
 int ksl_udp_take_unreachable(ksl_udp *u, uint8_t dst[KSL_UDP_ADDR_LEN], uint8_t *quote, uint32_t cap,

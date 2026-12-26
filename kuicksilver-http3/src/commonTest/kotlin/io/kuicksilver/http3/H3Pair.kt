@@ -213,7 +213,7 @@ internal class QuicPair private constructor(
         /**
          * [df]: the sockets set Don't Fragment, so DPLPMTUD raises the path MTU above 1200 (the network has no limit).
          * [dispatcher]: both endpoints' loops run on it (a test's, whose virtual time their waits then take). [clock]: the
-         * time they read, in nanoseconds, the same virtual one.
+         * time they read, in nanoseconds, the same virtual one. [preferredAddress]: the server's (RFC 9000 section 9.6).
          */
         suspend fun open(
             serverQuic: QuicConfig = QuicConfig.Default,
@@ -222,6 +222,7 @@ internal class QuicPair private constructor(
             clientQlog: io.kuicksilver.quic.QlogSink? = null,
             dispatcher: kotlinx.coroutines.CoroutineDispatcher? = null,
             clock: (() -> Long)? = null,
+            preferredAddress: io.kuicksilver.quic.PreferredAddress? = null,
         ): QuicPair {
             val net = MemoryNet()
             val caps = if (df) IoCapabilities(false, false, 1, false, true, 1) else IoCapabilities.Portable
@@ -234,10 +235,15 @@ internal class QuicPair private constructor(
                         .Builder()
                         .apply {
                             this.server =
-                                QuicServerConfig.Builder(H3Fixtures.server()).apply { quic = serverQuic }.build()
+                                QuicServerConfig
+                                    .Builder(H3Fixtures.server())
+                                    .apply {
+                                        quic = serverQuic
+                                        this.preferredAddress = preferredAddress
+                                    }.build()
                             runtime {
                                 crypto = NullCryptoProvider
-                                io = { b }
+                                io = { at -> if (at == b.localAddress) b else net.open(at, caps) }
                                 this.dispatcher = dispatcher
                             }
                             observability { qlog = serverQlog }
@@ -288,8 +294,9 @@ internal class H3Pair(
             // as in QuicPair.open; the sessions run on H3Session.dispatcherForTest (runtime.virtualTest sets both)
             dispatcher: kotlinx.coroutines.CoroutineDispatcher? = null,
             clock: (() -> Long)? = null,
+            preferredAddress: io.kuicksilver.quic.PreferredAddress? = null,
         ): H3Pair {
-            val q = QuicPair.open(serverQuic, df, serverQlog, clientQlog, dispatcher, clock)
+            val q = QuicPair.open(serverQuic, df, serverQlog, clientQlog, dispatcher, clock, preferredAddress)
             val (c, s) = q.connect(clientQuic)
             return coroutineScope {
                 val server = async { Http3Connection.server(s, serverSettings) }

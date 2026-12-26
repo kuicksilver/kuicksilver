@@ -309,9 +309,9 @@ public fun interface UdpProxyResolver {
  * @property unansweredLimit UDP payloads a tunnel may send before its target has answered once; later ones are dropped
  *   until it does (section 7: limits a flood of a target that never answers); 0 turns the limit off.
  * @property refuseOwnAddresses refuse the proxy's own addresses as targets, 403 with `destination_ip_prohibited` before a
- *   socket exists: the address the request's connection reached and the listener's when it is bound to one, an
- *   IPv4-mapped, NAT64 (`64:ff9b::/96`) or 6to4 (`2002::/16`) target compared by the IPv4 address it carries. RFC 9298
- *   section 7: a proxy that does not disallow "the UDP proxy's own addresses" lets clients reach services listening on
+ *   socket exists: the addresses the request's connection reached, the listener's when it is bound to one and the server's
+ *   preferred addresses (RFC 9000 section 9.6), an IPv4-mapped, NAT64 (`64:ff9b::/96`) or 6to4 (`2002::/16`) target
+ *   compared by the IPv4 address it carries. RFC 9298 section 7: a proxy that does not disallow "the UDP proxy's own addresses" lets clients reach services listening on
  *   the proxy host itself, which a firewall in front of it does not see. On by default, applied whatever
  *   [targetFilter][UdpProxyConfig.targetFilter] allows; set false only where a target on the proxy's own host is meant (a
  *   test, a sidecar). Other addresses of the host (NAT aliases, other interfaces), which the library does not list, go to

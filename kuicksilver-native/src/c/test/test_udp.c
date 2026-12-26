@@ -608,10 +608,30 @@ static void udp_gso_error_cases(void) {
         CHECK(recv_mask(h, 0) == 0 && send_n(p, lh, 6, 1000, &sent) == KSL_OK && sent == 6 &&
                   recv_mask(h, 0x3f) == 0x3f,
               "udp_gso_kept_when_a_filter_refuses_a_run: the next batch arrives");
+        /* udp_refused_counts_each_segment: a run the kernel refuses for good counts its segments, each once, and names the errno; a
+           run refused as a whole whose segments then leave alone lost nothing */
+        {
+            uint32_t why = 0;
+            uint64_t r0 = ksl_udp_refused(p, NULL);
+            ksl_udp_fail_gso_for_test(p, ENETDOWN, 100);
+            ksl_udp_fail_send_for_test(p, ENETDOWN, 100);
+            CHECK(send_n(p, lh, 6, 1000, &sent) == KSL_OK && sent == 6 && ksl_udp_refused(p, &why) - r0 == 6 &&
+                      why == ENETDOWN && recv_mask(h, 0) == 0,
+                  "udp_refused_counts_each_segment");
+            ksl_udp_fail_send_for_test(p, 0, 0);
+            ksl_udp_fail_gso_for_test(p, ENETDOWN, 1);
+            r0 = ksl_udp_refused(p, NULL);
+            CHECK(send_n(p, lh, 6, 1000, &sent) == KSL_OK && sent == 6 && recv_mask(h, 0x3f) == 0x3f &&
+                      ksl_udp_refused(p, NULL) == r0,
+                  "negative_udp_refused_ignores_a_run_that_left_one_by_one");
+            ksl_udp_fail_gso_for_test(p, 0, 0);
+        }
         /* backpressure in the middle of a run that goes one by one: the caller sends the rest later, as a run again */
+        uint64_t before_full = ksl_udp_refused(p, NULL);
         ksl_udp_fail_gso_for_test(p, ENOMEM, 1);
         ksl_udp_fail_send_for_test(p, ENOBUFS, 1);
         CHECK(send_n(p, lh, 6, 1000, &sent) == KSL_OK && sent == 0, "backpressure while a run goes one by one");
+        CHECK(ksl_udp_refused(p, NULL) == before_full, "negative_udp_refused_ignores_backpressure");
         s0 = ksl_udp_syscalls_for_test(p);
         CHECK(send_n(p, lh, 6, 1000, &sent) == KSL_OK && sent == 6 && ksl_udp_syscalls_for_test(p) - s0 == 1 &&
                   recv_mask(h, 0x3f) == 0x3f,
@@ -624,6 +644,11 @@ static void udp_gso_error_cases(void) {
             CHECK(send_n(c, lh, 6, 1000, &sent) == KSL_OK && sent == 6 && recv_mask(h, 0x3f) == 0x3f &&
                       (caps_of(c, NULL) & KSL_UDP_GSO),
                   "udp_gso_kept_on_transient_errors: a sender clone");
+            uint64_t base = ksl_udp_refused(p, NULL);
+            ksl_udp_fail_send_for_test(c, ENOMEM, 1);
+            CHECK(send_n(c, lh, 1, 100, &sent) == KSL_OK && sent == 1 && ksl_udp_refused(c, NULL) == 1 &&
+                      ksl_udp_refused(p, NULL) == base,
+                  "udp_refused_is_the_clones_own");
             ksl_udp_close(c);
         }
         /* negative_udp_gso_refused_itself_is_withdrawn: EIO on any socket, EOPNOTSUPP where no ICMP message can give it, and EINVAL
@@ -648,10 +673,15 @@ static void udp_gso_error_cases(void) {
         ksl_udp_as_linux_for_test(g, 1);
         for (size_t i = 0; i < N_ICMP_ERRNOS; i++) {
             uint32_t sent = 0;
+            uint32_t why = 0;
+            uint64_t r0 = ksl_udp_refused(g, NULL);
             ksl_udp_fail_send_for_test(g, icmp_errnos[i], 1);
-            int once = send_n(g, lh, 1, 100, &sent) == KSL_OK && sent == 1 && recv_mask(h, 1) == 1;
+            int once = send_n(g, lh, 1, 100, &sent) == KSL_OK && sent == 1 && recv_mask(h, 1) == 1 &&
+                       ksl_udp_refused(g, NULL) == r0;
             ksl_udp_fail_send_for_test(g, icmp_errnos[i], 2);
-            int twice = send_n(g, lh, 1, 100, &sent) == KSL_OK && sent == 1 && recv_mask(h, 0) == 0;
+            int twice = send_n(g, lh, 1, 100, &sent) == KSL_OK && sent == 1 && recv_mask(h, 0) == 0 &&
+                        ksl_udp_refused(g, &why) == r0 + 1 &&
+                        why == (icmp_errnos[i] == EMSGSIZE ? 0u : (uint32_t)icmp_errnos[i]);
             CHECK(once && twice, "udp_send_goes_on_after_every_icmp_errno");
             if (!once || !twice)
                 printf("    errno %d: once %d, twice %d\n", icmp_errnos[i], once, twice);
@@ -1347,6 +1377,7 @@ static void udp_pktinfo_cases(void) {
             uint8_t ad[2 * KSL_UDP_ADDR_LEN], be[2] = {0, 0};
             memcpy(ad, from, KSL_UDP_ADDR_LEN);
             memcpy(ad + KSL_UDP_ADDR_LEN, from, KSL_UDP_ADDR_LEN);
+            uint64_t r0 = ksl_udp_refused(w, NULL);
             CHECK(ksl_udp_send_src(w, bb, bl, ad, foreign, be, 2, &sent) == KSL_OK && sent == 2,
                   "negative_udp_pktinfo_foreign_source: both slots accounted, no socket error");
             uint8_t rbuf[128];
@@ -1356,7 +1387,11 @@ static void udp_pktinfo_cases(void) {
             for (int tries = 0; tries < 10 && !got; tries++)
                 ksl_udp_recv(c, rb, rc, rl, ra, re, 1, &got, 100);
             uint8_t first = got ? rbuf[0] : 0;
+            uint32_t why = 0;
+            uint64_t refusals = ksl_udp_refused(w, &why) - r0;
 #ifdef __APPLE__ /* XNU validates an IP_PKTINFO source only while the socket has no cached route: after a plain send it lets it out */
+            CHECK(first == 1 ? refusals == 0 : refusals == 1 && why != 0,
+                  "udp_refused_counts_a_foreign_source: exactly when it did not leave");
             if (first == 1) {
                 got = 0;
                 for (int tries = 0; tries < 10 && !got; tries++)
@@ -1366,6 +1401,7 @@ static void udp_pktinfo_cases(void) {
             CHECK(first == 2, "the datagram with a source of this host arrived");
 #else
             CHECK(got == 1 && first == 2, "only the datagram with a source of this host arrived");
+            CHECK(refusals == 1 && why != 0, "udp_refused_counts_a_foreign_source");
             got = 0;
             ksl_udp_recv(c, rb, rc, rl, ra, re, 1, &got, 100);
             CHECK(got == 0, "the foreign-source datagram never left");
@@ -1488,6 +1524,39 @@ static void udp_pktinfo_interface_cases(void) {
         if (c)
             ksl_udp_close(c);
     }
+    /* udp_pktinfo_many_interface_addresses: the address the datagram reached stands behind 40 others, on the first read and on a
+       reread of a longer list; a broadcast address behind as many is still none to answer from */
+    enum { MANY = 200 };
+    struct fake_if *m = calloc(MANY + 1, sizeof *m);
+    uint8_t any4[KSL_UDP_ADDR_LEN] = {4}, lw[KSL_UDP_ADDR_LEN], lc[KSL_UDP_ADDR_LEN], to[KSL_UDP_ADDR_LEN];
+    uint8_t from[KSL_UDP_ADDR_LEN], dst[KSL_UDP_ADDR_LEN];
+    size_t n = 0;
+    ksl_udp *w = ksl_udp_open(any4, KSL_UDP_PKTINFO, NULL, NULL, 0), *c = open_lo(0, lc);
+    CHECK(m && w && c, "sockets for many interface addresses");
+    if (m && w && c) {
+        ksl_udp_get(w, KSL_UDP_GET_LOCAL, lw, KSL_UDP_ADDR_LEN, &n);
+        v4(to, port_of(lw));
+        static const int counts[] = {40, MANY, 17, 16};
+        for (int k = 0; k < 4; k++) {
+            int others = counts[k];
+            fake_if(&m[others], lo, lo, NULL);
+            for (int j = others - 1; j >= 0; j--)
+                fake_if(&m[j], 0xc6330000u + (uint32_t)j, 0xc633ff00u, &m[j + 1]); /* 198.51.0.0 and up */
+            ksl_test_udp_ifs = &m[0].i;
+            ksl_udp_age_ifs_for_test(w, 11000);
+            CHECK(recv_dst(c, w, to, from, dst) && same_ip(dst, to), "udp_pktinfo_many_interface_addresses");
+            fake_if(&m[others], other, lo, NULL);
+            ksl_udp_age_ifs_for_test(w, 11000);
+            CHECK(recv_dst(c, w, to, from, dst) && !memcmp(dst, zero, sizeof zero),
+                  "negative_udp_pktinfo_broadcast_address_unknown: behind many others");
+        }
+        ksl_test_udp_ifs = NULL;
+    }
+    if (w)
+        ksl_udp_close(w);
+    if (c)
+        ksl_udp_close(c);
+    free(m);
 }
 #endif
 #endif
@@ -3386,6 +3455,61 @@ void run_udp(void) {
                 ksl_udp_close(v6);
             }
         }
+#ifdef __APPLE__
+        /* udp_link_local_source_is_counted: a datagram from fe80::1 of lo0 to itself is dropped, as nothing could answer it, and counted;
+           one from ::1 behind it arrives and is not (only Darwin gives its loopback a link-local address) */
+        {
+            uint8_t any6[KSL_UDP_ADDR_LEN] = {6}, lw[KSL_UDP_ADDR_LEN] = {0}, raw[8] = {0};
+            size_t n = 0;
+            ksl_udp *w = ksl_udp_open(any6, 0, NULL, NULL, 0);
+            int s = socket(AF_INET6, SOCK_DGRAM, 0);
+            struct sockaddr_in6 ll;
+            memset(&ll, 0, sizeof ll);
+            ll.sin6_family = AF_INET6;
+            ll.sin6_addr.s6_addr[0] = 0xfe;
+            ll.sin6_addr.s6_addr[1] = 0x80;
+            ll.sin6_addr.s6_addr[15] = 1;
+            ll.sin6_scope_id = if_nametoindex("lo0");
+            if (!w || s < 0 || bind(s, (struct sockaddr *)&ll, sizeof ll) != 0)
+                printf("udp_link_local_source_is_counted: SKIP (no fe80::1 on lo0)\n");
+            else {
+                ksl_udp_get(w, KSL_UDP_GET_LOCAL, lw, KSL_UDP_ADDR_LEN, &n);
+                memcpy(&ll.sin6_port, lw + 1, 2);
+                uint8_t rbuf[64], ra[KSL_UDP_ADDR_LEN], re[1];
+                uint8_t *rb[1] = {rbuf};
+                uint32_t rc[1] = {64}, rl[1] = {0}, got = 0;
+                CHECK(sendto(s, "abc", 3, 0, (struct sockaddr *)&ll, sizeof ll) == 3 &&
+                          sendto(s, "def", 3, 0, (struct sockaddr *)&ll, sizeof ll) == 3,
+                      "two datagrams from fe80::1");
+                ksl_udp_recv(w, rb, rc, rl, ra, re, 1, &got, 200);
+                CHECK(got == 0 && ksl_udp_get(w, KSL_UDP_GET_LINK_LOCAL, raw, 8, &n) == KSL_OK && n == 8,
+                      "none handed out");
+                const uint8_t counted = raw[7];
+                if (!counted)
+                    printf(
+                        "udp_link_local_source_is_counted: SKIP (the datagrams did not arrive: the application firewall may hold them from an unsigned test binary; KslDatagramIoTest.datagramsOfLinkLocalPeersAreCounted runs it on the JVM)\n");
+                else
+                    CHECK(counted == 2, "udp_link_local_source_is_counted");
+                CHECK(ksl_udp_get(w, KSL_UDP_GET_LINK_LOCAL, raw, 7, &n) == KSL_ERROR, "a short buffer is refused");
+                int t = socket(AF_INET6, SOCK_DGRAM, 0);
+                memset(&ll.sin6_addr, 0, sizeof ll.sin6_addr);
+                ll.sin6_addr.s6_addr[15] = 1;
+                ll.sin6_scope_id = 0;
+                CHECK(t >= 0 && sendto(t, "ghi", 3, 0, (struct sockaddr *)&ll, sizeof ll) == 3, "one from ::1");
+                for (int tries = 0; tries < 10 && !got; tries++)
+                    ksl_udp_recv(w, rb, rc, rl, ra, re, 1, &got, 100);
+                CHECK(got == 1 && !memcmp(rbuf, "ghi", 3) &&
+                          ksl_udp_get(w, KSL_UDP_GET_LINK_LOCAL, raw, 8, &n) == KSL_OK && raw[7] == counted,
+                      "negative_udp_link_local_count_ignores_other_peers");
+                if (t >= 0)
+                    close(t);
+            }
+            if (s >= 0)
+                close(s);
+            if (w)
+                ksl_udp_close(w);
+        }
+#endif
         /* udp_wildcard_is_dual_stack: 0.0.0.0 (and ::) open one AF_INET6 socket with IPV6_V6ONLY off, as NIO: it receives from and sends to
            an IPv4 and an IPv6 peer, IPv4 peers come back as family 4 (not v4-mapped), ECN marks and DF hold for both families
            (skipped where the host has no IPv6 loopback, e.g. a default Docker network) */

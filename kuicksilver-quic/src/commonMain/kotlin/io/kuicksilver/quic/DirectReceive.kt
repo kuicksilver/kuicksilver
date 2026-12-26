@@ -16,13 +16,36 @@ internal interface DirectReceive {
 }
 
 /**
- * A socket whose `send` never suspends (it is `trySend`) and that reports the datagrams the kernel refused as too large: the
+ * A socket whose `send` never suspends (it is `trySend`) and that reports the datagrams the kernel refused: the
  * accelerated `ksl` socket, and a loop's view of one socket a group shares ([io.kuicksilver.quic.runtime.LoopInbox]). A loop
  * whose sockets are all of this kind flushes without a coroutine frame and takes the EMSGSIZE hints for DPLPMTUD.
  */
 internal interface NonSuspendingSend {
     /** The length of the latest datagram the kernel refused as too large since the previous call, or 0; the sender's thread only. */
     fun takeEmsgsize(): Int
+
+    /**
+     * How many datagrams of the previous `trySend`, among those it answered for as sent, the system refused for good: too large, a
+     * source address that left this host, a filter, no route. Slots skipped for want of DF ([DfFamilyRestricted]) are not among
+     * them, nor is a full send buffer. 0 after a send that threw (its whole batch is lost). The sender's thread only.
+     */
+    fun takeRefused(): Int
+
+    /**
+     * After a [takeRefused] above 0: the errno (Winsock code) to log, each distinct one once per socket, its views for other loops
+     * included, a few per socket at most ([RefusalLog]); else 0 (logged already, or a datagram refused as too large, which DPLPMTUD
+     * expects).
+     */
+    fun refusalToLog(): Int
+}
+
+/**
+ * The accelerated socket itself, not a loop's view of it: its addresses carry no zone (scope id), so it can neither reach nor answer
+ * an IPv6 link-local peer.
+ */
+internal interface ZonelessAddresses {
+    /** Datagrams dropped so far because their source is link-local; any thread, the last value once the socket closed. */
+    val linkLocalDropped: Long
 }
 
 /**

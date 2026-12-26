@@ -4891,11 +4891,21 @@ direct server return. A connection keeps the server address its client first rea
 later arrive at another of the server's addresses are processed, and the answers still leave from the first one (only a
 client migrates, and it does so by changing its own address).
 
+So a server address that goes away takes its connections with it. After a container was renumbered, a floating IP moved to
+another host or a DNAT target changed, the system refuses to send from the old address: `datagramsDroppedSocket` rises (per
+connection and in the endpoint's stats), the log says once per errno and socket "the system refused to send a datagram on the UDP
+socket ...", and each connection ends by its idle timeout, after which its client connects to the address it finds then.
+(macOS lets some datagrams from an address that is gone out, so there the count can stay low.) To take an address out of
+service, stop accepting on it and drain its connections first.
+
 Before 0.3.0, and still with the portable socket (`IoPreference.Portable`, the JVM without the native library, a
 Kotlin/Native target without `ksl_udp`; the log says "using the portable socket" when it falls back), the kernel picks
 the source from the route to the client: on such hosts the answers leave from the wrong address and QUIC never
 connects while TCP works. There, bind the connector's `host` to the address clients send to (one connector per address
 when there are several).
+
+A client that sends to the host's IPv6 link-local address (`fe80::...`), from its own, gets no answer over QUIC: the accelerated socket
+drops such datagrams (`EndpointStats.datagramsDroppedStateless` counts them). Give the host a global or unique local address.
 
 #### Connection IDs and several instances
 
@@ -6879,6 +6889,7 @@ Search this page for the exact text or code you see; the table sends you to the 
 | `no_application_protocol`, TLS alert 120 (`TransportClosed(code = 0x0178)`), `the server chose ALPN`, `ALPN h3 required` | [ALPN mismatch](#the-handshake-fails-with-an-alpn-mismatch) |
 | `"Idle timeout after 30s"`, `StatelessReset`, `ApplicationClosed` | [connections that end](#connections-that-end) |
 | `ConnectionLost.ZeroRttRejected`, `StreamError.EarlyDataRejected`, `fallback = ZeroRttRejected` | [0-RTT is rejected](#0-rtt-is-rejected) |
+| `NoViablePath` with "is an IPv6 link-local address, which needs a zone" | [link-local addresses](#connecting-to-an-ipv6-link-local-address-fails) |
 | `Http11RequiredException`, `fallback = H2Refused`, `Http2Exception` | [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |
 | a Ktor client SSE session (`client.sse {}`, `serverSentEventsSession()`) that gets no events and ends without an error over HTTP/3 | [SSE sessions without events](#an-sse-session-gets-no-events-over-http3) |
 | responses come over HTTP/2 or HTTP/1.1, never HTTP/3 | [another engine](#httpclient-uses-another-engine), then [the client never uses HTTP/3](#the-ktor-client-never-uses-http3-or-stops-using-it) |
@@ -7320,8 +7331,18 @@ search for 60 s, unless one probe of the old size gets through once the peer ans
   connection), so a peer that stops reading one stream (without STOP_SENDING) holds that stream's writer only, and a
   `flush()` of more than the peer's credit waits for the peer to read.
 - **The socket refuses datagrams**: a rising `ConnectionStats.datagramsDroppedSocket` (or `EndpointStats.datagramsDroppedSocket`)
-  means the send buffer, not the network, is the bottleneck.
+  means the host, not the network, loses them: the send buffer is full, or the system refuses single datagrams (a firewall,
+  a missing route, a local address that left the host after a renumbering, a size above the MTU the system knows, which a
+  few path MTU probes may meet). For a refusal other than the size the logger says at `Warn`, once per errno and
+  socket (at most eight lines per socket): "the system refused to send a datagram on the UDP socket <address> (errno <n>)".
+  One line need not concern every client: an ICMP error about a single peer can cause it too.
 - **ECN**: `ConnectionStats.ecnState` is `Failed` when a path bleached or mangled marks; that is harmless, ECN is just off.
+
+#### Connecting to an IPv6 link-local address fails
+
+`NoViablePath` with "the connect target ... is an IPv6 link-local address, which needs a zone (interface)": the accelerated
+socket's addresses carry no zone, so it can neither send to `fe80::/10` nor answer it. `connect` ran into the handshake timeout
+there before 0.3.0. Use a global, unique local (`fd00::/8`) or IPv4 address of the peer.
 
 ### Platforms
 
@@ -8429,7 +8450,12 @@ USO/URO and ECN where the Windows version grants them (`io.capabilities` tells),
 `SO_REUSEPORT` (several loops share one socket); a wildcard address gives a dual-stack socket there too (on a host without IPv6,
 `0.0.0.0` falls back to an IPv4 socket). That goes for a server's endpoint too: `QuicEndpoint.bind` and `Http3Endpoint.bind`
 on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
-([Ktor server engine](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md)).
+([Ktor server engine](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/server.md)). A server on a wildcard address answers each client from the address the client sent to,
+with the `ksl` socket only: with the portable socket, on a host with several addresses, bind an endpoint to each address
+clients use ([Reply addresses](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/deployment.md#reply-addresses)). The `ksl` socket does not reach IPv6 link-local peers
+(`fe80::/10`), whose addresses mean nothing without an interface: `connect` to one fails at once with
+`QuicException.ConnectionLost.NoViablePath`, and a server drops their datagrams and counts them in
+`EndpointStats.datagramsDroppedStateless`. Use a global, unique local (`fd00::/8`) or IPv4 address on a local network.
 With `IoPreference.Portable`, or where `ksl` cannot open its socket, the JVM and Android use the portable NIO socket;
 `io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per path. Kotlin/Native needs the
 accelerated socket (Linux, Apple, Windows): without it `bind` throws `QuicException.DontFragmentUnavailable`, and with a
@@ -8674,8 +8700,10 @@ jitter is derived from send and ACK times. Each path gets its own controller, so
 
 When the socket refuses datagrams (a send that fails, or a full send buffer that takes only part of a batch; the portable
 JVM socket waits up to 5 ms once for room), the rest of the batch is lost: loss recovery repairs it and
-`stats.datagramsDroppedSocket` counts it per connection. A steady rise there means the socket, not the network, is the
-bottleneck.
+`stats.datagramsDroppedSocket` counts it per connection, and with it every single datagram the system refused (a firewall, a
+missing route, a local address that left the host, a size above the MTU the system knows). A steady rise there means the
+host, not the network, loses them. Refusals other than for the size are logged at `Warn`, each errno once per socket and at
+most eight per socket.
 
 ### Path MTU
 
@@ -8881,6 +8909,12 @@ peer and retires the old one; a connection ID the peer retired keeps routing for
 arrive (at most 32 retired IDs per connection route at once; beyond that the oldest stops early). `migration { allow = false }` advertises `disable_active_migration` and drops datagrams from other addresses; a
 move to a loopback or link-local address from a connection that did not start on one is refused unless
 `migration { allowToLoopback }` (delicate) is set.
+
+The server's own address does not migrate: apart from the move to its preferred address, QUIC lets only the client change
+address (RFC 9000 section 9). A connection keeps the server address it was opened on for its whole life. When that address
+leaves the host (a renumbered container, a floating IP that moved) the connection ends by its idle timeout, also when the
+client's packets still arrive at another address of the host, and the client connects anew. The refused datagrams show in
+`stats.datagramsDroppedSocket` and in the log ([Reply addresses](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/deployment.md#reply-addresses)).
 
 A client moves on its own with a second socket:
 
@@ -10759,8 +10793,9 @@ error=dns_error`, a timeout (`resolveTimeout`, 5 s) 504 with `dns_timeout`. Then
 (`UdpTargetFilter.PublicOnly` by default): loopback, private, link-local, multicast, broadcast and the other special-purpose
 addresses are refused with 403 and `destination_ip_prohibited` before any socket exists, an IPv4-mapped, NAT64 or 6to4
 address is judged by its IPv4 address, and the socket sends to the very address the filter allowed, so a later DNS answer
-cannot move it. The proxy's own addresses are refused as well (`refuseOwnAddresses`: the address the request's
-connection reached, the listener's own); other addresses of the host (NAT aliases) go to `and UdpTargetFilter.excluding(...)`,
+cannot move it. The proxy's own addresses are refused as well (`refuseOwnAddresses`: every address the request's
+connection reached, the listener's own when it is bound to one, and the server's `preferredAddress`es, whether the client
+moved there or not); other addresses of the host (NAT aliases) go to `and UdpTargetFilter.excluding(...)`,
 which refuses an IPv4 address in its IPv4-mapped, NAT64 (`64:ff9b::/96`) and 6to4 forms too;
 `UdpTargetFilter.addresses`, `hosts` and `ports` build allow-lists. Only then the socket is opened (`socketFactory`, on a
 wildcard address of the target's family, within `socketOpenTimeout`, 5 s: a family whose socket did not open in time

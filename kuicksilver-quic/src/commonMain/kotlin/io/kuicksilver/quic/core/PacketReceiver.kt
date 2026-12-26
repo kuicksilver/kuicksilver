@@ -564,6 +564,8 @@ internal class PacketReceiver(
                 newest = pn > sp.ack.largestReceived,
             ) // a NAT rebinding in the middle of the handshake (interop rebind cases)
         }
+        // before the frames: a PATH_CHALLENGE in this packet is answered from the address it reached (RFC 9000 section 8.2.2)
+        c.learnLocalAddress(socket, from, local)
         // which of our IDs the peer used: a server answers a new address with its current ID only if that did not change (RFC 9000
         // section 9.5)
         if (type == PacketType.OneRtt && c.role == TlsRole.Server) {

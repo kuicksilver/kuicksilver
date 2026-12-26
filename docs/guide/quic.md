@@ -309,7 +309,12 @@ USO/URO and ECN where the Windows version grants them (`io.capabilities` tells),
 `SO_REUSEPORT` (several loops share one socket); a wildcard address gives a dual-stack socket there too (on a host without IPv6,
 `0.0.0.0` falls back to an IPv4 socket). That goes for a server's endpoint too: `QuicEndpoint.bind` and `Http3Endpoint.bind`
 on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
-([Ktor server engine](server.md)).
+([Ktor server engine](server.md)). A server on a wildcard address answers each client from the address the client sent to,
+with the `ksl` socket only: with the portable socket, on a host with several addresses, bind an endpoint to each address
+clients use ([Reply addresses](deployment.md#reply-addresses)). The `ksl` socket does not reach IPv6 link-local peers
+(`fe80::/10`), whose addresses mean nothing without an interface: `connect` to one fails at once with
+`QuicException.ConnectionLost.NoViablePath`, and a server drops their datagrams and counts them in
+`EndpointStats.datagramsDroppedStateless`. Use a global, unique local (`fd00::/8`) or IPv4 address on a local network.
 With `IoPreference.Portable`, or where `ksl` cannot open its socket, the JVM and Android use the portable NIO socket;
 `io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per path. Kotlin/Native needs the
 accelerated socket (Linux, Apple, Windows): without it `bind` throws `QuicException.DontFragmentUnavailable`, and with a
@@ -554,8 +559,10 @@ jitter is derived from send and ACK times. Each path gets its own controller, so
 
 When the socket refuses datagrams (a send that fails, or a full send buffer that takes only part of a batch; the portable
 JVM socket waits up to 5 ms once for room), the rest of the batch is lost: loss recovery repairs it and
-`stats.datagramsDroppedSocket` counts it per connection. A steady rise there means the socket, not the network, is the
-bottleneck.
+`stats.datagramsDroppedSocket` counts it per connection, and with it every single datagram the system refused (a firewall, a
+missing route, a local address that left the host, a size above the MTU the system knows). A steady rise there means the
+host, not the network, loses them. Refusals other than for the size are logged at `Warn`, each errno once per socket and at
+most eight per socket.
 
 ## Path MTU
 
@@ -761,6 +768,12 @@ peer and retires the old one; a connection ID the peer retired keeps routing for
 arrive (at most 32 retired IDs per connection route at once; beyond that the oldest stops early). `migration { allow = false }` advertises `disable_active_migration` and drops datagrams from other addresses; a
 move to a loopback or link-local address from a connection that did not start on one is refused unless
 `migration { allowToLoopback }` (delicate) is set.
+
+The server's own address does not migrate: apart from the move to its preferred address, QUIC lets only the client change
+address (RFC 9000 section 9). A connection keeps the server address it was opened on for its whole life. When that address
+leaves the host (a renumbered container, a floating IP that moved) the connection ends by its idle timeout, also when the
+client's packets still arrive at another address of the host, and the client connects anew. The refused datagrams show in
+`stats.datagramsDroppedSocket` and in the log ([Reply addresses](deployment.md#reply-addresses)).
 
 A client moves on its own with a second socket:
 

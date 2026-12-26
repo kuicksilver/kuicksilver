@@ -447,6 +447,10 @@ private class EmsgsizeIo(
         takes++
         return pending.also { pending = 0 }
     }
+
+    override fun takeRefused(): Int = 0
+
+    override fun refusalToLog(): Int = 0
 }
 
 /**

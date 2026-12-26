@@ -441,8 +441,9 @@ internal class UdpProxyImpl(
                     list.filter { it.size == 4 || it.size == 16 }.ifEmpty { return refuse(request, answered, 502, "dns_error") }
                 }
             }
-        // section 7: "the UDP proxy's own addresses" are refused (the address this request's connection reached, the
-        // listener's own), then the filter sees every address; the socket sends to the one it allowed, never a later answer
+        // section 7: "the UDP proxy's own addresses" are refused (the addresses this request's connection reached, the
+        // listener's own, the server's preferred ones), then the filter sees every address; the socket sends to the one it
+        // allowed, never a later answer
         val own =
             if (config.refuseOwnAddresses) {
                 (request as? ServerRequestImpl)

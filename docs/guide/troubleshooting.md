@@ -40,6 +40,7 @@ Search this page for the exact text or code you see; the table sends you to the 
 | `no_application_protocol`, TLS alert 120 (`TransportClosed(code = 0x0178)`), `the server chose ALPN`, `ALPN h3 required` | [ALPN mismatch](#the-handshake-fails-with-an-alpn-mismatch) |
 | `"Idle timeout after 30s"`, `StatelessReset`, `ApplicationClosed` | [connections that end](#connections-that-end) |
 | `ConnectionLost.ZeroRttRejected`, `StreamError.EarlyDataRejected`, `fallback = ZeroRttRejected` | [0-RTT is rejected](#0-rtt-is-rejected) |
+| `NoViablePath` with "is an IPv6 link-local address, which needs a zone" | [link-local addresses](#connecting-to-an-ipv6-link-local-address-fails) |
 | `Http11RequiredException`, `fallback = H2Refused`, `Http2Exception` | [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |
 | a Ktor client SSE session (`client.sse {}`, `serverSentEventsSession()`) that gets no events and ends without an error over HTTP/3 | [SSE sessions without events](#an-sse-session-gets-no-events-over-http3) |
 | responses come over HTTP/2 or HTTP/1.1, never HTTP/3 | [another engine](#httpclient-uses-another-engine), then [the client never uses HTTP/3](#the-ktor-client-never-uses-http3-or-stops-using-it) |
@@ -481,8 +482,18 @@ search for 60 s, unless one probe of the old size gets through once the peer ans
   connection), so a peer that stops reading one stream (without STOP_SENDING) holds that stream's writer only, and a
   `flush()` of more than the peer's credit waits for the peer to read.
 - **The socket refuses datagrams**: a rising `ConnectionStats.datagramsDroppedSocket` (or `EndpointStats.datagramsDroppedSocket`)
-  means the send buffer, not the network, is the bottleneck.
+  means the host, not the network, loses them: the send buffer is full, or the system refuses single datagrams (a firewall,
+  a missing route, a local address that left the host after a renumbering, a size above the MTU the system knows, which a
+  few path MTU probes may meet). For a refusal other than the size the logger says at `Warn`, once per errno and
+  socket (at most eight lines per socket): "the system refused to send a datagram on the UDP socket <address> (errno <n>)".
+  One line need not concern every client: an ICMP error about a single peer can cause it too.
 - **ECN**: `ConnectionStats.ecnState` is `Failed` when a path bleached or mangled marks; that is harmless, ECN is just off.
+
+### Connecting to an IPv6 link-local address fails
+
+`NoViablePath` with "the connect target ... is an IPv6 link-local address, which needs a zone (interface)": the accelerated
+socket's addresses carry no zone, so it can neither send to `fe80::/10` nor answer it. `connect` ran into the handshake timeout
+there before 0.3.0. Use a global, unique local (`fd00::/8`) or IPv4 address of the peer.
 
 ## Platforms
 

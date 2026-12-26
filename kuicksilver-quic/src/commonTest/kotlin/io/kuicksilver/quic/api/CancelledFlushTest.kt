@@ -293,5 +293,9 @@ class CancelledFlushTest {
     ) : DatagramIo by inner,
         NonSuspendingSend {
         override fun takeEmsgsize(): Int = 0
+
+        override fun takeRefused(): Int = 0
+
+        override fun refusalToLog(): Int = 0
     }
 }

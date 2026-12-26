@@ -104,8 +104,11 @@ struct ksl_udp {
     int closed,
         in_recv; /* atomics: closed with KSL_ALOAD and the exchange in ksl_udp_shutdown, in_recv with __atomic_* */
     uint32_t sends, recvs, gso_fallbacks, waits; /* waits: before each WSAPoll (KSL_UDP_GET_WAITS) */
+    uint64_t link_local; /* datagrams dropped for their link-local source (KSL_UDP_GET_LINK_LOCAL), an atomic */
     volatile LONG64 emsgsize;
     volatile LONG emsgsize_last; /* sends lost to WSAEMSGSIZE (ksl_udp_emsgsize) */
+    volatile LONG64 refused;     /* sends lost because Winsock refused them (ksl_udp_refused) */
+    volatile LONG refused_errno; /* the code of the latest, 0: WSAEMSGSIZE */
     /* sender clones (ksl_udp_sender, as ksl_udp_internal.h): base is the socket a clone sends on (NULL on the socket ksl_udp_open
        made); refs, on that socket, counts its owner and its clones not yet closed (__atomic). WSASendMsg is safe from several
        threads on one SOCKET; each clone has its own tx */
@@ -812,6 +815,15 @@ int ksl_udp_get(ksl_udp *u, int what, uint8_t *out, size_t cap, size_t *len) {
         be32(out, KSL_RELAXED(u->waits));
         *len = 4;
         return KSL_OK;
+    case KSL_UDP_GET_LINK_LOCAL: {
+        if (cap < 8)
+            return KSL_ERROR;
+        uint64_t n = KSL_RELAXED(u->link_local);
+        be32(out, (uint32_t)(n >> 32));
+        be32(out + 4, (uint32_t)n);
+        *len = 8;
+        return KSL_OK;
+    }
     case KSL_UDP_GET_ERROR: {
         if (cap < 4)
             return KSL_ERROR;
@@ -1058,6 +1070,8 @@ int ksl_udp_send_src(ksl_udp *u, uint8_t *const *bufs, const uint32_t *lens, con
             InterlockedExchange(&u->emsgsize_last, (LONG)lens[i]);
         } /* a DPLPMTUD hint */
         if (slot_lost(e)) {
+            InterlockedExchange(&u->refused_errno, e == WSAEMSGSIZE ? 0 : (LONG)e);
+            InterlockedIncrement64(&u->refused);
             i++;
             (*sent)++;
             continue;
@@ -1132,8 +1146,10 @@ static int take_datagram(ksl_udp *u, WSAMSG *m, uint32_t r, const struct sockadd
         return 0;
     if (ss->ss_family == AF_INET6) {
         const uint8_t *p = (const uint8_t *)&((const struct sockaddr_in6 *)ss)->sin6_addr;
-        if (p[0] == 0xfe && (p[1] & 0xc0) == 0x80)
+        if (p[0] == 0xfe && (p[1] & 0xc0) == 0x80) {
+            __atomic_add_fetch(&u->link_local, seg ? ((uint32_t)r + seg - 1) / seg : 1, __ATOMIC_RELAXED);
             return 0;
+        }
     }
     if (dst[0]) { /* a multicast, broadcast (limited or subnet-directed: WSARecvMsg flags it MSG_BCAST) or IPv6 link-local destination is no
                        address to answer from: unknown, the route picks the source */
@@ -1568,6 +1584,13 @@ uint64_t ksl_udp_emsgsize(ksl_udp *u, uint32_t *last_size) {
     if (last_size)
         *last_size = (uint32_t)InterlockedCompareExchange(&u->emsgsize_last, 0, 0);
     return (uint64_t)InterlockedCompareExchange64(&u->emsgsize, 0, 0);
+}
+uint64_t ksl_udp_refused(ksl_udp *u, uint32_t *last_errno) {
+    if (!u)
+        return 0;
+    if (last_errno)
+        *last_errno = (uint32_t)InterlockedCompareExchange(&u->refused_errno, 0, 0);
+    return (uint64_t)InterlockedCompareExchange64(&u->refused, 0, 0);
 }
 
 /* the address family of SOCKET s (AF_INET or AF_INET6), -1 when it is no IP socket. Read through SO_PROTOCOL_INFOW, which answers on

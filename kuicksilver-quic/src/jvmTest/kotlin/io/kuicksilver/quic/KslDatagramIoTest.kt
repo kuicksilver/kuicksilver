@@ -125,6 +125,45 @@ class KslDatagramIoTest {
         return KslUdpSocket.supported
     }
 
+    /** Datagrams from fe80::1 of the loopback (Darwin gives it one) cannot be answered: dropped, and counted once in the stats, after close too. */
+    @Test fun datagramsOfLinkLocalPeersAreCounted() {
+        assumeTrue(ready())
+        val from =
+            java.net.NetworkInterface
+                .getNetworkInterfaces()
+                .asSequence()
+                .filter { it.isLoopback }
+                .flatMap { it.inetAddresses.asSequence() }
+                .firstOrNull { it.isLinkLocalAddress }
+        assumeTrue(from != null, "needs a link-local address on the loopback interface (macOS)")
+        for (loops in 1..2) {
+            val config =
+                QuicEndpointConfig
+                    .Builder()
+                    .apply {
+                        this.server = QuicServerConfig.Builder(CoreFixtures.server()).build()
+                        this.loops = loops
+                        runtime { crypto = KslQuicCrypto }
+                    }.build()
+            runBlocking {
+                val server =
+                    onUnshadowedWildcard {
+                        runBlocking { QuicEndpoint.bind(InetSocketAddress("::", it.port), config) }
+                    }
+                try {
+                    java.net.DatagramSocket(java.net.InetSocketAddress(from, 0)).use { s ->
+                        repeat(3) { s.send(java.net.DatagramPacket(ByteArray(1200), 1200, from, server.localAddress.port)) }
+                    }
+                    withTimeout(10.seconds) { while (server.stats.datagramsDroppedStateless < 3) yield() }
+                } finally {
+                    server.close()
+                }
+                assertEquals(3, server.stats.datagramsDroppedStateless, "loops=$loops")
+                assertEquals(0, server.stats.datagramsReceived, "none reached a loop")
+            }
+        }
+    }
+
     @Test fun negative_icmpPortUnreachableDoesNotKillTheSocket() =
         runBlocking {
             // a datagram to a closed port draws an ICMP port unreachable; on Linux the error queue (IP_RECVERR with DF) sets sk_err, which
@@ -230,6 +269,8 @@ class KslDatagramIoTest {
                 assertEquals(3, io.send(out), "the whole batch is taken: the IPv6 slots are lost, not left for later")
                 assertEquals(listOf(v6, v6), io.takeDfRefusals(), "both IPv6 slots reported as refused for want of DF")
                 assertEquals(emptyList(), io.takeDfRefusals(), "taken once")
+                assertEquals(2, raw.refused(IntArray(1)), "the system refused both, so they are among the socket's refusals")
+                assertEquals(0, io.takeRefused(), "and are not reported a second time as refused datagrams")
                 val inb = PacketBatch(1)
                 withTimeout(5.seconds) { while (inb.count < 1) peer.receive(inb) }
                 assertEquals(1.toByte(), inb.buffer(0).toByteArray(100)[0], "the IPv4 slot arrives")

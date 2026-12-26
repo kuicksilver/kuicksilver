@@ -247,3 +247,10 @@ and a TLS 1.2 client only. A pin's refusal is `KSL_E_PIN_MISMATCH` (0xff000e) fr
 `KSL_CHAIN_VALIDATED` holds the path it was judged on. The digest is the one `ksl_spki_sha256` gives Kotlin (one function), and
 Kotlin compares the pins again once the handshake completed. JNI `KslNative.ctxSetPins` / `sslSetClientCa`, Kotlin
 `Ksl.ctxSetPins` / `Ksl.sslSetClientCa`. 108 functions (`ksl_boot_nanos`, above, counted too).
+
+Datagrams the system refused, additive under 7 (ADR-0006, "Send-error classes"): `ksl_udp_refused(udp, last_errno)` counts the
+slots `ksl_udp_send` lost, with the errno of the latest one (0 when that was `EMSGSIZE`); a full send buffer is no refusal. JNI
+`KslNative.udpRefused`, Kotlin `Ksl.udpRefused` and `KslUdpSocket.refused`. 109 functions.
+
+`KSL_UDP_GET_LINK_LOCAL` (8, eight bytes), additive under 7: the datagrams a socket dropped because their source is IPv6
+link-local (ADR-0006). Kotlin `KslConst.UDP_GET_LINK_LOCAL`, `KslUdpSocket.linkLocalDropped`. No function is added.
