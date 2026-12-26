@@ -397,7 +397,10 @@ internal fun requireOneReading(urlHost: String) {
         if (parseIpLiteral(host) == null) throw IOException("$urlHost is not an IP address")
         val percent = host.indexOf('%')
         if (percent >= 0 && !isZoneText(urlZone(host.substring(percent + 1)))) {
-            throw IOException("$urlHost is not an IP address: its zone has a character that is not unreserved (RFC 6874 section 2)")
+            throw IOException(
+                "$urlHost is not usable: the engine takes an IPv6 zone of ASCII letters, digits, '-', '.', '_' and '~' only; " +
+                    "for an interface with another name write its number, as in [fe80::1%254]",
+            )
         }
         return
     }
@@ -431,10 +434,11 @@ internal fun requireOneReading(urlHost: String) {
 }
 
 /**
- * `1*( unreserved / pct-encoded )` whose octets all decode to unreserved characters: the zone text the engine takes. That
- * is the grammar of the obsoleted RFC 6874 (section 2) without the octets it had encoded because a URI cannot hold them:
- * the decoded zone ([socketHost]) is part of the text an origin, a socket address and a log line are made of, where a
- * line end, a tab, a bracket or a NUL would be read as the end of the zone, and no interface is named with one.
+ * `1*( unreserved / pct-encoded )` whose octets all decode to unreserved characters: the zone text the engine takes. The
+ * second half is the engine's own restriction: the obsoleted RFC 6874 (section 2) let a zone have any octet, percent-encoded.
+ * The decoded zone ([socketHost]) is part of the text an origin, a socket address and a log line are made of, where a
+ * line end, a tab, a bracket or a NUL would be read as the end of the zone. An interface whose name has another character
+ * (a space, `Ethernet 2`) is reached by its number, which every platform's lookup takes: `[fe80::1%254]`.
  */
 private fun isZoneText(zone: String): Boolean {
     if (zone.isEmpty()) return false

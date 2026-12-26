@@ -2002,8 +2002,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `serverName` know an address by one name however a URL spells it. A key a `TofuStore` has under another usual
   spelling of the address, `2001:0db8::1` among them, is found and then stored under that name; see `TofuStore` for the
   forms that are not.
-- Ktor client: an IPv6 zone in a URL (`[fe80::1%25en0]`) may hold only unreserved characters, also where it is
-  percent-encoded (RFC 6874 section 2); any other is refused with an `IOException` before a route is chosen.
+- Ktor client: an IPv6 zone in a URL (`[fe80::1%25en0]`) may hold only ASCII letters, digits, `-`, `.`, `_` and
+  `~`, also where it is percent-encoded; any other character is refused with an `IOException` before a route is chosen.
+  This is the engine's own restriction (RFC 6874 let a zone have any, encoded). An interface whose name has another one, a
+  space for example, is reached by its number: `[fe80::1%254]` for number 4.
   `FileAltSvcStore` writes only records it would read back, so an origin with a zone is kept in memory only, and reads
   nothing after an origin with a zone in a file an earlier version wrote.
 - TLS servers with an `sniSelector`: `ClientHelloInfo.serverName` is the client's server name in lower case and without a
