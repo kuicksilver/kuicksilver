@@ -58,7 +58,6 @@ import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readString
-import kotlin.random.Random
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -146,6 +145,6 @@ suspend fun everyQuicImport(dir: String) {
         connection.pathEvents.collect { if (it is PathEvent.SocketLost) connection.rebind() }
         NetworkMigrator(connection, kotlinx.coroutines.flow.emptyFlow<String>(), { DatagramIo.open(InetSocketAddress("0.0.0.0", 0)) }, this)
         println(Ecn.NotEct to PacketBatch(capacity = 4))
-        println(ConnectionCore::class to Random.nextInt())
+        println(ConnectionCore::class)
     }
 }

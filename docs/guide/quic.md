@@ -89,7 +89,6 @@ import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readString
-import kotlin.random.Random
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -1486,7 +1485,7 @@ scheduler) can drive it directly instead of going through `QuicEndpoint`.
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 // guide:quic:core-loop
-val core = ConnectionCore.client(quic, tlsClientConfig, KslQuicCrypto, remote, Random, now)
+val core = ConnectionCore.client(quic, tlsClientConfig, KslQuicCrypto, remote, now = now)
 val out = PacketBatch(capacity = 4)
 try {
     while (running) {

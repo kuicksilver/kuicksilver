@@ -134,6 +134,7 @@ public final class io/kuicksilver/quic/ConnectionCore {
 
 public final class io/kuicksilver/quic/ConnectionCore$Companion {
 	public final fun client-bYCw2io (Lio/kuicksilver/quic/QuicConfig;Lio/kuicksilver/tls/TlsConfig;Lio/kuicksilver/tls/QuicCrypto;Lio/ktor/network/sockets/InetSocketAddress;Lkotlin/random/Random;J)Lio/kuicksilver/quic/ConnectionCore;
+	public static synthetic fun client-bYCw2io$default (Lio/kuicksilver/quic/ConnectionCore$Companion;Lio/kuicksilver/quic/QuicConfig;Lio/kuicksilver/tls/TlsConfig;Lio/kuicksilver/tls/QuicCrypto;Lio/ktor/network/sockets/InetSocketAddress;Lkotlin/random/Random;JILjava/lang/Object;)Lio/kuicksilver/quic/ConnectionCore;
 }
 
 public final class io/kuicksilver/quic/ConnectionCoreKt {

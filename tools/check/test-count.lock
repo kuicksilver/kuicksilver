@@ -7416,6 +7416,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.OwnLoopContractTest.neg
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.OwnLoopContractTest.negative_slotsBelow1200BytesAreRefused
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.OwnLoopContractTest.streamCallsOnAnEndedConnectionTellSo
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.OwnLoopContractTest.whatArrivedBeforeTheEndIsReadableAfterIt
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.OwnLoopContractTest.withoutARandomSourceTheLibrarysCsprngIsUsed
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathBoundTest.aClosedClientPathWithPacketsInFlightRetiresItsController
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathBoundTest.aPeerChurningAddressesKeepsAtMostEightControllers
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathBoundTest.aRetiredControllerAPathHasAgainKeepsItsLostRecords
@@ -7845,6 +7846,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.StreamFinalSizeTest.neg
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.StreamFinalSizeTest.negative_stopSendingAfterOurResetIsReportedOnce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.StreamFinalSizeTest.negative_stopSendingIsReportedBeforeTheFinalSizeItFixes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.StreamFinalSizeTest.resetAfterAnUnacknowledgedFinCarriesEveryByte
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.ThrowingCallbackTest.negative_aThrowingControllerLeavesAConnectionThatCanBeEnded
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TlsKeyUpdateMessageTest.keyUpdateBytesInsideOtherMessagesPass
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TlsKeyUpdateMessageTest.negative_tlsKeyUpdateAfterOtherMessagesIsCryptoError0x10a
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.TlsKeyUpdateMessageTest.negative_tlsKeyUpdateFromClientIsCryptoError0x10a

@@ -33,7 +33,6 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.IOException
 import java.nio.file.Files
-import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -323,7 +322,7 @@ class GuideSamplesTest {
 
         fun handle(event: ConnectionEvent) {}
         // guide:quic:core-loop
-        val core = ConnectionCore.client(quic, tlsClientConfig, KslQuicCrypto, remote, Random, now)
+        val core = ConnectionCore.client(quic, tlsClientConfig, KslQuicCrypto, remote, now = now)
         val out = PacketBatch(capacity = 4)
         try {
             while (running) {

@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- QUIC: `ConnectionCore.client`, `ConnectionCore.server` and `EndpointCore` take their random source as an optional
+  parameter: the default is OpenSSL's CSPRNG. The guide's sample passed `kotlin.random.Random`, whose output, connection
+  IDs among it, can be predicted. If you copied it, drop the argument: `ConnectionCore.client(quic, tls, KslQuicCrypto,
+  remote, now = now)`.
 - QUIC: `ConnectionCore.release()` frees what a connection holds in native memory (its TLS session, its keys, session
   tickets nobody took) in any state. An event loop of your own that gave up a connection before it was closed, such as a
   cancelled handshake, had no way to do it, and the memory stayed allocated until the process ended.
@@ -159,10 +163,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
     them. Take `dirtyConnections`, call `clearDirty()`, then serve the connections: one marked meanwhile is in the next list.
   - `EndpointCore.connect` refuses `EarlyDataState.Required`, which it cannot meet (it takes no session ticket): use
     `QuicEndpoint` for 0-RTT, or set `Enabled` or `Disabled`.
-  - After `EndpointCore.close()`, `connect` and `updateLoadBalancer` throw `IllegalStateException` and datagrams are dropped.
+  - After `EndpointCore.close()`, `connect` throws `IllegalStateException` and datagrams are dropped.
   - `poll` and `pollStateless` refuse a `PacketBatch` whose slots hold less than 1200 bytes.
   - `EndpointCore.remove` releases the connection it takes out, one that is not closed yet too. Drop a call that freed it
     another way; to go on with a connection, do not remove it.
+  - `ConnectionCore.server` needs `@OptIn(DelicateKuicksilverApi::class)`: it leaves routing, limits, Retry and Stateless
+    Reset to you. Serve with an `EndpointCore`, which does them.
   - `EndpointCore.acceptBacklog` is internal: remove the assignment; `nextAccepted()` keeps the count.
 - QUIC (breaking): `ConnectionCore.resumeVerify` and `ConnectionCore.resumeSni` take the time of the call, `now`, as every
   other entry point of the core does. Only code that drives a `ConnectionCore` itself calls them.

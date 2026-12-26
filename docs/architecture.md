@@ -23,7 +23,7 @@ Two properties shape the code more than anything else:
 
 - **The QUIC core is sans-IO** (ADR-0004). `ConnectionCore` and `EndpointCore` never touch a socket, a clock or a
   coroutine: datagrams come in through `handleDatagram`, go out through `poll`, time is a parameter, randomness is
-  injected. That makes the core deterministic, which the network simulator and the fuzzers rely on.
+  a parameter whose default is OpenSSL's CSPRNG. That makes the core deterministic, which the network simulator and the fuzzers rely on.
 - **Every layer sees only the layer directly below it** (ADR-0005): `kuicksilver-ktor-client` / `kuicksilver-ktor-server`
   → `kuicksilver-http3` → `kuicksilver-quic` → `kuicksilver-tls` → `kuicksilver-native` (the Ktor engines also use
   `kuicksilver-ktor-network` for HTTP/1.1 over TLS; `kuicksilver-http2`, HTTP/2 for the engines, sits on

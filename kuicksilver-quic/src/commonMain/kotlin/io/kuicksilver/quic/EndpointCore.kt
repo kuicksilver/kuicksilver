@@ -32,6 +32,7 @@ import io.kuicksilver.quic.endpoint.StatelessClose
 import io.kuicksilver.quic.endpoint.StatelessRateLimiter
 import io.kuicksilver.quic.endpoint.StatelessReset
 import io.kuicksilver.quic.endpoint.TokenCheck
+import io.kuicksilver.quic.runtime.KslRandom
 import io.kuicksilver.quic.wire.ConnectionId
 import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
@@ -71,10 +72,18 @@ public class EndpointCore internal constructor(
     /** A group's connection slots, shared by its loops so the limits bound the whole endpoint; null makes this endpoint's own. */
     sharedSlots: io.kuicksilver.quic.endpoint.ConnectionSlots? = null,
 ) {
-    /** An endpoint with its own Retry, NEW_TOKEN and reset keys; [loopIndex][EndpointCore.loopIndex] is its routing byte in a group (0 alone). */
-    public constructor(config: QuicEndpointConfig, random: Random, loopIndex: Int = 0) : this(config, random, loopIndex, null)
+    /**
+     * An endpoint with its own Retry, NEW_TOKEN and reset keys; [loopIndex][EndpointCore.loopIndex] is its routing byte in a group (0 alone).
+     * [random] supplies what nobody may predict, the connection IDs of every connection among it: leave the default, a CSPRNG stream of the
+     * endpoint's own (OpenSSL's `RAND_bytes`). Pass another one only in a test, to repeat a run.
+     */
+    public constructor(
+        config: QuicEndpointConfig,
+        random: Random = KslRandom.newSource(),
+        loopIndex: Int = 0,
+    ) : this(config, random, loopIndex, null)
 
-    // [random] must be a CSPRNG in production (the runtime passes a per-loop `RAND_bytes` stream): every connection of this endpoint draws its
+    // [random] is a CSPRNG in production (the runtime passes a per-loop `RAND_bytes` stream): every connection of this endpoint draws its
     // connection IDs, PATH_CHALLENGE data and skipped packet numbers from it directly; tests pass a seeded Random to stay deterministic
     internal val registry = ConnectionIdRegistry(random.nextLong(), random.nextLong())
     internal val connections = ArrayList<ConnectionCore>()
@@ -1109,7 +1118,6 @@ public class EndpointCore internal constructor(
      */
     @ExperimentalKuicksilverApi
     public fun updateLoadBalancer(config: QuicLbConfig?) {
-        check(!closed) { "the endpoint is closed" }
         val state = lb ?: throw IllegalStateException("updateLoadBalancer needs an endpoint built with a loadBalancer")
         check(ownsLb) { "a loop group's endpoint cores change together: QuicEndpoint.updateLoadBalancer" }
         checkLoadBalancerUpdate(config)

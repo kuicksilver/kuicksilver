@@ -5,6 +5,7 @@
 package io.kuicksilver.quic.core
 
 import io.ktor.network.sockets.InetSocketAddress
+import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.PacketBuffer
@@ -29,6 +30,8 @@ import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.endpoint.EndpointPair
 import io.kuicksilver.quic.endpoint.QuicLbFixtures
+import io.kuicksilver.quic.runtime.KslRandomSource
+import io.kuicksilver.quic.server
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.runBlocking
@@ -38,6 +41,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -196,6 +200,36 @@ class OwnLoopContractTest {
         ep.close()
         val e = assertFailsWith<IllegalStateException> { ep.updateLoadBalancer(QuicLbFixtures.config()) }
         assertContains(e.message.orEmpty(), "closed")
+    }
+
+    /** Connection IDs, PATH_CHALLENGE data and skipped packet numbers come from it (RFC 9000 sections 5.1, 21.4). */
+    @Test fun withoutARandomSourceTheLibrarysCsprngIsUsed() {
+        val now = t0
+        val c = ConnectionCore.client(QuicConfig.Default, CoreFixtures.client(), NullCryptoProvider, CoreFixtures.serverAddr, now = now)
+        val ep = EndpointCore(QuicLbFixtures.endpointConfig(null))
+        val out = PacketBatch(1)
+        try {
+            assertIs<KslRandomSource>(c.random)
+            assertIs<KslRandomSource>(ep.random)
+            c.poll(out, now)
+            @OptIn(DelicateKuicksilverApi::class)
+            val s =
+                ConnectionCore.server(
+                    QuicConfig.Default,
+                    CoreFixtures.server(),
+                    NullCryptoProvider,
+                    CoreFixtures.clientAddr,
+                    now = now,
+                    data = out.buffer(0),
+                    length = out.length(0),
+                )
+            assertIs<KslRandomSource>(s?.random)
+            s?.release()
+        } finally {
+            out.close()
+            ep.close()
+            c.release()
+        }
     }
 
     @Test fun connectionsCanBeRemovedWhileTheirListIsWalked() {

@@ -81,6 +81,7 @@ import io.kuicksilver.quic.recovery.Pacer
 import io.kuicksilver.quic.recovery.RttEstimator
 import io.kuicksilver.quic.recovery.SentPacket
 import io.kuicksilver.quic.recovery.SpaceId
+import io.kuicksilver.quic.runtime.KslRandom
 import io.kuicksilver.quic.stream.StreamManager
 import io.kuicksilver.quic.wire.ConnectionId
 import io.kuicksilver.quic.wire.QuicWireException
@@ -104,6 +105,13 @@ import kotlin.random.Random
  * The sans-IO state machine of one QUIC connection (ADR-0004): datagrams in through [handleDatagram],
  * datagrams out through [poll], time through [nextTimeout]/[onTimeout], everything else through [nextEvent].
  * Never touches a socket, a clock or a coroutine.
+ *
+ * One thread at a time: no call here is thread-safe, and none may come from inside a callback of the connection (its
+ * [CongestionController], qlog sink, key log or [DatagramSender]). Work that takes long (`verifyPeer`, `selectSni`, `commitTrust` of an
+ * event's session) runs elsewhere and hands its result back to the thread of the loop.
+ *
+ * An exception a callback throws leaves through the call that ran it, and the connection may then have done half of that call:
+ * [close] and [poll] it once, or [release] it, and go on with nothing else.
  *
  * This class owns the state and the public API; the internal transitions are extension functions in `core/`:
  * `ConnectionCore.handshake.kt`, `ConnectionCore.paths.kt`, `ConnectionCore.close.kt` and `ConnectionCore.timers.kt`.
@@ -1828,13 +1836,17 @@ public class ConnectionCore internal constructor(
         /** Tickets of a connection that [setApplicationRemembered] still updates (the latest ones). */
         internal const val MAX_TICKETS_UPDATED = 8
 
-        /** A client connection to [remote]; the first [poll] produces the Initial datagrams. [random] supplies its connection IDs, PATH_CHALLENGE data and skipped packet numbers: a CSPRNG outside tests (predictable IDs would let an off-path attacker forge them). */
+        /**
+         * A client connection to [remote]; the first [poll] produces the Initial datagrams. [random] supplies its connection IDs,
+         * PATH_CHALLENGE data and skipped packet numbers, which nobody may predict (an off-path attacker could forge packets with them):
+         * leave the default, a CSPRNG stream of the connection's own (OpenSSL's `RAND_bytes`). Pass another one only in a test, to repeat a run.
+         */
         public fun client(
             config: QuicConfig,
             tls: TlsConfig,
             crypto: QuicCrypto,
             remote: InetSocketAddress,
-            random: Random,
+            random: Random = KslRandom.newSource(),
             now: TimeMark,
         ): ConnectionCore = client(config, tls, crypto, remote, random, now, null)
 
@@ -1877,15 +1889,20 @@ public class ConnectionCore internal constructor(
 /**
  * A server connection from the client's first Initial datagram, or null when the datagram cannot start one (too short,
  * not an Initial, unsupported version). The datagram itself is then fed with [ConnectionCore.handleDatagram]; an
- * endpoint ([EndpointCore]) passes the connection ID it registered in [localCidBytes].
+ * endpoint ([EndpointCore]) passes the connection ID it registered in [localCidBytes]. [random] is as in [ConnectionCore.Companion.client].
+ *
+ * Delicate: a server needs more than this gives. Nothing here tells which connection IDs route to the connection (they change while it
+ * lives), limits clients, sends a Retry or a Stateless Reset, or tells a datagram that proves nothing from a client's. [EndpointCore]
+ * does all of it: use this only for a single connection between known ends, as a benchmark or a test does.
  */
+@DelicateKuicksilverApi
 @ExperimentalKuicksilverApi
 public fun ConnectionCore.Companion.server(
     config: QuicConfig,
     tls: TlsConfig,
     crypto: QuicCrypto,
     remote: InetSocketAddress,
-    random: Random,
+    random: Random = KslRandom.newSource(),
     now: TimeMark,
     data: PacketBuffer,
     length: Int,

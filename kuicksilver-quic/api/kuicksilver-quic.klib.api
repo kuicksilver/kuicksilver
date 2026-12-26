@@ -846,7 +846,7 @@ final class io.kuicksilver.quic/ConnectionCore { // io.kuicksilver.quic/Connecti
     final fun writeStream(kotlin/Long, kotlin/ByteArray, kotlin/Int, kotlin/Int, kotlin/Boolean): kotlin/Int // io.kuicksilver.quic/ConnectionCore.writeStream|writeStream(kotlin.Long;kotlin.ByteArray;kotlin.Int;kotlin.Int;kotlin.Boolean){}[0]
 
     final object Companion { // io.kuicksilver.quic/ConnectionCore.Companion|null[0]
-        final fun client(io.kuicksilver.quic/QuicConfig, io.kuicksilver.tls/TlsConfig, io.kuicksilver.tls/QuicCrypto, io.ktor.network.sockets/InetSocketAddress, kotlin.random/Random, io.kuicksilver.quic/TimeMark): io.kuicksilver.quic/ConnectionCore // io.kuicksilver.quic/ConnectionCore.Companion.client|client(io.kuicksilver.quic.QuicConfig;io.kuicksilver.tls.TlsConfig;io.kuicksilver.tls.QuicCrypto;io.ktor.network.sockets.InetSocketAddress;kotlin.random.Random;io.kuicksilver.quic.TimeMark){}[0]
+        final fun client(io.kuicksilver.quic/QuicConfig, io.kuicksilver.tls/TlsConfig, io.kuicksilver.tls/QuicCrypto, io.ktor.network.sockets/InetSocketAddress, kotlin.random/Random = ..., io.kuicksilver.quic/TimeMark): io.kuicksilver.quic/ConnectionCore // io.kuicksilver.quic/ConnectionCore.Companion.client|client(io.kuicksilver.quic.QuicConfig;io.kuicksilver.tls.TlsConfig;io.kuicksilver.tls.QuicCrypto;io.ktor.network.sockets.InetSocketAddress;kotlin.random.Random;io.kuicksilver.quic.TimeMark){}[0]
     }
 }
 
@@ -973,7 +973,7 @@ final class io.kuicksilver.quic/Datagram { // io.kuicksilver.quic/Datagram|null[
 }
 
 final class io.kuicksilver.quic/EndpointCore { // io.kuicksilver.quic/EndpointCore|null[0]
-    constructor <init>(io.kuicksilver.quic/QuicEndpointConfig, kotlin.random/Random, kotlin/Int = ...) // io.kuicksilver.quic/EndpointCore.<init>|<init>(io.kuicksilver.quic.QuicEndpointConfig;kotlin.random.Random;kotlin.Int){}[0]
+    constructor <init>(io.kuicksilver.quic/QuicEndpointConfig, kotlin.random/Random = ..., kotlin/Int = ...) // io.kuicksilver.quic/EndpointCore.<init>|<init>(io.kuicksilver.quic.QuicEndpointConfig;kotlin.random.Random;kotlin.Int){}[0]
 
     final val config // io.kuicksilver.quic/EndpointCore.config|{}config[0]
         final fun <get-config>(): io.kuicksilver.quic/QuicEndpointConfig // io.kuicksilver.quic/EndpointCore.config.<get-config>|<get-config>(){}[0]
@@ -1845,7 +1845,7 @@ final val io.kuicksilver.quic/isClientInitiated // io.kuicksilver.quic/isClientI
 final val io.kuicksilver.quic/isUnidirectional // io.kuicksilver.quic/isUnidirectional|@io.kuicksilver.quic.QuicStream{}isUnidirectional[0]
     final fun (io.kuicksilver.quic/QuicStream).<get-isUnidirectional>(): kotlin/Boolean // io.kuicksilver.quic/isUnidirectional.<get-isUnidirectional>|<get-isUnidirectional>@io.kuicksilver.quic.QuicStream(){}[0]
 
-final fun (io.kuicksilver.quic/ConnectionCore.Companion).io.kuicksilver.quic/server(io.kuicksilver.quic/QuicConfig, io.kuicksilver.tls/TlsConfig, io.kuicksilver.tls/QuicCrypto, io.ktor.network.sockets/InetSocketAddress, kotlin.random/Random, io.kuicksilver.quic/TimeMark, io.kuicksilver.native/PacketBuffer, kotlin/Int, kotlin/ByteArray? = ...): io.kuicksilver.quic/ConnectionCore? // io.kuicksilver.quic/server|server@io.kuicksilver.quic.ConnectionCore.Companion(io.kuicksilver.quic.QuicConfig;io.kuicksilver.tls.TlsConfig;io.kuicksilver.tls.QuicCrypto;io.ktor.network.sockets.InetSocketAddress;kotlin.random.Random;io.kuicksilver.quic.TimeMark;io.kuicksilver.native.PacketBuffer;kotlin.Int;kotlin.ByteArray?){}[0]
+final fun (io.kuicksilver.quic/ConnectionCore.Companion).io.kuicksilver.quic/server(io.kuicksilver.quic/QuicConfig, io.kuicksilver.tls/TlsConfig, io.kuicksilver.tls/QuicCrypto, io.ktor.network.sockets/InetSocketAddress, kotlin.random/Random = ..., io.kuicksilver.quic/TimeMark, io.kuicksilver.native/PacketBuffer, kotlin/Int, kotlin/ByteArray? = ...): io.kuicksilver.quic/ConnectionCore? // io.kuicksilver.quic/server|server@io.kuicksilver.quic.ConnectionCore.Companion(io.kuicksilver.quic.QuicConfig;io.kuicksilver.tls.TlsConfig;io.kuicksilver.tls.QuicCrypto;io.ktor.network.sockets.InetSocketAddress;kotlin.random.Random;io.kuicksilver.quic.TimeMark;io.kuicksilver.native.PacketBuffer;kotlin.Int;kotlin.ByteArray?){}[0]
 final fun (io.kuicksilver.quic/QuicConnection).io.kuicksilver.quic/incomingStreams(): kotlinx.coroutines.flow/Flow<io.kuicksilver.quic/QuicStream> // io.kuicksilver.quic/incomingStreams|incomingStreams@io.kuicksilver.quic.QuicConnection(){}[0]
 final fun (io.kuicksilver.quic/QuicEndpoint).io.kuicksilver.quic/incomingConnections(): kotlinx.coroutines.flow/Flow<io.kuicksilver.quic/QuicConnection> // io.kuicksilver.quic/incomingConnections|incomingConnections@io.kuicksilver.quic.QuicEndpoint(){}[0]
 final inline fun io.kuicksilver.quic/quicClientConfig(io.kuicksilver.tls/TlsConfig, kotlin/Function1<io.kuicksilver.quic/QuicClientConfig.Builder, kotlin/Unit> = ...): io.kuicksilver.quic/QuicClientConfig // io.kuicksilver.quic/quicClientConfig|quicClientConfig(io.kuicksilver.tls.TlsConfig;kotlin.Function1<io.kuicksilver.quic.QuicClientConfig.Builder,kotlin.Unit>){}[0]
