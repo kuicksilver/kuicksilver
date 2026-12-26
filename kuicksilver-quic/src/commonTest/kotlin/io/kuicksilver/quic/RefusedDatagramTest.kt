@@ -9,6 +9,7 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.tls.KslQuicCrypto
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -203,13 +204,16 @@ class RefusedDatagramTest {
             val client = QuicEndpoint.bind(lo, QuicEndpointConfig.Builder().apply { runtime { crypto = KslQuicCrypto } }.build())
             try {
                 withTimeout(30.seconds) {
-                    repeat(2) {
+                    // until every loop had a refusal of its own (a new connection goes to any of them): the line is the socket's, not the loop's
+                    val met = HashSet<CoroutineDispatcher>()
+                    while (met.size < loops) {
                         val accepted = async { server.accept() }
                         client.connect(
                             InetSocketAddress("127.0.0.1", server.localAddress.port),
                             QuicClientConfig.Builder(CoreFixtures.client()).build(),
                         )
                         val s = accepted.await() as ConnectionRuntime
+                        met += s.loopDispatcherForTest
                         val st = s.openUni()
                         while (s.stats.datagramsDroppedSocket == 0L) {
                             // again each time: a packet of the client from its own address moves the connection back to it
