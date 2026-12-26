@@ -536,10 +536,14 @@ client's answer or, without one, half that time later; to say goodbye earlier or
 itself when `ApplicationStopPreparing` is raised. At the end of the grace
 period the calls still running are cancelled and the connections left are closed with H3_NO_ERROR (TCP connections still
 writing a response are aborted instead of drained); the stop then waits for those calls to end, until `timeoutMillis`
-after it began at most. As in Ktor's CIO engine, a stop with the timeout equal to the grace period, as
-`ApplicationEngine.stop()`'s defaults (500, 500) are, leaves no time for that last step: the stop may return
-while the sockets cut at the grace deadline are still closing, so pass a `timeoutMillis` above the grace period where a
-restart binds the same port at once.
+after it began at most.
+
+When the stop returns, every listener is closed, also when its time ran out and also with a timeout equal to the grace
+period, as in the defaults of `ApplicationEngine.stop()` (500, 500): the same TCP and UDP ports can be bound at once, and
+the [qlog](quic.md#qlog) traces of the connections are complete, those an `AsyncQlogSink` still held included. A stop whose
+time is up waits for that for one more second at most (a disk that hangs under a qlog trace, say), so it ends within the
+larger of the two values plus 1 s, and logs a warning if something was still open then. A second `stop` waits for the same.
+Cancelling `engine.stopSuspend` ends the grace period at once and closes the server in the same way.
 
 Handlers that block all the threads calls run on do not hold up `EmbeddedServer.stop` or its deadlines. Ktor itself needs a
 thread of `Dispatchers.IO` before some stops reach the engine, though:

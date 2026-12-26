@@ -26,6 +26,7 @@ import io.kuicksilver.annotations.SecuritySensitive
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3Settings
+import io.kuicksilver.ktor.network.closeAndJoin
 import io.kuicksilver.ktor.network.ipv6Bindable
 import io.kuicksilver.ktor.server.h1.installH1CallHandling
 import io.kuicksilver.native.LeakRegistry
@@ -36,6 +37,7 @@ import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicEndpointConfig
+import io.kuicksilver.quic.qlog.AsyncQlogSink
 import io.kuicksilver.tls.CipherSuites
 import io.kuicksilver.tls.ClientAuth
 import io.kuicksilver.tls.SessionTicketConfig
@@ -767,7 +769,14 @@ public class KuicksilverApplicationEngine(
     /** Starts the server and blocks until it listens; with [wait] true it also blocks until it stops. */
     override fun start(wait: Boolean): ApplicationEngine = runBlocking { startSuspend(wait) }
 
-    /** Stops the server: running requests get [gracePeriodMillis] to finish, and are cancelled after that; the whole stop gets [timeoutMillis]. */
+    /**
+     * Stops the server: running requests get [gracePeriodMillis] to finish, and are cancelled after that; the whole stop gets
+     * [timeoutMillis]. When it returns, every listener is closed, also when the time ran out: its TCP and UDP ports can be
+     * bound again, and the qlog traces of its connections are closed (an `AsyncQlogSink` has written them). A stop whose
+     * time is up waits for that, at most 1 s longer than the larger of the two; what takes longer is logged as a warning. A
+     * second stop waits in the same way. Cancelling this function ends the grace period at once: the server is closed before
+     * the cancellation goes on.
+     */
     override suspend fun stopSuspend(
         gracePeriodMillis: Long,
         timeoutMillis: Long,
@@ -775,22 +784,81 @@ public class KuicksilverApplicationEngine(
         stopGraceMillis = gracePeriodMillis
         val grace = gracePeriodMillis.coerceAtLeast(0).milliseconds
         stopRequest.complete(StopRequest(grace, goodbye = webSocketGoodbyeForTest ?: webSocketGoodbye(grace)))
+        var ended = false
         try {
-            val result =
-                withTimeoutOrNull(gracePeriodMillis) {
-                    serverJob.join()
-                    true
-                }
-            stopWasForcedForTest = result == null
-            if (result == null) {
+            ended = endsWithin(gracePeriodMillis)
+            stopWasForcedForTest = !ended
+            if (!ended) {
                 serverJob.cancel()
-                withTimeoutOrNull(timeoutMillis - gracePeriodMillis) { serverJob.join() }
+                ended = endsWithin(timeoutMillis - gracePeriodMillis)
             }
         } finally {
+            if (!ended) {
+                // the time is up, or this stop was cancelled. Calls that do not end (blocked threads) are left to themselves;
+                // the listeners are not
+                serverJob.cancel()
+                val up = listening
+                releaseWithin(STOP_RELEASE_WAIT) { if (up != null) release(up) else serverJob.join() }
+            }
             // the ECH keys EngineMain read (`kuicksilver.tls.echKeys`) are the engine's own: their native set is freed with it
             @OptIn(ExperimentalKuicksilverApi::class)
             if (configuration.tls.closeEchKeysOnStop) configuration.tls.echKeys?.close()
         }
+    }
+
+    /** Whether the server job, whose end includes the [release] of its listeners, ends within [millis]. */
+    private suspend fun endsWithin(millis: Long): Boolean =
+        withTimeoutOrNull(millis) {
+            serverJob.join()
+            true
+        } ?: false
+
+    /** The listeners of a server that started. */
+    private class Listening(
+        val tcp: List<TcpServer>,
+        val h3: List<H3Listener>,
+    ) {
+        /** Every one of them is closed: a later stop does not look at the sockets again, whose ports may be another server's. */
+        @Volatile var released = false
+    }
+
+    /** Set once every connector is bound; null before, and for a start that failed (it releases what it bound itself). */
+    @Volatile
+    private var listening: Listening? = null
+
+    /** Runs [release], also in a cancelled coroutine, for [bound] at most: a close that hangs is logged and holds up nothing. */
+    private suspend fun releaseWithin(
+        bound: Duration,
+        release: suspend () -> Unit,
+    ) = withContext(NonCancellable) {
+        withTimeoutOrNull(bound) { release() }
+            ?: logGuarded { log.warn("the server's listeners and qlog traces were not all closed within $bound of its stop") }
+    }
+
+    /**
+     * Closes every listener of [up] and waits until each one's socket is released and the qlog traces of its connections are
+     * closed; an `AsyncQlogSink` then writes what it holds. Any number of callers may do so at once: each waits for the end.
+     */
+    @OptIn(ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
+    private suspend fun release(up: Listening) {
+        if (up.released) return
+
+        // a close that fails keeps neither the others nor the stop from their end
+        suspend fun step(close: suspend () -> Unit) {
+            try {
+                close()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logGuarded { log.warn("closing a listener of the server failed: $e", e) }
+            }
+        }
+        coroutineScope {
+            for (l in up.h3) launch { step { l.endpoint.closeAndJoin() } }
+            for (s in up.tcp) launch { step { s.socket.await().closeAndJoin() } }
+        }
+        step { (configuration.observability.qlog as? AsyncQlogSink)?.flush() }
+        up.released = true
     }
 
     /** Stops the server like [stopSuspend], blocking the calling thread. */
@@ -1064,6 +1132,7 @@ public class KuicksilverApplicationEngine(
                     if (cause is CancellationException) throw cause else return@launch
                 }
                 startedH3Endpoints = h3.map { it.endpoint }
+                listening = Listening(servers, h3)
                 startIdentityWatcher() // before the start completes: its startup checks (the OCSP response) are logged by then
                 startupJob.complete(Unit)
                 stopRequest.join()
@@ -1106,6 +1175,9 @@ public class KuicksilverApplicationEngine(
                         l.endpoint.close()
                         l.connections.cancel()
                     }
+                    // [close] is asynchronous: the job ends, and with it a stop or `start(wait = true)`, once the sockets are
+                    // released and the traces closed. A start that failed released its connectors above
+                    listening?.let { up -> releaseWithin(RELEASE_WAIT) { release(up) } }
                     stopIdentityWatcher()
                     // an identity read from files (tls { pemFiles }) is the engine's: its native key goes with the engine
                     // (connections still closing keep their own reference in their contexts)

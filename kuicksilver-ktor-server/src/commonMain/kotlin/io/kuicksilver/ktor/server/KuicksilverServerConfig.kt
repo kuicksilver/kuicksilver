@@ -1143,6 +1143,7 @@ public class ServerObservability internal constructor() {
     /**
      * A qlog trace per HTTP/3 connection (docs/guide/quic.md, "qlog"); null (the default) traces nothing. Wrap a file sink in
      * `AsyncQlogSink` so a slow disk never stalls the endpoint: `qlog = AsyncQlogSink(DirectoryQlogSink(dir))`.
+     * The server's stop waits until the traces are complete, an `AsyncQlogSink`'s included.
      */
     public var qlog: QlogSink? = null
 

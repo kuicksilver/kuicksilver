@@ -223,6 +223,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server: a stop that runs out its time returns once the listeners are closed. The HTTP/3 endpoints were closed without
+  waiting for them, so with a call still in flight a new server on the same port could fail with "Address already in use",
+  and on the JVM a process that ended on SIGTERM could leave empty qlog files. This holds for every pair of grace period and
+  timeout, the same value for both included, for a second stop, and for a cancelled `engine.stopSuspend`, which closes the
+  server. The wait is at most 1 s beyond the timeout. The stop also waits for what an `AsyncQlogSink` still holds.
 - QUIC server, `versions` with both QUIC versions: after a HelloRetryRequest the version and the client's transport
   parameters stay those of the first ClientHello. They were taken again from the second one; when that one led to another
   version, a packet protection key stayed allocated after the connection. A second ClientHello that differs from the first in
