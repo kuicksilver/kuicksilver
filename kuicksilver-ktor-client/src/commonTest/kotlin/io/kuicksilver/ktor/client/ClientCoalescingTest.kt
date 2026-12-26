@@ -2095,4 +2095,165 @@ class ClientCoalescingTest {
             val disabled = plain.newRequestDns().connectTo("f.wild.test", 443, route)
             assertEquals(Coalesce.No, plain.checkCoalescing(tls12, "f.wild.test", 443, disabled, alpn), "the ECH retry")
         }
+
+    /**
+     * A refusal is checked against the connection's own origin too, whose name stays hidden from the verifier's network
+     * requests (RFC 9849 section 10.7) when that origin has a configured ECH list, whatever the request's own endpoint, a
+     * record of another host, offers by now. Without one it is not hidden because the other host is: its name went out in the
+     * clear, and a verifier kept from the network would refuse a chain it accepted before, which retires a good connection.
+     */
+    @Test fun negative_theOwnOriginsConfiguredListHidesItsName() =
+        runBlocking {
+            val body =
+                EchTestKeys.A
+                    .substringAfter("-----BEGIN ECHCONFIG-----")
+                    .substringBefore("-----END ECHCONFIG-----")
+            val list =
+                io.kuicksilver.tls.EchConfigList
+                    .parseBase64(body.lines().joinToString(""))
+            val hidden = HashMap<String?, Boolean>()
+            val verifier =
+                object : io.kuicksilver.tls.CertificateVerifier {
+                    override suspend fun verify(
+                        chain: List<Certificate>,
+                        serverName: String?,
+                        role: io.kuicksilver.tls.TlsRole,
+                    ) = error("called with a context")
+
+                    override suspend fun verify(
+                        chain: List<Certificate>,
+                        serverName: String?,
+                        role: io.kuicksilver.tls.TlsRole,
+                        context: io.kuicksilver.tls.VerificationContext,
+                    ): VerifyResult {
+                        hidden[serverName] = context.hiddenName
+                        if (serverName == "a.wild.test") return VerifyResult.Accepted(chain)
+                        return VerifyResult.Rejected(io.kuicksilver.tls.VerifyReason.Revoked)
+                    }
+                }
+
+            fun config(ownEntry: Boolean) =
+                KuicksilverEngineConfig().apply {
+                    tls {
+                        trust = TrustConfig.Custom(verifier)
+                        if (ownEntry) ech { configLists = mapOf("a.wild.test" to list) }
+                    }
+                    network { dns = MapDns() }
+                }
+            val here = Destination(byteArrayOf(127, 0, 0, 1), 443, 0)
+
+            suspend fun check(
+                ownEntry: Boolean,
+                route: EchRoute,
+            ): Map<String?, Boolean> {
+                hidden.clear()
+                val config = config(ownEntry)
+                val peer = CoalescingPeer("a.wild.test", here, listOf(Certificate(TestCerts.server)), 0L, false, CoalescedHosts())
+                val view = config.newRequestDns().connectTo("b.wild.test", 443, route)
+                assertEquals(Coalesce.No, config.checkCoalescing(peer, "b.wild.test", 443, view, listOf("h2", "http/1.1")))
+                return hidden.toMap()
+            }
+            // the other host's endpoint has turned ECH off for this request
+            val off = EchRoute(list)
+            assertNotNull(off.rejected(off.offer, TlsException.EchRejected(null)))
+            assertEquals(mapOf<String?, Boolean>("b.wild.test" to false, "a.wild.test" to true), check(ownEntry = true, off))
+            assertEquals(mapOf<String?, Boolean>("b.wild.test" to true, "a.wild.test" to false), check(ownEntry = false, EchRoute(list)))
+        }
+
+    /**
+     * RFC 9849 section 10.7: a host whose own connection would offer ECH stays hidden from the verifier's network requests when
+     * it is checked for another origin's connection, whether its configuration is its HTTPS record's or a `configLists` entry,
+     * over HTTP/3 as over TCP. One without either is not hidden.
+     */
+    @Test fun negative_anEchHostStaysHiddenInTheCoalescingCheck() =
+        h3Test {
+            val body =
+                EchTestKeys.A
+                    .substringAfter("-----BEGIN ECHCONFIG-----")
+                    .substringBefore("-----END ECHCONFIG-----")
+            val list =
+                io.kuicksilver.tls.EchConfigList
+                    .parseBase64(body.lines().joinToString(""))
+
+            suspend fun hiddenAtTheCheck(
+                overHttp3: Boolean,
+                record: Boolean,
+                recordEch: ByteArray?,
+                entry: Boolean,
+            ): Boolean? {
+                val hidden = kotlin.concurrent.atomics.AtomicReference<Boolean?>(null)
+                val verifier =
+                    object : io.kuicksilver.tls.CertificateVerifier {
+                        override suspend fun verify(
+                            chain: List<Certificate>,
+                            serverName: String?,
+                            role: io.kuicksilver.tls.TlsRole,
+                        ) = error("called with a context")
+
+                        override suspend fun verify(
+                            chain: List<Certificate>,
+                            serverName: String?,
+                            role: io.kuicksilver.tls.TlsRole,
+                            context: io.kuicksilver.tls.VerificationContext,
+                        ): VerifyResult {
+                            if (serverName == "b.wild.test") hidden.store(context.hiddenName)
+                            return VerifyResult.Accepted(chain)
+                        }
+                    }
+                val (server, port) = if (overHttp3) h3Server() else h2Server()
+                try {
+                    client(discovery = if (overHttp3) Http3Discovery.H3Only else Http3Discovery.Auto, engine = {
+                        tls {
+                            trust = TrustConfig.Custom(verifier)
+                            if (entry) ech { configLists = mapOf("b.wild.test" to list) }
+                        }
+                        network {
+                            httpsRecords =
+                                HttpsRecordsForTest { n ->
+                                    if (!record || n != "_$port._https.b.wild.test") {
+                                        emptyList()
+                                    } else {
+                                        val alpn = listOf(if (overHttp3) "h3" else "h2")
+                                        listOf(
+                                            io.kuicksilver.ktor.client.dns
+                                                .SvcbRecord(
+                                                    1,
+                                                    "b.wild.test",
+                                                    alpn,
+                                                    true,
+                                                    null,
+                                                    emptyList(),
+                                                    emptyList(),
+                                                    300,
+                                                    n,
+                                                    recordEch,
+                                                ),
+                                        )
+                                    }
+                                }
+                        }
+                    }).use { c ->
+                        val version = if (overHttp3) HttpProtocolVersion.HTTP_3_0 else HttpProtocolVersion.HTTP_2_0
+                        for (host in listOf("a.wild.test", "b.wild.test")) assertEquals(version, c.get("https://$host:$port/").version)
+                        val connections = if (overHttp3) engine(c).h3.connectionsForTest().size else engine(c).h1.h2.connectionCount
+                        assertEquals(1, connections, "b coalesced onto a's connection")
+                    }
+                } finally {
+                    server.stop(100, 500)
+                }
+                return hidden.load()
+            }
+            val seen = LinkedHashMap<String, Boolean?>()
+            for (h3 in listOf(false, true)) {
+                val over = if (h3) "HTTP/3" else "TCP"
+                seen["$over, a record with ech"] = hiddenAtTheCheck(h3, record = true, recordEch = list.bytes, entry = false)
+                seen["$over, a record without ech"] = hiddenAtTheCheck(h3, record = true, recordEch = null, entry = false)
+                seen["$over, an entry"] = hiddenAtTheCheck(h3, record = false, recordEch = null, entry = true)
+                seen["$over, neither"] = hiddenAtTheCheck(h3, record = false, recordEch = null, entry = false)
+            }
+            assertEquals(
+                seen.keys.associateWith<String, Boolean?> { it.endsWith("with ech") || it.endsWith("an entry") },
+                seen.toMap(),
+            )
+        }
 }

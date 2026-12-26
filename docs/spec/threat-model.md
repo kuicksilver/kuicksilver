@@ -1452,7 +1452,7 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
   never falls back to a connection without it (§5.1): not to the origin, an appended AliasMode endpoint or an Alt-Svc
   alternative without its own `ech`. A record's `ech` without a usable ECHConfig counts as none: a `configLists` entry of
   the host is offered then, and without one the endpoint is left out when another record of the set has a usable `ech`,
-  also one for a protocol the request does not use (`EchOfferTest`). A `configLists` key no host can equal fails the engine's creation. Retries are bounded (CWE-834): each connection
+  also one for a protocol the request does not use (`EchOfferTest`). A `configLists` key no host can equal, or an IP address, fails the engine's creation. Retries are bounded (CWE-834): each connection
   of an endpoint has at most one with retry configurations and one with ECH off, to the addresses already resolved
   (§6.1.6, no new lookup); a 0-RTT request told that ECH is off takes one more when the other side's rejection brought new
   retry configurations before it reconnected. The QUIC and TCP sides share the first retry configurations; a side whose own rejection brought
@@ -1488,7 +1488,9 @@ Tests: `ClientCoalescingTest.negative_h2ACertificateThatDoesNotCoverTheHostIsNot
 - **Not covered:** the name of the origin is still visible in the plaintext DNS query for its HTTPS record unless DNS is
   protected (RFC 9849 §10.2, "Unauthenticated and Plaintext DNS"; RFC 9848 §8), and so is an attacker's ability to block
   that query and with it ECH (RFC 9848 §8: abandoning the request on a failed protected lookup, `Exchange(secure = true)`,
-  is the defence); the destination address, the CONNECT line to a proxy, and the traffic's size and timing; split mode (a
+  is the defence). A forged HTTPS record can carry the forger's own ECH key, and it goes before a `configLists` entry of the
+  host (RFC 9849 §10.2): only records over a protected resolver, or `fromHttpsRecords = false`, which leaves the entries as the
+  client's only source, prevent that. Not covered either: the destination address, the CONNECT line to a proxy, and the traffic's size and timing; split mode (a
   client-facing server forwarding to a backend) is not implemented. On a rejection the client answers a CertificateRequest with an empty Certificate (§6.1.7, the sixth carried patch, upstream
   issue https://github.com/openssl/openssl/issues/33831). The inner ALPN extension is padded to the longest of Kuicksilver's application
   profiles (§6.1.3, the seventh carried patch), so the profile does not show in the payload length. Certificate validation under an accepted ECH stays offline on Windows, Apple and the JVM (§10.7: the JVM builds the path from

@@ -2484,7 +2484,9 @@ internal class H3Pool(
             peer,
             t.originHost,
             t.port,
-            dns,
+            // an HTTPS record's endpoint with `ech`: its view, as the TCP side has it, so that the check sees what a
+            // connection to it would offer (RFC 9849 section 10.7)
+            if (t.ech != null) dns.connectTo(t.host, t.port, t.ech) else dns,
             listOf(Http3Endpoint.H3),
             lookupHost = t.host,
             quic = true,

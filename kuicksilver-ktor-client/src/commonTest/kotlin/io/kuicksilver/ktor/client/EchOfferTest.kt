@@ -287,6 +287,50 @@ class EchOfferTest {
             }
         }
 
+    // ---- a configured list and a record's `ech` that can be used
+
+    /** The record's list goes first: the server's key opens it, so the origin's name comes at once, without a rejection of the entry. */
+    @Test fun aRecordsUsableEchGoesBeforeAConfiguredListOverTcp() =
+        clientTest {
+            val seen =
+                names(listOf(rec("server.test", "http/1.1", ech = listB.bytes)), engine = { offers(listA) }) { c, port ->
+                    ok(c, port, HttpProtocolVersion.HTTP_2_0)
+                }
+            assertEquals(listOf<String?>("server.test"), seen)
+        }
+
+    @Test fun aRecordsUsableEchGoesBeforeAConfiguredListOverQuic() =
+        h3Test {
+            val seen =
+                names(listOf(rec("server.test", "h3", ech = listB.bytes)), engine = { offers(listA) }) { c, port ->
+                    ok(c, port, HttpProtocolVersion.HTTP_3_0)
+                }
+            assertEquals(listOf<String?>("server.test"), seen)
+        }
+
+    /** `fromHttpsRecords = false`: the entry is the only source, whatever the record has (RFC 9849 section 10.2: it may be forged). */
+    @Test fun negative_withoutTheRecordsEchTheConfiguredListIsOffered() =
+        h3Test {
+            for (alpn in listOf("http/1.1", "h3")) {
+                val seen =
+                    names(listOf(rec("server.test", alpn, ech = listB.bytes)), engine = {
+                        offers(listA)
+                        tls { ech { fromHttpsRecords = false } }
+                    }) { c, port -> ok(c, port, if (alpn == "h3") HttpProtocolVersion.HTTP_3_0 else HttpProtocolVersion.HTTP_2_0) }
+                assertEquals(offered, seen, alpn)
+            }
+        }
+
+    /**
+     * RFC 9848 section 5.1 holds as without a configured list: when every endpoint has `ech` and none can be reached, the
+     * request fails, though a connection to the origin would offer the configured list.
+     */
+    @Test fun negative_aConfiguredListDoesNotMakeAReliantRequestFallBack() =
+        clientTest {
+            val records = listOf(rec("gone.test", "http/1.1", ech = listB.bytes))
+            assertEquals(emptyList(), reliantFailure(records, engine = { offers(listA) }))
+        }
+
     // ---- one server that disabled ECH, and the next
 
     /**
@@ -521,7 +565,48 @@ class EchOfferTest {
         assertTrue(unusable is IllegalArgumentException && "proxy.test" in unusable.message.orEmpty(), "$unusable")
     }
 
-    /** What compares equal to a host the engine takes stays a key, however it is written. */
+    /**
+     * An IP address is no key, however it is written: the ClientHello that ECH hides carries no address (RFC 6066 section 3:
+     * "Literal IPv4 and IPv6 addresses are not permitted in "HostName""), so no connection to it could offer the list.
+     */
+    @Test fun negative_anIpAddressIsNoKey() {
+        for (key in listOf(
+            "127.0.0.1",
+            "127.0.0.1.",
+            "::1",
+            "[::1]",
+            "[2001:DB8::1]",
+            "0:0:0:0:0:0:0:1",
+            "[fe80::1%25en0]",
+            "fe80::1%en0",
+            "::ffff:192.0.2.1",
+        )) {
+            val e = taken { tls { ech { configLists = mapOf(key to listA) } } }.exceptionOrNull()
+            assertTrue(e is IllegalArgumentException && "it is an IP address" in e.message.orEmpty(), "$key: $e")
+            assertTrue("tls { ech { configLists } }[\"$key\"]" in e.message.orEmpty(), "$key: ${e.message}")
+            val p = taken { proxies { tls { ech { configLists = mapOf(key to listA) } } } }.exceptionOrNull()
+            assertTrue(p is IllegalArgumentException && "it is an IP address" in p.message.orEmpty(), "proxies, $key: $p")
+        }
+    }
+
+    /** A request to an address goes on as before beside another host's entry: no configuration, over TCP and HTTP/3. */
+    @Test fun aRequestToAnAddressIsServedBesideAnEntry() =
+        h3Test {
+            for (mode in listOf(null, Http3Discovery.H3Only)) {
+                val names = Names()
+                val (server, port) = echServer(EchServerKeys(listOf(EchKey(EchTestKeys.A))), names)
+                try {
+                    testClient(mode, engine = { offers(listA) }).use { c ->
+                        assertEquals("ok", c.get("https://127.0.0.1:$port/").bodyAsText(), "$mode")
+                    }
+                    assertEquals(listOf<String?>(null), names.all(), "$mode")
+                } finally {
+                    server.stopSuspend(0, 0)
+                }
+            }
+        }
+
+    /** What compares equal to a host name the engine takes stays a key, however it is written. */
     @Test fun keysThatEqualARequestsHostAreTaken() {
         for (key in listOf(
             "server.test",
@@ -531,18 +616,10 @@ class EchOfferTest {
             "xn--bcher-kva.test",
             "XN--BCHER-KVA.test",
             "localhost",
-            "127.0.0.1",
-            "::1",
-            "[::1]",
-            "[2001:DB8::1]",
-            "0:0:0:0:0:0:0:1",
-            "[fe80::1%25en0]",
-            "fe80::1%en0",
-            "::ffff:192.0.2.1",
             "1.a",
         )) {
             taken { tls { ech { configLists = mapOf(key to listA) } } }.getOrThrow()
-            if ('%' !in key) taken { proxies { tls { ech { configLists = mapOf(key to listA) } } } }.getOrThrow()
+            taken { proxies { tls { ech { configLists = mapOf(key to listA) } } } }.getOrThrow()
         }
     }
 
