@@ -101,7 +101,7 @@ class ConnectTimeoutMessageTest {
 
     /**
      * rv-plat13 m-3: a call under a budget (an endpoint's attempt) names the value it was given, its ct or the budget it
-     * was cut to, never what was left as the timeout fired.
+     * was cut to, never what was left as the timeout fired, nor as the call came to its connect: 7 ms of each budget are gone by then.
      */
     @Test fun aTimeoutUnderABudgetNamesTheValueTheCallWasGiven() =
         steppedTest {
@@ -113,12 +113,13 @@ class ConnectTimeoutMessageTest {
             }, block = { install(HttpTimeout) { connectTimeoutMillis = 400 } }).use { c ->
                 for ((left, named) in listOf(400L to 400L, 300L to 300L)) {
                     val e =
-                        timedOut(left, { silent.asked.receive() }) {
+                        timedOut(left - 7, { silent.asked.receive() }) {
                             c.get("https://never.test/") {
                                 attributes.put(
                                     ConnectBudgetKey,
                                     ConnectBudget.attempt(seams.time, 400.milliseconds, left.milliseconds),
                                 )
+                                clock.advance(7.milliseconds)
                             }
                         }
                     assertNames(named, e)
