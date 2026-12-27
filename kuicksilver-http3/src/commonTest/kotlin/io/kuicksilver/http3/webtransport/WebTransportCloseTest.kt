@@ -18,6 +18,7 @@ import io.kuicksilver.http3.frame.FrameType
 import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.readAllBytes
+import io.kuicksilver.http3.runtime.H3Session
 import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.atMost
@@ -48,8 +49,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -615,17 +614,44 @@ class WebTransportCloseTest {
         }
 
     /** A close() cancelled right after it began (a caller's timeout) still ends the session completely. */
-    @Test fun cancelledCloseStillEndsTheSession() = virtualTest { cancelledClose(cancelOn = EmptyCoroutineContext) }
+    @Test fun cancelledCloseStillEndsTheSession() =
+        virtualTest {
+            cancelledClose { _, close ->
+                val closing = launch(start = CoroutineStart.UNDISPATCHED) { close() }
+                closing.cancel()
+            }
+        }
 
-    /** The same with real threads: the cancellation comes from another one, at any point of the close. */
-    @Test fun closeCancelledFromAnotherThreadStillEndsTheSession() = h3Test { cancelledClose(cancelOn = Dispatchers.Default) }
+    /**
+     * The same with real threads: another one cancels the close before the session's dispatcher, busy with something else, came
+     * to it.
+     */
+    @Test fun closeCancelledFromAnotherThreadStillEndsTheSession() =
+        h3Test {
+            cancelledClose { session, close ->
+                val busy = CompletableDeferred<Unit>()
+                val cancelled = CompletableDeferred<Unit>()
+                session.scope.launch {
+                    busy.complete(Unit)
+                    while (!cancelled.isCompleted) {
+                        // holds the dispatcher: a suspension would let the close in
+                    }
+                }
+                busy.await()
+                val closing = launch(start = CoroutineStart.UNDISPATCHED) { close() }
+                try {
+                    withContext(Dispatchers.Default) { closing.cancel() }
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+        }
 
-    private suspend fun cancelledClose(cancelOn: CoroutineContext) {
+    private suspend fun cancelledClose(cancel: suspend CoroutineScope.(H3Session, close: suspend () -> Unit) -> Unit) {
         val bound = atMost(5.seconds)
         H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
             val (client, server) = sessions(p)
-            val closing = launch(start = CoroutineStart.UNDISPATCHED) { client.close(3, "cancelled") }
-            withContext(cancelOn) { closing.cancel() }
+            cancel(p.client.session) { client.close(3, "cancelled") }
             assertEquals(3L, withTimeout(bound) { server.closed.await() }.code) // the capsule went out
             assertIs<WebTransportException.SessionClosed>(
                 runCatching { withTimeout(bound) { client.receiveDatagram() } }.exceptionOrNull(),
