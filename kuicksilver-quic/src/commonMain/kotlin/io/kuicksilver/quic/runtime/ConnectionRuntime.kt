@@ -219,6 +219,9 @@ internal class ConnectionRuntime(
     /** See the extension of this name in QuicEndpoint.kt. */
     internal val lastResort: kotlinx.coroutines.CoroutineExceptionHandler get() = loop.lastResort
 
+    /** The endpoint's ([io.kuicksilver.quic.seams]). */
+    internal val seams: io.kuicksilver.tls.RuntimeSeams? get() = loop.seams
+
     /** See [io.kuicksilver.quic.holdPeerStreamCredit]. */
     internal fun holdPeerBidiCredit() {
         loop.scope.launch { core.holdPeerBidiStreamCredit() }

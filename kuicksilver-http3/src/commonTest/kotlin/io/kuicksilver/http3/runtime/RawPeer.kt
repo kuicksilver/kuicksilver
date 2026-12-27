@@ -118,17 +118,27 @@ internal val GET = listOf(":method" to "GET", ":scheme" to "https", ":authority"
 
 internal val POST = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/")
 
+/** In virtual time: what needs no timer is done within this. Below every timer of QUIC and HTTP/3 (max_ack_delay is 25 ms). */
+internal val PROMPT = kotlin.time.Duration.parse("5ms")
+
+/** The bound of a wait: [PROMPT] in virtual time, where a longer one met a timer that is not meant; else [real]. */
+internal suspend fun atMost(real: kotlin.time.Duration): kotlin.time.Duration = if (inVirtualTime()) PROMPT else real
+
+private suspend fun inVirtualTime() = kotlinx.coroutines.currentCoroutineContext()[io.kuicksilver.tls.RuntimeSeams] != null
+
 /**
- * Waits until [check] holds, looking again after each yield (no delay), and fails with "[what] did not happen within
- * [timeout]" when it does not: a test's wait names what it waited for.
+ * Waits until [check] holds, looking again after each yield (no delay; in virtual time after a millisecond of it), and
+ * fails with "[what] did not happen within [timeout]" ([atMost] 5 s without one) when it does not: a test's wait names what
+ * it waited for.
  */
 internal suspend fun awaitCondition(
     what: String,
-    timeout: kotlin.time.Duration = kotlin.time.Duration.parse("5s"),
+    timeout: kotlin.time.Duration? = null,
     check: suspend () -> Boolean,
 ) {
-    kotlinx.coroutines.withTimeoutOrNull(timeout) { while (!check()) kotlinx.coroutines.yield() }
-        ?: kotlin.test.fail("$what did not happen within $timeout")
+    val bound = timeout ?: atMost(kotlin.time.Duration.parse("5s"))
+    kotlinx.coroutines.withTimeoutOrNull(bound) { while (!check()) io.kuicksilver.testkit.beforeNextLook() }
+        ?: kotlin.test.fail("$what did not happen within $bound")
 }
 
 /**
@@ -139,9 +149,10 @@ internal suspend fun awaitCondition(
  */
 @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal suspend fun awaitOutputStopped(st: QuicStream): Long {
+    val bound = atMost(kotlin.time.Duration.parse("5s"))
     val code =
-        kotlinx.coroutines.withTimeoutOrNull(kotlin.time.Duration.parse("5s")) { st.awaitSendStopped() }
-            ?: throw AssertionError("no STOP_SENDING on stream ${st.id} within 5s (or the stream ended without one)")
+        kotlinx.coroutines.withTimeoutOrNull(bound) { st.awaitSendStopped() }
+            ?: throw AssertionError("no STOP_SENDING on stream ${st.id} within $bound (or the stream ended without one)")
     awaitCondition("the stop failing the output") { st.output.closedCause != null }
     return code
 }

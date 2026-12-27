@@ -43,6 +43,7 @@ import io.kuicksilver.quic.receivedAll
 import io.kuicksilver.quic.rememberedApplicationData
 import io.kuicksilver.quic.runtime.ClosingFrame
 import io.kuicksilver.quic.runtime.QuicStreamLimits
+import io.kuicksilver.quic.seams
 import io.kuicksilver.quic.sendCredit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -71,6 +72,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -94,7 +96,8 @@ internal class H3Session(
     val host: Http3ServerHost? = null,
 ) : ClosingFrame {
     val isServer: Boolean get() = role == Http3Role.Server
-    val dispatcher: kotlinx.coroutines.CoroutineDispatcher = dispatcherForTest ?: Dispatchers.Default.limitedParallelism(1)
+    val dispatcher: kotlinx.coroutines.CoroutineDispatcher =
+        dispatcherForTest ?: quic.seams?.dispatcher ?: Dispatchers.Default.limitedParallelism(1)
     internal val job = SupervisorJob()
 
     /**
@@ -102,7 +105,7 @@ internal class H3Session(
      * handed to the thread's uncaught handler, which on Android and Kotlin/Native ends the process. Before the job in both:
      * what stands before it is shared by the contexts of all coroutines, what follows it is copied into each.
      */
-    val scope = CoroutineScope(SESSION_NAME + quic.lastResort + job + dispatcher)
+    val scope = CoroutineScope(SESSION_NAME + quic.lastResort + job + dispatcher + (quic.seams ?: EmptyCoroutineContext))
 
     init {
         // the leak sentinel's record of this session (off in production: one read): it ends with the session's coroutines
@@ -111,7 +114,8 @@ internal class H3Session(
     }
 
     /** Where [launchDrainer] readers run: outside [scope], so one started after the connection ended still runs. */
-    internal val afterEnd = CoroutineScope(DRAIN_NAME + quic.lastResort + SupervisorJob() + dispatcher)
+    internal val afterEnd =
+        CoroutineScope(DRAIN_NAME + quic.lastResort + SupervisorJob() + dispatcher + (quic.seams ?: EmptyCoroutineContext))
 
     /** How [DRAIN_GRACE] is measured; a test replaces it to end the grace without real time passing. */
     internal var drainTimer: suspend (Duration) -> Unit = { delay(it) }
@@ -687,7 +691,7 @@ internal class H3Session(
      * requests and one sending useless frames each get their own allowance.
      */
     private val resetBudget = if (settings.glitchProtection) GlitchLimiter() else null
-    private val clock = TimeSource.Monotonic.markNow()
+    private val clock = (quic.seams?.time ?: TimeSource.Monotonic).markNow()
 
     /** The glitch bucket's clock in nanoseconds (it refills 33 tokens a second); a test freezes it so the bucket cannot refill. */
     @kotlin.concurrent.Volatile

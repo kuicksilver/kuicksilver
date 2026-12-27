@@ -7,8 +7,6 @@ kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/runtime/H2Connectio
 kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/connectudp/SystemResolver.kt	1
 kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/connectudp/UdpProxyImpl.kt	3
 kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/runtime/ClientRequestStream.kt	1
-kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/runtime/DatagramDemux.kt	1
-kuicksilver-http3/src/commonMain/kotlin/io/kuicksilver/http3/runtime/H3Session.kt	2
 kuicksilver-interop/src/commonMain/kotlin/io/kuicksilver/interop/H3Interop.kt	1
 kuicksilver-interop/src/commonMain/kotlin/io/kuicksilver/interop/HqInteropServer.kt	1
 kuicksilver-interop/src/nativeMain/kotlin/io/kuicksilver/interop/StopSignal.native.kt	1

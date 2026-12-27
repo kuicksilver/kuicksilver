@@ -24,6 +24,7 @@ import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.StoredSettings
+import io.kuicksilver.http3.runtime.atMost
 import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.awaitNoEndedDrainer
 import io.kuicksilver.http3.runtime.h3Test
@@ -125,7 +126,7 @@ internal suspend fun CoroutineScope.rawSession(
     st.output.writeFully(raw.wtConnect(st, token))
     st.output.flush()
     assertEquals("200", readHeaders(st)[":status"])
-    return st to withTimeout(5.seconds) { accepted.await() }
+    return st to withTimeout(atMost(5.seconds)) { accepted.await() }
 }
 
 /** The session closed for a flow-control violation and reset its CONNECT stream with WT_FLOW_CONTROL_ERROR. */

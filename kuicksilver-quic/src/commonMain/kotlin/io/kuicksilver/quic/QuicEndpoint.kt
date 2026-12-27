@@ -437,6 +437,14 @@ public val QuicConnection.lastResort: kotlinx.coroutines.CoroutineExceptionHandl
     get() = (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.lastResort ?: UnownedFailures.shared.lastResort
 
 /**
+ * The dispatcher and the clock a test gave [this] connection's endpoint ([io.kuicksilver.tls.RuntimeSeams]), for a protocol on
+ * it: its coroutines and timers then follow the same time. Null in production.
+ */
+@InternalKuicksilverApi
+public val QuicConnection.seams: io.kuicksilver.tls.RuntimeSeams?
+    get() = (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.seams
+
+/**
  * Waits until a write to [this] stream takes at least one byte without waiting ([sendCredit] above 0) and returns that
  * room: the peer's credit for the stream and the connection (RFC 9000 section 4.1) and the send buffer's room. 0 once the
  * stream takes no more writes (reset, stopped, or its connection ended): the next write fails with the reason. While it

@@ -17,6 +17,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -26,6 +27,8 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
@@ -95,6 +98,14 @@ private fun runVirtual(
     // after runTest, which also ran what the test left behind (an endpoint's close)
     strays.failure()?.let { throw it }
     leftBehind.failure()?.let { throw it }
+}
+
+/**
+ * One turn of a loop that looks at a condition until it holds, for a helper that tests of both kinds call: a millisecond of a
+ * [virtualTest]'s time, or `yield()` where the time is real.
+ */
+public suspend fun beforeNextLook() {
+    if (currentCoroutineContext()[ContinuationInterceptor] is VirtualDispatcher) delay(1.milliseconds) else yield()
 }
 
 /** A [virtualTest]'s scope: what is launched in it runs in virtual time too. */
