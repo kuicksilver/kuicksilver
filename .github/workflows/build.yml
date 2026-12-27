@@ -896,7 +896,7 @@ jobs:
     needs: [openssl-docker, gradle-deps]
     runs-on: xcode-27   # Xcode 27.0 (27A266a, gradle/toolchains.toml) is only on this preview image; macos-26 has 26.x
     permissions: { contents: read }
-    timeout-minutes: 180
+    timeout-minutes: 240   # 100 minutes as a rule; a slow host was cut at 180, in its last build step
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
