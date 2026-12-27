@@ -21,6 +21,8 @@ import io.kuicksilver.quic.core.silentClose
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.quic.runtime.flush
+import io.kuicksilver.testkit.VirtualTestScope
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -99,12 +101,10 @@ class NetworkMigratorTest {
         server.join()
     }
 
-    private suspend fun waitClosed(io: MemoryDatagramIo) {
-        withTimeout(10.seconds) { while (!io.closed) yield() }
-    }
+    private suspend fun VirtualTestScope.waitClosed(io: MemoryDatagramIo) = awaitUntil("the socket closed", 10.seconds) { io.closed }
 
     @Test fun migratesWhenNetworkChangesAndClosesOldPath() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, s) = p.connect()
@@ -142,7 +142,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun ignoresSameNetworkRepeats() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, _) = p.connect()
@@ -166,7 +166,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun negative_migrationFailureKeepsOldPath() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, s) = p.connect()
@@ -177,8 +177,10 @@ class NetworkMigratorTest {
                     val original = c.activePath!!
                     m.start()
                     m.network.first { it == 1 }
+                    val from = elapsed
                     nets.value = 2
                     val f = assertIs<MigrationEvent.Failed<Int>>(events.receive())
+                    assertEquals(newPathValidationTimeout, elapsed - from, "it gave up at the validation timeout (RFC 9000 section 8.2.4)")
                     assertEquals(2, f.network)
                     assertEquals(original.id, c.activePath!!.id, "the connection stays on the old path")
                     assertTrue(original.state.value != PathState.Closed, "the old path stays open")
@@ -193,7 +195,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun negative_disableActiveMigrationIsRespected() =
-        runBlocking {
+        virtualTest {
             // RFC 9000 section 18.2: a server that sent disable_active_migration is never migrated to
             ApiPair.open(serverQuic = quicConfig { migration { allow = false } }).use { p ->
                 withTimeout(60.seconds) {
@@ -219,7 +221,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun rapidChangesKeepOnlyTheLatest() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, s) = p.connect()
@@ -236,7 +238,7 @@ class NetworkMigratorTest {
                     assertEquals(1 to 3, e.old to e.new)
                     assertEquals(addr(3), c.activePath!!.localAddress)
                     waitClosed(o.opened.single { it.first == 2 }.second)
-                    withTimeout(10.seconds) { while (c.paths.any { it.localAddress == addr(2) }) yield() } // the superseded path is gone
+                    awaitUntil("the superseded path is gone", 10.seconds) { c.paths.none { it.localAddress == addr(2) } }
                     ping(c, s)
                     m.close()
                     collector.cancel()
@@ -246,7 +248,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun closeReleasesEveryIo() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, _) = p.connect()
@@ -284,7 +286,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun supersededDuringOpenIoClosesTheSocket() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, s) = p.connect()
@@ -328,7 +330,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun closeBeforeSwitchAbandonsTheMigration() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, s) = p.connect()
@@ -354,7 +356,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun noFailedEventForAClosedConnection() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, _) = p.connect()
@@ -368,7 +370,7 @@ class NetworkMigratorTest {
                     o.openedDeaf.await()
                     c.close() // mid-validation: the connection is gone, nothing failed
                     job.join()
-                    yield()
+                    pass(1.milliseconds)
                     assertTrue(events.tryReceive().isFailure, "no event for a dead connection")
                     waitClosed(o.opened.single().second)
                     collector.cancel()
@@ -377,7 +379,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun closesTheActualPreviousPathAfterAnOutsideSwitch() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, s) = p.connect()
@@ -411,7 +413,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun networkSourceFailureDoesNotCancelCallerScope() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, s) = p.connect()
@@ -439,7 +441,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun negative_serverConnectionIsRejected() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, s) = p.connect()
@@ -471,7 +473,7 @@ class NetworkMigratorTest {
     }
 
     @Test fun networkChangeRightAfterConnectMigrates() =
-        runBlocking {
+        virtualTest {
             // the network changes 0 ms after connect(): the server's spare connection IDs may still be in flight (its first 1-RTT
             // flight, RFC 9000 section 5.1.1), and the probe waits for one instead of failing (iOS library report, 0.2.0 bug 1)
             ApiPair.open().use { p ->
@@ -486,7 +488,7 @@ class NetworkMigratorTest {
                     m.network.first { it == 1 }
                     nets.value = 2
                     // the new path exists and waits for an ID; then the server's NEW_CONNECTION_ID frames arrive
-                    while (c.paths.size < 2) yield()
+                    awaitUntil("the new path") { c.paths.size == 2 }
                     holdServerCids(p, s, hold = false)
                     val e = assertIs<MigrationEvent.Migrated<Int>>(events.receive())
                     assertEquals(1 to 2, e.old to e.new)
@@ -500,12 +502,11 @@ class NetworkMigratorTest {
         }
 
     @Test fun noSpareConnectionIdFailsDistinctlyAndRetriesWhenOneArrives() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     (p.server as EndpointLoop).core.testHoldNewConnectionIds = true
-                    // a short initial RTT keeps the validation timeout, 3 x the larger of the PTO and a new path's PTO, short in real time
-                    val (c, s) = p.connect(quicConfig { expert { initialRtt = 10.milliseconds } })
+                    val (c, s) = p.connect()
                     val nets = MutableStateFlow<Int?>(1)
                     val o = Opener(p)
                     val m = NetworkMigrator(c, nets, { o.open(it) }, this)
@@ -513,8 +514,10 @@ class NetworkMigratorTest {
                     val original = c.activePath!!
                     m.start()
                     m.network.first { it == 1 }
+                    val from = elapsed
                     nets.value = 2
                     val f = assertIs<MigrationEvent.Failed<Int>>(events.receive())
+                    assertEquals(newPathValidationTimeout, elapsed - from, "it waited for an ID until the validation timeout")
                     assertEquals(2, f.network)
                     val cause = assertIs<PathValidationException>(f.cause)
                     assertEquals(PathFailureReason.NoSpareConnectionId, cause.reason)
@@ -534,7 +537,8 @@ class NetworkMigratorTest {
 
     /**
      * The connection ends while the migrator waits for a spare connection ID: the migrator stops, and the scope it runs in
-     * goes on. [end] ends the connection, on its loop.
+     * goes on. [end] ends the connection, on its loop. On real time: the loop's thread ends the connection while this one,
+     * the migrator's, is held.
      */
     private fun endDuringTheWaitForAnId(end: suspend (EndpointLoop, QuicConnection) -> Unit) =
         runBlocking {
@@ -564,7 +568,8 @@ class NetworkMigratorTest {
                     job.join()
                     assertTrue(caller.isActive, "the caller's scope survives the end of the connection")
                     assertTrue(events.tryReceive().isFailure, "nothing to report for a dead connection")
-                    waitClosed(o.opened.single().second)
+                    val socket = o.opened.single().second
+                    withTimeout(10.seconds) { while (!socket.closed) yield() }
                     caller.cancel()
                     collector.cancel()
                 }
@@ -580,7 +585,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun anOpenIoCancelledFromElsewhereIsAFailureLikeAnyOther() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, _) = p.connect()
@@ -605,7 +610,7 @@ class NetworkMigratorTest {
         }
 
     @Test fun theMigratorEndsWithItsSourceOnceTheLastMoveIsDone() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, _) = p.connect()
@@ -622,11 +627,11 @@ class NetworkMigratorTest {
         }
 
     @Test fun migrateWithoutSpareConnectionIdThrowsNoSpareConnectionId() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     (p.server as EndpointLoop).core.testHoldNewConnectionIds = true
-                    val (c, s) = p.connect(quicConfig { expert { initialRtt = 10.milliseconds } })
+                    val (c, s) = p.connect()
                     val io = p.net.open(addr(2))
                     val e = assertFailsWith<PathValidationException> { c.migrate(io) }
                     assertEquals(PathFailureReason.NoSpareConnectionId, e.reason)
