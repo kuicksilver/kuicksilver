@@ -84,6 +84,9 @@ class ServerWebSocketCloseOrderTest {
     /** A Close frame of the client's: masked (RFC 6455 section 5.3), key 0, code 1000. */
     private val clientClose = byteArrayOf(0x88.toByte(), 0x82.toByte(), 0, 0, 0, 0, 0x03, 0xE8.toByte())
 
+    /** An empty Ping of the client's: masked, key 0. */
+    private val clientPing = byteArrayOf(0x89.toByte(), 0x80.toByte(), 0, 0, 0, 0)
+
     /** Reads one frame of the server's (unmasked) from [input]; returns its opcode. */
     private suspend fun readServerFrame(input: ByteReadChannel): Int {
         val b0 = input.readByte().toInt() and 0xff
@@ -183,9 +186,11 @@ class ServerWebSocketCloseOrderTest {
                     assertTrue(tls.input.readLine(LineEnding.Lenient)!!.startsWith("HTTP/1.1 101"))
                     while (tls.input.readLine(LineEnding.Lenient)!!.isNotEmpty()) continue
                     assertEquals(8, readServerFrame(tls.input), "the server's Close")
-                    val end = async { runCatching { tls.input.discard() } }
                     clock.awaitTimer(CLOSE_WAIT) // the end is held
-                    assertTrue(!end.isCompleted, "no close_notify yet")
+                    tls.output.writeFully(clientPing)
+                    tls.output.flush()
+                    assertEquals(10, readServerFrame(tls.input), "a Pong, and no close_notify before it")
+                    val end = async { runCatching { tls.input.discard() } }
                     val stop = launch(Dispatchers.IO) { server.stopSuspend(10_000, 20_000) }
                     end.await() // with all of the close wait to come: the clock stands still
                     assertNull(tls.input.closedCause, "the server's close_notify: the held end went in order")

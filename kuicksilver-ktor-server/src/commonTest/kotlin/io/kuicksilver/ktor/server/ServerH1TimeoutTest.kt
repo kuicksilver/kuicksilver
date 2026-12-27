@@ -192,8 +192,9 @@ class ServerH1TimeoutTest {
     /**
      * A client that sends its ClientHello and then neither reads nor answers fails the handshake at the request-head
      * deadline, and its socket is released, so its `tcp { maxConnections }` slot comes back: with the limit at 1, the next
-     * client is served. (On loopback the handshake's output fits the send buffer, so this does not tell the bounded close
-     * from a plain one; `CloseWithinTest` covers the bound.)
+     * client is served. The deadline passes once the server's answer to the ClientHello is out: before that the server has a
+     * silent client's connection. (On loopback the handshake's output fits the send buffer, so this does not tell the bounded
+     * close from a plain one; `CloseWithinTest` covers the bound.)
      */
     @Test fun negative_unfinishedTlsHandshakeReleasesItsSocket() =
         steppedTest {
@@ -213,7 +214,8 @@ class ServerH1TimeoutTest {
                     val w = stuck.openWriteChannel()
                     w.writeFully(hello)
                     w.flush()
-                    server.engine.openTcpSockets.first { it == 1 }
+                    stuck.openReadChannel().readByte()
+                    assertEquals(1, server.engine.openTcpSockets.value)
                     clock.awaitTimer(1.seconds)
                     clock.advance(1.seconds)
                     server.engine.openTcpSockets.first { it == 0 }
