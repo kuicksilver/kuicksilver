@@ -165,6 +165,17 @@ internal suspend fun awaitSpareConnectionId(c: io.kuicksilver.quic.QuicConnectio
 }
 
 /**
+ * Two loops with an address each, which a [MemoryNetwork] needs to say on which loop a client starts. A real group shares one
+ * address, so there it does not matter that a client's first connection ID, 8 random bytes, may name the other loop: that loop
+ * takes the connection and answers. Here its answers would come from an address the client does not know, and the connect
+ * would time out, once in 65536 connects. The group's own IDs have 9 bytes, so no first ID of a client is ever read as one.
+ */
+internal fun QuicEndpointConfig.Builder.twoLoopsWithAnAddressEach() {
+    loops = 2
+    connectionIdLength = 9
+}
+
+/**
  * How long the validation of a new path lasts without an answer (RFC 9000 section 8.2.4): three times the PTO of a path with no
  * RTT sample, kInitialRtt + 4 x kInitialRtt / 2 (RFC 9002 section 6.2.2) and the peer's max_ack_delay of 25 ms. In virtual time
  * over a [MemoryNetwork] the PTO of the current path, whose round trip takes no time, is the smaller one.

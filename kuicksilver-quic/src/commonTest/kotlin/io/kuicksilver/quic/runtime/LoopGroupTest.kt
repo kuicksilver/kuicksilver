@@ -33,6 +33,7 @@ import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.api.awaitSettled
 import io.kuicksilver.quic.api.quietQuic
+import io.kuicksilver.quic.api.twoLoopsWithAnAddressEach
 import io.kuicksilver.quic.endpoint.LbNullCrypto
 import io.kuicksilver.quic.endpoint.QuicLbFixtures
 import io.kuicksilver.quic.quicConfig
@@ -105,7 +106,7 @@ class LoopGroupTest {
             .apply {
                 server = QuicServerConfig.Builder(CoreFixtures.server()).build()
                 runtime { crypto = NullCryptoProvider }
-                loops = 2
+                twoLoopsWithAnAddressEach()
                 log?.let { observability { logger = it } }
             }.build()
 
@@ -431,7 +432,7 @@ class LoopGroupTest {
                             .apply { preferredAddress = io.kuicksilver.quic.PreferredAddress(pref, null) }
                             .build()
                     runtime { crypto = NullCryptoProvider }
-                    loops = 2
+                    twoLoopsWithAnAddressEach()
                     log?.let { observability { logger = it } }
                 }.build()
         val preferred = if (owner == 0) listOf(listOf<DatagramIo>(real), listOf(twin)) else listOf(listOf(twin), listOf(real))
@@ -557,7 +558,7 @@ class LoopGroupTest {
                                     .apply { preferredAddress = io.kuicksilver.quic.PreferredAddress(pref, null) }
                                     .build()
                             runtime { crypto = NullCryptoProvider }
-                            loops = 2
+                            twoLoopsWithAnAddressEach()
                         }.build()
                 val group =
                     LoopGroup.create(
@@ -952,7 +953,7 @@ class LoopGroupTest {
                     .apply {
                         server = QuicServerConfig.Builder(CoreFixtures.server()).build()
                         runtime { crypto = NullCryptoProvider }
-                        loops = 2
+                        twoLoopsWithAnAddressEach()
                         this.acceptQueue = acceptQueue
                     }.build()
             val sockets = listOf(net.open(serverAddr), net.open(otherAddr))

@@ -35,7 +35,6 @@ import io.kuicksilver.tls.KslQuicCrypto
 import io.kuicksilver.tls.QuicCrypto
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -141,10 +140,10 @@ class ObservabilityTest {
     }
 
     /**
-     * Polls [cond] for up to five seconds. For what a loop does as soon as it runs, never for a connection leaving its
+     * Polls [cond] for up to five milliseconds. For what a loop does as soon as it runs, never for a connection leaving its
      * endpoint: that waits for the closing period ([awaitNoConnections]).
      */
-    private suspend fun VirtualTestScope.eventually(cond: () -> Boolean) = awaitUntil("the condition", 5.seconds) { cond() }
+    private suspend fun VirtualTestScope.eventually(cond: () -> Boolean) = awaitUntil("the condition", 5.milliseconds) { cond() }
 
     /** Returns once [endpoint]'s loop ran everything queued on it before this call: what it had begun is done and visible here. */
     private suspend fun turnOf(endpoint: QuicEndpoint) {
@@ -326,28 +325,13 @@ class ObservabilityTest {
         virtualTest {
             val net = MemoryNetwork()
             val other = InetSocketAddress("10.0.0.3", 2222)
-            // one first connection ID in 65536 names the other loop (a format byte of 1, then the loop's number): that loop then
-            // answers, here from its own address, which the client does not know. Such an Initial is lost, and the client that
-            // got no answer connects again, with another ID
-            net.lose = { _, to, bytes ->
-                val toLoop = if (to == serverAddr) 0 else 1
-                bytes[0] < 0 && (to == serverAddr || to == other) && bytes[6].toInt() == 1 && bytes[7].toInt() == 1 - toLoop
-            }
-
-            suspend fun connect(
-                client: QuicEndpoint,
-                to: InetSocketAddress,
-            ) {
-                var c: QuicConnection? = null
-                while (c == null) c = withTimeoutOrNull(5.seconds) { client.connect(to, clientConfig()) }
-            }
             val config =
                 QuicEndpointConfig
                     .Builder()
                     .apply {
                         server = QuicServerConfig.Builder(CoreFixtures.server()).build()
                         runtime { crypto = NullCryptoProvider }
-                        loops = 2
+                        twoLoopsWithAnAddressEach()
                     }.build()
             val group = LoopGroup.create(config, listOf(net.open(serverAddr), net.open(other)))
             val clients =
@@ -365,8 +349,8 @@ class ObservabilityTest {
                 }
             try {
                 withTimeout(20.seconds) {
-                    connect(clients[0], serverAddr)
-                    connect(clients[1], other)
+                    clients[0].connect(serverAddr, clientConfig())
+                    clients[1].connect(other, clientConfig())
                     eventually { group.stats.connectionsAccepted == 2L }
                     val s = group.stats
                     assertEquals(2, s.handshakesCompleted, "$s")
@@ -758,17 +742,13 @@ class ObservabilityTest {
             }
         }
 
-    /** Lines appended from any thread (the keylog sink runs inside TLS on either loop). */
-    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    /** The lines appended so far, in order. */
     private class Lines {
-        private val ref = kotlin.concurrent.atomics.AtomicReference<List<String>>(emptyList())
-        val all: List<String> get() = ref.load()
+        val all: List<String> get() = lines.toList()
+        private val lines = ArrayList<String>()
 
         operator fun plusAssign(line: String) {
-            while (true) {
-                val old = ref.load()
-                if (ref.compareAndSet(old, old + line)) return
-            }
+            lines += line
         }
     }
 }
