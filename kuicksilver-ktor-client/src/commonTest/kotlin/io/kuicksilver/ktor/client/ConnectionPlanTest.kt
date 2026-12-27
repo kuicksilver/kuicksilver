@@ -330,7 +330,10 @@ class ConnectionPlanTest {
         val tcpTakes: Duration = Duration.ZERO,
         /** No datagram passes, until a wait of the row heals the network ([Steps.network]). */
         val cut: Boolean = false,
-        /** The longest each call may take; one per call, the last for every later one (null: no bound). */
+        /**
+         * The longest each call may take; one per call, the last for every later one (null: no bound). Not with [waits]: a call
+         * that waits once more than the row names never ends there, as nothing moves its clock, and the row says so.
+         */
         val within: List<Duration?> = listOf(null),
         /** How long a call takes at least, the first one (null: no bound). */
         val atLeast: Duration? = null,
@@ -413,7 +416,11 @@ class ConnectionPlanTest {
          */
         val missedBeforeStream: Set<Int> = emptySet(),
         val engine: KuicksilverEngineConfig.(port: Int) -> Unit = {},
-    )
+    ) {
+        init {
+            require(waits == null || within.all { it == null }) { "$id: a bound that cannot fail (within)" }
+        }
+    }
 
     /** What the client of a row with [Row.waits] did, and the clock it waits on. */
     internal class Steps(
@@ -671,7 +678,6 @@ class ConnectionPlanTest {
                 listOf(Endpoint("ep.test", Ep.Dead)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 calls = 3,
-                within = listOf(null, 1500.milliseconds),
                 marked = mapOf("ep.test" to 0),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
                 waits = listOf(listOf(quic(3.seconds))),
@@ -682,7 +688,6 @@ class ConnectionPlanTest {
                 listOf(Endpoint("ep.test", Ep.Dead)),
                 listOf(Outcome.Served(null, viaRecord = false)),
                 calls = 3,
-                within = listOf(null, 1500.milliseconds),
                 marked = mapOf("ep.test" to 0),
                 engine = { port -> http3 { hints = setOf(HostPort("server.test", port)) } },
                 waits = listOf(listOf(quic(3.seconds))),
@@ -712,7 +717,6 @@ class ConnectionPlanTest {
                 listOf(Endpoint("ep.test", Ep.Dead)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 calls = 3,
-                within = listOf(null, 1500.milliseconds),
                 marked = mapOf("ep.test" to 0),
                 waits = listOf(listOf(quic(3.seconds))),
             ),
@@ -1203,7 +1207,6 @@ class ConnectionPlanTest {
                 callConnectTimeout = 1.seconds,
                 target = { port -> "http://server.test:$port/" },
                 // the call's 1 s (1.01 s observed), not the engine's 6 s
-                within = listOf(3.seconds),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
                 waits = listOf(listOf(records(1.seconds))),
             ),
@@ -1217,7 +1220,6 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 // 1 s of records, 1.5 s at dead.test, the 0.5 s the phase has left at silent.test, then the origin: 3.1 s
                 // observed; with SETTINGS a full ct at silent.test, about 4.1 s
-                within = listOf(3600.milliseconds),
                 waits = listOf(listOf(records(1.seconds), quic(1500.milliseconds), quic(500.milliseconds))),
             ),
             Row(
@@ -1248,7 +1250,6 @@ class ConnectionPlanTest {
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
-                within = listOf(4200.milliseconds),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
                 waits = listOf(listOf(quic(1500.milliseconds), quic(1500.milliseconds))),
             ),
@@ -1261,7 +1262,6 @@ class ConnectionPlanTest {
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
-                within = listOf(4200.milliseconds),
                 waits = listOf(listOf(quic(1500.milliseconds), quic(1500.milliseconds))),
             ),
             Row(
@@ -1273,7 +1273,6 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 // 1 s resolution, 1.5 s for the first endpoint, the 0.5 s left for the second: 3.0 s, not 4.0 s
                 atLeast = 2800.milliseconds,
-                within = listOf(3800.milliseconds),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
                 waits = listOf(listOf(records(1.seconds), quic(1500.milliseconds), quic(500.milliseconds))),
             ),
@@ -1284,7 +1283,6 @@ class ConnectionPlanTest {
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = true)),
                 connectTimeout = 1500.milliseconds,
                 // 1.5 s for the first endpoint, then the second serves; given the phase's 3 s, the first leaves none for it
-                within = listOf(2500.milliseconds),
                 waits = listOf(listOf(quic(1500.milliseconds))),
             ),
             Row(
@@ -1295,10 +1293,9 @@ class ConnectionPlanTest {
                 call = Call.WebTransport,
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
-                // the phase's 3 s, then the origin's handshake and CONNECT over 200 ms round trips (4.7 s seen); given
-                // what the phase left, 1 ms, the handshake fails, which the outcome catches: the bound only caps a hang
+                // the phase's 3 s, then the origin's handshake and CONNECT; what the origin is given is seen as its first
+                // packets leave (servedWith): on a clock that stands still a handshake with 1 ms left comes up too
                 atLeast = 2800.milliseconds,
-                within = listOf(9.seconds),
                 waits = listOf(listOf(records(1.seconds), quic(1500.milliseconds), quic(500.milliseconds))),
             ),
             Row(
@@ -1311,7 +1308,6 @@ class ConnectionPlanTest {
                 connectTimeout = 1500.milliseconds,
                 // as the Preferred row: 3.0 s, not 4.0 s
                 atLeast = 2800.milliseconds,
-                within = listOf(3800.milliseconds),
                 waits = listOf(listOf(records(1.seconds), quic(1500.milliseconds), quic(500.milliseconds))),
             ),
             Row(
@@ -1342,9 +1338,8 @@ class ConnectionPlanTest {
                 holdSessions = true,
                 records = Records.Slow,
                 connectTimeout = 1500.milliseconds,
-                // 1 s lookup + 1.5 s dead endpoint + the 0.5 s left for wt.test's extra connection, then the origin; with a
-                // whole connect timeout for that connection it is 4 s (3.02 s and 4.04 s observed)
-                within = listOf(null, 3800.milliseconds),
+                // 1 s lookup + 1.5 s dead endpoint + the 0.5 s left for wt.test's extra connection, then the origin: a
+                // whole connect timeout for that connection would be a wait of 1.5 s
                 before = { _, i -> if (i == 1) blockedRelay!!.blocked = true },
                 engine = { _ -> http3 { webTransport { maxSessionsPerConnection = 1 } } },
                 waits =
@@ -1367,7 +1362,6 @@ class ConnectionPlanTest {
                 calls = 2,
                 records = Records.Stall,
                 connectTimeout = 2.seconds,
-                within = listOf(4500.milliseconds),
                 // the second call finds the first one's lookup still running, and waits only a moment for it: the pool has a connection
                 waits = listOf(listOf(records(2.seconds)), listOf(Wait(50.milliseconds) {})),
                 servedWith = null,
@@ -1380,7 +1374,6 @@ class ConnectionPlanTest {
                 call = Call.WebTransport,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
-                within = listOf(4200.milliseconds),
                 waits = listOf(listOf(quic(1500.milliseconds), quic(1500.milliseconds))),
             ),
             Row(
@@ -1393,7 +1386,6 @@ class ConnectionPlanTest {
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
-                within = listOf(4200.milliseconds),
                 waits = listOf(listOf(quic(1500.milliseconds), quic(1500.milliseconds))),
             ),
             // the records phase runs out on the last endpoint itself: the first one fails at once, the second takes its ct, and
@@ -1411,7 +1403,6 @@ class ConnectionPlanTest {
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
-                within = listOf(4200.milliseconds),
                 waits = listOf(listOf(quicAfterUnresolved(1500.milliseconds), quic(1500.milliseconds))),
             ),
             Row(
@@ -1422,7 +1413,6 @@ class ConnectionPlanTest {
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
-                within = listOf(4200.milliseconds),
                 waits = listOf(listOf(quicAfterUnresolved(1500.milliseconds), quic(1500.milliseconds))),
             ),
             // an endpoint that starts after one that spent its full ct has less than ct of the phase left, whatever the timers'
@@ -1441,7 +1431,6 @@ class ConnectionPlanTest {
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
-                within = listOf(4200.milliseconds),
                 waits = listOf(listOf(quic(1500.milliseconds), quic(1500.milliseconds))),
             ),
             Row(
@@ -1453,7 +1442,6 @@ class ConnectionPlanTest {
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
-                within = listOf(4200.milliseconds),
                 engine = { _ -> recordsEndpointForTest = { _, left -> kotlinx.coroutines.delay(left - 1300.milliseconds) } },
                 waits = listOf(listOf(Wait(1700.milliseconds) {}, quic(1300.milliseconds))),
             ),
@@ -1471,7 +1459,6 @@ class ConnectionPlanTest {
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 1400.milliseconds,
-                within = listOf(2600.milliseconds),
                 waits = listOf(listOf(quic(1500.milliseconds))),
             ),
             Row(
@@ -1482,7 +1469,6 @@ class ConnectionPlanTest {
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
-                within = listOf(4200.milliseconds),
                 waits = listOf(listOf(quic(1500.milliseconds), quic(1500.milliseconds))),
             ),
             Row(
@@ -1493,7 +1479,6 @@ class ConnectionPlanTest {
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 2800.milliseconds,
-                within = listOf(4200.milliseconds),
                 engine = { _ -> recordsEndpointForTest = { _, left -> kotlinx.coroutines.delay(left - 1300.milliseconds) } },
                 waits = listOf(listOf(Wait(1700.milliseconds) {}, quic(1300.milliseconds))),
             ),
@@ -1511,7 +1496,6 @@ class ConnectionPlanTest {
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 1400.milliseconds,
-                within = listOf(2600.milliseconds),
                 waits = listOf(listOf(quic(1500.milliseconds))),
             ),
             // the other side: the last endpoint's attempt ends with the phase but fails at once (its TargetName does not
@@ -1525,7 +1509,6 @@ class ConnectionPlanTest {
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 1400.milliseconds,
-                within = listOf(2600.milliseconds),
                 waits = listOf(listOf(quic(1500.milliseconds))),
             ),
             Row(
@@ -1542,7 +1525,6 @@ class ConnectionPlanTest {
                 ech = true,
                 connectTimeout = 1500.milliseconds,
                 atLeast = 1400.milliseconds,
-                within = listOf(2600.milliseconds),
                 waits = listOf(listOf(quic(1500.milliseconds))),
             ),
             Row(
@@ -1647,9 +1629,7 @@ class ConnectionPlanTest {
                 records = Records.Off,
                 originSilent = true,
                 connectTimeout = 1500.milliseconds,
-                // each about 1.6 s (call 2 ends with call 1's setup, at about 1.3 s of its own); a joiner that set up its own
-                // with a full ct took 2.76 s
-                within = listOf(2100.milliseconds),
+                // call 2 ends with call 1's setup, 1.2 s after it joined; one that set up its own would wait 1.5 s more
                 waits =
                     listOf(
                         listOf(
@@ -2043,7 +2023,6 @@ class ConnectionPlanTest {
                 records = Records.Stall,
                 connectTimeout = 2.seconds,
                 // the resolution waits up to the connect timeout (ECH from the records), then the origin
-                within = listOf(4500.milliseconds),
                 engine = { _ -> http3 { expert { raceHeadStart = RaceHeadStart.NoRace } } },
                 waits = listOf(listOf(records(2.seconds))),
             ),
@@ -2057,7 +2036,6 @@ class ConnectionPlanTest {
                 callConnectTimeout = 1.seconds,
                 // the resolution within the call's 1 s, then the origin: about 1 s (1.03 s observed); with the phase's 2 s
                 // left instead of one wait's ct, about 2 s; with the engine's 6 s, 6 s
-                within = listOf(1500.milliseconds),
                 waits = listOf(listOf(records(1.seconds))),
             ),
             Row(
@@ -2070,7 +2048,6 @@ class ConnectionPlanTest {
                 callConnectTimeout = 1.seconds,
                 // 2 x 1 s (2.03 s observed by the probe); the engine's 6 s would be 12 s
                 atLeast = 1800.milliseconds,
-                within = listOf(3500.milliseconds),
                 waits = listOf(listOf(quic(1.seconds), quic(1.seconds))),
             ),
             Row(
@@ -2105,7 +2082,6 @@ class ConnectionPlanTest {
                 listOf(Endpoint("ep.test", Ep.Dead)),
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
                 calls = 3,
-                within = listOf(null, 1500.milliseconds),
                 marked = mapOf("ep.test" to 0),
                 // one lookup per call: the test's source has no cache
                 queries = 3,
@@ -2450,7 +2426,6 @@ class ConnectionPlanTest {
                 listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0, viaRecord = false)),
                 // the alternative's HTTP/3 (without a head start) spends the attempt's 3 s, its TCP side gets nothing; then the
                 // origin over TCP, and the endpoint not again: about 3 s, not 6 s. Before, the call failed with a 1 ms timeout
-                within = listOf(4500.milliseconds),
                 engine = { port ->
                     http3 {
                         altSvcStore =
@@ -3181,16 +3156,14 @@ class ConnectionPlanTest {
                         val waits = row.waits.orEmpty()
                         steps.pass(waits.getOrElse(call ?: 0) { emptyList() })
                         val given = row.servedWith?.takeIf { (call ?: 0) == minOf(waits.size, row.calls) - 1 }
-                        // the end of a WebSocket over HTTP/1.1 asks the kernel every few milliseconds whether it took the last bytes
-                        val asks =
-                            steps.test.launch {
-                                if (Call.WebSocket !in kindsOfCalls) return@launch
-                                val clock = steps.test.clock
+                        val served =
+                            if (Call.WebSocket in kindsOfCalls) {
                                 if (given != null) steps.leavesWith(given) // before the clock moves again
-                                while (true) clock.advanceOverSeveral(clock.awaitTimerWithin(10.milliseconds))
+                                // the end of a WebSocket over HTTP/1.1 asks the kernel every few milliseconds whether it took the last bytes
+                                steps.test.pollsPass { running.await() }
+                            } else {
+                                running.await()
                             }
-                        val served = running.await()
-                        asks.cancel()
                         if (given != null && served.last().failure == null) {
                             assertTrue(given in steps.left, "what served call $call did not get $given: ${steps.left}")
                         }
