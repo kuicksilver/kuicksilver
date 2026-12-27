@@ -42,6 +42,7 @@ import io.kuicksilver.quic.reportFailedClose
 import io.kuicksilver.quic.sameIpAs
 import io.kuicksilver.quic.specificIpOrNull
 import io.kuicksilver.quic.withUnmappedIp
+import io.kuicksilver.tls.RuntimeSeams
 import io.kuicksilver.tls.completedWithin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -71,6 +72,7 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.nanoseconds
@@ -367,8 +369,10 @@ internal class UdpProxyImpl(
         quic: QuicConnection?,
     ): DatagramIo {
         val slot = AtomicReference(OPENING)
+        // a test's virtual time must not pass while the factory works on another thread
+        val dispatcher = currentCoroutineContext()[RuntimeSeams]?.dispatcher ?: EmptyCoroutineContext
         val call =
-            opening.launch {
+            opening.launch(dispatcher) {
                 // the socket, or what the factory threw
                 val outcome: Any =
                     try {
