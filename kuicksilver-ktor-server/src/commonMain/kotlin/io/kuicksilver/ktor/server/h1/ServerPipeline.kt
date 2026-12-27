@@ -425,6 +425,10 @@ internal var pipelineResponseTakenForTest: (suspend (ByteWriteChannel) -> Unit)?
 @kotlin.concurrent.Volatile
 internal var requestStartForTest: (suspend (ByteReadChannel) -> Unit)? = null
 
+/** Test hook: a request head has started; its deadline answers 408 from here on. */
+@kotlin.concurrent.Volatile
+internal var headStartedForTest: (() -> Unit)? = null
+
 /**
  * Test hook: runs inside the read of a request body that races the handler's end, once the body was read and before
  * its outcome is handed to the race; it gets the connection's input (a test that holds it until the handler ended
@@ -1703,7 +1707,10 @@ private suspend fun readRequestHeadInTime(
                 // the server stopping ends a connection that is waiting for its next head (h1-client's draining)
                 if (draining != null && !awaitRequestStart(input, draining, readingEnded, firstByteBy)) return@coroutineScope null
                 started = input.skipEmptyLines()
-                if (started) input.checkRequestHead()
+                if (started) {
+                    headStartedForTest?.invoke()
+                    input.checkRequestHead()
+                }
                 // no suspension point between the return and the store
                 parseRequest(input)?.also {
                     parsed.store(it)

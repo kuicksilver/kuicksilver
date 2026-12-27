@@ -20,51 +20,146 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.readByte
 import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.network.tls
+import io.kuicksilver.ktor.server.h1.continueInterimForTest
+import io.kuicksilver.ktor.server.h1.headStartedForTest
+import io.kuicksilver.ktor.server.h1.responseMovedForTest
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.SteppedTestScope
+import io.kuicksilver.testkit.steppedTest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.readString
+import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * The engine's request-head deadline on real sockets (`requestHeaderTimeout`); the timing itself is covered on
- * virtual time by `h1.H1PipelineTimeoutTest`. Each test waits for the server to close, about one second.
+ * virtual time by `h1.H1PipelineTimeoutTest`. The server's deadlines pass as the tests say: each waits for the server to
+ * come to its deadline, with exactly all of it left, and what follows happens with the clock standing still. Two tests are
+ * about the kernel's buffers and stay on real time.
  */
 class ServerH1TimeoutTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    @AfterTest fun noHooks() {
+        headStartedForTest = null
+        responseMovedForTest = null
+        continueInterimForTest = null
+    }
+
+    /**
+     * What the server answers [request] to `/echo`, whose body stops arriving, once it waited 1 s for it. The request goes out
+     * 300 ms after the connection was made, so that the deadline of an idle connection, 1 s too, is not taken for the body's.
+     * With [continues] the engine sends `100 Continue` 300 ms after it had the request, and the body's is to start then.
+     */
+    private suspend fun SteppedTestScope.echoTimesOut(
+        request: String,
+        continues: Boolean = false,
+    ): String {
+        val began = Job()
+        val go = Job()
+        if (continues) {
+            continueInterimForTest = {
+                began.complete()
+                go.join()
+            }
+        }
+        val server =
+            embeddedServer(Kuicksilver, configure = {
+                seamsForTest = seams
+                tcp { idleTimeout = 1.seconds }
+                connector {
+                    host = "127.0.0.1"
+                    port = 0
+                }
+            }) { routing { post("/echo") { call.respondText(call.receiveText()) } } }
+        server.startSuspend(false)
+        try {
+            val port =
+                server.engine
+                    .resolvedConnectors()
+                    .first()
+                    .port
+            val selector = SelectorManager(Dispatchers.IO)
+            try {
+                val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                try {
+                    val answer = socket.openReadChannel()
+                    clock.awaitTimer(1.seconds) // the idle connection's
+                    clock.advance(300.milliseconds)
+                    socket.openWriteChannel(autoFlush = true).writeStringUtf8(request)
+                    if (continues) {
+                        began.join()
+                        clock.advance(300.milliseconds)
+                        go.complete()
+                    }
+                    clock.awaitTimer(1.seconds)
+                    clock.advanceOverSeveral(1.seconds)
+                    return answer.readBuffer().readString()
+                } finally {
+                    socket.close()
+                }
+            } finally {
+                selector.close()
+            }
+        } finally {
+            pollsPass { server.stopSuspend(0, 0) }
+        }
+    }
+
+    /** What [call] returns once the server waited for [deadline], and that passed. */
+    private suspend fun <T> SteppedTestScope.past(
+        deadline: Duration,
+        call: suspend () -> T,
+    ): T {
+        val running = async { call() }
+        clock.awaitTimer(deadline)
+        clock.advance(deadline)
+        return running.await()
+    }
 
     /**
      * A client that connects to a TLS connector and never starts the handshake is closed at the deadline, with the alerts of a
      * handshake given up (RFC 9846 section 6.1: user_canceled, then close_notify).
      */
     @Test fun negative_silentClientOnTlsConnectorIsClosed() =
-        serverTest {
+        steppedTest {
             val (server, port) =
                 tlsServer(
-                    configure = { requestHeaderTimeout = 1.seconds },
+                    configure = {
+                        seamsForTest = seams
+                        requestHeaderTimeout = 1.seconds
+                    },
                 ) { routing { get("/") { call.respondText("ok") } } }
             try {
-                val received = withTimeout(10.seconds) { rawHttp(port, "", tls = null) }
+                val received = past(1.seconds) { rawHttp(port, "", tls = null) }
                 val alert = "\u0015\u0003\u0003\u0000\u0002\u0001" // a plaintext alert record, level warning; its code follows
                 assertEquals("${alert}\u005a${alert}\u0000", received)
             } finally {
-                server.stop(100, 500)
+                pollsPass { server.stopSuspend(0, 0) }
             }
         }
 
@@ -101,10 +196,11 @@ class ServerH1TimeoutTest {
      * from a plain one; `CloseWithinTest` covers the bound.)
      */
     @Test fun negative_unfinishedTlsHandshakeReleasesItsSocket() =
-        serverTest {
+        steppedTest {
             val (server, port) =
                 tlsServer(
                     configure = {
+                        seamsForTest = seams
                         requestHeaderTimeout = 1.seconds
                         tcp { maxConnections = 1 }
                     },
@@ -117,17 +213,18 @@ class ServerH1TimeoutTest {
                     val w = stuck.openWriteChannel()
                     w.writeFully(hello)
                     w.flush()
-                    withTimeout(10.seconds) { server.engine.openTcpSockets.first { it == 1 } }
-                    withTimeout(15.seconds) { server.engine.openTcpSockets.first { it == 0 } }
-                    val answer =
-                        withTimeout(15.seconds) { rawHttp(port, "GET / HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n") }
+                    server.engine.openTcpSockets.first { it == 1 }
+                    clock.awaitTimer(1.seconds)
+                    clock.advance(1.seconds)
+                    server.engine.openTcpSockets.first { it == 0 }
+                    val answer = rawHttp(port, "GET / HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n")
                     assertTrue(answer.startsWith("HTTP/1.1 200"), answer)
                 } finally {
                     stuck.close()
                 }
             } finally {
                 selector.close()
-                server.stop(100, 500)
+                pollsPass { server.stopSuspend(0, 0) }
             }
         }
 
@@ -136,14 +233,17 @@ class ServerH1TimeoutTest {
      * of the TLS layer (`TlsConfig.handshakeTimeout`, 10 s). Before, a client whose handshake took longer than 10 s (its
      * Finished retransmitted on a lossy 200 ms path) was cut after it had sent its request, which it saw as the connection
      * closed before any response. Here a client sends its ClientHello and stalls, with a 20 s head deadline: the connection
-     * is still open 12 s after it was accepted (2 s past the TLS layer's deadline), and closed by the head deadline (8 s
-     * later, with room to spare). Takes some 20 s.
+     * is still open 12 s after it was accepted (2 s past the TLS layer's deadline), and closed by the head deadline 8 s later.
+     * Once the server has answered the ClientHello it waits for nothing that ends before.
      */
     @Test fun slowTlsHandshakeIsBoundedByTheHeadDeadlineOnly() =
-        serverTest {
+        steppedTest {
             val (server, port) =
                 tlsServer(
-                    configure = { requestHeaderTimeout = 20.seconds },
+                    configure = {
+                        seamsForTest = seams
+                        requestHeaderTimeout = 20.seconds
+                    },
                 ) { routing { get("/") { call.respondText("ok") } } }
             val selector = SelectorManager(Dispatchers.IO)
             try {
@@ -153,26 +253,30 @@ class ServerH1TimeoutTest {
                     val w = stuck.openWriteChannel()
                     w.writeFully(hello)
                     w.flush()
-                    withTimeout(10.seconds) { server.engine.openTcpSockets.first { it == 1 } }
-                    // open 2 s past the TLS layer's 10 s (counted from the accept, a moment before the count above)
-                    assertFailsWith<kotlinx.coroutines.TimeoutCancellationException> {
-                        withTimeout(12.seconds) { server.engine.openTcpSockets.first { it == 0 } }
-                    }
-                    withTimeout(20.seconds) { server.engine.openTcpSockets.first { it == 0 } }
+                    stuck.openReadChannel().readByte() // the server's handshake is under way, its deadlines armed
+                    assertEquals(20.seconds, clock.armed().first(), "the first deadline of a handshake under way")
+                    clock.advance(12.seconds)
+                    clock.awaitTimer(8.seconds)
+                    assertEquals(1, server.engine.openTcpSockets.value)
+                    clock.advance(8.seconds)
+                    server.engine.openTcpSockets.first { it == 0 }
                 } finally {
                     stuck.close()
                 }
             } finally {
                 selector.close()
-                server.stop(100, 500)
+                pollsPass { server.stopSuspend(0, 0) }
             }
         }
 
     /** A head left unfinished on a plain connector gets 408 and the connection closes. */
     @Test fun negative_unfinishedHeadGets408() =
-        serverTest {
+        steppedTest {
+            val started = Job()
+            headStartedForTest = { started.complete() }
             val server =
                 embeddedServer(Kuicksilver, configure = {
+                    seamsForTest = seams
                     requestHeaderTimeout = 1.seconds
                     connector {
                         host = "127.0.0.1"
@@ -186,10 +290,14 @@ class ServerH1TimeoutTest {
                         .resolvedConnectors()
                         .first()
                         .port
-                val received = withTimeout(10.seconds) { rawHttp(port, "GET / HTTP/1.1\r\nHost: server.test\r\n", tls = null) }
+                val answer = async { rawHttp(port, "GET / HTTP/1.1\r\nHost: server.test\r\n", tls = null) }
+                started.join() // a connection without any of a head is closed without an answer
+                clock.awaitTimer(1.seconds)
+                clock.advance(1.seconds)
+                val received = answer.await()
                 assertTrue(received.startsWith("HTTP/1.1 408 "), received)
             } finally {
-                server.stop(100, 500)
+                pollsPass { server.stopSuspend(0, 0) }
             }
         }
 
@@ -199,6 +307,9 @@ class ServerH1TimeoutTest {
      * closed, and the client, once it reads, finds the connection reset. Before, the response writer and the socket's
      * close waited for the client for ever. The client is the engines' own socket ([connectTcp]), which turns a write to a
      * reset connection into an error: ktor-network's Kotlin/Native socket lets it raise SIGPIPE, which ends the process.
+     *
+     * On real time, as the kernel has a part in it: a connection reset while its buffers still move, not once they are full
+     * for a while, may leave the client without the reset on macOS (seen as an established socket with nothing to read).
      */
     @Test fun negative_clientThatNeverReadsIsDisconnected() =
         serverTest {
@@ -274,6 +385,24 @@ class ServerH1TimeoutTest {
             }
         }
 
+    /** Counts the responses whose first bytes are on their way to the socket: from then on only a stall ends the connection. */
+    private fun responses(): Channel<Unit> = Channel<Unit>(Channel.UNLIMITED).also { c -> responseMovedForTest = { c.send(Unit) } }
+
+    /**
+     * [end], once [n] responses are under way. Meanwhile the clock moves by what the server's stall deadline (1 s) has left:
+     * how much the kernel takes before a write waits, only the kernel knows.
+     */
+    private suspend fun SteppedTestScope.stalled(
+        under: Channel<Unit>,
+        n: Int,
+        end: suspend () -> Unit,
+    ) {
+        repeat(n) { under.receive() }
+        val moves = launch { while (true) clock.advanceOverSeveral(clock.awaitTimerWithin(1.seconds)) }
+        end()
+        moves.cancel()
+    }
+
     /**
      * Connections cut because their clients do not read release their sockets, on a plain and on a TLS connector, and
      * `connectionClosed` comes only after that. Before, the abort of a TLS connection cancelled the raw socket's job
@@ -281,9 +410,10 @@ class ServerH1TimeoutTest {
      * open after their `connectionClosed`).
      */
     @Test fun negative_abortedConnectionsReleaseTheirSockets() =
-        serverTest {
+        steppedTest {
             for (tls in listOf(false, true)) {
                 val clients = 16
+                val under = responses()
                 val closed = Channel<Unit>(Channel.UNLIMITED)
                 val events =
                     object : KuicksilverServerEventListener() {
@@ -296,6 +426,7 @@ class ServerH1TimeoutTest {
                     }
                 val (server, port) =
                     largeResponseServer(tls) {
+                        seamsForTest = seams
                         tcp { idleTimeout = 1.seconds }
                         sendStallTimeoutForTest = 1.seconds
                         observability { eventListener = events }
@@ -317,12 +448,12 @@ class ServerH1TimeoutTest {
                         w.writeStringUtf8("GET /large HTTP/1.1\r\nHost: server.test\r\n\r\n")
                         w.flush()
                     }
-                    withTimeout(30.seconds) { repeat(clients) { closed.receive() } }
+                    stalled(under, clients) { repeat(clients) { closed.receive() } }
                     assertEquals(0, server.engine.openTcpSockets.value, "server sockets still open after connectionClosed (tls=$tls)")
                 } finally {
                     sockets.forEach { it.close() }
                     selector.close()
-                    server.stop(100, 500)
+                    pollsPass { server.stopSuspend(0, 0) }
                 }
             }
         }
@@ -408,66 +539,25 @@ class ServerH1TimeoutTest {
      * handler waited for the rest of the body for ever.
      */
     @Test fun negative_stalledRequestBodyGets408() =
-        serverTest {
-            val server =
-                embeddedServer(Kuicksilver, configure = {
-                    tcp { idleTimeout = 1.seconds }
-                    connector {
-                        host = "127.0.0.1"
-                        port = 0
-                    }
-                }) { routing { post("/echo") { call.respondText(call.receiveText()) } } }
-            server.startSuspend(false)
-            try {
-                val port =
-                    server.engine
-                        .resolvedConnectors()
-                        .first()
-                        .port
-                val received =
-                    withTimeout(10.seconds) {
-                        rawHttp(port, "POST /echo HTTP/1.1\r\nHost: server.test\r\nContent-Length: 100\r\n\r\n0123456789", tls = null)
-                    }
-                assertTrue(received.startsWith("HTTP/1.1 408 "), received)
-                assertTrue(received.contains("\r\nConnection: close\r\n"), received)
-            } finally {
-                server.stop(100, 500)
-            }
+        steppedTest {
+            val received =
+                echoTimesOut("POST /echo HTTP/1.1\r\nHost: server.test\r\nContent-Length: 100\r\n\r\n0123456789")
+            assertTrue(received.startsWith("HTTP/1.1 408 "), received)
+            assertTrue(received.contains("\r\nConnection: close\r\n"), received)
         }
 
     /**
-     * `Expect: 100-continue` through the engine: the body deadline starts when the engine has sent `100 Continue` (as the
-     * handler asks for the body), so a client that then sends nothing gets 408 after the idle timeout.
+     * `Expect: 100-continue` through the engine: the body deadline starts when the engine has sent `100 Continue`, so a
+     * client that then sends nothing gets 408 after the idle timeout.
      */
     @Test fun negative_bodyThatNeverFollowsContinueGets408() =
-        serverTest {
-            val server =
-                embeddedServer(Kuicksilver, configure = {
-                    tcp { idleTimeout = 1.seconds }
-                    connector {
-                        host = "127.0.0.1"
-                        port = 0
-                    }
-                }) { routing { post("/echo") { call.respondText(call.receiveText()) } } }
-            server.startSuspend(false)
-            try {
-                val port =
-                    server.engine
-                        .resolvedConnectors()
-                        .first()
-                        .port
-                val received =
-                    withTimeout(10.seconds) {
-                        rawHttp(
-                            port,
-                            "POST /echo HTTP/1.1\r\nHost: server.test\r\nExpect: 100-continue\r\nContent-Length: 4\r\n\r\n",
-                            tls = null,
-                        )
-                    }
-                assertTrue(received.startsWith("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 408 "), received)
-            } finally {
-                server.stop(100, 500)
-            }
+        steppedTest {
+            val received =
+                echoTimesOut(
+                    "POST /echo HTTP/1.1\r\nHost: server.test\r\nExpect: 100-continue\r\nContent-Length: 4\r\n\r\n",
+                    continues = true,
+                )
+            assertTrue(received.startsWith("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 408 "), received)
         }
 
     @Test fun requestHeaderTimeoutMustBePositive() {
