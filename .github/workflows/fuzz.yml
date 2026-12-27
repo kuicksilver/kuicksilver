@@ -30,7 +30,7 @@
 # into its corpus; still, a target with a finding saves neither its cache entry nor its corpus artifact in that run. tools/fuzz/campaign.sh minimize locally is still how inputs reach tools/fuzz/corpus/.
 # Statistics and slice logs start fresh every run, so --goal is the time of this run.
 # A finding (crash-*, a reproducible timeout-*, oom-*) fails the job, which notifies the maintainers. Its reproducer and
-# the slice logs (stack traces) are NEVER uploaded: artifacts of a public repository are public, and a crash in the TLS,
+# the slice logs (stack traces) are never uploaded in the clear: artifacts of a public repository are public, and a crash in the TLS,
 # QUIC or HTTP parsers may be remotely triggerable, so it stays private until fixed (SECURITY.md). Only stats.tsv (the
 # finding's file name, no input) is the fuzz-stats-<target> artifact; the maintainers reproduce the finding locally with
 # tools/fuzz/campaign.sh. That a target found something is visible in the public run (its job fails); what it found is
@@ -281,6 +281,22 @@ jobs:
           path: build/fuzz-campaign/stats.tsv
           if-no-files-found: warn
           retention-days: 30
+      - name: 'fuzz: seal what ${{ matrix.target }} found'
+        # encrypted for the maintainers, whose key is on no server (tools/fuzz/seal.sh); a fork has its own maintainers
+        id: seal
+        if: always() && steps.finding.outputs.found == 'true' && github.repository == 'kuicksilver/kuicksilver'
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/sealed"
+          bash tools/fuzz/seal.sh "$TARGET" "$RUNNER_TEMP/sealed/$TARGET.cms"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.seal.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: fuzz-sealed-${{ matrix.target }}
+          path: ${{ runner.temp }}/sealed/${{ matrix.target }}.cms
+          if-no-files-found: error
+          retention-days: 30
       - name: 'fuzz: findings'
         run: |
           found=$(find "build/fuzz-campaign/crashes/$TARGET" -type f \( -name 'crash-*' -o -name 'timeout-*' -o -name 'oom-*' -o -name 'leak-*' \) 2>/dev/null || true)
@@ -292,7 +308,7 @@ jobs:
               kind=$(grep -m1 -oE '== Java Exception: [A-Za-z0-9_.$]+|ERROR: libFuzzer: [a-z-]+|ERROR: [A-Za-z]+Sanitizer: [a-z-]+|FuzzerSecurityIssue[A-Za-z]+' "$log" || true)
               [ -z "$kind" ] || echo "$TARGET: finding kind in ${log##*/}: $kind"
             done
-            echo "::error::$TARGET: finding(s) $(echo "$found" | xargs -n1 basename 2>/dev/null | tr '\n' ' '); the reproducer is not uploaded (SECURITY.md: findings stay private until fixed). Reproduce locally with tools/fuzz/campaign.sh run --targets $TARGET"
+            echo "::error::$TARGET: finding(s) $(echo "$found" | xargs -n1 basename 2>/dev/null | tr '\n' ' '); the reproducer is uploaded only encrypted for the maintainers (SECURITY.md: findings stay private until fixed). Reproduce locally with tools/fuzz/campaign.sh run --targets $TARGET"
             exit 1
           fi
           if [ -f "build/fuzz-campaign/crashed-$TARGET" ]; then   # campaign.sh records exit-N when the fuzzer left no reproducer
@@ -350,7 +366,7 @@ jobs:
           table=$(bash tools/fuzz/campaign.sh status)
           printf '%s\n' "$table"
           { echo "### Fuzzing, $HOURS h per target"; echo; echo '```'; printf '%s\n' "$table"; echo '```'
-            echo; echo "stats.tsv: the \`fuzz-stats-<target>\` artifacts. Reproducers and logs are not uploaded (SECURITY.md); reproduce a finding locally with \`tools/fuzz/campaign.sh run --targets <target>\`."; } >> "$GITHUB_STEP_SUMMARY"
+            echo; echo "stats.tsv: the \`fuzz-stats-<target>\` artifacts. Reproducers and logs are uploaded only encrypted for the maintainers (SECURITY.md); reproduce a finding locally with \`tools/fuzz/campaign.sh run --targets <target>\`."; } >> "$GITHUB_STEP_SUMMARY"
 
   corpus-cache:
     # one corpus entry per target and ref: a cache entry cannot be overwritten, so every run saves a new key and this job
