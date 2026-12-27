@@ -98,8 +98,11 @@ public class SteppedTestScope internal constructor(
 ) : CoroutineScope by scope {
     /**
      * [block], while whatever a component asks the system for every few milliseconds, for want of an event (a listener that
-     * closes, whether its selector let go of it), goes on: such waits, of [POLL] at most, pass at their real pace. No deadline
-     * is that short.
+     * closes, whether its selector let go of it), goes on: such waits, of [POLL] at most, pass at their real pace.
+     *
+     * The whole clock moves with them: while something polls, every other deadline comes nearer at that pace, and one with [POLL]
+     * or less left passes. So what is over once [block] returned may have waited for a deadline: a test that says it did not
+     * bounds the time that went by on [clock].
      */
     public suspend fun <T> pollsPass(block: suspend () -> T): T {
         val polls =
