@@ -40,6 +40,7 @@ import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.qlog.AsyncQlogSink
 import io.kuicksilver.tls.CipherSuites
 import io.kuicksilver.tls.ClientAuth
+import io.kuicksilver.tls.RuntimeSeams
 import io.kuicksilver.tls.SessionTicketConfig
 import io.kuicksilver.tls.TlsException
 import io.kuicksilver.tls.TlsIdentity
@@ -71,6 +72,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * The Kuicksilver server engine (docs/guide/ktor.md): HTTP/1.1 over TLS on TCP through the CIO connection pipeline of Ktor
@@ -213,6 +215,12 @@ public class KuicksilverApplicationEngine(
          * interface as a host-less connector of ours does (`::`, or `0.0.0.0` without IPv6), not Ktor's `0.0.0.0`.
          */
         internal var deploymentEveryInterface: Boolean = false
+
+        /**
+         * A test's dispatcher and clock for the engine's own work ([engineDispatcher]); null in production. The calls
+         * ([userDispatcher]), the TCP selectors, the QUIC endpoints and the HTTP/3 sessions keep real threads and real time.
+         */
+        internal var seamsForTest: RuntimeSeams? = null
 
         /** Tests: whether this host can bind IPv6 (false: the IPv4-only fallback of a host-less connector); null asks the system. */
         internal var ipv6BindableForTest: Boolean? = null
@@ -710,10 +718,6 @@ public class KuicksilverApplicationEngine(
     @Volatile
     internal var stopWasForcedForTest = false
 
-    /** Replaces [webSocketGoodbye], so that a test's session ends long before its stop cuts it. */
-    @Volatile
-    internal var webSocketGoodbyeForTest: Duration? = null
-
     /**
      * The engine's own work: the server's job and its stop, the accept loops, the HTTP/1.1 pipelines with their deadlines, the
      * HTTP/2 connections, the dispatch of requests. A view of `Dispatchers.IO` with a limit of its own, not counted among the
@@ -721,7 +725,11 @@ public class KuicksilverApplicationEngine(
      * and may block them until the engine delivers a request's body or its deadline. Nothing the application may block in is
      * run here.
      */
-    internal val engineDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(ENGINE_THREADS, "kuicksilver-server")
+    internal val engineDispatcher: CoroutineDispatcher =
+        (configuration.seamsForTest?.dispatcher ?: Dispatchers.IO).limitedParallelism(ENGINE_THREADS, "kuicksilver-server")
+
+    /** The clock of the deadlines that run on [engineDispatcher]. */
+    internal val time: TimeSource = configuration.seamsForTest?.time ?: TimeSource.Monotonic
 
     /** Where calls run: handlers may block ([callDispatcher]). */
     internal val userDispatcher: CoroutineDispatcher = callDispatcher
@@ -807,7 +815,7 @@ public class KuicksilverApplicationEngine(
     ) {
         stopGraceMillis = gracePeriodMillis
         val grace = gracePeriodMillis.coerceAtLeast(0).milliseconds
-        stopRequest.complete(StopRequest(grace, goodbye = webSocketGoodbyeForTest ?: webSocketGoodbye(grace)))
+        stopRequest.complete(StopRequest(grace, time))
         stops.async { end(gracePeriodMillis, timeoutMillis) }.await()
     }
 

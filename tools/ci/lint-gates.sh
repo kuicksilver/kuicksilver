@@ -29,12 +29,12 @@ checks=(
   "docs|code-refs|python3 -I tools/check/code-refs.py"
 )
 for c in test-discovery test-count test-sleeps env-apis rfc-tests reproducers fuzz-formats deadline-sites transport-closes \
-  test-hooks select-races race-tests wall-bounds tracked-hashes wildcard-binds sentinel kdoc-links verification-pins test-reads tracked-files rfc-blocks plan-rows \
+  test-hooks select-races race-tests wall-bounds real-time tracked-hashes wildcard-binds sentinel kdoc-links verification-pins test-reads tracked-files rfc-blocks plan-rows \
   negative-controls testcerts-sync samples-versions; do
   checks+=("gates|$c|python3 -I tools/check/$c.py")
 done
 for t in ar-diff llvm-tool android-keep-rules aar-kotlin-module doc-refs code-refs test-discovery test-bytecode test-count test-sleeps env-apis \
-  rfc-tests reproducers fuzz-formats commit-msg deadline-sites transport-closes test-hooks select-races race-tests wall-bounds \
+  rfc-tests reproducers fuzz-formats commit-msg deadline-sites transport-closes test-hooks select-races race-tests wall-bounds real-time \
   tracked-hashes wildcard-binds sentinel kdoc-links art7-loops verification-pins test-reads tracked-files rfc-blocks plan-rows \
   bom-coverage gitbase sans-io build-paths pins negative-controls testcerts-sync samples-versions; do
   checks+=("negatives|$t-test|bash tools/check/$t-test.sh")

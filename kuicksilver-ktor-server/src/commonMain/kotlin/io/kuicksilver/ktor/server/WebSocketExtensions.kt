@@ -301,13 +301,15 @@ internal fun releaseHeldEndOnStop(
     }
 }
 
-/** A stop of the server that was asked for now, with its [grace] period, [goodbye] before whose end an open WebSocket is closed. */
+/** A stop of the server that was asked for now, with its [grace] period. */
 internal class StopRequest(
     val grace: kotlin.time.Duration,
     time: kotlin.time.TimeSource = kotlin.time.TimeSource.Monotonic,
-    val goodbye: kotlin.time.Duration = webSocketGoodbye(grace),
 ) {
     private val since = time.markNow()
+
+    /** How long before the end of the grace period an open WebSocket is closed. */
+    val goodbye: kotlin.time.Duration = webSocketGoodbye(grace)
 
     /** What is left of the grace period. */
     fun left(): kotlin.time.Duration = grace - since.elapsedNow()

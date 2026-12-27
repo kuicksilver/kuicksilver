@@ -85,9 +85,11 @@ import io.kuicksilver.ktor.client.h1.toMillisOrMax
 import io.kuicksilver.ktor.client.isIdempotent
 import io.kuicksilver.ktor.client.isSetupTimeout
 import io.kuicksilver.ktor.client.isTransientRefusal
+import io.kuicksilver.ktor.client.markAt
 import io.kuicksilver.ktor.client.mayCoalesce
 import io.kuicksilver.ktor.client.mergeRequestFields
 import io.kuicksilver.ktor.client.namedConnectTimeoutMillis
+import io.kuicksilver.ktor.client.nanos
 import io.kuicksilver.ktor.client.newRequestDns
 import io.kuicksilver.ktor.client.originKeyOf
 import io.kuicksilver.ktor.client.priority
@@ -99,6 +101,7 @@ import io.kuicksilver.ktor.client.resumedServerCidChange
 import io.kuicksilver.ktor.client.sentContent
 import io.kuicksilver.ktor.client.socketTimeoutMillis
 import io.kuicksilver.ktor.client.statusRepeatOf
+import io.kuicksilver.ktor.client.time
 import io.kuicksilver.ktor.client.tlsConfigFor
 import io.kuicksilver.ktor.client.unmapped
 import io.kuicksilver.ktor.client.webSocketAfterHandshake
@@ -806,14 +809,12 @@ internal class H3Pool(
     private val webSocketConnecting: WebSocketConnecting = WebSocketConnecting(),
 ) {
     // the pool's clock (MonotonicMillis says why it is no lambda)
-    internal val clock = MonotonicMillis()
+    internal val clock = config.poolClock()
 
     // the stall monitors': a path is judged by how long it stays silent to a device that is awake, so this one stands still
     // while the device sleeps (Android, Linux, the JVM). On the boot clock the first look after a sleep would find a request's
     // probe unanswered for as long as the sleep took, and give up a connection whose path is fine
-    private val awakeSince =
-        kotlin.time.TimeSource.Monotonic
-            .markNow()
+    private val awakeSince = config.time.markNow()
     private val clockFn: () -> Long = { awakeSince.elapsedNow().inWholeMilliseconds + clock.aheadForTest }
 
     private val lock = Mutex()
@@ -823,7 +824,8 @@ internal class H3Pool(
 
     /**
      * Tests: a WebSocket waits for the server's FIN ("waiting"); its own goes after it ("server ended") or at T2 ("T2"); a
-     * server's reset meanwhile is answered with a reset ("server reset").
+     * server's reset meanwhile is answered with a reset ("server reset"). Once the bound of T2 is armed ("in T2"), and that of
+     * the wait after its own FIN ("in the last wait").
      */
     internal var webSocketClosingForTest: ((String) -> Unit)? = null
 
@@ -947,8 +949,12 @@ internal class H3Pool(
     internal var endpointBindStepForTest: ((Http3Endpoint, stored: Boolean) -> Unit)? = null
     private val connections = HashMap<String, H3Entry>()
 
-    /** [quic] with its handshake timeout cut to [connectTimeoutMillis] when that is shorter (a 0-RTT connect returns early). */
+    /**
+     * [quic] with its handshake timeout cut to [connectTimeoutMillis] when that is shorter (a 0-RTT connect returns early). Not
+     * in a test that moves the clock: the endpoints run on real time, on which the setup's own timeout does not pass.
+     */
     private fun quicWithin(connectTimeoutMillis: Long): io.kuicksilver.quic.QuicConfig {
+        if (config.seamsForTest != null) return quic
         val limit = connectTimeoutMillis.milliseconds
         return if (quic.handshakeTimeout <= limit) quic else quic.toBuilder().apply { handshakeTimeout = limit }.build()
     }
@@ -1044,6 +1050,7 @@ internal class H3Pool(
                 conn,
                 stallSettings,
                 clockFn,
+                config.time,
                 onStall = { stall, watched ->
                     stalledConnections.update { it + (conn to stall) }
                     // drained: no new request or session goes on it, and it closes at its last release (requests, WebSockets
@@ -1416,8 +1423,7 @@ internal class H3Pool(
             // one deadline for every connection this call sets up or waits for to its target, however many it tries (a
             // session through HTTPS records calls this once per endpoint, each with what the session's deadline has left)
             val deadline =
-                kotlin.time.TimeSource.Monotonic
-                    .markNow() + connectTimeoutMillis.milliseconds
+                config.time.markNow() + connectTimeoutMillis.milliseconds
             while (true) {
                 val (e, c) =
                     try {
@@ -1570,7 +1576,7 @@ internal class H3Pool(
             }
         }
         if (!made) {
-            extraWaitersForTest.addAndFetch(1)
+            extraWaitersForTest.update { it + 1 }
             try {
                 // the joiner rule, as for the pool's connection: the setup's failure is this session's too
                 return e to joinSetup(e.deferred, data, deadline)
@@ -1594,8 +1600,7 @@ internal class H3Pool(
     internal var extraConnectForTest: (suspend () -> Unit)? = null
 
     /** Test hook: WebTransport sessions that took an extra connection another session opened, one being set up included. */
-    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    internal val extraWaitersForTest = kotlin.concurrent.atomics.AtomicInt(0)
+    internal val extraWaitersForTest = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     /** Runs [block] under [lock] from a completion handler (which cannot suspend). */
     private fun launchUnderLock(block: () -> Unit) {
@@ -1748,7 +1753,12 @@ internal class H3Pool(
                 .defaultOrder(sort),
             connect = { a ->
                 val attempt =
-                    QuicAttemptProgress(InetSocketAddress(a.hostText, a.port), viaProxy, address = if (viaProxy) null else a)
+                    QuicAttemptProgress(
+                        InetSocketAddress(a.hostText, a.port),
+                        viaProxy,
+                        address = if (viaProxy) null else a,
+                        time = config.time,
+                    )
                 attempts.update { it + (a to attempt) }
                 connect(attempt, a).also { connected(it, a) }
             },
@@ -1863,9 +1873,7 @@ internal class H3Pool(
         // a 0-RTT connection still in its handshake is still being set up: not waited for (checked here, not in the loop
         // of closeOrderly() over the connections, which keeps its ART 7 sites)
         if (!q.isHandshakeComplete) return
-        val started =
-            kotlin.time.TimeSource.Monotonic
-                .markNow()
+        val started = config.time.markNow()
         settleStartedForTest?.invoke(c)
         val settled =
             withTimeoutOrNull(bound) {
@@ -2518,9 +2526,7 @@ internal class H3Pool(
         /** Learns the network of the connection or setup it took last, also when that fails. */
         network: AttemptNetwork,
     ): Http3Connection {
-        val by =
-            kotlin.time.TimeSource.Monotonic
-                .markNow() + data.connectTimeoutMillis(config).milliseconds
+        val by = config.time.markNow() + data.connectTimeoutMillis(config).milliseconds
         val retries = EarlyEchRetries()
         var rejection: Throwable? = null
         while (true) {
@@ -2616,7 +2622,7 @@ internal class H3Pool(
         data.attributes.put(
             io.kuicksilver.ktor.client.ConnectBudgetKey,
             io.kuicksilver.ktor.client.ConnectBudget
-                .remainder(data.baseConnectTimeoutMillis(config).milliseconds, -deadline.elapsedNow(), named),
+                .remainder(config.time, data.baseConnectTimeoutMillis(config).milliseconds, -deadline.elapsedNow(), named),
         )
         try {
             return block()
@@ -2649,8 +2655,7 @@ internal class H3Pool(
     internal val echEarlyRetriesForTest = kotlin.concurrent.atomics.AtomicInt(0)
 
     /** Test hook: callers that waited for a setup another caller started. */
-    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    internal val setupWaitersForTest = kotlin.concurrent.atomics.AtomicInt(0)
+    internal val setupWaitersForTest = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class, io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private suspend fun connectionEntryOnce(
@@ -2661,9 +2666,8 @@ internal class H3Pool(
         attempt: AttemptNetwork,
     ): Pair<H3Entry, Http3Connection> {
         ensureOpen()
-        val by =
-            kotlin.time.TimeSource.Monotonic
-                .markNow() + data.connectTimeoutMillis(config).milliseconds
+        val from = config.nanos() // no mark: this runs for every request
+        val limit = data.connectTimeoutMillis(config).milliseconds
         // the entry this setup replaces while it stays in use ([tunnelLeaving])
         var replaces: H3Entry? = null
         val route = t.ech ?: dns.echRoute(t.originHost, t.host, t.port) { config.tls.ech.listFor(it) }
@@ -2858,9 +2862,9 @@ internal class H3Pool(
             // sets up a connection of its own with what its connect timeout has left
             @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
             val failure = if (replaces != null) d.getCompletionExceptionOrNull() else null
-            if (failure != null) throw LookAgain(failure, by)
+            if (failure != null) throw LookAgain(failure, config.markAt(from) + limit)
         } else {
-            setupWaitersForTest.addAndFetch(1)
+            setupWaitersForTest.update { it + 1 }
             // set up already: nothing to wait for, whatever the connect timeout has left
             d.getCompletedOrNull()?.let {
                 attempt.tag = e.network
@@ -2870,8 +2874,7 @@ internal class H3Pool(
                 joinSetup(
                     d,
                     data,
-                    kotlin.time.TimeSource.Monotonic
-                        .markNow() + data.connectTimeoutMillis(config).milliseconds,
+                    config.time.markNow() + data.connectTimeoutMillis(config).milliseconds,
                 )
             attempt.tag = e.network // a kept connection's, as for the call that set it up
             return e to c
@@ -2976,7 +2979,12 @@ internal class H3Pool(
             val at = addressOfWinner(outer, reached.load())
             val tunnel =
                 proxyStep(
-                    QuicAttemptProgress(at, viaProxy = true, stage = io.kuicksilver.ktor.client.ConnectStage.ProxyHandshake),
+                    QuicAttemptProgress(
+                        at,
+                        viaProxy = true,
+                        stage = io.kuicksilver.ktor.client.ConnectStage.ProxyHandshake,
+                        time = config.time,
+                    ),
                     data,
                     started,
                 ) {
@@ -3021,7 +3029,7 @@ internal class H3Pool(
             // ECH (RFC 9849) as on a direct connection: the proxy relays the inner connection's ClientHello, so it is the
             // origin's configuration that hides the name from it; a rejection is retried through the same tunnel (withEchRetry)
             val c =
-                proxyStep(QuicAttemptProgress(at, viaProxy = true), data, started) { a ->
+                proxyStep(QuicAttemptProgress(at, viaProxy = true, time = config.time), data, started) { a ->
                     connectNoting(a) {
                         withEchRetry(route) { offer ->
                             ep.connect(
@@ -3747,14 +3755,13 @@ internal class H3Pool(
         // (rv-plat13 n-4); the request was not sent. The looks are one setup of the call: those after the first get what
         // the first one's connect timeout has left, not a ct each (rv-plat14 MINOR-3; endpoint-selection.md, Budgets)
         var looks = 0
-        val within =
-            kotlin.time.TimeSource.Monotonic
-                .markNow() + data.connectTimeoutMillis(config).milliseconds
+        val from = config.nanos() // no mark: this runs for every request
+        val limit = data.connectTimeoutMillis(config).milliseconds
         while (true) {
             val (e, c) =
                 when (looks) {
                     0 -> connectionEntry(t, data, dns, wt, attempt)
-                    else -> byDeadline(data, within) { connectionEntry(t, data, dns, wt, attempt) }
+                    else -> byDeadline(data, config.markAt(from) + limit) { connectionEntry(t, data, dns, wt, attempt) }
                 }
             beforeCountForTest?.invoke(c)
             var stalledBy: Stall? = null
@@ -3792,7 +3799,7 @@ internal class H3Pool(
             if (++looks >= MAX_ACQUIRE_LOOKS) throw kotlinx.io.IOException("$ended, $looks times in a row")
             // nothing left of the first look's connect timeout: no further look starts (ConnectBudget.spent's rule), the
             // call's connect timeout instead; a setup started with nothing left could still connect as its timer fires late
-            if (!(-within.elapsedNow()).isPositive()) {
+            if (config.nanos() - from >= limit.inWholeNanoseconds) {
                 throw data.connectTimeoutException(config, kotlinx.io.IOException("$ended, $looks times"))
             }
         }
@@ -4623,6 +4630,7 @@ internal class H3Pool(
                     // (none at all once the engine was closed: WebSocketLifetime.hurry)
                     val serverEnded =
                         lifetime.serverWithin(lifetime.remainingTransportWaitMillis().milliseconds, afterOwnEnd = false) {
+                            webSocketClosingForTest?.invoke("in T2")
                             inputDone.join()
                             discardToEnd(stream.input).also { webSocketServerEndForTest?.invoke() }
                         }
@@ -4640,6 +4648,7 @@ internal class H3Pool(
                         // our FIN still goes out once the engine was closed; the server's is not waited for then
                         if (serverEnded == null &&
                             lifetime.serverWithin(lifetime.closeWait.milliseconds, afterOwnEnd = true, discardsUnread = true) {
+                                webSocketClosingForTest?.invoke("in the last wait")
                                 discardToEnd(stream.input)
                             } ==
                             null
@@ -4915,10 +4924,9 @@ internal class QuicAttemptProgress(
     val stage: io.kuicksilver.ktor.client.ConnectStage = io.kuicksilver.ktor.client.ConnectStage.QuicHandshake,
     /** [destination] as the race knows it, for [QuicReachability]; null for a step through a proxy. */
     val address: TcpAddress? = null,
+    time: kotlin.time.TimeSource,
 ) {
-    val startedAt =
-        kotlin.time.TimeSource.Monotonic
-            .markNow()
+    val startedAt = time.markNow()
 
     /** It failed on its own before the race was over, or ended with it for want of a route ([H3Pool] reported it then). */
     @kotlin.concurrent.Volatile var failed = false

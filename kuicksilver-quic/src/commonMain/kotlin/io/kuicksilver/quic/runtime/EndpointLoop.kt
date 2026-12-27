@@ -48,6 +48,7 @@ import io.kuicksilver.quic.openDatagramIo
 import io.kuicksilver.quic.tokenStoreKey
 import io.kuicksilver.quic.withLiteralHost
 import io.kuicksilver.tls.EarlyDataState
+import io.kuicksilver.tls.RuntimeSeams
 import io.kuicksilver.tls.SessionCache
 import io.kuicksilver.tls.awakeNanos
 import io.kuicksilver.tls.bootNanos
@@ -74,6 +75,7 @@ import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 
 /**
@@ -108,13 +110,18 @@ internal class EndpointLoop private constructor(
     preferredIos: List<DatagramIo> = emptyList(),
     /** Allocates the batches' buffers (a test seam: a failing allocator). */
     allocate: (Int) -> PacketBuffer = PacketBuffer::allocate,
+    /** A test's dispatcher and clock ([RuntimeSeams]); null in production. [dispatcher] is a view of its dispatcher then. */
+    internal val seams: RuntimeSeams? = group?.seams,
 ) : QuicEndpoint {
     /** Last-resort failures of coroutines the loop launched (none is expected to throw) and of the application's completion handlers: counted and logged ([uncaught], [handlerFailed]), never handed to the thread's uncaught handler, which on Android kills the process. */
     internal val uncaughtFailures = AtomicLong(0)
 
     /** Gives them to [uncaught]; one for the loop and the protocols on its connections ([io.kuicksilver.quic.lastResort]). */
     internal val lastResort = kotlinx.coroutines.CoroutineExceptionHandler { _, e -> uncaught(e) }
-    internal val scope = CoroutineScope(SupervisorJob() + dispatcher + lastResort)
+    internal val scope = CoroutineScope(SupervisorJob() + dispatcher + lastResort + (seams ?: EmptyCoroutineContext))
+
+    /** Where the loop's work that is not the loop's own runs: the application's callbacks (trust, SNI, a store) and class loading. */
+    internal val workers: CoroutineDispatcher = seams?.dispatcher ?: Dispatchers.Default
 
     /** The preferred-address sockets; emptied when the preferred address goes down ([dropPreferred]). Loop dispatcher only. */
     internal var preferredIos: List<DatagramIo> = preferredIos
@@ -269,9 +276,6 @@ internal class EndpointLoop private constructor(
     /** The origin of [now]: the group's own when this loop is one of a [LoopGroup], so marks of its loops compare ([LoopGroup.clockOrigin]). */
     internal val clockOrigin: Long = group?.clockOrigin ?: awakeNanos()
 
-    /** Test hook: a hand-set clock [now] reads instead of [awakeNanos] ([io.kuicksilver.quic.clockForTest]). */
-    @Volatile internal var clockForTest: (() -> Long)? = null
-
     /** Test hook: nanoseconds the device slept since: only the clock that counts sleep went on (no wait of the loop ended). */
     @Volatile private var sleptForTest: Long = 0
 
@@ -289,7 +293,7 @@ internal class EndpointLoop private constructor(
         }
 
     /** The time asleep up to now, from an arbitrary origin: how far the clock that counts it is ahead of the loop's ([timeAwake]). */
-    internal fun asleepNanos(): Long = bootNanos() + sleptForTest - awakeNanos()
+    internal fun asleepNanos(): Long = if (seams == null) bootNanos() + sleptForTest - awakeNanos() else sleptForTest
 
     /** The part of [asleepNanos] charged to the connections already ([noticeSleep]). */
     internal var asleepCharged: Long = asleepNanos()
@@ -339,9 +343,12 @@ internal class EndpointLoop private constructor(
      * sleeps. What loss recovery, congestion control and the pacer measure is the network, not the sleep: an acknowledgment
      * that waited in the socket through one must not become an RTT sample of its length, which would stretch the PTO and the
      * idle timeout (at least 3 PTO, RFC 9000 section 10.1) by a multiple of it. The two timers that do count the time asleep
-     * are charged with it by [timeAwake].
+     * are charged with it by [timeAwake]. Read several times per batch: one null check besides the clock, nothing boxed.
      */
-    internal fun now(): TimeMark = TimeMark(clockForTest?.invoke() ?: (1_000_000_000L + awakeNanos() - clockOrigin))
+    internal fun now(): TimeMark {
+        val s = seams
+        return TimeMark(1_000_000_000L + if (s == null) awakeNanos() - clockOrigin else s.nanos())
+    }
 
     /**
      * [now], after the time the device slept since the last call was charged to the connections ([noticeSleep]). The loop takes
@@ -418,7 +425,7 @@ internal class EndpointLoop private constructor(
         if (preloadsCloseClasses && closeClassesLoaded.compareAndSet(0, 1)) {
             // ATOMIC: it runs even if this endpoint closes at once, so the flag never stands for a preload that did not happen
             @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-            scope.launch(Dispatchers.Default, start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
+            scope.launch(workers, start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
                 try {
                     loadCloseClasses()
                 } catch (e: Throwable) {
@@ -576,9 +583,9 @@ internal class EndpointLoop private constructor(
     /**
      * How long a receive may wait on the loop's thread for the next datagrams: never on a dispatcher the caller supplied, which
      * other work shares (two endpoints on one dispatcher would each stall the other's sends for 1 ms per quiet gap);
-     * what is already queued is still taken there.
+     * what is already queued is still taken there. Nor on a test's dispatcher ([seams]), whose time does not pass meanwhile.
      */
-    internal val directWait: Duration = if (config.dispatcher != null) Duration.ZERO else BatchReceiver.PLATFORM_WAIT
+    internal val directWait: Duration = if (config.dispatcher != null || seams != null) Duration.ZERO else BatchReceiver.PLATFORM_WAIT
 
     /** This socket's batches: on the loop's thread while datagrams keep coming, else through the blocking receive. */
     internal val receiver = BatchReceiver(io, clock, directWait, dispatcher as? LoopDispatcher)
@@ -719,7 +726,7 @@ internal class EndpointLoop private constructor(
         if (remote.ipBytesNoDns() != null) return remote.withLiteralHost()
         val bytes =
             try {
-                AddressLookup.find(remote, closed = drained, lookup = addressLookup)
+                AddressLookup.find(remote, closed = drained, seams = seams, lookup = addressLookup)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: QuicException.EndpointClosing) {
@@ -1132,6 +1139,21 @@ internal class EndpointLoop private constructor(
             }
         }
 
+        /**
+         * The dispatcher of a loop of its own: a test's ([seams]), the caller's ([suppliedDispatcher]) or [ownDispatcher]. Not
+         * both of the first two: the loop would wait on one time and read another.
+         */
+        private fun dispatcherFor(
+            config: QuicEndpointConfig,
+            seams: RuntimeSeams?,
+        ): CoroutineDispatcher {
+            if (seams == null) return suppliedDispatcher(config) ?: ownDispatcher()
+            require(
+                config.dispatcher == null,
+            ) { "runtime { dispatcher } next to a test's RuntimeSeams: the loop takes its time from one of them" }
+            return seams.dispatcher.limitedParallelism(1)
+        }
+
         suspend fun bind(
             local: InetSocketAddress,
             config: QuicEndpointConfig,
@@ -1162,7 +1184,8 @@ internal class EndpointLoop private constructor(
                 }
             val loop =
                 try {
-                    EndpointLoop(config, io, suppliedDispatcher(config) ?: ownDispatcher(), preferredIos = preferred, allocate = allocate)
+                    val seams = currentCoroutineContext()[RuntimeSeams]
+                    EndpointLoop(config, io, dispatcherFor(config, seams), preferredIos = preferred, allocate = allocate, seams = seams)
                 } catch (e: Throwable) {
                     val r = Releaser(e) // the loop freed its own part; the sockets are bind's
                     r.release { io.close() }
@@ -1256,7 +1279,7 @@ internal class EndpointLoop private constructor(
             EndpointLoop(
                 config,
                 io,
-                ownDispatcher(),
+                group.seams?.dispatcher?.limitedParallelism(1) ?: ownDispatcher(),
                 index,
                 group,
                 pendingAccept,
@@ -1297,7 +1320,7 @@ internal suspend fun applyLoadBalancer(
     var tries = 0
     while (true) {
         // not cancellable: a fresh entry made there is either committed or discarded below, never dropped on the floor
-        val prepared = withContext(Dispatchers.IO + NonCancellable) { lb.prepare(config) }
+        val prepared = withContext((loop.seams?.dispatcher ?: Dispatchers.IO) + NonCancellable) { lb.prepare(config) }
         var committed = false
         try {
             currentCoroutineContext().ensureActive()

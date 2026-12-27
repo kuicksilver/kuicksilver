@@ -18,6 +18,9 @@ kotlin {
         jvmMain.dependencies {
             compileOnly(libs.slf4j.api)
         }
+        commonTest.dependencies {
+            implementation(project(":kuicksilver-testkit"))
+        }
         jvmTest.dependencies {
             implementation(kotlin("test-junit5"))
             implementation(libs.jazzer.junit)

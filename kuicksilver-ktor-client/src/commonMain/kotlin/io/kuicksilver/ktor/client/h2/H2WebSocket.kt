@@ -87,7 +87,10 @@ internal suspend fun h2WebSocket(
     maxMessageSize: Long = io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE,
     /** Tests: the session's output, once it exists. */
     onOutput: (H2StreamOutput) -> Unit = {},
-    /** Tests: the stream waits for the server's END_STREAM ("waiting"); ours is about to go after it ("server ended") or at T2 ("T2"). */
+    /**
+     * Tests: the stream waits for the server's END_STREAM ("waiting"); ours is about to go after it ("server ended") or at T2
+     * ("T2"). Once the bound of T2 is armed ("in T2"), and that of the wait after our END_STREAM ("in the last wait").
+     */
     webSocketClosingForTest: (String) -> Unit = {},
     /** Tests: runs once the server's end (its END_STREAM or reset) was read, still inside T2. */
     serverEndForTest: (suspend () -> Unit)? = null,
@@ -222,6 +225,7 @@ internal suspend fun h2WebSocket(
                 // (none at all once the engine was closed: WebSocketLifetime.hurry)
                 val serverEnded =
                     lifetime.serverWithin(lifetime.remainingTransportWaitMillis().milliseconds, afterOwnEnd = false) {
+                        webSocketClosingForTest("in T2")
                         serverClosing.await()
                         discardToEnd(stream.body)
                         stream.awaitServerEnd().also { serverEndForTest?.invoke() }
@@ -249,6 +253,7 @@ internal suspend fun h2WebSocket(
                         if (serverEnded == null) {
                             val after =
                                 lifetime.serverWithin(kotlin.time.Duration.INFINITE, afterOwnEnd = true, discardsUnread = true) {
+                                    webSocketClosingForTest("in the last wait")
                                     discardToEnd(stream.body)
                                     stream.awaitServerEnd()
                                 }

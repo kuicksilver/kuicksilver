@@ -840,7 +840,7 @@ class ClientFallbackTest {
                             engine.awaitH3Connection(port)
                             // the wait joined (or found) the race's own setup; a loser cancelled with the race would have
                             // left the wait to start a setup of its own, which counts no waiter
-                            assertEquals(1, engine.h3.setupWaitersForTest.load(), "the HTTP/3 setup that lost the race was not kept")
+                            assertEquals(1, engine.h3.setupWaitersForTest.value, "the HTTP/3 setup that lost the race was not kept")
                             assertEquals(HttpProtocolVersion.HTTP_1_1, c.get("https://127.0.0.1:$port/").version)
                         }
                         assertEquals(1, fallbacks.size, "one request failed over HTTP/3 and went to HTTP/1.1: $fallbacks")

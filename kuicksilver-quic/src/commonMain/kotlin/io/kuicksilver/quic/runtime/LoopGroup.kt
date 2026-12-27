@@ -19,9 +19,12 @@ import io.kuicksilver.quic.ZonelessAddresses
 import io.kuicksilver.quic.emit
 import io.kuicksilver.quic.endpoint.SipKey
 import io.kuicksilver.quic.withLiteralHost
+import io.kuicksilver.tls.RuntimeSeams
 import io.kuicksilver.tls.awakeNanos
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.atomics.AtomicInt
@@ -46,6 +49,8 @@ import kotlin.concurrent.atomics.incrementAndFetch
 @OptIn(ExperimentalKuicksilverApi::class, ExperimentalAtomicApi::class, InternalKuicksilverApi::class)
 internal class LoopGroup private constructor(
     private val config: QuicEndpointConfig,
+    /** A test's dispatcher and clock, for every loop; null in production. */
+    internal val seams: RuntimeSeams?,
 ) : QuicEndpoint {
     private lateinit var loops: List<EndpointLoop>
 
@@ -122,7 +127,10 @@ internal class LoopGroup private constructor(
     private val lbLock = kotlinx.coroutines.sync.Mutex()
 
     /** Where a configuration change's fan-out to loops 1..N runs: the caller of updateLoadBalancer does not wait for it. */
-    private val lbScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+    private val lbScope =
+        kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + (seams?.dispatcher ?: kotlinx.coroutines.Dispatchers.Default),
+        )
 
     /** Test hooks: the last fan-out, and how long a loop has to take a change in it. */
     internal var fanOutForTest: kotlinx.coroutines.Job? = null
@@ -449,10 +457,11 @@ internal class LoopGroup private constructor(
                 resets =
                     io.kuicksilver.quic.endpoint
                         .ResetTokenIndex(random)
-                main = SocketDispatcher(socket, senders, config.connectionIdLength, key, resets, allocate)
+                val workers = currentCoroutineContext()[RuntimeSeams]?.dispatcher ?: Dispatchers.Default
+                main = SocketDispatcher(socket, senders, config.connectionIdLength, key, resets, allocate, workers = workers)
                 others =
                     preferred.mapIndexed { k, p ->
-                        SocketDispatcher(p, preferredSenders[k], config.connectionIdLength, key, resets, allocate)
+                        SocketDispatcher(p, preferredSenders[k], config.connectionIdLength, key, resets, allocate, workers = workers)
                     }
             } catch (e: Throwable) {
                 // no inbox owns the sockets yet: they and the senders close here
@@ -511,7 +520,7 @@ internal class LoopGroup private constructor(
             eachBuilt: (EndpointLoop) -> Unit = {},
             afterBuild: suspend () -> Unit = {},
         ): LoopGroup {
-            val g = LoopGroup(config)
+            val g = LoopGroup(config, currentCoroutineContext()[RuntimeSeams])
             // one set of Retry and NEW_TOKEN keys for every loop: the kernel may hash a client's next connection onto another
             // socket. The group holds one reference while it builds the loops, each loop's endpoint core takes its own, and the
             // last one to close frees the keys; a loop that fails to build leaves no reference behind

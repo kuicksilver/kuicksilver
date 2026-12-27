@@ -77,6 +77,8 @@ internal class SocketDispatcher(
     private val resets: ResetTokenIndex? = null,
     private val allocate: (Int) -> PacketBuffer = PacketBuffer::allocate,
     private val blocking: CoroutineDispatcher = UdpThreads.ofOneSocket(),
+    /** Where the receiver runs between two waits of the accelerated socket, and all of a caller's own socket's receive. */
+    workers: CoroutineDispatcher = Dispatchers.Default,
 ) {
     init {
         (io as? BlockingReceive)?.receiveOnOwnThread()
@@ -104,7 +106,7 @@ internal class SocketDispatcher(
 
     private val closed = AtomicInt(0)
     private val openInboxes = AtomicInt(loops)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + workers)
 
     /** The receiver (tests: it ends once the socket closed). */
     @Volatile internal var receiverForTest: Job? = null

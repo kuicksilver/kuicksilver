@@ -55,6 +55,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** The call's failure when a new HTTP/2 connection takes no request (H1Pool). */
 private const val REFUSAL = "the server took no request on a new HTTP/2 connection (GOAWAY or SETTINGS_MAX_CONCURRENT_STREAMS 0)"
@@ -1259,7 +1260,10 @@ class ClientH2Test {
                     val e =
                         assertFailsWith<io.ktor.client.network.sockets.ConnectTimeoutException> {
                             c.get("https://127.0.0.1:$port/") {
-                                attributes.put(ConnectBudgetKey, ConnectBudget.attempt(500.milliseconds, 300.milliseconds))
+                                attributes.put(
+                                    ConnectBudgetKey,
+                                    ConnectBudget.attempt(TimeSource.Monotonic, 500.milliseconds, 300.milliseconds),
+                                )
                             }
                         }
                     assertTrue("connect_timeout=300 ms" in e.message.orEmpty(), "${e.message}")
@@ -1286,7 +1290,7 @@ class ClientH2Test {
                             .markNow()
                     assertFailsWith<io.ktor.client.network.sockets.ConnectTimeoutException> {
                         c.get("https://127.0.0.1:$port/") {
-                            attributes.put(ConnectBudgetKey, ConnectBudget.attempt(2.seconds, 300.milliseconds))
+                            attributes.put(ConnectBudgetKey, ConnectBudget.attempt(TimeSource.Monotonic, 2.seconds, 300.milliseconds))
                         }
                     }
                     val took = started.elapsedNow()
@@ -1313,7 +1317,7 @@ class ClientH2Test {
                     e.h1.healthTimeoutForTest = { bounds += it }
                     runCatching {
                         c.get("https://127.0.0.1:$port/") {
-                            attributes.put(ConnectBudgetKey, ConnectBudget.attempt(4.seconds, 40.milliseconds))
+                            attributes.put(ConnectBudgetKey, ConnectBudget.attempt(TimeSource.Monotonic, 4.seconds, 40.milliseconds))
                         }
                     }
                     assertEquals(listOf(2_000L), bounds, "the health PING's bound")

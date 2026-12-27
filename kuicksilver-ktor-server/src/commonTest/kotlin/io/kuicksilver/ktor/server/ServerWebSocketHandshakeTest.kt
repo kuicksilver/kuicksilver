@@ -313,29 +313,38 @@ class ServerWebSocketHandshakeTest {
     @Test fun negative_invalidUtf8ClosesWith1007() = frameFails(1007, masked(0x81, byteArrayOf(0xC0.toByte(), 0xAF.toByte())))
 
     /**
-     * The server's Close with 1009 or 1002 reaches a client that is still sending over a plain connector, and the connection
-     * then ends in order: the server ends its side, reads and drops what still comes, and closes (RFC 6455 section 7.1.1;
-     * RFC 9112 section 9.6). A close over unread bytes would be a reset, which can take the Close frame with it.
+     * The server's Close with 1009 or 1002 reaches a client that is still sending, and the connection then ends in order: the
+     * server ends its side, reads and drops what still comes, and closes (RFC 6455 section 7.1.1; RFC 9112 section 9.6). A
+     * close over unread bytes would be a reset, which can take the Close frame with it.
      */
-    @Test fun aFailedSessionClosesInOrderUnderAClientThatIsStillSending() =
+    @Test fun aFailedSessionClosesInOrderUnderAClientThatIsStillSending() = closesInOrderUnderASendingClient(tls = false)
+
+    /** The same over TLS, where the socket's own close reads on after close_notify and the FIN. */
+    @Test fun aFailedTlsSessionClosesInOrderUnderAClientThatIsStillSending() = closesInOrderUnderASendingClient(tls = true)
+
+    private fun closesInOrderUnderASendingClient(tls: Boolean) =
         serverTest {
             for ((code, frame) in listOf(1009 to maskedText("eleven char"), 1002 to masked(0x83, ByteArray(0)))) {
+                val limit: KuicksilverApplicationEngine.Configuration.() -> Unit = { webSockets { maxMessageSize = 10 } }
                 val server =
-                    kuicksilverServer(null, configure = {
-                        webSockets { maxMessageSize = 10 }
-                        connector {
-                            host = "127.0.0.1"
-                            port = 0
-                        }
-                    }) { webSocketEcho() }
-                server.startSuspend(false)
+                    if (tls) {
+                        tlsServer(limit) { webSocketEcho() }.first
+                    } else {
+                        kuicksilverServer(null, configure = {
+                            limit()
+                            connector {
+                                host = "127.0.0.1"
+                                port = 0
+                            }
+                        }) { webSocketEcho() }.also { it.startSuspend(false) }
+                    }
                 try {
                     val port =
                         server.engine
                             .resolvedConnectors()
                             .first()
                             .port
-                    h1(port, tls = false) { w, r ->
+                    h1(port, tls = tls) { w, r ->
                         upgraded(r)
                         w.writeFully(frame)
                         w.writeFully(ByteArray(8 * 1024 * 1024))

@@ -13,6 +13,7 @@ import io.kuicksilver.ktor.network.WebSocketPongs
 import io.kuicksilver.ktor.network.guardWebSocketInput
 import io.kuicksilver.ktor.network.guardWebSocketOutput
 import io.kuicksilver.ktor.network.holdsWebSocketOutputEnd
+import io.kuicksilver.testkit.steppedTest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
@@ -862,6 +863,38 @@ class WebSocketLifetimeTest {
             s.call.complete()
             job.cancel()
             server.flushAndClose()
+        }
+
+    /**
+     * The close waits and the marks they count from are one clock, a test's here. Two of the 60 s of T1 have passed when the
+     * engine closes: what its transport then waits for the server, over one whose end discards unread data, is the other 58 s.
+     */
+    @Test fun whatIsLeftOfTheCloseWaitCountsOnTheClockItsTimerRunsOn() =
+        steppedTest {
+            val s = Setup(dispatcher = seams.dispatcher, sessions = WebSocketSessions(seams))
+            s.lifetime.invokeOnEnd {
+                s.lifetime.serverWithin(
+                    100.seconds,
+                    afterOwnEnd = true,
+                    discardsUnread = true,
+                ) { awaitCancellation() }
+            }
+            s.session.outgoing.send(Frame.Close())
+            clock.awaitTimer(60.seconds) // T1
+            clock.advance(2.seconds)
+            assertEquals(58_000, s.lifetime.remainingCloseWaitMillis())
+            s.lifetime.hurry()
+            s.lifetime.writerEnded()
+            s.call.complete()
+            s.ended.await()
+            assertFalse(s.lifetime.cutByCloseWait, "the engine's close ended the session, not T1")
+            clock.awaitTimer(58.seconds)
+            clock.advance(8.seconds)
+            assertEquals(52_000, s.lifetime.remainingTransportWaitMillis(), "T2 counts from the session's end")
+            val hold = s.inFlight.children.single()
+            assertTrue(hold.isActive, "the transport still waits for the server")
+            clock.advance(50.seconds)
+            hold.join()
         }
 
     /**

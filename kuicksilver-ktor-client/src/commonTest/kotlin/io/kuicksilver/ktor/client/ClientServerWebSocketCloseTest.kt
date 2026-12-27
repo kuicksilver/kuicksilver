@@ -75,10 +75,10 @@ class ClientServerWebSocketCloseTest {
                         }
                     }
                     // the server's close came first: well within the client's T2 of 60 s
-                    hook.first { it.size >= 2 }
+                    hook.first { it.size >= 3 }
                 }
                 val expected = if (transport == Transport.H2 || transport == Transport.H3) "server ended" else "server closed"
-                assertEquals(listOf("waiting", expected), hook.value)
+                assertEquals(listOf("waiting", "in T2", expected), hook.value)
             }
         } finally {
             server.stop(0, 500)

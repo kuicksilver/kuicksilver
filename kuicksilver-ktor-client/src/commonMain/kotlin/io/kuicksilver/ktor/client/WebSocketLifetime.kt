@@ -17,6 +17,7 @@ import io.kuicksilver.ktor.network.awaitWebSocketOutputEnd
 import io.kuicksilver.ktor.network.endWebSocketOutputHold
 import io.kuicksilver.ktor.network.holdsWebSocketOutputEnd
 import io.kuicksilver.quic.LogLevel
+import io.kuicksilver.tls.RuntimeSeams
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CompletableJob
@@ -99,7 +100,10 @@ internal class WebSocketCallTrack(
  * The engine's WebSocket sessions that have not ended yet: its `close()` ends their waits for the server at once
  * ([WebSocketLifetime.hurry]), and a session that starts after that is hurried as it starts.
  */
-internal class WebSocketSessions {
+internal class WebSocketSessions(
+    /** A test's dispatcher and clock for the sessions' ends ([KuicksilverEngineConfig.seamsForTest]); null in production. */
+    val seams: RuntimeSeams? = null,
+) {
     private val lock = SpinLock()
     private val live = LinkedHashSet<WebSocketLifetime>()
     private var closed = false
@@ -201,6 +205,9 @@ internal class WebSocketLifetime(
     /** The call's context without its job: its dispatcher's clock runs T1. */
     private val callTimers: CoroutineContext = callContext.minusKey(Job)
     private val track: WebSocketCallTrack? = data.attributes.getOrNull(WebSocketCallTrackKey)
+
+    /** The clock of the waits: the one their timers run on ([callTimers], [runHandlers]). */
+    val time: TimeSource = track?.sessions?.seams?.time ?: TimeSource.Monotonic
     private val events: EngineEvents? = track?.events
 
     /** The engine's in-flight job of the call stays incomplete until this completes, after the end handlers. */
@@ -298,7 +305,7 @@ internal class WebSocketLifetime(
      */
     private val ownEndAt = kotlin.concurrent.atomics.AtomicLong(UNSET) // milliseconds since [epoch]
 
-    private val epoch = TimeSource.Monotonic.markNow()
+    private val epoch = time.markNow()
 
     private fun ownEndDeadline(discardsUnread: Boolean): Long {
         ownEndAt.load().takeIf { it != UNSET }?.let { return it }
@@ -539,7 +546,7 @@ internal class WebSocketLifetime(
      */
     private fun claimClose(close: Frame.Close): Frame.Close? {
         if (!ownClose.compareAndSet(false, true)) return null
-        ownCloseAt.store(TimeSource.Monotonic.markNow())
+        ownCloseAt.store(time.markNow())
         boundByCloseWait()
         ownCloseHook()
         val reason = close.readReason()
@@ -653,7 +660,7 @@ internal class WebSocketLifetime(
     }
 
     private fun end(cause: Throwable?) {
-        endedAt.store(TimeSource.Monotonic.markNow())
+        endedAt.store(time.markNow())
         val handlers =
             lock.withLock {
                 endCause = cause
@@ -672,7 +679,9 @@ internal class WebSocketLifetime(
         // Every handler runs, whatever an earlier one did (a cancellation included: the HTTP/3 pool entry is released
         // after the stream's end); all of them within two close waits (T2, then a transport's wait after its own close),
         // so none can keep the engine's cleanup waiting
-        GlobalScope.launch(Dispatchers.Unconfined + CoroutineName("kuicksilver-websocket-end"), start = CoroutineStart.ATOMIC) {
+        // (a test's: on its dispatcher, whose clock their waits then run on)
+        val on = track?.sessions?.seams?.dispatcher ?: Dispatchers.Unconfined
+        GlobalScope.launch(on + CoroutineName("kuicksilver-websocket-end"), start = CoroutineStart.ATOMIC) {
             try {
                 var left = handlers
                 withTimeoutOrNull(2 * closeWaitMillis) {

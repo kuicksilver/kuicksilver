@@ -18,8 +18,8 @@ import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
-import io.kuicksilver.quic.clockForTest
 import io.kuicksilver.tls.Certificate
+import io.kuicksilver.tls.RuntimeSeams
 import io.kuicksilver.tls.TlsConfig
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
@@ -35,8 +35,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.io.readByteArray
 import kotlin.concurrent.Volatile
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -212,16 +215,15 @@ internal class QuicPair private constructor(
     companion object {
         /**
          * [df]: the sockets set Don't Fragment, so DPLPMTUD raises the path MTU above 1200 (the network has no limit).
-         * [dispatcher]: both endpoints' loops run on it (a test's, whose virtual time their waits then take). [clock]: the
-         * time they read, in nanoseconds, the same virtual one. [preferredAddress]: the server's (RFC 9000 section 9.6).
+         * [seams]: a test's dispatcher and its (virtual) time, for both endpoints. [preferredAddress]: the server's (RFC 9000
+         * section 9.6).
          */
         suspend fun open(
             serverQuic: QuicConfig = QuicConfig.Default,
             df: Boolean = false,
             serverQlog: io.kuicksilver.quic.QlogSink? = null,
             clientQlog: io.kuicksilver.quic.QlogSink? = null,
-            dispatcher: kotlinx.coroutines.CoroutineDispatcher? = null,
-            clock: (() -> Long)? = null,
+            seams: RuntimeSeams? = null,
             preferredAddress: io.kuicksilver.quic.PreferredAddress? = null,
             serverLogger: io.kuicksilver.quic.KuicksilverLogger? = null,
         ): QuicPair {
@@ -229,8 +231,10 @@ internal class QuicPair private constructor(
             val caps = if (df) IoCapabilities(false, false, 1, false, true, 1) else IoCapabilities.Portable
             val a = net.open(InetSocketAddress("10.0.0.1", 1111), caps)
             val b = net.open(InetSocketAddress("10.0.0.2", 443), caps)
+            val context = seams ?: EmptyCoroutineContext
             val server =
-                QuicEndpoint.bind(
+                bind(
+                    context,
                     b.localAddress,
                     QuicEndpointConfig
                         .Builder()
@@ -245,14 +249,14 @@ internal class QuicPair private constructor(
                             runtime {
                                 crypto = NullCryptoProvider
                                 io = { at -> if (at == b.localAddress) b else net.open(at, caps) }
-                                this.dispatcher = dispatcher
                             }
                             observability { qlog = serverQlog }
                             if (serverLogger != null) observability { logger = serverLogger }
                         }.build(),
                 )
             val client =
-                QuicEndpoint.bind(
+                bind(
+                    context,
                     a.localAddress,
                     QuicEndpointConfig
                         .Builder()
@@ -260,14 +264,18 @@ internal class QuicPair private constructor(
                             runtime {
                                 crypto = NullCryptoProvider
                                 io = { a }
-                                this.dispatcher = dispatcher
                             }
                             observability { qlog = clientQlog }
                         }.build(),
                 )
-            clock?.let { listOf(server, client).forEach { e -> e.clockForTest(it) } }
             return QuicPair(server, client, net)
         }
+
+        private suspend fun bind(
+            context: CoroutineContext,
+            at: InetSocketAddress,
+            config: QuicEndpointConfig,
+        ): QuicEndpoint = withContext(context) { QuicEndpoint.bind(at, config) }
     }
 }
 
@@ -294,12 +302,11 @@ internal class H3Pair(
             serverQlog: io.kuicksilver.quic.QlogSink? = null,
             clientQlog: io.kuicksilver.quic.QlogSink? = null,
             // as in QuicPair.open; the sessions run on H3Session.dispatcherForTest (runtime.virtualTest sets both)
-            dispatcher: kotlinx.coroutines.CoroutineDispatcher? = null,
-            clock: (() -> Long)? = null,
+            seams: RuntimeSeams? = null,
             preferredAddress: io.kuicksilver.quic.PreferredAddress? = null,
             serverLogger: io.kuicksilver.quic.KuicksilverLogger? = null,
         ): H3Pair {
-            val q = QuicPair.open(serverQuic, df, serverQlog, clientQlog, dispatcher, clock, preferredAddress, serverLogger)
+            val q = QuicPair.open(serverQuic, df, serverQlog, clientQlog, seams, preferredAddress, serverLogger)
             val (c, s) = q.connect(clientQuic)
             return coroutineScope {
                 val server = async { Http3Connection.server(s, serverSettings) }

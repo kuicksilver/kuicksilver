@@ -10,20 +10,27 @@ import io.ktor.server.application.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.utils.io.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.milliseconds
+
+/** Kuicksilver: told of each request the routes below hold, once it is there (a stream: once its first byte left). */
+@Volatile internal var timeoutRequests: Channel<Unit>? = null
 
 internal fun Application.timeoutTest() {
     routing {
         route("/timeout") {
             head("/with-delay") {
                 val delay = call.parameters["delay"]!!.toLong()
+                timeoutRequests?.trySend(Unit)
                 delay(delay.milliseconds)
                 call.respond(HttpStatusCode.OK)
             }
 
             get("/with-delay") {
                 val delay = call.parameters["delay"]!!.toLong()
+                timeoutRequests?.trySend(Unit)
                 delay(delay.milliseconds)
                 call.respondText { "Text" }
             }
@@ -39,6 +46,7 @@ internal fun Application.timeoutTest() {
                             for (offset in response.indices) {
                                 channel.writeFully(response, offset, offset + 1)
                                 channel.flush()
+                                if (offset == 0) timeoutRequests?.trySend(Unit)
                                 delay(delay.milliseconds)
                             }
                         }
@@ -55,11 +63,13 @@ internal fun Application.timeoutTest() {
                     } else {
                         "/timeout/with-redirect?delay=$delay&count=${count - 1}"
                     }
+                timeoutRequests?.trySend(Unit)
                 delay(delay.milliseconds)
                 call.respondRedirect(url)
             }
 
             post("/slow-read") {
+                timeoutRequests?.trySend(Unit)
                 val buffer = ByteArray(1024 * 1024)
                 val input = call.request.receiveChannel()
                 var count = 0

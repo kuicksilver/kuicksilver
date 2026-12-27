@@ -129,6 +129,8 @@ internal class H3StallMonitor(
     private val conn: Http3Connection,
     private val settings: StallSettings,
     private val clock: () -> Long,
+    /** The clock of [brokenAlone]'s wait: the engine's. */
+    private val time: kotlin.time.TimeSource,
     /**
      * With the stall and, for each key (`origin|alternative`) of the requests that watched the connection then, whether
      * TCP reaches the origin ([watch]).
@@ -287,8 +289,7 @@ internal class H3StallMonitor(
         tcpReaches: suspend () -> Boolean,
     ): Boolean {
         val asked =
-            kotlin.time.TimeSource.Monotonic
-                .markNow()
+            time.markNow()
         if (withTimeoutOrNull(within) { tcpReaches() } != true) return false
         val connecting = asked.elapsedNow()
         val atOnce = connecting <= AT_ONCE

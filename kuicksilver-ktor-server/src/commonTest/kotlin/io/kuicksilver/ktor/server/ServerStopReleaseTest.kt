@@ -14,10 +14,13 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.http3Request
+import io.kuicksilver.ktor.server.contract.skipTest
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.quic.qlog.AsyncQlogSink
+import io.kuicksilver.testkit.steppedTest
+import io.kuicksilver.tls.RuntimeSeams
 import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -100,10 +103,23 @@ class ServerStopReleaseTest {
         preparing: () -> Unit = {},
         releaseWait: Duration = 20.seconds,
         stop: suspend (Server) -> Unit,
-    ) = h3ServerTest {
+    ) = h3ServerTest { stoppedServer(slow, sink, loops, log, preparing, releaseWait, null, stop) }
+
+    /** [stopped], in a test of its own; with [seams] the server's deadlines are the test's to pass. */
+    private suspend fun stoppedServer(
+        slow: SlowSink,
+        sink: QlogSink = slow,
+        loops: Int = 1,
+        log: CapturedLog? = null,
+        preparing: () -> Unit = {},
+        releaseWait: Duration = 20.seconds,
+        seams: RuntimeSeams?,
+        stop: suspend (Server) -> Unit,
+    ) {
         val inHandler = CompletableDeferred<Unit>()
         val (server, port) =
             tlsServer(configure = {
+                seamsForTest = seams
                 http3 { endpoint { this.loops = loops } }
                 observability { qlog = sink }
             }, log = log) {
@@ -148,14 +164,25 @@ class ServerStopReleaseTest {
         assertEquals(opened.value, closed.value, "the traces closed when the stop returned")
     }
 
-    @Test fun aStopThatRanOutHasReleasedThePort() =
-        SlowSink().let { sink ->
-            stopped(sink) {
-                it.stopSuspend(100, 5_000)
-                sink.assertClosed()
-                assertTrue(it.engine.stopWasForcedForTest)
+    @Test fun aStopThatRanOutHasReleasedThePort() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        steppedTest {
+            val sink = SlowSink()
+            stoppedServer(sink, seams = seams) {
+                coroutineScope {
+                    val stop = async { it.engine.stopSuspend(10_000, 50_000) }
+                    clock.awaitTimer(10.seconds, count = 2) // the stop's own grace period, and its HTTP/3 endpoint's
+                    clock.advanceOverSeveral(10.seconds) // over a 5 s one of the server's too
+                    val over = clock.time.markNow()
+                    pollsPass { stop.await() }
+                    val more = over.elapsedNow() // only polls pass, though the timeout leaves it 40 s more
+                    assertTrue(more < 5.seconds, "the stop took $more after its grace period")
+                    sink.assertClosed()
+                    assertTrue(it.engine.stopWasForcedForTest)
+                }
             }
         }
+    }
 
     @Test fun aStopThatRanOutHasReleasedThePortOfSeveralLoops() =
         SlowSink().let { sink ->

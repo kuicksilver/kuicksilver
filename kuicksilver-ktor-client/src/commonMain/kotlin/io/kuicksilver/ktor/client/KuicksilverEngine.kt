@@ -238,8 +238,7 @@ internal class KuicksilverEngine(
      * for all of them (a source that says nothing, offline or without replay, delays no request past it). Internal for tests.
      */
     internal var firstNetworkDeadline: kotlin.time.TimeMark =
-        kotlin.time.TimeSource.Monotonic
-            .markNow() + FIRST_NETWORK_WAIT
+        config.time.markNow() + FIRST_NETWORK_WAIT
 
     /** Requests that waited for [firstFollowedNetwork]; internal for tests. */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -569,7 +568,7 @@ internal class KuicksilverEngine(
     private var closed = false
 
     /** The WebSocket sessions not ended yet: [close] ends their waits for the server at once (WebSocketLifetime.hurry). */
-    internal val webSockets = WebSocketSessions()
+    internal val webSockets = WebSocketSessions(config.seamsForTest)
 
     override fun close() {
         closed = true
@@ -2142,7 +2141,7 @@ internal class KuicksilverEngine(
         val openHttp3 = if (quic && !webSocket) h3.openTarget(originKey(url), altUsed, udpProxy) else null
         if (openHttp3?.isAlternative == true) overOpen(openHttp3)?.let { return it }
         val openToOrigin = openHttp3?.takeUnless { it.isAlternative }
-        var phase = ConnectBudget.recordsPhase(connectTimeout)
+        var phase = ConnectBudget.recordsPhase(config.time, connectTimeout)
 
         suspend fun resolutions(besideOpen: Boolean) =
             awaitResolutions(
@@ -2171,7 +2170,7 @@ internal class KuicksilverEngine(
                 }
             }
             // the time that attempt took is not the records phase's
-            phase = ConnectBudget.recordsPhase(connectTimeout)
+            phase = ConnectBudget.recordsPhase(config.time, connectTimeout)
             resolved = resolved ?: resolutions(false)
         }
         val (origin, altResolution) = resolved!!
@@ -2461,7 +2460,7 @@ internal class KuicksilverEngine(
             }
         if (open?.isAlternative == true) overOpen(open)?.let { return it }
         val openToOrigin = open?.takeUnless { it.isAlternative }
-        var phase = ConnectBudget.recordsPhase(config.connectTimeout)
+        var phase = ConnectBudget.recordsPhase(config.time, config.connectTimeout)
         val secure = config.network.httpsRecords.isSecure()
 
         suspend fun resolutions(besideOpen: Boolean) =
@@ -2479,7 +2478,7 @@ internal class KuicksilverEngine(
         var resolved = resolutions(openToOrigin != null)
         if (openToOrigin != null && (resolved == null || (resolved.first is HttpsResolution.Failed && secure))) {
             overOpen(openToOrigin)?.let { return it }
-            phase = ConnectBudget.recordsPhase(config.connectTimeout)
+            phase = ConnectBudget.recordsPhase(config.time, config.connectTimeout)
             resolved = resolved ?: resolutions(false)
         }
         val (origin, _) = resolved!!
@@ -2722,8 +2721,7 @@ internal class KuicksilverEngine(
         val alt = "${t.host}:${t.port}"
         // the connect timeout the handshake starts covers the SETTINGS wait of a WebSocket too
         val deadline =
-            kotlin.time.TimeSource.Monotonic
-                .markNow() + data.connectTimeoutMillis(config).milliseconds
+            config.time.markNow() + data.connectTimeoutMillis(config).milliseconds
         val existing = h3.existing(t)
         val rtts = rtts // as in raced
         val attempt = h3.newAttempt()

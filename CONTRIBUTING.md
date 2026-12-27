@@ -160,6 +160,7 @@ python3 tools/check/test-discovery.py                            # every @Test c
 python3 tools/check/test-bytecode.py                             # the same in the compiled JVM test classes (after compileTestKotlinJvm)
 python3 tools/check/test-count.py                                # every test is listed in test-count.lock (--update after an intended change)
 python3 tools/check/test-sleeps.py                               # sleeps in tests may only go down (test-sleeps.lock, --update lowers it)
+python3 tools/check/real-time.py                                 # no new clock or dispatcher a test cannot replace (clock-sites.lock, real-time.lock); --update lowers them
 python3 tools/check/env-apis.py                                  # no host-name lookup in library or test code (counted in env-apis.allow)
 bash tools/check/commit-msg.sh --range main..HEAD                # a conventional type in every commit subject of the branch; cited hashes in its history
 bash tools/check/guide-sync.sh                                   # the guides' code samples match their GuideSamplesTest blocks, Module.md's its samples/ functions
@@ -300,7 +301,9 @@ request without such tests is not merged. The tests run in the automated suites 
   (`CHECK(ok, "negative_<what>: ...")`, a `SECTION`, an `EXPECT_FAIL`, a table row). The check works the other way too:
   a name the threat model lists is a test, or it says `(no test yet: ...)`.
 - **Determinism, no sleeps.** Do not wait with `sleep` or `delay` for something to happen. Use virtual time
-  (`kotlinx-coroutines-test`, the sans-IO core takes time as a parameter), the network simulator in
+  (`virtualTest` of `kuicksilver-testkit`: components over in-memory networks, whose deadlines pass by themselves; the
+  sans-IO core takes time as a parameter), a clock the test moves (`steppedTest` of the same module: engines with real
+  sockets), the network simulator in
   `kuicksilver-testing` (seeded and reproducible), `MemoryNetwork` for in-memory UDP, or wait for an explicit event with
   a generous timeout. A new test never uses `delay()` (or `Thread.sleep`) as synchronization, that is, to let another
   coroutine, thread or the peer get somewhere first: it waits on the event itself, a `CompletableDeferred` completed

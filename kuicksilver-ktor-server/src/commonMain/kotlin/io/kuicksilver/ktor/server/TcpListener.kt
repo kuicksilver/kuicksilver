@@ -81,7 +81,6 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 
 internal class TcpServer(
     val rootJob: Job,
@@ -418,7 +417,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                 return@acceptLoop
                             }
                             // the request-head deadline of the first request counts from here, the TLS handshake included
-                            val accepted = TimeSource.Monotonic.markNow()
+                            val accepted = time.markNow()
                             client.setCloseTimeout(null) // the engine bounds the close (closeWithin), on progress
                             // a stop between accept() and here leaves the scope cancelled: the coroutine still starts and
                             // aborts the socket, which releases its slot (a plain launch never ran, nor its finally)
@@ -621,6 +620,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                             windingDown = {
                                                 (sock as? io.kuicksilver.ktor.network.TlsSocket)?.tls?.recordLimitNear?.isCompleted == true
                                             },
+                                            closesInStages = sock is io.kuicksilver.ktor.network.TlsSocket,
                                         )
                                     // the socket's close ends the output only once the pipeline's writer has ended (stopH1Writer
                                     // below), and a close out of that order fails it without the move (a cut response)

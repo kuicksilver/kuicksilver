@@ -8,6 +8,7 @@ import io.kuicksilver.http3.H3Pair
 import io.kuicksilver.http3.Http3Settings
 import io.kuicksilver.http3.QuicPair
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.tls.RuntimeSeams
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -36,13 +37,13 @@ internal class VirtualTime(
     val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val open = ArrayList<AutoCloseable>()
 
-    /** The endpoints' clock, in nanoseconds: the virtual time, from a start above zero. */
-    private val clock = { 2_000_000_000L + scheduler.currentTime * 1_000_000 }
+    /** The endpoints' dispatcher and clock: the virtual time. */
+    private val seams = RuntimeSeams(dispatcher, scheduler.timeSource)
 
     /** No idle timeout: a test that lets minutes pass is not about it. */
     private val quic = quicConfig { maxIdleTimeout = null }
 
-    fun quicPair(): QuicPair = now { QuicPair.open(quic, dispatcher = dispatcher, clock = clock) }.also { open += it }
+    fun quicPair(): QuicPair = now { QuicPair.open(quic, seams = seams) }.also { open += it }
 
     /** A client's and the server's connection of [pair]. */
     fun connect(pair: QuicPair) = now { pair.connect(quic) }
@@ -52,7 +53,7 @@ internal class VirtualTime(
         serverSettings: Http3Settings = Http3Settings.Default,
     ): H3Pair =
         now {
-            H3Pair.open(clientSettings, serverSettings, serverQuic = quic, clientQuic = quic, dispatcher = dispatcher, clock = clock)
+            H3Pair.open(clientSettings, serverSettings, serverQuic = quic, clientQuic = quic, seams = seams)
         }.also { open += it }
 
     /** Closed with the test, in the reverse order. */

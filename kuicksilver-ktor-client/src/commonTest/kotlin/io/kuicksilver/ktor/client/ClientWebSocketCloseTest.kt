@@ -389,7 +389,7 @@ class ClientWebSocketCloseTest {
                     testClient(block = { install(WebSockets) }).use { c ->
                         (c.engine as KuicksilverEngine).h1.webSocketClosingForTest = {
                             seen += it
-                            hooks.trySend(it)
+                            if (it != "in T2") hooks.trySend(it) // that the bound of its wait is armed is no step of the close
                         }
                         (c.engine as KuicksilverEngine).h1.webSocketEndForTest = { end, why -> ends += "$end ($why)" }
                         var conn: io.kuicksilver.ktor.client.h1.H1Connection? = null

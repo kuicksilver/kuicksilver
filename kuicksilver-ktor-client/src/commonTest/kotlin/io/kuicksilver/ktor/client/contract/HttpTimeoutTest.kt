@@ -77,7 +77,7 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
 
     @Test
     fun testWithExternalTimeout() =
-        clientTests(except(ENGINES_WITHOUT_REQUEST_TIMEOUT)) {
+        clientTests(except(ENGINES_WITHOUT_REQUEST_TIMEOUT), stepped = true) {
             config {
                 install(HttpTimeout)
             }
@@ -91,8 +91,10 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
                     }
 
                 assertFailsWith<TimeoutCancellationException> {
-                    withTimeout(500.milliseconds) {
-                        client.request(requestBuilder).body<String>()
+                    passing(500) {
+                        withTimeout(500.milliseconds) {
+                            client.request(requestBuilder).body<String>()
+                        }
                     }
                 }
 
@@ -115,7 +117,7 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
 
     @Test
     fun testHeadWithTimeout() =
-        clientTests(except(ENGINES_WITHOUT_REQUEST_TIMEOUT)) {
+        clientTests(except(ENGINES_WITHOUT_REQUEST_TIMEOUT), stepped = true) {
             config {
                 install(HttpTimeout) {
                     requestTimeoutMillis = 500
@@ -124,7 +126,9 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
 
             test { client ->
                 assertFailsWith<HttpRequestTimeoutException> {
-                    client.head("$TEST_URL/with-delay?delay=2000")
+                    passing(500) {
+                        client.head("$TEST_URL/with-delay?delay=2000")
+                    }
                 }
             }
         }
@@ -237,7 +241,7 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
 
     @Test
     fun testGetRequestTimeoutWithSeparateReceive() =
-        clientTests(except("Js"), retries = 5) {
+        clientTests(except("Js"), retries = 5, stepped = true) {
             config {
                 install(HttpTimeout) { requestTimeoutMillis = 3000 }
             }
@@ -251,7 +255,9 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
                         }.body<ByteReadChannel>()
 
                 assertFailsWith<CancellationException> {
-                    response.readLine()
+                    passing(3000, asks = false) {
+                        response.readLine()
+                    }
                 }
             }
         }
@@ -261,6 +267,7 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
         clientTests(
             except(ENGINES_WITHOUT_REQUEST_TIMEOUT, "Js", "Darwin", "DarwinLegacy"),
             retries = 3,
+            stepped = true,
         ) {
             config {
                 install(HttpTimeout)
@@ -276,7 +283,9 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
                             timeout { requestTimeoutMillis = 1000 }
                         }.body<ByteReadChannel>()
                 assertFailsWith<CancellationException> {
-                    response.readLine()
+                    passing(1000, asks = false) {
+                        response.readLine()
+                    }
                 }
             }
         }
@@ -285,6 +294,7 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
     fun testGetAfterTimeout() =
         clientTests(
             except(ENGINES_WITHOUT_REQUEST_TIMEOUT, "Js", "Darwin", "DarwinLegacy", "Curl"),
+            stepped = true,
         ) {
             config {
                 install(HttpTimeout)
@@ -292,10 +302,12 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
 
             test { client ->
                 assertFailsWith<HttpRequestTimeoutException> {
-                    client
-                        .get("$TEST_URL/with-stream?delay=10000") {
-                            timeout { requestTimeoutMillis = 1000 }
-                        }.bodyAsText()
+                    passing(1000) {
+                        client
+                            .get("$TEST_URL/with-stream?delay=10000") {
+                                timeout { requestTimeoutMillis = 1000 }
+                            }.bodyAsText()
+                    }
                 }
                 val result =
                     client
@@ -329,36 +341,40 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
 
     @Test
     fun testGetStreamRequestTimeout() =
-        clientTests(except(ENGINES_WITHOUT_REQUEST_TIMEOUT, "Curl")) {
+        clientTests(except(ENGINES_WITHOUT_REQUEST_TIMEOUT, "Curl"), stepped = true) {
             config {
                 install(HttpTimeout) { requestTimeoutMillis = 1000 }
             }
 
             test { client ->
                 assertFailsWith<IOException> {
-                    client
-                        .get("$TEST_URL/with-stream") {
-                            parameter("delay", 4000)
-                        }.body<ByteArray>()
+                    passing(1000) {
+                        client
+                            .get("$TEST_URL/with-stream") {
+                                parameter("delay", 4000)
+                            }.body<ByteArray>()
+                    }
                 }
             }
         }
 
     @Test
     fun testGetStreamRequestTimeoutPerRequestAttributes() =
-        clientTests {
+        clientTests(stepped = true) {
             config {
                 install(HttpTimeout)
             }
 
             test { client ->
                 assertFailsWith<IOException> {
-                    client
-                        .get("$TEST_URL/with-stream") {
-                            parameter("delay", 400)
+                    passing(1000) {
+                        client
+                            .get("$TEST_URL/with-stream") {
+                                parameter("delay", 400)
 
-                            timeout { requestTimeoutMillis = 1000 }
-                        }.body<ByteArray>()
+                                timeout { requestTimeoutMillis = 1000 }
+                            }.body<ByteArray>()
+                    }
                 }
             }
         }
@@ -449,18 +465,20 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
 
     @Test
     fun testRedirectRequestTimeoutOnSecondStep() =
-        clientTests(except(ENGINES_WITHOUT_REQUEST_TIMEOUT)) {
+        clientTests(except(ENGINES_WITHOUT_REQUEST_TIMEOUT), stepped = true) {
             config {
                 install(HttpTimeout) { requestTimeoutMillis = 400 }
             }
 
             test { client ->
                 assertFailsWith<HttpRequestTimeoutException> {
-                    client
-                        .get("$TEST_URL/with-redirect") {
-                            parameter("delay", 500)
-                            parameter("count", 5)
-                        }.body<String>()
+                    passing(400) {
+                        client
+                            .get("$TEST_URL/with-redirect") {
+                                parameter("delay", 500)
+                                parameter("count", 5)
+                            }.body<String>()
+                    }
                 }
             }
         }
@@ -469,6 +487,7 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
     fun testRedirectRequestTimeoutOnSecondStepPerRequestAttributes() =
         clientTests(
             except(ENGINES_WITHOUT_REQUEST_TIMEOUT),
+            stepped = true,
         ) {
             config {
                 install(HttpTimeout)
@@ -476,13 +495,15 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
 
             test { client ->
                 assertFailsWith<HttpRequestTimeoutException> {
-                    client
-                        .get("$TEST_URL/with-redirect") {
-                            parameter("delay", 500)
-                            parameter("count", 5)
+                    passing(400) {
+                        client
+                            .get("$TEST_URL/with-redirect") {
+                                parameter("delay", 500)
+                                parameter("count", 5)
 
-                            timeout { requestTimeoutMillis = 400 }
-                        }.body<String>()
+                                timeout { requestTimeoutMillis = 400 }
+                            }.body<String>()
+                    }
                 }
             }
         }
@@ -506,17 +527,19 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
 
     @Test
     fun testSocketTimeoutRead() =
-        clientTests(except(ENGINES_WITHOUT_SOCKET_TIMEOUT, "native:CIO"), retries = 5) {
+        clientTests(except(ENGINES_WITHOUT_SOCKET_TIMEOUT, "native:CIO"), retries = 5, stepped = true) {
             config {
                 install(HttpTimeout) { socketTimeoutMillis = 1000 }
             }
 
             test { client ->
                 assertFailsWith<IOException> {
-                    client
-                        .get("$TEST_URL/with-stream") {
-                            parameter("delay", 5000)
-                        }.body<String>()
+                    stalling(1000) {
+                        client
+                            .get("$TEST_URL/with-stream") {
+                                parameter("delay", 5000)
+                            }.body<String>()
+                    }
                 }
             }
         }
@@ -525,6 +548,7 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
     fun testSocketTimeoutReadPerRequestAttributes() =
         clientTests(
             except(ENGINES_WITHOUT_SOCKET_TIMEOUT, "native:CIO", "Apache5"),
+            stepped = true,
         ) {
             config {
                 install(HttpTimeout)
@@ -532,12 +556,14 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
 
             test { client ->
                 assertFailsWith<IOException> {
-                    client
-                        .get("$TEST_URL/with-stream") {
-                            parameter("delay", 5000)
+                    stalling(1000) {
+                        client
+                            .get("$TEST_URL/with-stream") {
+                                parameter("delay", 5000)
 
-                            timeout { socketTimeoutMillis = 1000 }
-                        }.body<String>()
+                                timeout { socketTimeoutMillis = 1000 }
+                            }.body<String>()
+                    }
                 }
             }
         }
@@ -547,6 +573,7 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
         clientTests(
             except(ENGINES_WITHOUT_SOCKET_TIMEOUT, "Android", "native:CIO", "web:CIO", "WinHttp", "DarwinLegacy"),
             retries = 5,
+            stepped = true,
         ) {
             config {
                 install(HttpTimeout) { socketTimeoutMillis = 1000 }
@@ -554,7 +581,9 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
 
             test { client ->
                 assertFailsWith<SocketTimeoutException> {
-                    client.post("$TEST_URL/slow-read") { setBody(makeString(4 * 1024 * 1024)) }
+                    stalling(1000) {
+                        client.post("$TEST_URL/slow-read") { setBody(makeString(4 * 1024 * 1024)) }
+                    }
                 }
             }
         }
@@ -563,6 +592,7 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
     fun testSocketTimeoutWriteFailOnWritePerRequestAttributes() =
         clientTests(
             except(ENGINES_WITHOUT_SOCKET_TIMEOUT, "Android", "Apache5", "native:CIO", "web:CIO", "WinHttp"),
+            stepped = true,
         ) {
             config {
                 install(HttpTimeout)
@@ -570,9 +600,11 @@ class HttpTimeoutTest : ClientLoader(timeout = 30.seconds) {
 
             test { client ->
                 assertFailsWith<SocketTimeoutException> {
-                    client.post("$TEST_URL/slow-read") {
-                        setBody(makeString(4 * 1024 * 1024))
-                        timeout { socketTimeoutMillis = 500 }
+                    stalling(500) {
+                        client.post("$TEST_URL/slow-read") {
+                            setBody(makeString(4 * 1024 * 1024))
+                            timeout { socketTimeoutMillis = 500 }
+                        }
                     }
                 }
             }

@@ -33,12 +33,14 @@ import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.network.websocket.PerMessageDeflate
 import io.kuicksilver.ktor.network.websocket.perMessageDeflate
+import io.kuicksilver.ktor.server.h1.lingerForTest
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitSendStopped
+import io.kuicksilver.testkit.steppedTest
 import io.kuicksilver.tls.TlsConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -83,6 +85,9 @@ class ServerWebSocketCloseOrderTest {
     /** A Close frame of the client's: masked (RFC 6455 section 5.3), key 0, code 1000. */
     private val clientClose = byteArrayOf(0x88.toByte(), 0x82.toByte(), 0, 0, 0, 0, 0x03, 0xE8.toByte())
 
+    /** An empty Ping of the client's: masked, key 0. */
+    private val clientPing = byteArrayOf(0x89.toByte(), 0x80.toByte(), 0, 0, 0, 0)
+
     /** Reads one frame of the server's (unmasked) from [input]; returns its opcode. */
     private suspend fun readServerFrame(input: ByteReadChannel): Int {
         val b0 = input.readByte().toInt() and 0xff
@@ -99,13 +104,14 @@ class ServerWebSocketCloseOrderTest {
     /**
      * A raw TLS client that never sends close_notify (nor a FIN) after the closing handshake: the server's close_notify
      * comes, and its TCP FIN right after it, within [FIN_WITHIN], not after the server's wait for the client's
-     * close_notify, stretched here to [PEER_WAIT] (3 s otherwise) so the two are three times apart. Before, the FIN waited
-     * for that close_notify, or for that wait.
+     * close_notify, stretched here to [PEER_WAIT] (3 s otherwise) so the two are three times apart, nor after the pipeline's
+     * linger, stretched to as much (2 s otherwise). Before, the FIN waited for that close_notify, or for one of the two.
      */
     private fun tlsFinComesAtOnce(path: String) =
         serverTest {
             val (server, port) = tlsServer(configure = { tlsCloseTimeoutForTest = PEER_WAIT }) { routes() }
             val selector = SelectorManager(Dispatchers.IO)
+            lingerForTest = PEER_WAIT
             try {
                 coroutineScope {
                     val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
@@ -142,12 +148,14 @@ class ServerWebSocketCloseOrderTest {
                     tls.input.discard()
                     assertNull(tls.input.closedCause, "the server's close_notify")
                     val finAt = withTimeout(PEER_WAIT * 2) { fin.await() }
+                    assertNull(socketIn.closedCause, "the server's end is a FIN, not a reset")
                     val took = finAt - closeSent
                     assertTrue(took < FIN_WITHIN, "the server's FIN came $took after the closing handshake")
                     tls.close()
                     socket.close()
                 }
             } finally {
+                lingerForTest = null
                 selector.close()
                 server.stop(100, 500)
             }
@@ -160,8 +168,8 @@ class ServerWebSocketCloseOrderTest {
      * wait. Before, the HTTP/1.1 server's held end ignored the stop.
      */
     @Test fun negative_h1StopReleasesTheEndHeldForPongs() =
-        serverTest {
-            val (server, port) = tlsServer { routes() }
+        steppedTest {
+            val (server, port) = tlsServer(configure = { seamsForTest = seams }) { routes() }
             val selector = SelectorManager(Dispatchers.IO)
             var stopped = false
             try {
@@ -182,22 +190,22 @@ class ServerWebSocketCloseOrderTest {
                     assertTrue(tls.input.readLine(LineEnding.Lenient)!!.startsWith("HTTP/1.1 101"))
                     while (tls.input.readLine(LineEnding.Lenient)!!.isNotEmpty()) continue
                     assertEquals(8, readServerFrame(tls.input), "the server's Close")
+                    clock.awaitTimer(CLOSE_WAIT) // the end is held
+                    tls.output.writeFully(clientPing)
+                    tls.output.flush()
+                    assertEquals(10, readServerFrame(tls.input), "a Pong, and no close_notify before it")
                     val end = async { runCatching { tls.input.discard() } }
-                    assertNull(withTimeoutOrNull(SLOW_CLIENT) { end.await() }, "the end is held: no close_notify yet")
-                    val started = TimeSource.Monotonic.markNow()
-                    val stop = launch(Dispatchers.IO) { server.stop(10_000, 20_000) }
-                    withTimeout(10.seconds) { end.await() }
-                    val took = started.elapsedNow()
+                    val stop = launch(Dispatchers.IO) { server.stopSuspend(10_000, 20_000) }
+                    end.await() // with all of the close wait to come: the clock stands still
                     assertNull(tls.input.closedCause, "the server's close_notify: the held end went in order")
-                    assertTrue(took < 3.seconds, "the server's end took $took after the stop, the close wait is 5 s")
                     tls.close()
                     socket.close()
-                    withTimeout(10.seconds) { stop.join() }
+                    pollsPass { stop.join() }
                     stopped = true
                 }
             } finally {
                 selector.close()
-                if (!stopped) server.stop(100, 500)
+                if (!stopped) pollsPass { server.stopSuspend(0, 0) }
             }
         }
 
@@ -863,6 +871,9 @@ class ServerWebSocketCloseOrderTest {
     private companion object {
         /** How long the slow clients hold their FIN back: a behaviour under test, not a wait. */
         val SLOW_CLIENT = 500.milliseconds
+
+        /** How long the server holds its end for Pongs. */
+        val CLOSE_WAIT = 5.seconds
 
         /** The server's wait for the client's close_notify in the TLS tests (its own is 3 s): the slow path, made long. */
         val PEER_WAIT = 30.seconds

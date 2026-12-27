@@ -109,6 +109,12 @@ internal class H1Connection(
      * the next response head says `Connection: close` (RFC 9112 section 9.6), and the client goes on with a new connection.
      */
     val windingDown: () -> Boolean = { false },
+    /**
+     * Whether the transport's own close comes in stages (RFC 9112 section 9.6): its write side ends at once, and what the
+     * client still sends is read and dropped after that (a TLS socket's does, `TlsSocket.close`). The pipeline then leaves
+     * the end to that close: its own linger would hold back the FIN, which only the close sends.
+     */
+    val closesInStages: Boolean = false,
 ) {
     /**
      * Set when the pipeline ended because the client took nothing of a response for the send-stall deadline: its close
@@ -386,6 +392,10 @@ internal fun sendStallTimeout(idle: Duration): Duration = maxOf(idle, MIN_SEND_S
 /** How long input after a refused head is read and dropped, so the client sees the refusal rather than a reset. */
 private val LINGER = 2.seconds
 
+/** Test hook: replaces [LINGER], so that a test tells an end that waits for it from one that does not. */
+@kotlin.concurrent.Volatile
+internal var lingerForTest: Duration? = null
+
 /** Test hook: runs once a request head was parsed, still inside its deadline; it gets the connection's input. */
 @kotlin.concurrent.Volatile
 internal var headParsedForTest: (suspend (ByteReadChannel) -> Unit)? = null
@@ -424,6 +434,10 @@ internal var pipelineResponseTakenForTest: (suspend (ByteWriteChannel) -> Unit)?
  */
 @kotlin.concurrent.Volatile
 internal var requestStartForTest: (suspend (ByteReadChannel) -> Unit)? = null
+
+/** Test hook: a request head has started; its deadline answers 408 from here on. */
+@kotlin.concurrent.Volatile
+internal var headStartedForTest: (() -> Unit)? = null
 
 /**
  * Test hook: runs inside the read of a request body that races the handler's end, once the body was read and before
@@ -948,7 +962,9 @@ private fun CoroutineScope.serveH1Requests(
                 }
             }
             inputTaken = true
-            lingerAfterRefusal(connection, draining)
+            // a transport whose own close reads on after its FIN is closed now (RFC 6455 section 5.5.1, of a WebSocket: "The
+            // server MUST close the underlying TCP connection immediately")
+            if (!connection.closesInStages) lingerAfterRefusal(connection, draining)
         }
 
         try {
@@ -1574,7 +1590,7 @@ private suspend fun lingerAfterRefusal(
     draining: Job?,
 ) {
     // an input that fails has ended too: the client went away, and nothing is left to protect the response from
-    withTimeoutOrNull(LINGER) {
+    withTimeoutOrNull(lingerForTest ?: LINGER) {
         if (draining == null) {
             discardToEnd(connection.input)
         } else {
@@ -1703,7 +1719,10 @@ private suspend fun readRequestHeadInTime(
                 // the server stopping ends a connection that is waiting for its next head (h1-client's draining)
                 if (draining != null && !awaitRequestStart(input, draining, readingEnded, firstByteBy)) return@coroutineScope null
                 started = input.skipEmptyLines()
-                if (started) input.checkRequestHead()
+                if (started) {
+                    headStartedForTest?.invoke()
+                    input.checkRequestHead()
+                }
                 // no suspension point between the return and the store
                 parseRequest(input)?.also {
                     parsed.store(it)

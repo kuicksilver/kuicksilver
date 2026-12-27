@@ -35,17 +35,25 @@ import io.kuicksilver.ktor.client.KuicksilverEngineConfig
 import io.kuicksilver.ktor.client.TestCerts
 import io.kuicksilver.ktor.client.quicServerExpected
 import io.kuicksilver.testing.sentinel.LeakSentinel
+import io.kuicksilver.testkit.SteppedClock
+import io.kuicksilver.testkit.SteppedTestScope
+import io.kuicksilver.testkit.steppedTest
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TrustConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import io.kuicksilver.ktor.server.Kuicksilver as KuicksilverServer
 
@@ -184,6 +192,8 @@ abstract class ClientLoader(
         rule: EngineSelectionRule = EngineSelectionRule { true },
         retries: Int = 0,
         timeout: Duration = this.timeout,
+        // Kuicksilver: the client's time is the test's, which moves it with [passing] and [stalling]
+        stepped: Boolean = false,
         block: suspend TestClientBuilder<HttpClientEngineConfig>.() -> Unit,
     ) {
         val failures = ArrayList<Pair<ContractMode, Throwable>>()
@@ -196,8 +206,12 @@ abstract class ClientLoader(
             for (attempt in 0..retries) {
                 last =
                     runCatching {
-                        runBlocking {
-                            withTimeout(timeout) { withContext(Dispatchers.Default.limitedParallelism(1)) { performTest(mode, block) } }
+                        if (stepped) {
+                            steppedTest(timeout) { performTest(mode, block, this) }
+                        } else {
+                            runBlocking {
+                                withTimeout(timeout) { withContext(Dispatchers.Default.limitedParallelism(1)) { performTest(mode, block) } }
+                            }
                         }
                     }.exceptionOrNull()
                 if (last == null) break
@@ -218,12 +232,15 @@ abstract class ClientLoader(
     private suspend fun performTest(
         mode: ContractMode,
         block: suspend TestClientBuilder<HttpClientEngineConfig>.() -> Unit,
+        stepped: SteppedTestScope? = null,
     ) {
         val builder = TestClientBuilder<HttpClientEngineConfig>().apply { block() }
+        builder.stepped = stepped
         repeat(builder.repeatCount) {
             val client =
                 HttpClient(Kuicksilver) {
                     engine {
+                        seamsForTest = stepped?.seams
                         tls { trust = TrustConfig.AnchoredCa(listOf(Certificate(TestCerts.testCa))) }
                         http3 { mode.discovery?.let { discovery = it } ?: run { enabled = false } }
                     }
@@ -256,7 +273,54 @@ class TestClientBuilder<out T : HttpClientEngineConfig>(
     var repeatCount: Int = 1,
     var dumpAfterDelay: Long = -1,
     var concurrency: Int = 1,
-)
+) {
+    /** Kuicksilver: the clock of a `stepped` test. */
+    internal var stepped: SteppedTestScope? = null
+}
+
+/**
+ * Kuicksilver, in a `stepped` test: [block] with [millis] going by once the client waits with exactly that left; the clock stands
+ * still from then on. With [asks] the block makes a request to the `/timeout` routes, and the time passes once it is there.
+ */
+internal suspend fun <T> TestClientBuilder<*>.passing(
+    millis: Long,
+    asks: Boolean = true,
+    block: suspend () -> T,
+): T =
+    onItsClock(asks, block) {
+        awaitTimer(millis.milliseconds)
+        advanceOverSeveral(millis.milliseconds)
+    }
+
+/**
+ * Kuicksilver, in a `stepped` test: [block], whose request comes to a stall. The clock goes on by what a timer of at most
+ * [millis] has left, until the block ends: what still moved starts the socket timeout over.
+ */
+internal suspend fun <T> TestClientBuilder<*>.stalling(
+    millis: Long,
+    block: suspend () -> T,
+): T = onItsClock(true, block) { while (true) advanceOverSeveral(awaitTimerWithin(millis.milliseconds)) }
+
+private suspend fun <T> TestClientBuilder<*>.onItsClock(
+    asks: Boolean,
+    block: suspend () -> T,
+    moves: suspend SteppedClock.() -> Unit,
+): T {
+    val on = checkNotNull(stepped) { "not a stepped test" }
+    val there = Channel<Unit>(Channel.UNLIMITED)
+    timeoutRequests = there
+    return supervisorScope {
+        val running = async(on.seams.dispatcher) { block() }
+        if (asks) there.receive()
+        val mover = launch { on.clock.moves() }
+        try {
+            running.await()
+        } finally {
+            mover.cancel()
+            timeoutRequests = null
+        }
+    }
+}
 
 fun <T : HttpClientEngineConfig> TestClientBuilder<T>.config(block: HttpClientConfig<T>.() -> Unit) {
     config = block

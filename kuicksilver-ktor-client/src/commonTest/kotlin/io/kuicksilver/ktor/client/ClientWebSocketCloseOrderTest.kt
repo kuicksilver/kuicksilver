@@ -33,6 +33,8 @@ import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.testkit.SteppedTestScope
+import io.kuicksilver.testkit.steppedTest
 import io.kuicksilver.tls.TlsConnection
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
@@ -40,17 +42,20 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -336,13 +341,42 @@ class ClientWebSocketCloseOrderTest {
     }
 
     /**
+     * The client's wait for the server, which has [left] of [SILENT_CLOSE_WAIT] (nearly all of it), passes, and not 1 ms less;
+     * [over] gets [event] then. Its bound is armed by then (the hook's "in T2"); that of the client's own Close may be a
+     * moment longer and end first: what the wait has more than it passes as well. The bound of the whole end is far from that.
+     */
+    private suspend fun SteppedTestScope.aCloseWaitPasses(
+        left: Duration,
+        over: Events,
+        event: String,
+    ) {
+        assertTrue(left > SILENT_CLOSE_WAIT.milliseconds / 2, "the wait has $left")
+        val from = clock.time.markNow()
+        val came = launch { over.await(event) }
+        clock.advanceOverSeveral(left - 1.milliseconds)
+        while (true) {
+            val next = async { clock.awaitTimerWithin(SILENT_CLOSE_WAIT.milliseconds / 2) }
+            select {
+                came.onJoin { next.cancel() }
+                next.onJoin {}
+            }
+            if (over.has(event) || came.isCompleted) break
+            val more = next.await()
+            clock.advanceOverSeveral(if (more > 1.milliseconds) more - 1.milliseconds else more)
+        }
+        val waited = from.elapsedNow()
+        assertTrue(over.has(event), "no $event after $waited: ${over.timed.value}")
+        assertTrue(waited >= left, "$event after $waited of $left")
+    }
+
+    /**
      * A server that answers the Close and then never closes: the client closes at T2 ([SILENT_CLOSE_WAIT] here), cleanly
      * (close_notify over TLS, then a FIN, no reset), whichever side closed first.
      */
     private fun silentServerH1(
         tls: Boolean,
         clientFirst: Boolean,
-    ) = clientTest {
+    ) = steppedTest {
         val conns = CompletableDeferred<RawConnection>()
         val hook = Events()
         rawServer(tls, serve = { conn ->
@@ -358,18 +392,22 @@ class ClientWebSocketCloseOrderTest {
             }
             conn.watchEnd()
         }) { port ->
-            testClient(block = { install(WebSockets) }).use { c ->
+            testClient(engine = { seamsForTest = seams }, block = { install(WebSockets) }).use { c ->
                 engine(c).h1.webSocketClosingForTest = { hook += it }
                 engine(c).h1.webSocketCloseWaitMillis = SILENT_CLOSE_WAIT
                 val url = "${scheme(tls)}://127.0.0.1:$port/ws"
-                if (clientFirst) {
-                    c.webSocketSession(url).close(CloseReason(4000, "client bye"))
-                } else {
-                    withTimeout(20.seconds) { c.webSocket(url) { for (f in incoming) continue } }
-                }
-                val conn = conns.await()
-                conn.events.await("client FIN")
-                hook.await("T2")
+                // the session's end asks every few milliseconds whether the kernel took what was written
+                val conn =
+                    pollsPass {
+                        if (clientFirst) {
+                            c.webSocketSession(url).close(CloseReason(4000, "client bye"))
+                        } else {
+                            withTimeout(20.seconds) { c.webSocket(url) { for (f in incoming) continue } }
+                        }
+                        conns.await().also { hook.await("in T2") }
+                    }
+                aCloseWaitPasses(clock.awaitTimerWithin(SILENT_CLOSE_WAIT.milliseconds), hook, "T2") // the polls took some of it
+                pollsPass { conn.events.await("client FIN") }
                 val e = conn.events.all.value
                 assertFalse(conn.events.has("client RST"), "a clean close at T2, not a reset: $e")
                 // over TLS close_notify first (TCP delivers it before the FIN; the server's TLS reads it after its socket did)
@@ -741,7 +779,15 @@ class ClientWebSocketCloseOrderTest {
         clientFirst: Boolean,
         serverEnds: Boolean,
         trailing: Boolean = false,
-    ) = clientTest {
+    ) = if (serverEnds) clientTest { h2Exchange(clientFirst, null, trailing) } else steppedTest { h2Exchange(clientFirst, this, trailing) }
+
+    /** [h2Close]'s; with [silent] the server never ends its side, and the client's waits run on that test's clock. */
+    private suspend fun h2Exchange(
+        clientFirst: Boolean,
+        silent: SteppedTestScope?,
+        trailing: Boolean,
+    ) {
+        val serverEnds = silent == null
         val events = Events()
         val hook = Events()
         val endServer = CompletableDeferred<Unit>()
@@ -776,7 +822,7 @@ class ClientWebSocketCloseOrderTest {
                 kotlinx.coroutines.awaitCancellation()
             },
         ) { port, _ ->
-            testClient(block = { install(WebSockets) }).use { c ->
+            testClient(engine = { seamsForTest = silent?.seams }, block = { install(WebSockets) }).use { c ->
                 engine(c).h1.h2WebSocketClosingForTest = { hook += it }
                 engine(c).h1.webSocketCloseWaitMillis = if (serverEnds) 60_000 else SILENT_CLOSE_WAIT
                 c.get("https://127.0.0.1:$port/")
@@ -787,7 +833,7 @@ class ClientWebSocketCloseOrderTest {
                     withTimeout(20.seconds) { c.webSocket(url) { for (f in incoming) continue } }
                 }
                 hook.await("waiting")
-                if (serverEnds) {
+                if (silent == null) {
                     events.assertClientQuietWhileServerHolds()
                     endServer.complete(Unit)
                     events.await("client END_STREAM")
@@ -800,9 +846,14 @@ class ClientWebSocketCloseOrderTest {
                     assertFalse(events.all.value.any { it.startsWith("client RST") }, "${events.timed.value}")
                 } else {
                     // T2: END_STREAM first, the reset (CANCEL) only one close wait later
+                    val wait = SILENT_CLOSE_WAIT.milliseconds
+                    hook.await("in T2")
+                    silent.clock.awaitTimer(wait)
+                    silent.aCloseWaitPasses(wait, hook, "T2")
                     events.await("client END_STREAM")
-                    hook.await("T2")
-                    events.await("client RST ${Http2ErrorCode.CANCEL}")
+                    hook.await("in the last wait")
+                    silent.clock.awaitTimer(wait)
+                    silent.aCloseWaitPasses(wait, events, "client RST ${Http2ErrorCode.CANCEL}")
                     assertTrue(events.before("client END_STREAM", "client RST ${Http2ErrorCode.CANCEL}"), "${events.timed.value}")
                     endServer.complete(Unit)
                 }
@@ -870,7 +921,23 @@ class ClientWebSocketCloseOrderTest {
         serverStops: Boolean = false,
         trailing: Boolean = false,
         serverResets: Boolean = false,
-    ) = h3Test {
+    ) = if (serverEnds) {
+        h3Test { h3Exchange(clientFirst, null, serverStops, trailing, serverResets) }
+    } else if (!quicServerExpected) {
+        skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+    } else {
+        steppedTest { h3Exchange(clientFirst, this) }
+    }
+
+    /** [h3Close]'s; with [silent] the server never ends its side, and the client's waits run on that test's clock. */
+    private suspend fun h3Exchange(
+        clientFirst: Boolean,
+        silent: SteppedTestScope?,
+        serverStops: Boolean = false,
+        trailing: Boolean = false,
+        serverResets: Boolean = false,
+    ) {
+        val serverEnds = silent == null
         val events = Events()
         val hook = Events()
         val endServer = CompletableDeferred<Unit>()
@@ -931,7 +998,10 @@ class ClientWebSocketCloseOrderTest {
             try {
                 testClient(
                     Http3Discovery.H3Only,
-                    engine = { observability { qlog = FramesSent(events) } },
+                    engine = {
+                        seamsForTest = silent?.seams
+                        observability { qlog = FramesSent(events) }
+                    },
                     block = { install(WebSockets) },
                 ).use { c ->
                     engine(c).h3.webSocketClosingForTest = {
@@ -977,9 +1047,14 @@ class ClientWebSocketCloseOrderTest {
                         }
 
                         else -> {
+                            val wait = SILENT_CLOSE_WAIT.milliseconds
+                            hook.await("in T2")
+                            silent.clock.awaitTimer(wait)
+                            silent.aCloseWaitPasses(wait, hook, "T2")
                             events.await("client FIN")
-                            hook.await("T2")
-                            events.await("client STOP_SENDING")
+                            hook.await("in the last wait") // the bound of the FIN's own way out is as long
+                            silent.clock.awaitTimer(wait)
+                            silent.aCloseWaitPasses(wait, events, "client STOP_SENDING")
                             assertTrue(events.before("client FIN", "client STOP_SENDING"), "${events.timed.value} ${hook.timed.value}")
                             assertFalse(events.has("client RESET_STREAM"), "${events.timed.value}")
                             endServer.complete(Unit)
@@ -1034,6 +1109,9 @@ class ClientWebSocketCloseOrderTest {
         }
     }
 
+    /** The closing hook's events up to the end of T2 are "waiting" and "in T2" (its bound is armed). */
+    private fun endsT2(event: String) = event != "waiting" && event != "in T2"
+
     /** Runs [attempt] with T2 doubling until a run reaches the race, then expects [expected] from the closing hook. */
     private fun raceAtT2(
         expected: String,
@@ -1071,7 +1149,7 @@ class ClientWebSocketCloseOrderTest {
                     engine(c).h1.webSocketServerEndForTest = { holdUntilCancelled(reached) }
                     engine(c).h1.webSocketCloseWaitMillis = closeWait
                     c.webSocketSession("ws://127.0.0.1:$port/ws").close(CloseReason(4000, "client bye"))
-                    outcome = withTimeout(30.seconds) { hook.all.first { l -> l.any { it != "waiting" } } }.first { it != "waiting" }
+                    outcome = withTimeout(30.seconds) { hook.all.first { l -> l.any(::endsT2) } }.first(::endsT2)
                 }
             }
             outcome
@@ -1104,7 +1182,7 @@ class ClientWebSocketCloseOrderTest {
                     engine(c).h1.webSocketCloseWaitMillis = closeWait
                     c.get("https://127.0.0.1:$port/")
                     c.webSocketSession("wss://127.0.0.1:$port/ws").close(CloseReason(4000, "client bye"))
-                    outcome = withTimeout(30.seconds) { hook.all.first { l -> l.any { it != "waiting" } } }.first { it != "waiting" }
+                    outcome = withTimeout(30.seconds) { hook.all.first { l -> l.any(::endsT2) } }.first(::endsT2)
                 }
             }
             outcome
@@ -1154,7 +1232,7 @@ class ClientWebSocketCloseOrderTest {
                             engine(c).h3.webSocketServerEndForTest = { holdUntilCancelled(reached) }
                             engine(c).h3.webSocketCloseWaitMillis = closeWait
                             c.webSocketSession("wss://127.0.0.1:${ep.localAddress.port}/ws").close(CloseReason(4000, "client bye"))
-                            withTimeout(30.seconds) { hook.all.first { l -> l.any { it != "waiting" } } }.first { it != "waiting" }
+                            withTimeout(30.seconds) { hook.all.first { l -> l.any(::endsT2) } }.first(::endsT2)
                         }
                     } finally {
                         served.cancel()
@@ -1735,8 +1813,9 @@ private val holdTheWriter: suspend () -> Unit = { kotlinx.coroutines.delay(WRITE
 private val SLOW_SERVER = 300.milliseconds
 
 /**
- * The close wait against a server that never closes. All that follows a session's end has two close waits in all, so T2 is
- * only seen when its timer fires less than one close wait late: 200 ms was too little for a throttled host.
+ * The close wait against a server that never closes, on the test's clock where the test moves it. On the real one: all that
+ * follows a session's end has two close waits in all, so T2 is only seen when its timer fires less than one close wait late:
+ * 200 ms was too little for a throttled host.
  */
 private const val SILENT_CLOSE_WAIT = 1_000L
 

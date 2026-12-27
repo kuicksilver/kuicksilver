@@ -25,6 +25,7 @@ import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.boundSendStall
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.receiveAborted
+import io.kuicksilver.tls.RuntimeSeams
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
@@ -143,8 +144,7 @@ class SendTurnTest {
                             maxIdleTimeout = null
                             flowControl { maxSendBuffer = sendBuffer }
                         },
-                        dispatcher = dispatcher,
-                        clock = { 2_000_000_000L + time * 1_000_000 },
+                        seams = RuntimeSeams(dispatcher, scheduler.timeSource),
                     )
                 val (c, s) =
                     pair.connect(

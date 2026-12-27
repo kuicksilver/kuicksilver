@@ -27,6 +27,7 @@ kotlin {
             implementation(libs.ktor.websockets)
         }
         commonTest.dependencies {
+            implementation(project(":kuicksilver-testkit"))
             implementation(project(":kuicksilver-ktor-server"))   // the peer of the engine tests (test scope is outside the layer rule)
             implementation(libs.ktor.server.websockets)
             implementation(libs.ktor.server.sse)

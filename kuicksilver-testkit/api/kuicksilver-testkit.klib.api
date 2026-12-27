@@ -1,0 +1,44 @@
+// Klib ABI Dump
+// Targets: [iosArm64, iosSimulatorArm64, linuxArm64, linuxX64, macosArm64, mingwX64]
+// Rendering settings:
+// - Signature version: 2
+// - Show manifest properties: true
+// - Show declarations: true
+
+// Library unique name: <io.kuicksilver:kuicksilver-testkit>
+final class io.kuicksilver.testkit/SteppedClock { // io.kuicksilver.testkit/SteppedClock|null[0]
+    final val time // io.kuicksilver.testkit/SteppedClock.time|{}time[0]
+        final fun <get-time>(): kotlin.time/TimeSource.WithComparableMarks // io.kuicksilver.testkit/SteppedClock.time.<get-time>|<get-time>(){}[0]
+
+    final fun advance(kotlin.time/Duration) // io.kuicksilver.testkit/SteppedClock.advance|advance(kotlin.time.Duration){}[0]
+    final fun advanceOverSeveral(kotlin.time/Duration) // io.kuicksilver.testkit/SteppedClock.advanceOverSeveral|advanceOverSeveral(kotlin.time.Duration){}[0]
+    final fun armed(): kotlin.collections/List<kotlin.time/Duration> // io.kuicksilver.testkit/SteppedClock.armed|armed(){}[0]
+    final suspend fun awaitTimer(kotlin.time/Duration, kotlin/Int = ...) // io.kuicksilver.testkit/SteppedClock.awaitTimer|awaitTimer(kotlin.time.Duration;kotlin.Int){}[0]
+    final suspend fun awaitTimerWithin(kotlin.time/Duration): kotlin.time/Duration // io.kuicksilver.testkit/SteppedClock.awaitTimerWithin|awaitTimerWithin(kotlin.time.Duration){}[0]
+}
+
+final class io.kuicksilver.testkit/SteppedTestScope : kotlinx.coroutines/CoroutineScope { // io.kuicksilver.testkit/SteppedTestScope|null[0]
+    final val clock // io.kuicksilver.testkit/SteppedTestScope.clock|{}clock[0]
+        final fun <get-clock>(): io.kuicksilver.testkit/SteppedClock // io.kuicksilver.testkit/SteppedTestScope.clock.<get-clock>|<get-clock>(){}[0]
+    final val coroutineContext // io.kuicksilver.testkit/SteppedTestScope.coroutineContext|{}coroutineContext[0]
+        final fun <get-coroutineContext>(): kotlin.coroutines/CoroutineContext // io.kuicksilver.testkit/SteppedTestScope.coroutineContext.<get-coroutineContext>|<get-coroutineContext>(){}[0]
+    final val seams // io.kuicksilver.testkit/SteppedTestScope.seams|{}seams[0]
+        final fun <get-seams>(): io.kuicksilver.tls/RuntimeSeams // io.kuicksilver.testkit/SteppedTestScope.seams.<get-seams>|<get-seams>(){}[0]
+
+    final suspend fun <#A1: kotlin/Any?> pollsPass(kotlin.coroutines/SuspendFunction0<#A1>): #A1 // io.kuicksilver.testkit/SteppedTestScope.pollsPass|pollsPass(kotlin.coroutines.SuspendFunction0<0:0>){0§<kotlin.Any?>}[0]
+}
+
+final class io.kuicksilver.testkit/VirtualTestScope : kotlinx.coroutines/CoroutineScope { // io.kuicksilver.testkit/VirtualTestScope|null[0]
+    final val coroutineContext // io.kuicksilver.testkit/VirtualTestScope.coroutineContext|{}coroutineContext[0]
+        final fun <get-coroutineContext>(): kotlin.coroutines/CoroutineContext // io.kuicksilver.testkit/VirtualTestScope.coroutineContext.<get-coroutineContext>|<get-coroutineContext>(){}[0]
+    final val elapsed // io.kuicksilver.testkit/VirtualTestScope.elapsed|{}elapsed[0]
+        final fun <get-elapsed>(): kotlin.time/Duration // io.kuicksilver.testkit/VirtualTestScope.elapsed.<get-elapsed>|<get-elapsed>(){}[0]
+    final val seams // io.kuicksilver.testkit/VirtualTestScope.seams|{}seams[0]
+        final fun <get-seams>(): io.kuicksilver.tls/RuntimeSeams // io.kuicksilver.testkit/VirtualTestScope.seams.<get-seams>|<get-seams>(){}[0]
+
+    final suspend fun awaitUntil(kotlin/String, kotlin.time/Duration = ..., kotlin.coroutines/SuspendFunction0<kotlin/Boolean>) // io.kuicksilver.testkit/VirtualTestScope.awaitUntil|awaitUntil(kotlin.String;kotlin.time.Duration;kotlin.coroutines.SuspendFunction0<kotlin.Boolean>){}[0]
+    final suspend fun pass(kotlin.time/Duration) // io.kuicksilver.testkit/VirtualTestScope.pass|pass(kotlin.time.Duration){}[0]
+}
+
+final fun io.kuicksilver.testkit/steppedTest(kotlin.time/Duration = ..., kotlin.coroutines/SuspendFunction1<io.kuicksilver.testkit/SteppedTestScope, kotlin/Unit>) // io.kuicksilver.testkit/steppedTest|steppedTest(kotlin.time.Duration;kotlin.coroutines.SuspendFunction1<io.kuicksilver.testkit.SteppedTestScope,kotlin.Unit>){}[0]
+final fun io.kuicksilver.testkit/virtualTest(kotlin.time/Duration = ..., kotlin.coroutines/SuspendFunction1<io.kuicksilver.testkit/VirtualTestScope, kotlin/Unit>) // io.kuicksilver.testkit/virtualTest|virtualTest(kotlin.time.Duration;kotlin.coroutines.SuspendFunction1<io.kuicksilver.testkit.VirtualTestScope,kotlin.Unit>){}[0]

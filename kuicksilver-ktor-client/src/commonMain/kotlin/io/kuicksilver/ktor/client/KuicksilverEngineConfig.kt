@@ -1021,11 +1021,37 @@ public class KuicksilverEngineConfig : HttpClientEngineConfig() {
     /** With [familyResolverForTest]: the source address the system has for a destination (tests); by default itself. */
     internal var sourceForTest: (io.kuicksilver.ktor.network.TcpAddress) -> io.kuicksilver.ktor.network.TcpAddress? = { it }
 
+    /**
+     * A test's dispatcher and clock for the engine; null in production. It is the engine's dispatcher then. What stays on real
+     * threads and real time, both: the QUIC endpoints and the HTTP/3 sessions (on a clock that stands still the pacer never lets
+     * the next burst go, and nothing lost is sent again), the HTTP/2 connections (their writer gives a stream a moment to hand over
+     * its next frame), the TCP selector and what closes TCP connections, the system's resolver.
+     * On the real clock only: the TTLs of HTTPS records and of host names, how long an origin is left alone after an
+     * HTTP_1_1_REQUIRED (`h2.H2RefusedRoutes`) or a refused resumption (`ResumptionBackoff`).
+     */
+    internal var seamsForTest: io.kuicksilver.tls.RuntimeSeams? = null
+        set(value) {
+            field = value
+            dispatcher = value?.dispatcher
+        }
+
+    /** The clock of the pools' ages and backoffs in a test with [seamsForTest]. */
+    private val steppedMillis: (() -> Long)? get() = seamsForTest?.let { s -> { s.nanos() / 1_000_000 } }
+
+    /** A pool's clock ([io.kuicksilver.ktor.client.h3.MonotonicMillis]). */
+    internal fun poolClock(): io.kuicksilver.ktor.client.h3.MonotonicMillis {
+        val stepped =
+            steppedMillis ?: return io.kuicksilver.ktor.client.h3
+                .MonotonicMillis()
+        return io.kuicksilver.ktor.client.h3
+            .MonotonicMillis(AgeClock(stepped, null))
+    }
+
     /** The clock of what the engine remembers of paths (tests: virtual time); null: the platform's ([historyClock]). */
     internal var historyMillisForTest: (() -> Long)? = null
 
     /** Times what the engine remembers of paths (`h3.QuicReachability`, `h3.OriginRtts`). */
-    internal fun historyClock(): ExpiryClock = historyMillisForTest?.let { ExpiryClock(it) } ?: ExpiryClock()
+    internal fun historyClock(): ExpiryClock = (historyMillisForTest ?: steppedMillis)?.let { ExpiryClock(it) } ?: ExpiryClock()
 
     /**
      * Whether the platform's resolver can be asked for HTTPS records, instead of [platformAsksHttpsRecords] (tests: a

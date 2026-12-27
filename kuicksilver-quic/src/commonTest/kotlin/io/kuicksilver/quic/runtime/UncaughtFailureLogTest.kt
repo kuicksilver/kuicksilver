@@ -11,17 +11,17 @@ import io.kuicksilver.quic.MemoryNetwork
 import io.kuicksilver.quic.NullCryptoProvider
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
+import io.kuicksilver.testkit.VirtualTestScope
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration.Companion.milliseconds
 
 /** An exception that leaves a coroutine of the endpoint's loop is counted and named in the log, a burst of them in one line. */
 @OptIn(ExperimentalKuicksilverApi::class)
@@ -55,8 +55,8 @@ class UncaughtFailureLogTest {
 
     private fun withLoop(
         failingLogger: Boolean = false,
-        test: suspend (EndpointLoop, Lines) -> Unit,
-    ) = runBlocking {
+        test: suspend VirtualTestScope.(EndpointLoop, Lines) -> Unit,
+    ) = virtualTest {
         val net = MemoryNetwork()
         val log = Lines(failingLogger)
         val loop =
@@ -71,7 +71,7 @@ class UncaughtFailureLogTest {
                     }.build(),
             ) as EndpointLoop
         try {
-            withTimeout(30.seconds) { test(loop, log) }
+            test(loop, log)
         } finally {
             loop.close()
         }
@@ -82,8 +82,6 @@ class UncaughtFailureLogTest {
 
     @Test fun theFirstOneIsNamedAndABurstIsOneLineAMinute() =
         withLoop { loop, log ->
-            var now = 0L
-            loop.clockForTest = { now }
             val first = IllegalStateException("task one (test)")
             loop.failTask(first)
             val line = log.taken().single()
@@ -91,10 +89,10 @@ class UncaughtFailureLogTest {
             assertTrue("task one (test)" in line.message, line.message)
             assertSame(first, line.cause, "with its stack trace")
             repeat(9) { loop.failTask(IllegalStateException("task again (test)")) }
-            now += EndpointLoop.UNCAUGHT_LINE_EVERY.inWholeNanoseconds - 1
+            pass(EndpointLoop.UNCAUGHT_LINE_EVERY - 1.milliseconds)
             loop.failTask(IllegalStateException("task again (test)"))
             assertEquals(0, log.taken().size, "kept back within the minute")
-            now++
+            pass(1.milliseconds)
             loop.failTask(IllegalStateException("task last (test)"))
             val next = log.taken().single().message
             assertTrue("task last (test)" in next && "10 more" in next, next)
@@ -115,7 +113,6 @@ class UncaughtFailureLogTest {
     /** Each kind has its own line a minute: a handler that fails often does not hide a failure of the loop, nor the reverse. */
     @Test fun oneKindDoesNotKeepBackTheOthersLine() =
         withLoop { loop, log ->
-            loop.clockForTest = { 0L }
             repeat(3) { loop.handlerFailed(IllegalStateException("handler (test)")) }
             loop.failTask(IllegalStateException("task (test)"))
             loop.handlerFailed(IllegalStateException("handler (test)"))

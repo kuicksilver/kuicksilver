@@ -18,12 +18,15 @@ import io.ktor.utils.io.ByteReadChannel
 import io.kuicksilver.config.RateLimit
 import io.kuicksilver.http2.http2Settings
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.SteppedTestScope
+import io.kuicksilver.testkit.steppedTest
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.Buffer
 import kotlinx.io.RawSource
@@ -72,6 +75,24 @@ class ServerH2FloodTest {
                 running.update { it - 1 }
             }
         }
+    }
+
+    /**
+     * [event], while the server's waits of [longest] at most pass one after the other: its looks at a closing socket, each a
+     * second after the last, or a deadline that starts over when the kernel took more meanwhile. The event is to come within
+     * [bound] of the server's time.
+     */
+    private suspend fun SteppedTestScope.within(
+        bound: Duration,
+        longest: Duration,
+        event: suspend () -> Unit,
+    ) {
+        val from = clock.time.markNow()
+        val moves = launch { while (true) clock.advanceOverSeveral(clock.awaitTimerWithin(longest)) }
+        event()
+        moves.cancel()
+        val took = from.elapsedNow()
+        assertTrue(took < bound, "the server took $took")
     }
 
     private suspend fun floodServer(
@@ -406,9 +427,9 @@ class ServerH2FloodTest {
      * them), not on the server.
      */
     @Test fun negative_continuationFloodBounded() =
-        serverTest {
+        steppedTest {
             val handlers = Handlers()
-            val (server, port) = floodServer(handlers)
+            val (server, port) = floodServer(handlers) { seamsForTest = seams }
             try {
                 RawH2Client.connect(port).use { raw ->
                     raw.prefaceAcknowledged()
@@ -417,14 +438,14 @@ class ServerH2FloodTest {
                     withTimeout(10.seconds) { server.engine.h2FloodEnds.first { it == 1L } }
                     // released while the client still holds its end and keeps its frames unread: after the short close
                     // bound of a connection that ended in an error (3 s without progress), not the send-stall time
-                    withTimeout(15.seconds) { server.engine.openTcpSockets.first { it == 0 } }
+                    within(15.seconds, longest = 1.seconds) { server.engine.openTcpSockets.first { it == 0 } }
                     raw.goAwaySeen()?.let { assertEquals(calm, it.errorCode) }
                 }
                 val read = server.engine.h2BytesRead.value
                 assertTrue(read < 64 * 1024, "the HTTP/2 layer read $read bytes of a 10 MB flood")
                 assertEquals(0L, handlers.started.value, "no request reached a handler")
             } finally {
-                server.stop(100, 500)
+                pollsPass { server.stopSuspend(0, 0) }
             }
         }
 
@@ -557,6 +578,8 @@ class ServerH2FloodTest {
      * deadline (its stream reset), so neither memory nor handlers are pinned by the client. Each response is larger than any
      * socket's buffers, so none can end otherwise; what the server had taken of it and the client did not find on the
      * connection afterwards is what the server held: a frame waiting, the piece behind it and the source's own buffer.
+     *
+     * On real time: a response waits for the client on the threads the handlers run on, whose clock is no part of the engine's.
      */
     @Test fun negative_slowReadDoesNotPinResponses() =
         serverTest {
@@ -605,13 +628,15 @@ class ServerH2FloodTest {
     /**
      * A client that reads nothing, then floods PINGs once the socket is full (its large responses stalled): the answers
      * fill the control queue (10 000), the connection ends with ENHANCE_YOUR_CALM, and what is left to write cannot go
-     * out. The connection is cut off after the send-stall deadline, not held until the idle timeout.
+     * out. The connection is cut off after the send-stall deadline, not held until the idle timeout. The responses stall in real
+     * time, as a response waits for the client on the threads the handlers run on; the connection's own end is the test's.
      */
     @Test fun negative_floodWithoutReadingIsCutOffAfterTheStallDeadline() =
-        serverTest {
+        steppedTest {
             val ended = MutableStateFlow(0)
             val (server, port) =
                 bigServer(ended) {
+                    seamsForTest = seams
                     sendStallTimeoutForTest = 2.seconds
                     tcp { idleTimeout = 600.seconds }
                 }
@@ -621,12 +646,12 @@ class ServerH2FloodTest {
                     for (i in 0 until 4) raw.headers(1 + 2 * i, RawH2Client.get("/big"))
                     withTimeout(30.seconds) { ended.first { it == 4 } } // the responses stalled: the socket is full
                     raw.flood(30_000, batch = 1_000) { RawH2Client.frame(RawFrame.PING, 0, 0, ByteArray(8)) }
-                    withTimeout(10.seconds) { server.engine.h2FloodEnds.first { it == 1L } }
+                    within(10.seconds, longest = 2.seconds) { server.engine.h2FloodEnds.first { it == 1L } }
                     // still not reading: the server lets go of the socket on its own
-                    withTimeout(20.seconds) { server.engine.openTcpSockets.first { it == 0 } }
+                    within(20.seconds, longest = 2.seconds) { server.engine.openTcpSockets.first { it == 0 } }
                 }
             } finally {
-                server.stop(100, 500)
+                pollsPass { server.stopSuspend(0, 0) }
             }
         }
 
@@ -751,9 +776,10 @@ class ServerH2FloodTest {
      * negative_prefaceSlowerThanTimeoutCloses asserts, before any field block began.
      */
     @Test fun slowFieldBlockIsNotAFloodStrike() =
-        serverTest {
+        steppedTest {
             val (server, port) =
                 floodServer(Handlers()) {
+                    seamsForTest = seams
                     http2 {
                         settings { maxHeaderBlockTime = 1.seconds }
                         repeatOffenderPenalty = 30.seconds
@@ -766,12 +792,14 @@ class ServerH2FloodTest {
                     // PROTOCOL_ERROR of its own
                     assertNotNull(raw.await { it.type == RawFrame.SETTINGS && it.flags and 1 == 0 })
                     raw.write(RawH2Client.frame(RawFrame.HEADERS, 0x1, 1, RawH2Client.block(RawH2Client.get())))
+                    clock.awaitTimer(1.seconds)
+                    clock.advanceOverSeveral(1.seconds)
                     raw.goAwaySeen()?.let { assertEquals(calm, it.errorCode) }
                 }
-                withTimeout(15.seconds) { server.engine.openTcpSockets.first { it == 0 } }
+                within(15.seconds, longest = 1.seconds) { server.engine.openTcpSockets.first { it == 0 } }
                 assertEquals(0L, server.engine.h2FloodEnds.value)
             } finally {
-                server.stop(100, 500)
+                pollsPass { server.stopSuspend(0, 0) }
             }
         }
 
