@@ -40,6 +40,7 @@ import io.ktor.sse.ServerSentEvent
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.discard
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.ktor.websocket.Frame
@@ -50,12 +51,14 @@ import io.kuicksilver.testkit.SteppedTestScope
 import io.kuicksilver.testkit.steppedTest
 import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -283,8 +286,7 @@ class ClientSocketTimeoutTest {
         another()
         place.complete(Unit)
         // the end of a WebSocket over HTTP/1.1 asks the kernel every few milliseconds whether it took the last bytes
-        val asks = scope.launch { while (true) clock.advanceOverSeveral(clock.awaitTimerWithin(10.milliseconds)) }
-        return running.await().also { asks.cancel() }
+        return scope.pollsPass { running.await() }
     }
 
     @Test fun theDefaultIsTenSeconds() {
@@ -336,6 +338,78 @@ class ClientSocketTimeoutTest {
         each {
             client().use { c -> assertSocketTimeout(failure { c.post("$url/sink") { setBody(endlessBody()) } }, "$proto") }
         }
+
+    /**
+     * What a server sends that takes nothing of a stalled upload is no progress: over HTTP/2 a PING, and window for the connection
+     * while the request's stream has none. Both come twice within each timeout, and the call fails all the same.
+     */
+    @Test fun negative_whatElseTheServerSendsKeepsNoStalledUpload() =
+        steppedTest {
+            val stalled = Job()
+            val nudges = Channel<Unit>(Channel.UNLIMITED)
+            val answers = Channel<Unit>(Channel.UNLIMITED)
+            tlsWithSilentUdp(listOf("h2"), silentUdp = false, handler = { _, _, input, output ->
+                input.readByteArray(24) // the client's preface
+                output.writeFully(h2Frame(H2_SETTINGS))
+                output.flush()
+                val nudging =
+                    launch {
+                        for (n in nudges) {
+                            output.writeFully(h2Frame(H2_WINDOW_UPDATE, payload = byteArrayOf(0, 0, 0x40, 0)))
+                            output.writeFully(h2Frame(H2_PING, payload = ByteArray(8)))
+                            output.flush()
+                        }
+                    }
+                var taken = 0
+                try {
+                    while (true) {
+                        val head = input.readByteArray(9)
+                        val length = head.take(3).fold(0) { a, b -> (a shl 8) or (b.toInt() and 0xff) }
+                        input.discard(length.toLong())
+                        if (head[3] == H2_PING) answers.send(Unit)
+                        if (head[3] == H2_DATA) taken += length
+                        if (taken == H2_DEFAULT_WINDOW) stalled.complete()
+                    }
+                } catch (_: kotlinx.io.EOFException) {
+                    // the client is closed
+                } finally {
+                    nudging.cancel()
+                }
+            }) { port ->
+                testClient(engine = {
+                    seamsForTest = seams
+                    socketTimeout = short
+                }).use { c ->
+                    val call = async(seams.dispatcher) { runCatching { c.post("https://127.0.0.1:$port/") { setBody(endlessBody()) } } }
+                    stalled.join()
+                    var silent = Duration.ZERO
+                    while (true) {
+                        // the timer the call waits on next, if it still does
+                        val next = async { clock.awaitTimerWithin(short) }
+                        select {
+                            call.onJoin { next.cancel() }
+                            next.onJoin {}
+                        }
+                        if (call.isCompleted) break
+                        // the last of the body may be seen to leave only once the clock moved, which starts the timeout over
+                        assertTrue(silent < short * 4, "the call still waits after $silent of a stalled upload")
+                        val step = minOf(next.await(), short / 2)
+                        clock.advanceOverSeveral(step)
+                        silent += step
+                        nudges.send(Unit)
+                        answers.receive()
+                    }
+                    assertSocketTimeout(assertNotNull(call.await().exceptionOrNull()), "HTTP/2")
+                    assertTrue(silent >= short, "failed after $silent")
+                }
+            }
+        }
+
+    /** One HTTP/2 frame of the connection's (stream 0). */
+    private fun h2Frame(
+        type: Byte,
+        payload: ByteArray = ByteArray(0),
+    ): ByteArray = byteArrayOf(0, 0, payload.size.toByte(), type, 0, 0, 0, 0, 0) + payload
 
     /**
      * HTTP/1.1, the order a loaded host can take: the expiry closes the connection under the stalled body, whose write then
@@ -614,3 +688,10 @@ class ClientSocketTimeoutTest {
             }
         }
 }
+
+// HTTP/2's frame types (RFC 9113 section 6) and the window a stream and a connection start with (section 6.9.2)
+private const val H2_DATA: Byte = 0
+private const val H2_SETTINGS: Byte = 4
+private const val H2_PING: Byte = 6
+private const val H2_WINDOW_UPDATE: Byte = 8
+private const val H2_DEFAULT_WINDOW = 65_535
