@@ -12,22 +12,22 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.sendCredit
+import io.kuicksilver.testkit.VirtualTestScope
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /**
  * Streams whose peer stops reading them, and never sends STOP_SENDING, must not stall the connection's other streams (RFC
@@ -68,12 +68,12 @@ class StalledStreamTest {
     }
 
     /** Sends [size] bytes on a new bidirectional stream the server reads; the time it took. */
-    private suspend fun CoroutineScope.transfer(
+    private suspend fun VirtualTestScope.transfer(
         c: QuicConnection,
         server: Server,
         size: Int,
     ): kotlin.time.Duration {
-        val start = TimeSource.Monotonic.markNow()
+        val start = elapsed
         val data = ByteArray(size) { (it * 7).toByte() }
         val st = c.openBidi()
         val writer =
@@ -84,11 +84,11 @@ class StalledStreamTest {
         val got = server.take(st.id).input.readByteArray(size)
         assertContentEquals(data, got)
         writer.join()
-        return start.elapsedNow()
+        return elapsed - start
     }
 
     private fun scenario(smallStalled: Int) =
-        runBlocking {
+        virtualTest(120.seconds) {
             withTimeout(120.seconds) {
                 ApiPair.open(serverQuic = serverQuic).use { p ->
                     val (c, s) = p.connect()
@@ -117,7 +117,7 @@ class StalledStreamTest {
                     repeat(smallStalled) { stall(20_000) }
                     // every stalled writer took the whole credit the server gave its stream and waits for more
                     for (st in stalled) {
-                        while (st.sendCredit() > 0L) yield()
+                        awaitUntil("stream ${st.id} has no credit left") { st.sendCredit() == 0L }
                     }
                     val core = (c as ConnectionRuntime).core
                     val buffered = withContext(c.loopDispatcherForTest) { core.streams.sendBufferedBytes }
@@ -129,7 +129,7 @@ class StalledStreamTest {
                         control.output.flush()
                     }
                     assertEquals(10_000, withTimeout(10.seconds) { controlIn.readByteArray(10_000) }.size)
-                    // and a new stream gets the throughput it had before the stalls (in memory: well under a second either way)
+                    // and a new stream gets the throughput it had before the stalls
                     val after = transfer(c, server, 1_000_000)
                     assertTrue(after < before * 10 + 2.seconds, "1 MB took $after with the stalled streams, $before before")
                     jobs.forEach { it.cancel() }
@@ -149,13 +149,14 @@ class StalledStreamTest {
      * With one byte every packet waits for its acknowledgement (up to the peer's 25 ms `max_ack_delay`), so those transfers are short.
      */
     @Test fun aTinySendBufferStillCarriesAStream() =
-        runBlocking {
+        virtualTest {
             for ((buffer, size) in listOf(1L to 200, 1_024L to 50_000, 16_384L to 200_000)) {
                 withTimeout(60.seconds) {
                     ApiPair.open().use { p ->
                         val (c, s) = p.connect(quicConfig { flowControl { maxSendBuffer = buffer } })
                         val server = Server(this, s)
-                        transfer(c, server, size)
+                        val took = transfer(c, server, size)
+                        if (buffer == 1L) assertTrue(took <= 25.milliseconds * size, "a max_ack_delay a byte at most: $took")
                         server.job.cancel()
                         c.close()
                         s.close()

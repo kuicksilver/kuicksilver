@@ -88,7 +88,6 @@ clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/AddressLookupTe
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/EndpointLifecycleTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NetworkMigratorTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ShutdownTest.kt	4
-clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StalledStreamTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/TofuRuntimeTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/ClosingPeriodRecordTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/StuckDeadlineNetTest.kt	1
@@ -192,7 +191,6 @@ poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicSniApiTe
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ResumptionDeadlineTest.kt	2
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/SocketLostDuringMigrationTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/SocketLostTest.kt	3
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StalledStreamTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamBridgeTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamRetirementTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamsBlockedReportTest.kt	3
