@@ -322,6 +322,7 @@ class GoAwayTest {
                 st.output.flush()
                 awaitCondition("the request stream read") { server.session.maxRequestId >= st.id }
                 server.goAway()
+                pass(FALLBACK * 2)
                 assertFalse(server.closed.isCompleted, "the half-received request keeps the connection open")
                 st.output.writeFully(frame, half, frame.size)
                 st.output.flushAndClose()
@@ -493,6 +494,7 @@ class GoAwayTest {
                 withTimeout(PROMPT) { accepted.await() } // the request reached the server before its GOAWAY
                 p.server.goAway()
                 assertEquals(4L, withContext(p.server.session.dispatcher) { p.server.session.goAwaySentId }, "the final GOAWAY covers it")
+                pass(FALLBACK * 2)
                 assertFalse(p.server.closed.isCompleted, "the unanswered request keeps the connection open")
                 finalGoAwaySent.complete(Unit)
                 assertEquals(

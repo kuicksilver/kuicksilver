@@ -46,7 +46,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
+
+/** A transfer beside a stalled session: a few round trips of 40 ms; at most 180 ms were seen. */
+private val TRANSFER = 300.milliseconds
 
 /**
  * A server with several WebTransport sessions on one connection (draft-ietf-webtrans-http3-16 sections 4, 5.1, 5.2, 4.7,
@@ -64,8 +66,6 @@ class WebTransportServerSessionsTest {
         val c: QuicConnection,
         val server: Http3Connection,
         val raw: RawPeer,
-        /** The test's virtual time. */
-        val now: () -> Duration,
     )
 
     private fun serverTest(
@@ -82,7 +82,7 @@ class WebTransportServerSessionsTest {
             val server = Http3Connection.server(s, serverSettings)
             val raw = RawPeer(c)
             raw.openControl(clientSettings)
-            block(Raw(c, server, raw) { elapsed })
+            block(Raw(c, server, raw))
         }
     }
 
@@ -362,30 +362,31 @@ class WebTransportServerSessionsTest {
         return job
     }
 
-    /** [session] sends [size] bytes on a new stream the client reads; whether they all arrived within 300 ms. */
+    /** [session] sends [size] bytes on a new stream the client reads; whether they all arrived within [TRANSFER]. */
     private suspend fun Raw.sendAndReceive(
         session: WebTransportSession,
         size: Int,
     ): Boolean =
         kotlinx.coroutines.coroutineScope {
-            val from = now()
             val out = session.openUni()
             val data = ByteArray(size) { it.toByte() }
-            launch {
-                out.output.writeFully(data)
-                out.output.flushAndClose()
-            }
+            val writer =
+                launch {
+                    out.output.writeFully(data)
+                    out.output.flushAndClose()
+                }
             val got =
-                withTimeout(10.seconds) {
+                withTimeoutOrNull(TRANSFER) {
                     while (true) {
                         val st = c.acceptStream()
                         if (st.id and 2L == 0L || st.readVarInt() != StreamType.WT_UNI) continue
-                        if (st.readVarInt() == session.sessionId) return@withTimeout st.input.readAllBytes()
+                        if (st.readVarInt() == session.sessionId) return@withTimeoutOrNull st.input.readAllBytes()
                     }
                     @Suppress("UNREACHABLE_CODE")
                     error("unreachable")
                 }
-            data.contentEquals(got) && now() - from < 300.milliseconds
+            if (got == null) writer.cancel() // it would wait for the credit the stalled session holds
+            data.contentEquals(got)
         }
 
     /**

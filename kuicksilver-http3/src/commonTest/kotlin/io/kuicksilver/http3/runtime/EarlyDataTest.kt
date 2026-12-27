@@ -245,9 +245,16 @@ class EarlyDataTest {
      */
     @Test fun negative_acceptedZeroRttReleasesTheEarlyControlCopy(): Unit =
         virtualTest {
-            withTimeout(PROMPT) {
+            withTimeout(FIRST_PTO + PROMPT) {
                 val accepted =
-                    earlyAcceptedAfterResuming(issuer = http3Settings {}, resumer = http3Settings {}) { c, _ ->
+                    earlyAcceptedAfterResuming(
+                        issuer = http3Settings {},
+                        resumer = http3Settings {},
+                        beforeRequest = { c, _ ->
+                            c.session.sendControl(FrameType.GOAWAY, ControlFrames.goAwayPayload(8))
+                            withContext(c.session.dispatcher) { assertEquals(1, c.session.earlyControl?.size, "a frame kept in 0-RTT") }
+                        },
+                    ) { c, _ ->
                         awaitCondition("the early control copy released") {
                             withContext(c.session.dispatcher) { c.session.earlyControl == null }
                         }
@@ -267,9 +274,9 @@ class EarlyDataTest {
         /**
          * Runs right after `connectEarly`, while the network drops the server's packets to the client (the client is in
          * 0-RTT; the server's PTO sends them again), with a function that stops the dropping; it stops when this returns at
-         * the latest.
+         * the latest. With [early] and nothing given the first flight is dropped, so that the request leaves before the answer.
          */
-        beforeRequest: (suspend (Http3Connection, () -> Unit) -> Unit)? = null,
+        beforeRequest: (suspend (Http3Connection, () -> Unit) -> Unit)? = if (earlyRequest) ({ _, _ -> beforeNextLook() }) else null,
         /** Sees the client's socket. */
         clientIo: (io.kuicksilver.http3.MemoryIo) -> Unit = {},
         /**
@@ -288,6 +295,8 @@ class EarlyDataTest {
         resumerQuic: io.kuicksilver.quic.QuicConfig? = null,
         /** Answers the resuming server's CONNECT requests instead of the 204. */
         onResumerConnect: (suspend (io.kuicksilver.http3.Http3ServerRequest) -> Unit)? = null,
+        /** Whether [earlyRequest] has to leave in 0-RTT, checked here: false where a test sets the time of the server's answer itself. */
+        early: Boolean = earlyRequest,
         /** Runs once the early request was answered, with the client connection and the resuming server's connections. */
         after: suspend (Http3Connection, () -> List<Http3Connection>) -> Unit = { _, _ -> },
     ): Boolean? {
@@ -348,6 +357,7 @@ class EarlyDataTest {
                     }.build(),
             )
         val resumed = kotlin.concurrent.atomics.AtomicReference<List<Http3Connection>>(emptyList())
+        val cameEarly = AtomicInt(0) // requests the resuming server took in 0-RTT
         try {
             for (srv in listOf(first, second)) {
                 scope.launch {
@@ -358,6 +368,7 @@ class EarlyDataTest {
                             while (true) {
                                 val r = c.acceptRequest()
                                 if (srv === second) resumerRequests.incrementAndFetch()
+                                if (srv === second && r.receivedEarly) cameEarly.incrementAndFetch()
                                 scope.launch {
                                     if (srv === second && r.method == "CONNECT" && onResumerConnect != null) {
                                         onResumerConnect(r)
@@ -399,6 +410,12 @@ class EarlyDataTest {
                 }
             assertEquals(204, c.request(request).status)
             c.quic.awaitHandshake()
+            if (early) {
+                val accepted = c.quic.earlyDataAccepted == true
+                val sentAgain = withContext(c.session.dispatcher) { c.session.earlyRejectedRetries }
+                assertEquals(if (accepted) 0 else 1, sentAgain, "the request was lost with the rejected 0-RTT and sent again")
+                assertEquals(if (accepted) 1 else 0, cameEarly.load(), "the server took the request in 0-RTT")
+            }
             after(c) { resumed.load() }
             return c.quic.earlyDataAccepted
         } finally {
@@ -420,7 +437,7 @@ class EarlyDataTest {
         virtualTest {
             H3Session.criticalStreamsDeadlineForTest = kotlin.time.Duration.ZERO
             try {
-                withTimeout(PROMPT) {
+                withTimeout(FIRST_PTO * 2 + PROMPT) {
                     assertEquals(
                         true,
                         earlyAcceptedAfterResuming(issuer = http3Settings {}, resumer = http3Settings {}, earlyRequest = true),
@@ -443,11 +460,11 @@ class EarlyDataTest {
                                 // the network drops the server's packets meanwhile: its answer has not arrived
                                 assertFalse(c.quic.isHandshakeComplete, "the server's answer arrived")
                                 c.close() // before the server's answer
-                                ended.complete(withTimeout(PROMPT) { c.closed.await() })
+                                ended.complete(withTimeout(FIRST_PTO * 2 + PROMPT) { c.closed.await() })
                             },
                         )
                     assertNull(answer)
-                    val end = withTimeout(PROMPT) { ended.await() }
+                    val end = withTimeout(FIRST_PTO * 2 + PROMPT) { ended.await() }
                     assertFalse(
                         end is io.kuicksilver.http3.Http3Exception.Protocol &&
                             end.h3Code == io.kuicksilver.http3.Http3ErrorCode.GENERAL_PROTOCOL_ERROR,
@@ -540,18 +557,14 @@ class EarlyDataTest {
         virtualTest {
             withTimeout(FIRST_PTO + PROMPT) {
                 val seen = AtomicInt(0)
-                var sentAgain = 0
                 val accepted =
                     earlyAcceptedAfterResuming(
                         issuer = http3Settings {},
                         resumer = http3Settings { h3Datagram = false },
                         earlyRequest = true,
                         resumerRequests = seen,
-                        // the server's flight is lost, so the request leaves in 0-RTT and the rejection comes after it
-                        beforeRequest = { _, _ -> beforeNextLook() },
-                    ) { c, _ -> sentAgain = withContext(c.session.dispatcher) { c.session.earlyRejectedRetries } }
+                    ) // which checks that it left in 0-RTT and was sent again once
                 assertEquals(false, accepted)
-                assertEquals(1, sentAgain, "the client sent the lost request again")
                 assertEquals(1, seen.load())
             }
         }
@@ -598,7 +611,7 @@ class EarlyDataTest {
      */
     @Test fun rejectedZeroRttReopensTheControlAndQpackStreams(): Unit =
         virtualTest {
-            withTimeout(PROMPT) {
+            withTimeout(FIRST_PTO + PROMPT) {
                 val seen = AtomicInt(0)
                 val dynamic = http3Settings { qpack { enableDynamicTable() } }
                 val headers = Http3Headers.of("x-session-detail" to "a value worth putting into the dynamic table")
@@ -667,6 +680,8 @@ class EarlyDataTest {
                                 h3Datagram = false
                             },
                         earlyRequest = true,
+                        early = false,
+                        beforeRequest = null,
                         clientSettings = dynamic,
                         responseHeaders = headers,
                         clientTransport = { q -> LateZeroRttAnswer(q).also { made.store(it) } },
@@ -758,6 +773,8 @@ class EarlyDataTest {
                         clientSettings = http3Settings { qpack { enableDynamicTable() } },
                         responseHeaders = headers,
                         clientHold = hold,
+                        early = false,
+                        beforeRequest = null,
                         clientSession = { session ->
                             session.criticalAttemptHookForTest = { step, gen ->
                                 if (step == H3Session.AttemptStep.Done && gen == 0) {
@@ -1028,7 +1045,7 @@ class EarlyDataTest {
      */
     @Test fun rejectionBookkeepingRunsOnTheSessionDispatcher(): Unit =
         virtualTest {
-            withTimeout(PROMPT) {
+            withTimeout(FIRST_PTO + PROMPT) {
                 val accepted =
                     earlyAcceptedAfterResuming(
                         issuer = http3Settings {},
@@ -1108,6 +1125,7 @@ class EarlyDataTest {
                             .readAllBytes()
                             .decodeToString(),
                     )
+                    assertEquals(true, f.last?.early, "the request came in 0-RTT")
                     c.quic.awaitHandshake()
                     assertEquals(true, c.quic.earlyDataAccepted)
                 }
@@ -1389,6 +1407,7 @@ class EarlyDataTest {
                     f.net.delay = 50.milliseconds
                     val c = f.client.connectEarly(f.server.localAddress, H3Fixtures.client())
                     assertEquals(200, c.request(f.get(early = true)).also { it.body.readAllBytes() }.status)
+                    assertEquals(true, f.last?.early, "the request came in 0-RTT")
                     c.quic.awaitHandshake()
                     assertEquals(true, c.quic.earlyDataAccepted)
                     HeaderLimitsTest.assertNoHeaderState(c.session)
@@ -1400,7 +1419,7 @@ class EarlyDataTest {
     /** Rejected 0-RTT: the early request's stream is dropped and sent again; nothing of its head stays held on either side. */
     @Test fun negative_rejectedZeroRttLeavesNoHeaderState(): Unit =
         virtualTest {
-            withTimeout(PROMPT) {
+            withTimeout(FIRST_PTO + PROMPT) {
                 val accepted =
                     earlyAcceptedAfterResuming(
                         issuer = http3Settings {},
@@ -1908,7 +1927,7 @@ class EarlyDataTest {
 
     private fun noCreditHeldAfterTheEarlyRequest(accept: Boolean) =
         virtualTest {
-            withTimeout(PROMPT) {
+            withTimeout(FIRST_PTO + PROMPT) {
                 val accepted =
                     earlyAcceptedAfterResuming(
                         issuer = http3Settings {},
@@ -1961,7 +1980,8 @@ class EarlyDataTest {
      */
     private fun creditQueueAfter0Rtt(accept: Boolean) =
         virtualTest {
-            withTimeout(PROMPT) {
+            withTimeout(FIRST_PTO * 2) {
+                // the flight that was lost makes the first RTT sample long, and the pacing slow
                 val wt =
                     io.kuicksilver.http3.webtransport
                         .wtLimits(data = 4000)

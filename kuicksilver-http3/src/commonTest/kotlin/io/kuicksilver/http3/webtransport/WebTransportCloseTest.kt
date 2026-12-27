@@ -20,8 +20,10 @@ import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.RawPeer
+import io.kuicksilver.http3.runtime.atMost
 import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.awaitOutputStopped
+import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.inOneBatch
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
 import io.kuicksilver.http3.runtime.readVarInt
@@ -38,6 +40,7 @@ import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
@@ -45,6 +48,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -610,24 +615,29 @@ class WebTransportCloseTest {
         }
 
     /** A close() cancelled right after it began (a caller's timeout) still ends the session completely. */
-    @Test fun cancelledCloseStillEndsTheSession() =
-        virtualTest {
-            H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
-                val (client, server) = sessions(p)
-                val closing = launch(start = CoroutineStart.UNDISPATCHED) { client.close(3, "cancelled") }
-                closing.cancel()
-                assertEquals(3L, withTimeout(PROMPT) { server.closed.await() }.code) // the capsule went out
-                assertIs<WebTransportException.SessionClosed>(
-                    runCatching { withTimeout(PROMPT) { client.receiveDatagram() } }.exceptionOrNull(),
-                )
-                withTimeout(PROMPT) {
-                    p.client.session.wtIdle
-                        .first { it }
-                }
-                withTimeout(PROMPT) {
-                    p.server.session.wtIdle
-                        .first { it }
-                }
+    @Test fun cancelledCloseStillEndsTheSession() = virtualTest { cancelledClose(cancelOn = EmptyCoroutineContext) }
+
+    /** The same with real threads: the cancellation comes from another one, at any point of the close. */
+    @Test fun closeCancelledFromAnotherThreadStillEndsTheSession() = h3Test { cancelledClose(cancelOn = Dispatchers.Default) }
+
+    private suspend fun cancelledClose(cancelOn: CoroutineContext) {
+        val bound = atMost(5.seconds)
+        H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
+            val (client, server) = sessions(p)
+            val closing = launch(start = CoroutineStart.UNDISPATCHED) { client.close(3, "cancelled") }
+            withContext(cancelOn) { closing.cancel() }
+            assertEquals(3L, withTimeout(bound) { server.closed.await() }.code) // the capsule went out
+            assertIs<WebTransportException.SessionClosed>(
+                runCatching { withTimeout(bound) { client.receiveDatagram() } }.exceptionOrNull(),
+            )
+            withTimeout(bound) {
+                p.client.session.wtIdle
+                    .first { it }
+            }
+            withTimeout(bound) {
+                p.server.session.wtIdle
+                    .first { it }
             }
         }
+    }
 }
