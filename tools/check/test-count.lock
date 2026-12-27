@@ -9535,6 +9535,7 @@ kuicksilver-testing/src/jvmTest	io.kuicksilver.testing.LateTimerScenarioTest.aSt
 kuicksilver-testing/src/jvmTest	io.kuicksilver.testing.LateTimerScenarioTest.bbrDoesNotDecayWithLateTimers
 kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SteppedTestTest.aCancelledWaitLeavesNoTimer
 kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SteppedTestTest.aDeadlineWaitsForTheTestHoweverLongTheHostTakes
+kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SteppedTestTest.aPollPassesAndADeadlineDoesNot
 kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SteppedTestTest.aTimerArmedByAFiredOneCountsFromTheEndOfTheAdvance
 kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SteppedTestTest.aViewHasTheSameTimeAndStaysConfined
 kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SteppedTestTest.advancesAtTheSameTimeAddUp

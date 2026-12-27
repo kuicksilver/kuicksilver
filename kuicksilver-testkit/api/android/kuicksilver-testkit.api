@@ -17,6 +17,7 @@ public final class io/kuicksilver/testkit/SteppedTestScope : kotlinx/coroutines/
 	public final fun getClock ()Lio/kuicksilver/testkit/SteppedClock;
 	public fun getCoroutineContext ()Lkotlin/coroutines/CoroutineContext;
 	public final fun getSeams ()Lio/kuicksilver/tls/RuntimeSeams;
+	public final fun pollsPass (Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class io/kuicksilver/testkit/VirtualTestKt {

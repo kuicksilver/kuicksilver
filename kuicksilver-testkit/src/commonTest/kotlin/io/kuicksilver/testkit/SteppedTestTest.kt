@@ -106,6 +106,18 @@ class SteppedTestTest {
             waits.forEach { it.cancel() }
         }
 
+    /** A component that asks the system again every millisecond gets on, and a deadline beside it does not pass by itself. */
+    @Test fun aPollPassesAndADeadlineDoesNot() =
+        steppedTest {
+            val component = CoroutineScope(Job() + seams.dispatcher)
+            val deadline = component.launch { delay(1.seconds) }
+            clock.awaitTimer(1.seconds)
+            pollsPass { component.launch { repeat(3) { delay(1.milliseconds) } }.join() }
+            assertEquals(listOf(997.milliseconds), clock.armed())
+            clock.advance(997.milliseconds)
+            deadline.join()
+        }
+
     @Test fun advancesAtTheSameTimeAddUp() =
         steppedTest {
             val movers = List(8) { launch(Dispatchers.Default) { repeat(1_000) { clock.advance(1.milliseconds) } } }

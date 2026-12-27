@@ -24,6 +24,8 @@ final class io.kuicksilver.testkit/SteppedTestScope : kotlinx.coroutines/Corouti
         final fun <get-coroutineContext>(): kotlin.coroutines/CoroutineContext // io.kuicksilver.testkit/SteppedTestScope.coroutineContext.<get-coroutineContext>|<get-coroutineContext>(){}[0]
     final val seams // io.kuicksilver.testkit/SteppedTestScope.seams|{}seams[0]
         final fun <get-seams>(): io.kuicksilver.tls/RuntimeSeams // io.kuicksilver.testkit/SteppedTestScope.seams.<get-seams>|<get-seams>(){}[0]
+
+    final suspend fun <#A1: kotlin/Any?> pollsPass(kotlin.coroutines/SuspendFunction0<#A1>): #A1 // io.kuicksilver.testkit/SteppedTestScope.pollsPass|pollsPass(kotlin.coroutines.SuspendFunction0<0:0>){0§<kotlin.Any?>}[0]
 }
 
 final class io.kuicksilver.testkit/VirtualTestScope : kotlinx.coroutines/CoroutineScope { // io.kuicksilver.testkit/VirtualTestScope|null[0]

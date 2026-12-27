@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -94,6 +95,30 @@ public class SteppedTestScope internal constructor(
     public val clock: SteppedClock,
     /** The stepped dispatcher and clock: an engine takes them from its configuration (`seamsForTest`). */
     public val seams: RuntimeSeams,
-) : CoroutineScope by scope
+) : CoroutineScope by scope {
+    /**
+     * [block], while whatever a component asks the system for every few milliseconds, for want of an event (a listener that
+     * closes, whether its selector let go of it), goes on: such waits, of [POLL] at most, pass at their real pace. No deadline
+     * is that short.
+     */
+    public suspend fun <T> pollsPass(block: suspend () -> T): T {
+        val polls =
+            launch {
+                while (true) {
+                    val wait = clock.awaitTimerWithin(POLL)
+                    delay(wait)
+                    clock.advanceOverSeveral(wait)
+                }
+            }
+        try {
+            return block()
+        } finally {
+            polls.cancel()
+        }
+    }
+}
 
 private const val THREADS = 64
+
+/** The longest wait [SteppedTestScope.pollsPass] takes for a poll. */
+private val POLL = 10.milliseconds

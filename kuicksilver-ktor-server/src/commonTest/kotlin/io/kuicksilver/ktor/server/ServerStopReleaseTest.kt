@@ -173,7 +173,7 @@ class ServerStopReleaseTest {
                     val stop = async { it.engine.stopSuspend(10_000, 50_000) }
                     clock.awaitTimer(10.seconds, count = 2) // the stop's own grace period, and its HTTP/3 endpoint's
                     clock.advanceOverSeveral(10.seconds) // over a 5 s one of the server's too
-                    stop.await() // with the other 40 s of its timeout to come: the clock stands still
+                    pollsPass { stop.await() } // with the other 40 s of its timeout to come: the clock stands still
                     sink.assertClosed()
                     assertTrue(it.engine.stopWasForcedForTest)
                 }
