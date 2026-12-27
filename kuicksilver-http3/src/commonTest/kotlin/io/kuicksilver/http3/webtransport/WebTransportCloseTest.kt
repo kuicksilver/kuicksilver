@@ -18,10 +18,10 @@ import io.kuicksilver.http3.frame.FrameType
 import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.readAllBytes
+import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.awaitOutputStopped
-import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
 import io.kuicksilver.http3.runtime.readVarInt
 import io.kuicksilver.http3.useScoped
@@ -29,8 +29,11 @@ import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.sendCredit
 import io.kuicksilver.quic.sentToConnection
+import io.kuicksilver.testkit.VirtualTestScope
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -91,7 +94,7 @@ private suspend fun CoroutineScope.rawSession(
     st.output.writeFully(raw.wtConnect(st))
     st.output.flush()
     assertEquals("200", readHeaders(st)[":status"])
-    return RawSession(raw, st, withTimeout(5.seconds) { accepted.await() }, server)
+    return RawSession(raw, st, withTimeout(PROMPT) { accepted.await() }, server)
 }
 
 class WebTransportCloseTest {
@@ -99,11 +102,11 @@ class WebTransportCloseTest {
 
     /** Section 6: WT_CLOSE_SESSION with a code and a reason, then FIN; both sides see the same close. */
     @Test fun closeSendsCapsuleThenFin() =
-        h3Test {
+        virtualTest {
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
                 val (client, server) = sessions(p)
                 client.close(42, "bye")
-                val seen = withTimeout(5.seconds) { server.closed.await() }
+                val seen = withTimeout(PROMPT) { server.closed.await() }
                 assertEquals(42L, seen.code)
                 assertEquals("bye", seen.reason)
                 assertNull(seen.cause)
@@ -113,20 +116,20 @@ class WebTransportCloseTest {
 
     /** Both directions of the CONNECT end, so the connection's one session slot is free for the next one (section 5.1). */
     @Test fun closeFreesTheSlot() =
-        h3Test {
+        virtualTest {
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
                 repeat(3) { round ->
                     val (client, server) = sessions(p)
                     if (round % 2 == 0) client.close(1, "client") else server.close(2, "server")
-                    withTimeout(5.seconds) {
+                    withTimeout(PROMPT) {
                         client.closed.await()
                         server.closed.await()
                     }
-                    withTimeout(5.seconds) {
+                    withTimeout(PROMPT) {
                         p.client.session.wtIdle
                             .first { it }
                     } // the client's slot
-                    withTimeout(5.seconds) {
+                    withTimeout(PROMPT) {
                         p.server.session.wtIdle
                             .first { it }
                     } // the server's slot
@@ -135,11 +138,11 @@ class WebTransportCloseTest {
         }
 
     @Test fun finWithoutCapsuleIsCodeZero() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r = rawSession(q)
                 r.connect.output.flushAndClose()
-                val seen = withTimeout(5.seconds) { r.server.closed.await() }
+                val seen = withTimeout(PROMPT) { r.server.closed.await() }
                 assertEquals(0L, seen.code)
                 assertEquals("", seen.reason)
                 assertNull(seen.cause)
@@ -149,7 +152,7 @@ class WebTransportCloseTest {
 
     /** A close capsule the peer gives no credit for: the CONNECT stream is reset once the close timeout ran out. */
     @Test fun negative_aCloseCapsuleThatCannotLeaveResetsTheConnectStream() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val window =
                     H3Fixtures.quic
@@ -161,26 +164,38 @@ class WebTransportCloseTest {
                             }
                         }.build()
                 val r = rawSession(q, window)
-                (r.server as WtSessionImpl).closeTimeout = 200.milliseconds
-                r.server.close(7, "r".repeat(1024)) // the capsule is longer than the window
-                assertEquals(1, r.server.connectResetsForTest)
+                val session = r.server as WtSessionImpl
+                val from = elapsed
+                val closing = launch { session.close(7, "r".repeat(1024)) } // the capsule is longer than the window
+                pass(5.seconds - 1.milliseconds)
+                assertEquals(0, session.connectResetsForTest)
+                pass(1.milliseconds)
+                assertEquals(1, session.connectResetsForTest)
                 assertEquals(Http3ErrorCode.WT_SESSION_GONE, resetCode(r.connect))
+                closing.join()
+                assertEquals(10.seconds, elapsed - from, "as long again for the peer's FIN, which does not come")
             }
         }
 
     /** Section 6: the session's streams are reset and stopped with WT_SESSION_GONE; nothing new opens. */
     @Test fun closeResetsAllStreamsSessionGone() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r = rawSession(q)
                 val wtStream = r.raw.quic.wtBidi(r.connect.id, "hi".encodeToByteArray(), fin = false)
-                val accepted = withTimeout(5.seconds) { r.server.acceptBidi() }
-                r.server.close(5, "done")
+                val accepted = withTimeout(PROMPT) { r.server.acceptBidi() }
+                val from = elapsed
+                val closing = launch { r.server.close(5, "done") }
                 assertEquals(Http3ErrorCode.WT_SESSION_GONE, resetCode(wtStream))
                 assertIs<WebTransportException.SessionClosed>(runCatching { r.server.openUni() }.exceptionOrNull())
                 assertIs<WebTransportException.SessionClosed>(runCatching { r.server.acceptBidi() }.exceptionOrNull())
                 assertIs<WebTransportException.SessionClosed>(runCatching { r.server.receiveDatagram() }.exceptionOrNull())
                 assertTrue(accepted.streamId == wtStream.id)
+                // the peer's FIN on the CONNECT stream does not come: the server stops the stream once the close timeout ran out
+                val stopped = async { r.connect.awaitSendStopped() to elapsed }
+                closing.join()
+                assertEquals(5.seconds, elapsed - from)
+                assertEquals(Http3ErrorCode.WT_SESSION_GONE to 5.seconds, stopped.await().let { (code, at) -> code to at - from })
             }
         }
 
@@ -191,14 +206,14 @@ class WebTransportCloseTest {
      * of a session stream sees it, for a bidirectional and a unidirectional stream alike.
      */
     @Test fun negative_closeStopsThePeersSendingWithSessionGone() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r = rawSession(q)
                 val bidi = r.raw.quic.wtBidi(r.connect.id, "hi".encodeToByteArray(), fin = false)
-                withTimeout(5.seconds) { r.server.acceptBidi() }
+                withTimeout(PROMPT) { r.server.acceptBidi() }
                 val uni = r.raw.uni(StreamType.WT_UNI, VarInt.encode(r.connect.id) + "u".encodeToByteArray())
-                withTimeout(5.seconds) { r.server.acceptUni() }
-                r.server.close(5, "done")
+                withTimeout(PROMPT) { r.server.acceptUni() }
+                launch { r.server.close(5, "done") }
                 assertEquals(Http3ErrorCode.WT_SESSION_GONE, awaitOutputStopped(bidi))
                 assertEquals(Http3ErrorCode.WT_SESSION_GONE, awaitOutputStopped(uni))
             }
@@ -209,7 +224,7 @@ class WebTransportCloseTest {
      * session too, so each is stopped, and a bidirectional one also reset, with WT_SESSION_GONE.
      */
     @Test fun negative_closeEndsUnacceptedStreamsWithSessionGone() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r = rawSession(q)
                 val bidi = r.raw.quic.wtBidi(r.connect.id, "hi".encodeToByteArray(), fin = false)
@@ -218,7 +233,7 @@ class WebTransportCloseTest {
                 awaitCondition("both streams waiting for an accept") {
                     withContext(r.serverConnection.session.dispatcher) { impl.waitingForTest } == 2
                 }
-                r.server.close(5, "done")
+                launch { r.server.close(5, "done") }
                 assertEquals(Http3ErrorCode.WT_SESSION_GONE, awaitOutputStopped(bidi))
                 assertEquals(Http3ErrorCode.WT_SESSION_GONE, resetCode(bidi))
                 assertEquals(Http3ErrorCode.WT_SESSION_GONE, awaitOutputStopped(uni))
@@ -231,7 +246,7 @@ class WebTransportCloseTest {
      * the session instead of waiting for credit that may never come.
      */
     @Test fun negative_anOpeningWaitingForStreamCreditEndsWithTheSession() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r =
                     rawSession(
@@ -242,8 +257,8 @@ class WebTransportCloseTest {
                         },
                     )
                 val opening = async(start = CoroutineStart.UNDISPATCHED) { runCatching { r.server.openBidi() } }
-                r.server.close(5, "done")
-                val e = withTimeout(5.seconds) { opening.await() }.exceptionOrNull()
+                launch { r.server.close(5, "done") }
+                val e = withTimeout(PROMPT) { opening.await() }.exceptionOrNull()
                 assertIs<WebTransportException.SessionClosed>(e)
             }
         }
@@ -273,7 +288,7 @@ class WebTransportCloseTest {
         bidi: Boolean,
         sent: Long = 0,
         giveUp: Boolean = false,
-    ) = h3Test {
+    ) = virtualTest {
         QuicPair.open(H3Fixtures.quic).useScoped { q ->
             val r = rawSession(q, if (sent == 0L) smallConnectionWindow else streamWindow(sent))
             val session = r.server as WtSessionImpl
@@ -283,17 +298,17 @@ class WebTransportCloseTest {
             session.streamOpenedForTest = { opened.complete(it) }
             session.openLaunchedForTest = { unit.complete(it) }
             val opening = async { runCatching { if (bidi) session.openBidi() else session.openUni() } }
-            val st = withTimeout(5.seconds) { opened.await() }
+            val st = withTimeout(PROMPT) { opened.await() }
             awaitCondition("the header's first bytes") { st.sentToConnection() == sent }
             assertFalse(unit.await().isCompleted)
             if (giveUp) opening.cancel()
             r.send(capsule(0x2843, closeValue(1, "done".encodeToByteArray())))
-            withTimeout(5.seconds) { unit.await().join() }
+            withTimeout(PROMPT) { unit.await().join() }
             if (!giveUp) assertIs<WebTransportException.SessionClosed>(opening.await().exceptionOrNull())
             assertFalse(r.serverConnection.closed.isCompleted)
             // the peer learns of the end: the stream it sees was reset, and its own side stopped
             var seen: QuicStream
-            do seen = withTimeout(5.seconds) { r.raw.quic.acceptStream() } while (seen.id != st.id)
+            do seen = withTimeout(PROMPT) { r.raw.quic.acceptStream() } while (seen.id != st.id)
             assertEquals(Http3ErrorCode.WT_SESSION_GONE, resetCode(seen))
             if (bidi) assertEquals(Http3ErrorCode.WT_SESSION_GONE, awaitOutputStopped(seen))
             filler?.cancel()
@@ -339,7 +354,7 @@ class WebTransportCloseTest {
      * the reset that keeps it (section 4.4), so the peer can tell which session the stream belonged to.
      */
     @Test fun aHeaderTheTransportTakesGoesWholeAsTheSessionEnds() =
-        h3Test {
+        virtualTest {
             for (bidi in listOf(true, false)) {
                 QuicPair.open(H3Fixtures.quic).useScoped { q ->
                     val r = rawSession(q)
@@ -355,11 +370,11 @@ class WebTransportCloseTest {
                     }
                     session.openLaunchedForTest = { unit.complete(it) }
                     val opening = async { runCatching { if (bidi) session.openBidi() else session.openUni() } }
-                    val st = withTimeout(5.seconds) { opened.await() }
-                    withTimeout(5.seconds) { unit.await().join() }
+                    val st = withTimeout(PROMPT) { opened.await() }
+                    withTimeout(PROMPT) { unit.await().join() }
                     assertIs<WebTransportException.SessionClosed>(opening.await().exceptionOrNull())
                     var seen: QuicStream
-                    do seen = withTimeout(5.seconds) { r.raw.quic.acceptStream() } while (seen.id != st.id)
+                    do seen = withTimeout(PROMPT) { r.raw.quic.acceptStream() } while (seen.id != st.id)
                     assertEquals(if (bidi) FrameType.WT_STREAM else StreamType.WT_UNI, seen.readVarInt())
                     assertEquals(session.sessionId, seen.readVarInt())
                     assertEquals(Http3ErrorCode.WT_SESSION_GONE, resetCode(seen))
@@ -369,7 +384,7 @@ class WebTransportCloseTest {
 
     /** The connection's end ends the opening too, with the connection's reason for the caller, and nothing waits on. */
     @Test fun negative_anOpeningWhoseHeaderWaitsEndsWithTheConnection() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r = rawSession(q, smallConnectionWindow)
                 val session = r.server as WtSessionImpl
@@ -379,25 +394,25 @@ class WebTransportCloseTest {
                 session.streamOpenedForTest = { opened.complete(it) }
                 session.openLaunchedForTest = { unit.complete(it) }
                 val opening = async { runCatching { session.openUni() } }
-                withTimeout(5.seconds) { opened.await() }
+                withTimeout(PROMPT) { opened.await() }
                 r.raw.quic.close(0, "gone")
-                withTimeout(5.seconds) { unit.await().join() }
-                assertTrue(withTimeout(5.seconds) { opening.await() }.isFailure)
+                withTimeout(PROMPT) { unit.await().join() }
+                assertTrue(withTimeout(PROMPT) { opening.await() }.isFailure)
             }
         }
 
     @Test fun negative_closeReasonOver1024IsMessageError() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r = rawSession(q)
                 r.send(capsule(0x2843, closeValue(1, ByteArray(1025) { 'a'.code.toByte() })))
                 assertEquals(Http3ErrorCode.MESSAGE_ERROR, resetCode(r.connect))
-                assertIs<io.kuicksilver.http3.Http3Exception.MessageError>(withTimeout(5.seconds) { r.server.closed.await() }.cause)
+                assertIs<io.kuicksilver.http3.Http3Exception.MessageError>(withTimeout(PROMPT) { r.server.closed.await() }.cause)
             }
         }
 
     @Test fun negative_closeReasonInvalidUtf8IsMessageError() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r = rawSession(q)
                 r.send(capsule(0x2843, closeValue(1, byteArrayOf(0xc3.toByte(), 0x28))))
@@ -406,7 +421,7 @@ class WebTransportCloseTest {
         }
 
     @Test fun negative_dataAfterCloseCapsuleIsMessageError() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r = rawSession(q)
                 r.send(capsule(0x2843, closeValue(1, "x".encodeToByteArray())), capsule(0x2a, byteArrayOf(1)))
@@ -415,7 +430,7 @@ class WebTransportCloseTest {
         }
 
     @Test fun negative_drainWithValueIsMessageError() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r = rawSession(q)
                 r.send(capsule(0x78ae, byteArrayOf(1)))
@@ -428,38 +443,38 @@ class WebTransportCloseTest {
      * so does this side's own drain() (the sending side's application winds down too).
      */
     @Test fun drainCapsuleAndGoAwaySetDrainRequested() =
-        h3Test {
+        virtualTest {
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
                 val (client, server) = sessions(p)
                 assertFalse(client.drainRequested.value)
                 launch { p.server.goAway() }
-                withTimeout(5.seconds) { client.drainRequested.first { it } }
+                withTimeout(PROMPT) { client.drainRequested.first { it } }
                 assertFalse(server.drainRequested.value)
                 server.drain()
                 assertTrue(server.drainRequested.value, "the side that sent WT_DRAIN_SESSION winds down too")
-                withTimeout(5.seconds) { client.drainRequested.first { it } }
+                withTimeout(PROMPT) { client.drainRequested.first { it } }
             }
         }
 
     /** The peer sees WT_DRAIN_SESSION; the sender's own flag is set at once. */
     @Test fun ownDrainSetsBothFlags() =
-        h3Test {
+        virtualTest {
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
                 val (client, server) = sessions(p)
                 client.drain()
                 assertTrue(client.drainRequested.value)
-                withTimeout(5.seconds) { server.drainRequested.first { it } }
+                withTimeout(PROMPT) { server.drainRequested.first { it } }
             }
         }
 
     /** Section 5.1: without negotiated flow control its capsules are ignored. */
     @Test fun flowControlCapsulesIgnoredWhenDisabled() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r = rawSession(q)
                 r.send(capsule(0x190B4D3D, VarInt.encode(1000)), capsule(0x190B4D3F, VarInt.encode(10)))
                 r.send(capsule(0x2843, closeValue(5, "x".encodeToByteArray())))
-                val seen = withTimeout(5.seconds) { r.server.closed.await() }
+                val seen = withTimeout(PROMPT) { r.server.closed.await() }
                 assertEquals(5L to "x", seen.code to seen.reason)
             }
         }
@@ -470,7 +485,7 @@ class WebTransportCloseTest {
      * stream: the session still ends with the capsule's code and reason, not as a lost connection.
      */
     @Test fun closeCapsuleRightBeforeConnectionCloseKeepsItsCode() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r = rawSession(q)
                 val held = ArrayList<Triple<InetSocketAddress, InetSocketAddress, ByteArray>>()
@@ -484,7 +499,7 @@ class WebTransportCloseTest {
                 val carrying = held.indexOfFirst { (_, _, d) -> d.asList().windowed(capsuleBytes.size).any { it == capsuleBytes.asList() } }
                 assertTrue(carrying in 0 until held.size - 1, "the capsule in datagram $carrying of ${held.size}")
                 for ((from, to, bytes) in held) q.net.deliver(from, to, bytes) // back to back, in the order sent
-                val seen = withTimeout(5.seconds) { r.server.closed.await() }
+                val seen = withTimeout(PROMPT) { r.server.closed.await() }
                 assertEquals(7L to "bye", seen.code to seen.reason, "closed with $seen")
             }
         }
@@ -496,15 +511,20 @@ class WebTransportCloseTest {
      * theirs: the session still ends with the capsule's code. Seen as (0, "", H3_NO_ERROR from Peer) on a Windows VM
      * under load.
      */
-    @Test fun negative_closeCapsuleReadAfterTheDrainGraceKeepsItsCode() = h3Test { closeCapsuleReadAfterTheGrace(fin = true) }
+    @Test fun negative_closeCapsuleReadAfterTheDrainGraceKeepsItsCode() = virtualTest { closeCapsuleReadAfterTheGrace(fin = true) }
 
     /**
      * The same with the CONNECT stream cut short: the capsule came, its FIN did not. The stream's own reader is under the
      * grace then (its message can no longer complete); the capsule it handed on before the grace ran out is still read.
      */
-    @Test fun negative_closeCapsuleWithoutFinReadAfterTheDrainGraceKeepsItsCode() = h3Test { closeCapsuleReadAfterTheGrace(fin = false) }
+    @Test fun negative_closeCapsuleWithoutFinReadAfterTheDrainGraceKeepsItsCode() =
+        virtualTest {
+            closeCapsuleReadAfterTheGrace(
+                fin = false,
+            )
+        }
 
-    private suspend fun CoroutineScope.closeCapsuleReadAfterTheGrace(fin: Boolean) {
+    private suspend fun VirtualTestScope.closeCapsuleReadAfterTheGrace(fin: Boolean) {
         QuicPair.open(H3Fixtures.quic).useScoped { q ->
             val r = rawSession(q)
             val session = r.serverConnection.session
@@ -528,11 +548,14 @@ class WebTransportCloseTest {
             val held = ArrayList<Triple<InetSocketAddress, InetSocketAddress, ByteArray>>()
             q.net.drop = { from, to, bytes -> to == q.server.localAddress && held.add(Triple(from, to, bytes)) }
             r.connect.output.writeFully(r.raw.data(capsule(0x2843, closeValue(7, "bye".encodeToByteArray()))))
-            if (fin) r.connect.output.flushAndClose()
+            if (fin) r.connect.output.flushAndClose() else r.connect.output.flush()
             r.raw.quic.close(Http3ErrorCode.NO_ERROR, "")
             q.net.drop = null
-            for ((from, to, bytes) in held) q.net.deliver(from, to, bytes)
-            val seen = withTimeout(5.seconds) { r.server.closed.await() }
+            for ((from, to, bytes) in held) {
+                q.net.deliver(from, to, bytes)
+                if (!fin) pass(1.milliseconds) // the stream's own reader hands the capsule on before the connection is lost
+            }
+            val seen = withTimeout(PROMPT) { r.server.closed.await() }
             assertEquals(7L to "bye", seen.code to seen.reason, "closed with $seen")
             assertNull(seen.cause)
             // the premise: a grace did run out meanwhile (the control and QPACK stream readers are under it)
@@ -546,45 +569,45 @@ class WebTransportCloseTest {
      * all, the session still reports the lost connection and all of its coroutines end.
      */
     @Test fun negative_capsuleReadersEndWithTheLostConnectionByThemselves() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val r = rawSession(q)
                 val session = r.serverConnection.session
                 session.drainTimer = { awaitCancellation() }
                 r.raw.quic.close(Http3ErrorCode.NO_ERROR, "")
-                val seen = withTimeout(5.seconds) { r.server.closed.await() }
+                val seen = withTimeout(PROMPT) { r.server.closed.await() }
                 assertEquals(0L to "", seen.code to seen.reason)
                 assertTrue(seen.cause != null, "closed with $seen")
-                withTimeout(5.seconds) { session.job.join() }
+                withTimeout(PROMPT) { session.job.join() }
             }
         }
 
     @Test fun closeInfoOnConnectionLoss() =
-        h3Test {
+        virtualTest {
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
                 val (client, _) = sessions(p)
                 p.server.close()
-                val seen = withTimeout(5.seconds) { client.closed.await() }
+                val seen = withTimeout(PROMPT) { client.closed.await() }
                 assertTrue(seen.cause != null)
             }
         }
 
     /** A close() cancelled right after it began (a caller's timeout) still ends the session completely. */
     @Test fun cancelledCloseStillEndsTheSession() =
-        h3Test {
+        virtualTest {
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
                 val (client, server) = sessions(p)
                 val closing = launch(start = CoroutineStart.UNDISPATCHED) { client.close(3, "cancelled") }
                 closing.cancel()
-                assertEquals(3L, withTimeout(5.seconds) { server.closed.await() }.code) // the capsule went out
+                assertEquals(3L, withTimeout(PROMPT) { server.closed.await() }.code) // the capsule went out
                 assertIs<WebTransportException.SessionClosed>(
-                    runCatching { withTimeout(5.seconds) { client.receiveDatagram() } }.exceptionOrNull(),
+                    runCatching { withTimeout(PROMPT) { client.receiveDatagram() } }.exceptionOrNull(),
                 )
-                withTimeout(5.seconds) {
+                withTimeout(PROMPT) {
                     p.client.session.wtIdle
                         .first { it }
                 }
-                withTimeout(5.seconds) {
+                withTimeout(PROMPT) {
                     p.server.session.wtIdle
                         .first { it }
                 }
