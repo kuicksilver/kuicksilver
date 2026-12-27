@@ -824,7 +824,8 @@ internal class H3Pool(
 
     /**
      * Tests: a WebSocket waits for the server's FIN ("waiting"); its own goes after it ("server ended") or at T2 ("T2"); a
-     * server's reset meanwhile is answered with a reset ("server reset").
+     * server's reset meanwhile is answered with a reset ("server reset"). Once the bound of T2 is armed ("in T2"), and that of
+     * the wait after its own FIN ("in the last wait").
      */
     internal var webSocketClosingForTest: ((String) -> Unit)? = null
 
@@ -4629,6 +4630,7 @@ internal class H3Pool(
                     // (none at all once the engine was closed: WebSocketLifetime.hurry)
                     val serverEnded =
                         lifetime.serverWithin(lifetime.remainingTransportWaitMillis().milliseconds, afterOwnEnd = false) {
+                            webSocketClosingForTest?.invoke("in T2")
                             inputDone.join()
                             discardToEnd(stream.input).also { webSocketServerEndForTest?.invoke() }
                         }
@@ -4646,6 +4648,7 @@ internal class H3Pool(
                         // our FIN still goes out once the engine was closed; the server's is not waited for then
                         if (serverEnded == null &&
                             lifetime.serverWithin(lifetime.closeWait.milliseconds, afterOwnEnd = true, discardsUnread = true) {
+                                webSocketClosingForTest?.invoke("in the last wait")
                                 discardToEnd(stream.input)
                             } ==
                             null

@@ -414,13 +414,13 @@ internal class H1Connection(
      * "in abnormal cases (such as not having received a TCP Close from the server after a reasonable amount of time) a
      * client MAY initiate the TCP Close", so this side's close_notify (bounded by [ORDERLY_CLOSE_TIMEOUT] more) and FIN go
      * then, cleanly, never a reset. [inputDone] completes once the session stopped reading [input]. [onEvent] (tests) gets
-     * "waiting" once everything this side sends before the server's close is out, then "server closed" or "T2". A
-     * cancellation (the end handlers' bound) or a [close] meanwhile (the pool's, the engine's) closes the connection where it
-     * stands. The slot comes back when it is over, or at that [close]. The waits for the server go through [within] (the
-     * session's [io.kuicksilver.ktor.client.WebSocketLifetime.serverWithin]): once the engine was closed they last the
-     * grace at most, then this side's close_notify and FIN go, cleanly (RFC 6455 section 5.5.1: the client "MAY close the
-     * connection at any time after sending and receiving a Close message"); [onEvent] gets "engine closed" instead of "T2"
-     * whenever [engineClosed] says so.
+     * "waiting" once everything this side sends before the server's close is out, "in T2" once that wait's bound is armed,
+     * then "server closed" or "T2". A cancellation (the end handlers' bound) or a [close] meanwhile (the pool's, the
+     * engine's) closes the connection where it stands. The slot comes back when it is over, or at that [close]. The waits
+     * for the server go through [within] (the session's [io.kuicksilver.ktor.client.WebSocketLifetime.serverWithin]): once
+     * the engine was closed they last the grace at most, then this side's close_notify and FIN go, cleanly (RFC 6455
+     * section 5.5.1: the client "MAY close the connection at any time after sending and receiving a Close message");
+     * [onEvent] gets "engine closed" instead of "T2" whenever [engineClosed] says so.
      */
     suspend fun closeAfterWebSocket(
         waitMillis: Long,
@@ -474,6 +474,7 @@ internal class H1Connection(
             // a close read as T2 fires is the server's close: dropped, the server's FIN was not read over TLS
             val serverClosed =
                 within(left().milliseconds) {
+                    onEvent("in T2")
                     inputDone.join()
                     discardToEnd(input)
                     serverClosedForTest?.invoke()

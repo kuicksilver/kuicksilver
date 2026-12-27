@@ -39,10 +39,10 @@ class DiscardToEndTest {
             val closing =
                 launch { conn.closeAfterWebSocket(waitMillis = 5_000, inputDone = CompletableDeferred(Unit)) { events += it } }
             runCurrent()
-            assertEquals(listOf("waiting"), events, "the close waits for the server's end")
+            assertEquals(listOf("waiting", "in T2"), events, "the close waits for the server's end")
             wire.fromServer.cancel(CancellationException("the reader was cancelled"))
             closing.join()
-            assertEquals(listOf("waiting", "server closed"), events)
+            assertEquals(listOf("waiting", "in T2", "server closed"), events)
             assertNull(wire.toServer.closedCause, "the output ended in order")
         }
 
