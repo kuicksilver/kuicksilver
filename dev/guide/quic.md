@@ -39,13 +39,16 @@ import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.ConnectionCore
+import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.ConnectionInfo
 import io.kuicksilver.quic.ConnectionListener
+import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.Datagram
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.DatagramPolicy
 import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.Ecn
+import io.kuicksilver.quic.EndpointCore
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.MemoryTokenStore
@@ -56,6 +59,7 @@ import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicLbConfig
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.incomingConnections
 import io.kuicksilver.quic.incomingStreams
@@ -72,6 +76,8 @@ import io.kuicksilver.tls.KslQuicCrypto
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.TrustConfig
+import io.kuicksilver.tls.VerifyReason
+import io.kuicksilver.tls.VerifyResult
 import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,7 +89,6 @@ import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readString
-import kotlin.random.Random
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -93,7 +98,7 @@ Kuicksilver's QUIC layer (`io.kuicksilver:kuicksilver-quic`) implements QUIC v1 
 configured, the compatible version negotiation of RFC 9368/9369 towards QUIC v2 (RFC 9369). There are two levels of
 API: a coroutine wrapper (`QuicEndpoint`/`QuicConnection`/`QuicStream`) for applications, and a sans-IO core
 (`ConnectionCore`/`EndpointCore`) for callers with their own event loop (ADR-0004). The code blocks below compile and
-run as `GuideSamplesTest` (`kuicksilver-quic/src/jvmTest`).
+run as `GuideSamplesTest` and `OwnLoopGuideSamplesTest` (`kuicksilver-quic/src/jvmTest`).
 
 ## A complete example: custom ALPN, streams and datagrams
 
@@ -254,6 +259,17 @@ out at once and starts the fast gaps again.
 A client that prefers v2 but must start in v1 (the widely deployed version) sets `expert { initialVersion = VersionProfile.V1 }`
 with `versions = listOf(VersionProfile.V2, VersionProfile.V1)`: the first flight is v1, the server upgrades it through
 compatible version negotiation (RFC 9368 section 2.3).
+
+Such a client does not resume against a server that upgrades it. Session tickets and NEW_TOKEN tokens belong to the version
+the connection ended up with, and a client may not start a connection of another version with them (RFC 9369 section 5):
+each connection starts in v1 with a ticket and a token for v2, so it runs a full handshake, without 0-RTT and without
+skipping a Retry. `connectEarly` then sends no early data, and under `EarlyDataState.Required` it fails with
+`ZeroRttRejected`. Where resumption matters more, leave `initialVersion` unset: the client starts in v2, the version of its
+tickets, at the price of one more round trip (a Version Negotiation) with a server that speaks only v1. With such a server
+it never resumes either, for the same reason: the connection starts in v2, and that server's tickets and tokens are for v1.
+
+A server for HTTP/3 keeps v1 in its `versions`: `h3` in Alt-Svc or DNS does not say which QUIC versions it means, and some
+clients speak only v1 (RFC 9369 section 4).
 
 Which version a connection ended up with is `QuicConnection.version` (experimental, 0.3.0): `VersionProfile.V1` or
 `VersionProfile.V2`, null until the handshake settled it. With more than one version configured it can differ from the

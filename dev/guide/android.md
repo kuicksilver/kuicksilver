@@ -19,7 +19,7 @@ dependencies {
 }
 ```
 
-**A runnable app.** [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/compose-demo/README.md) is a Compose Multiplatform app (Android
+**A runnable app.** [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/compose-demo/README.md) is a Compose Multiplatform app (Android
 and iOS) built on the client engine, with a minified release build type.
 
 ## Ktor 3.6.x, held in the build
@@ -85,7 +85,7 @@ The library's release dex, minified or not, is checked for such loops site by si
 remaining site judged harmless), and the AARs' consumer rules keep R8 from creating new ones; its debug dex has known
 sites. Test API 24 and 25 with a release build (`isMinifyEnabled = true`, or a
 non-debuggable build) before you blame the app for an abort that reads `Tried to mark ... not contained by any spaces`
-([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/art7-deopt-loops.md)).
+([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/art7-deopt-loops.md)).
 
 ## Is HTTP/3 used?
 

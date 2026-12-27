@@ -380,7 +380,7 @@ request now contains its own failure.
 
 **Other HTTP implementations.** The engine interop bench runs both engines against Ktor's Netty and CIO engines,
 OkHttp, the JDK's HttpClient and Netty's HTTP/2 and HTTP/3 codecs on the JVM; its pairs, scenarios and the peers'
-deviations are in [interop.md](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/interop.md#engine-interop-the-ktor-engines-against-other-http-stacks-jvm-2026-11-13).
+deviations are in [interop.md](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/interop.md#engine-interop-the-ktor-engines-against-other-http-stacks-jvm-2026-11-13).
 
 **Other WebSocket peers.** The engines check every frame against the handshake (RFC 6455 sections 5.1 and 5.2, RFC
 7692 section 6.1), stricter than Ktor's own engines:

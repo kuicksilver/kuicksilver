@@ -4,10 +4,39 @@ Part of [Changelog](changelog.md).
 
 ### Added
 
+- QUIC guide: "The sans-IO core directly" has a complete event loop for a client (`ConnectionCore`) and one for a server
+  (`EndpointCore`), both run by a test as printed. The loop shown before ran the timers only when no datagram had come, so
+  a peer that never paused kept loss detection, the handshake timeout and the idle timeout from running, and it never
+  freed the connection. If you copied it, run `onTimeout` whenever `nextTimeoutOrNever()` has passed, also after a datagram.
+- QUIC: `ConnectionCore.client`, `ConnectionCore.server` and `EndpointCore` take their random source as an optional
+  parameter: the default is OpenSSL's CSPRNG. The guide's sample passed `kotlin.random.Random`, whose output, connection
+  IDs among it, can be predicted. If you copied it, drop the argument: `ConnectionCore.client(quic, tls, KslQuicCrypto,
+  remote, now = now)`.
+- QUIC: `ConnectionCore.release()` frees what a connection holds in native memory (its TLS session, its keys, session
+  tickets nobody took) in any state. An event loop of your own that gave up a connection before it was closed, such as a
+  cancelled handshake, had no way to do it, and the memory stayed allocated until the process ended.
+- Server guide: "Signals and exit codes", what a Kotlin/Native process does on SIGTERM, Ctrl-C and SIGHUP where it differs
+  from the JVM (several servers, `start(wait = false)`, during the start, exit codes, `exitProcess`).
+- Server guide: a module that has to give up throws; `exitProcess` in it hangs the process on the JVM, with any Ktor engine.
+- Server guide: "Stopping a Kotlin/Native server". Ktor closes the application there before it stops the engine, so calls
+  in flight lose what the application closes; a subscriber, for Kotlin/Native only, that gives the order of the JVM, and where not
+  to call `stop`.
+- Server and deployment guides: how long a process can take to end on SIGTERM, which is more than `shutdownTimeout` (up to
+  twice that and 1 s on the JVM), with values that fit `docker stop` and Kubernetes.
+- Deployment guide, "Several servers behind one name": what instances may share (session ticket keys, ECH keys, QUIC-LB
+  stores), the order in which to roll out a new key or turn HTTP/3 on, and what 0-RTT asks of them.
+- QUIC, sans-IO core: `DatagramSender.pendingBytes()`, optional: how many payload bytes wait to be sent. A sender of your own that
+  sends much data should answer it. Without an answer one datagram counts, so while pacing holds the rest back the sender looks as if it
+  had little to send, and its congestion window grows slowly. The datagram API of `QuicConnection` answers it by itself.
 - Ktor engines: `allowNonAsciiFieldValues` on the client and on the server (`kuicksilver.allowNonAsciiFieldValues` for
   `EngineMain`), `true` by default. With `false`, a header value with characters outside ASCII is refused before anything is
   written, over HTTP/1.1, HTTP/2 and HTTP/3 and in WebSocket and WebTransport handshakes, with an exception that names the
   header and not its value; receiving does not change.
+- QUIC qlog: `transport:version_information` (quic-events-04 section 5.1) with the client's and the server's version lists
+  and the chosen version, on both roles once the version is settled, and on a client for a Version Negotiation packet it
+  acts on. Before, no record named the QUIC version.
+- QUIC guide and the KDoc of `initialVersion`: a client that starts in QUIC v1 and is upgraded to v2 does not resume and
+  sends no 0-RTT, since its tickets and tokens belong to v2 (RFC 9369 section 5).
 - Changelog: a release starts with its highlights, each linked to its guide page, here and on the documentation site.
 - Documentation site: the landing pages lead to a quickstart that runs, the search puts the page about a term first and
   finds pages by what they are about, and a release's date is the day of its tag.
@@ -90,6 +119,11 @@ Part of [Changelog](changelog.md).
 
 ### Changed
 
+- Ktor client: the system's proxy settings and a PAC script are asked about a host in one spelling: an address as
+  browsers write it (`10.1` is `10.0.0.1`, an IPv6 address in the text RFC 5952 recommends, without a zone), an
+  IPv4-mapped one as IPv4, a name in lower case without a final dot. An exception or an `http.nonProxyHosts` entry
+  written that way holds for every spelling in a URL. One written another way (`[2001:db8:0:0:0:0:0:1]`,
+  `git.corp.test.`) matched a URL with that same spelling and matches none now: write it as above.
 - Ktor 3.6.3 (was 3.6.1). Its fixes that reach an application on these engines: a redirect to another host no longer
   carries the `Cookie` header and other sensitive headers (KTOR-9905), a crash at start on Android that 3.6.1 brought is gone
   (KTOR-10160), and installing two WebSocket extensions that use the same RSV bit fails at once (KTOR-3145). Ktor's own
@@ -114,6 +148,31 @@ Part of [Changelog](changelog.md).
   as the other settings that connector cannot express already did. They were dropped without a word, and the port served
   the default cipher suites and one certificate for every name. Serve the port with a `tlsConnector`, or put the
   setting into the `tls { }` of the `tlsConnector` it is for.
+- QUIC (breaking), only for code that drives a `ConnectionCore` or an `EndpointCore` in an event loop of its own:
+  - a client with `TrustConfig.Tofu` gets `ConnectionEvent.TrustCommitRequested` at a first contact. Run
+    `event.session.commitTrust()` and pass what it threw, or null, to `ConnectionCore.resumeTrustCommit`;
+    `HandshakeCompleted` comes after that. Without an answer the connection ends at the handshake timeout. Until now nothing
+    asked for the commit, so the server's key was never stored and every later contact was a first one again. Only a
+    commit that returned counts: after a store that failed, a cancelled call or another key in the store,
+    `resumeTrustCommit(null)` throws, and `commitTrust()` can be called again (it asks the store again, and reports another
+    key again). Until the answer `openStream` and `writeStream` throw `IllegalStateException`: send the first request at
+    `HandshakeCompleted`, as before.
+  - the `session` of `VerifyRequested` and `SniRequested` is a `QuicTlsDecisions`, with what the event asks for
+    (`verifyPeer`, `selectSni`, `commitTrust`) and none of the calls that drive the handshake, which belong to the connection.
+  - once the connection ended, `openStream` returns -1 and `writeStream` takes nothing; after the loop took the `Closed`
+    event, `writeStream`, `addPath`, `probePath` and a `readStream` with nothing left to read throw `IllegalStateException`.
+    They answered as on a live connection, so a loop could go on writing for ever. What arrived before the end stays readable.
+  - `EndpointCore.dirtyConnections` and `connections()` return copies, so a loop can `remove` connections while it walks
+    them. Take `dirtyConnections`, call `clearDirty()`, then serve the connections: one marked meanwhile is in the next list.
+  - `EndpointCore.connect` refuses `EarlyDataState.Required`, which it cannot meet (it takes no session ticket): use
+    `QuicEndpoint` for 0-RTT, or set `Allowed` or `Disabled`.
+  - After `EndpointCore.close()`, `connect` throws `IllegalStateException` and datagrams are dropped.
+  - `poll` and `pollStateless` refuse a `PacketBatch` whose slots hold less than 1200 bytes.
+  - `EndpointCore.remove` releases the connection it takes out, one that is not closed yet too. Drop a call that freed it
+    another way; to go on with a connection, do not remove it.
+  - `ConnectionCore.server` needs `@OptIn(DelicateKuicksilverApi::class)`: it leaves routing, limits, Retry and Stateless
+    Reset to you. Serve with an `EndpointCore`, which does them.
+  - `EndpointCore.acceptBacklog` is internal: remove the assignment; `nextAccepted()` keeps the count.
 - QUIC (breaking): `ConnectionCore.resumeVerify` and `ConnectionCore.resumeSni` take the time of the call, `now`, as every
   other entry point of the core does. Only code that drives a `ConnectionCore` itself calls them.
 - Documentation site: the landing page says what the library is, that it is experimental, the dependency to install and where to go for Android, iOS, the Ktor client and the Ktor server; the full feature table stays in the README. The header links the quickstart.
@@ -186,6 +245,10 @@ Part of [Changelog](changelog.md).
   under the same key. Until now an encrypted configuration could run without one, and the rule then held only if every
   process start was given a key no earlier one had used. **Breaking** for a configuration that relied on that: give it
   a `QuicLbNonceReservation` (a durable high-water mark, one store per key).
+- QUIC-LB (experimental): `QuicLbNonceReservation.store(mark)` is gone, and `advance(from, to): Boolean` takes its place.
+  **Breaking** for implementers of the interface: store `to`, durably, only while the stored mark still is `from`, as one
+  atomic step (a file lock around the comparison and the write, a database's conditional update), and return true;
+  otherwise store nothing and return false. `load()` and `secret()` stay. The QUIC guide has a file store to start from.
 - Contributing, negative controls: a test named `negative_<what>` is a negative control, a test that fails when the
   check it covers is removed; the security checks' controls are listed in the threat model, the others in
   `tools/check/negative-controls.lock`, and `tools/check/negative-controls.py` fails on a `negative_*` test in neither
@@ -208,12 +271,160 @@ Part of [Changelog](changelog.md).
 
 ### Fixed
 
+- Testing (`kuicksilver-testing`, not published): a `MemoryNetwork` socket on `0.0.0.0` or `::` behaves as a real one. It takes
+  what is sent to its port at any address, reports that address and answers from it; until now it could be reached only as
+  `0.0.0.0` itself, which no real client can do. New `open(local, capabilities)` (`@ExperimentalKuicksilverApi`) makes a socket
+  that carries ECN marks and takes several datagrams per receive.
+- Testing (`kuicksilver-testing`, not published): the simulator applies `LinkParams.jitter` on a link with a bandwidth limit too,
+  where it did nothing, and refuses `EcnMarking.Bleach` and `CeRate` when its endpoints mark no datagram (the default
+  capabilities): such a run looked like a test of ECN and was none.
+- `QuicEndpoint.connect` and `Http3Endpoint.connect` to `0.0.0.0` or `::` fail at once with `ConnectionLost.NoViablePath` and
+  a message that says why. These addresses are for binding and name no host. Until now the call waited for the handshake timeout
+  (10 s) and blamed the network. If you connect to `server.localAddress` of a server bound to `0.0.0.0`, use `127.0.0.1` and
+  its port. The Ktor client engine refused such addresses already, over TCP too.
+- QUIC on the JVM with the portable socket (`IoPreference.Portable`, or where the accelerated one is not available): a
+  datagram the system refuses to send is lost alone. Until now it took the rest of its group with it, which could hold
+  datagrams for other clients, and those already sent were counted in `datagramsDroppedSocket` too.
+  `EndpointStats.sendFailures` now counts such a group only when nothing of it left, as with the accelerated socket.
+- QUIC on Linux and Android: when the system refuses a group of datagrams for their size (a link narrower than expected), the
+  group is sent one datagram at a time. It was tried again as an ever shorter group before each datagram, which cost up to
+  twice the system calls.
+- QUIC server: a download no longer dies when the client's network address changes and one datagram is lost. The server
+  checks a new address with a PATH_CHALLENGE; if that one datagram was lost while the client only acknowledged, the data
+  used up everything the server may send to an unchecked address (three times what it received) and the check was never
+  repeated. The download slowed to a trickle and the connection ended with `NoViablePath` some seconds later. The repeat now
+  goes out before the data.
+- QUIC server: a client whose address changes before it read the server's first reply gets that reply at the new address
+  with its next datagram, also when the server had no budget to send there before; until now it could wait for a later, doubled
+  retransmission timer.
+- QUIC, `ConnectionCore` and `EndpointCore` in an event loop of your own: a certificate verdict that comes after the
+  connection ended (`resumeVerify`) is ignored instead of throwing, and `EndpointCore.pollStateless` no longer leaves the ECN
+  mark and the path of an earlier datagram in a slot it fills. The documentation of `openStream`, `writeStream`,
+  `readStream`, `nextAccepted`, `Closed` and `PacketBatch.count` says what they do.
+- Ktor server: a stop that runs out its time returns once the listeners are closed. The HTTP/3 endpoints were closed without
+  waiting for them, so with a call still in flight a new server on the same port could fail with "Address already in use",
+  and on the JVM a process that ended on SIGTERM could leave empty qlog files. This holds for every pair of grace period and
+  timeout, the same value for both included, and for a second stop. The wait is at most 1 s beyond the timeout. The stop also
+  waits for what an `AsyncQlogSink` still holds.
+- Ktor server: an engine stopped before its start opens no port. SIGTERM while the modules load, or a stop after a module
+  failed, bound the ports for a moment and closed them again. A start after such a stop returns at once, with a warning in
+  the log.
+- Ktor server: a stop whose caller is cancelled (`engine.stopSuspend` in a handler whose client goes away) keeps its bounds:
+  the calls in flight get the grace period, what is left is cut at its end, and the listeners are closed. Before, it went on
+  without a deadline, so an HTTP/1.1 or HTTP/2 call that never ended kept the server from ending.
+- QUIC-LB (experimental): two processes that overlap on one `nonceReservation` store, as in a rolling update, no longer
+  repeat connection IDs, and the stored mark never goes down, provided that the store's `advance(from, to)` is one atomic step
+  and that both processes run this version (stop one of 0.3.0-rc1 before the new one starts). `load()` is read before each
+  block is stored. The guide says that each server ID has a store of its own, which moves with it: an empty store repeats the
+  connection IDs of before, so a lost one asks for a new key.
+- Ktor client: an HTTP/3 setup the server closes with `INVALID_TOKEN` (it could not open its Retry token: another instance
+  behind the name sent the Retry, or the server restarted) no longer marks the alternative broken for 5 minutes. The call
+  falls back to TCP once and the next one tries HTTP/3 again, as after `CONNECTION_REFUSED`.
+- QUIC server: Stateless Resets have a rate budget of their own, under the same limits (`expert { statelessPerAddressPerSecond }`,
+  `{ statelessTotalPerSecond }`). They shared one with Retry, Version Negotiation and refusals, so after a crash the packets of
+  the lost connections could use it up and a new client waited for its Retry until it sent its Initial again.
+- `SessionTicketConfig(keys = …)`: a list in which two keys have the same name (their first 16 bytes) is refused with
+  `TlsException.Config`. A ticket finds its key by name, so tickets of the second one resumed nothing.
+- QUIC: uploads and downloads lose less speed to late timers. The operating system and the coroutine timer wake a sender
+  1 to 16 ms late, longer than a burst lasts above about 100 Mbit/s, and that time was lost whenever acknowledgments came in
+  batches (Wi-Fi) or the data in portions. Simulated at 300 Mbit/s and 20 ms with batches of 4 ms: CUBIC 85 -> 288 Mbit/s and BBR
+  50 -> 274 with timers up to 1 ms late, 34 -> 138 and 3 -> 106 with timers up to 16 ms late. A burst is still at most the initial
+  congestion window at the start, after a pause and on a new path. Larger ones, up to 64 KiB, go only to make up for a late timer
+  and only on a path that took the smaller ones whole; a loss there ends them for a while (RFC 9002 section 7.7).
+- QUIC, `congestionController = { Bbr() }`: with late timers the rate no longer falls further and further during a transfer
+  (simulated at 50 Mbit/s: from 30 to 10 Mbit/s within 40 s, and to 2 with a timer of 16 ms).
+- QUIC: a poll of `ConnectionCore` that filled its `PacketBatch` left the rest waiting for the peer's next packet. `nextTimeout()` is
+  now due at once after a full batch, whatever is left to send, so a loop of your own keeps its speed with a small batch (2 MB
+  at a round trip of 100 ms took 3 min 35 s with one slot, 0.9 s with 64), and the KDoc of `poll` states the rule.
+- QUIC: a `CongestionController` of your own whose `sendQuantum` is smaller than one datagram (1200 on a path that carries 1452,
+  or 0) stopped the connection. At least one datagram goes now, and the KDoc states the minimum.
+- QUIC: an application that writes a little at a time, say 60 kB every 40 ms, no longer grows its congestion window without
+  using it. In 0.3.0-rc1 a wait for the pacer counted as a full window however little data waited, so the window reached
+  megabytes and the next large write could overrun the network (RFC 9002 section 7.8). 0.2.1 did not have this.
+- QUIC server, `versions` with both QUIC versions: after a HelloRetryRequest the version and the client's transport
+  parameters stay those of the first ClientHello. They were taken again from the second one; when that one led to another
+  version, a packet protection key stayed allocated after the connection. A second ClientHello that differs from the first in
+  its transport parameters or its server name (over TCP too) now ends the handshake with `illegal_parameter` (RFC 9846
+  section 4.2.2). After a HelloRetryRequest the server also closes with `missing_extension` when either ClientHello has no
+  transport parameters, and with PROTOCOL_VIOLATION when the second one has a session ID (RFC 9001 sections 8.2, 8.4).
+- QUIC client, `versions` with both QUIC versions: after a Version Negotiation packet the server's version list is checked
+  against the version the client then started in (RFC 9368 section 4), not the one the connection ended in. A server that
+  upgraded the connection back to the first version, which it would not have refused, passed the check; the connection now
+  fails with VERSION_NEGOTIATION_ERROR.
+- HTTP/2 server: a response head or trailers above the client's `SETTINGS_MAX_HEADER_LIST_SIZE` fail with
+  `Http2Exception.FieldSectionTooLarge` instead of an internal exception. Over HTTP/3 the Ktor server no longer reports a
+  call with such a head to its plugins as 499 (the client left), but as 500.
+- HTTP/3 client: after a rejected 0-RTT the `SETTINGS_MAX_FIELD_SECTION_SIZE` remembered from the earlier connection no
+  longer fails requests that go out before the server's new SETTINGS arrive.
+- HTTP/3 client: a request that waits for its stream while the server's SETTINGS arrive is held to their
+  `SETTINGS_MAX_FIELD_SECTION_SIZE`, as one that starts later is.
+- HTTP/2, client and server: the bound on a peer that takes nothing of a body (the client's socket timeout, the server's
+  send-stall deadline) no longer starts again when the peer raises its window and takes it back in one SETTINGS frame; only
+  window the body can use counts as progress.
+- HTTP/2 client: a server that lowers `SETTINGS_MAX_CONCURRENT_STREAMS` while requests still wait to be written no longer
+  gets them above the new limit (RFC 9113 section 5.1.2), which some servers answer by ending the connection with every
+  request on it. Such a request was not sent, so it goes on another connection, or waits for a free stream within the
+  connect timeout, whatever its method, at most twice. If its streamed body has already been read from, it fails with
+  `RequestBodyConsumedException`.
+- QUIC: a UDP port in use no longer logs "accelerated UDP socket refused ... no QUIC server without it" at `Warn`. A
+  server on port 0 tries another pair of ports then, and serves HTTP/3; the once-per-process warning is kept for an
+  accelerated socket that was refused itself.
+- Ktor client: WebSockets to one address in several spellings connect one after the other also through a proxy that
+  resolves names, as RFC 6455 section 4.1 asks for one remote host.
+- Ktor client: an IPv6 address has one HTTP/3 connection, one mark as a broken alternative and one resumption backoff
+  however a URL spells it (`https://[2001:db8::1]/`, `https://[2001:DB8:0::1]/`), as its HTTP/1.1 and HTTP/2
+  connections had. Diagnostics and log lines write an IPv6 alternative in brackets (`[2001:db8::1]:443`).
+- Ktor client: `HostPort` (`http3 { hints }`, `http2 { priorKnowledge }`, `http1 { knownServers }`) compares hosts, not
+  spellings: `HostPort("2001:db8::1", 443)` covers `https://[2001:db8::1]/`, which it did not without the brackets, and
+  another form of an address or a final dot of a name makes no difference.
+- Ktor client on Windows: an entry of the system's proxy bypass list covers its host however the URL spells it, as an
+  entry of `no_proxy` does (`git.corp.test.`, `10.1` and `[::ffff:10.0.0.1]` for `10.0.0.1`, an IPv6 address in
+  another spelling), and an entry may have an IPv6 address in brackets.
+- Ktor client: in a build without ECH (a system OpenSSL) the `ech` parameter of HTTPS records is ignored: a request whose
+  endpoints all have one falls back to the origin, and does not wait for the records longer than
+  `network { httpsRecordWait }` (RFC 9848 section 5.1 is for ECH-capable clients).
+- QUIC: an exception that ends a task of the endpoint's loop is logged at `Error` with its stack trace, at most one line a
+  minute per loop. It was only counted in `EndpointStats.uncaughtFailures`, so a report could not say what had failed. That
+  counter now also has the completion handlers of the application that threw; the line says which of the two it was.
+- QUIC: a socket whose `close()` throws, or a completion handler the application attached to `QuicConnection.closed` or to a
+  stream's final size that does, is logged and affects nothing else (a handler is also counted, with at most one line a minute
+  per loop). After a path's socket failed to close, the endpoint ran no timer any more, so connects and connections on it
+  waited without end, and a handler that threw could end the connection, or keep its streams and waiting calls from learning of
+  its end. An endpoint loop that dies now always closes the endpoint and tells every connection and every connect under way.
+- HTTP/3: a completion handler the application attached to `Http3Connection.closed`, to a message's `trailers` or
+  `bodyReceived` or to `WebTransportSession.closed` may throw without effect on the connection; the endpoint logs and counts
+  it (`EndpointStats.uncaughtFailures`). The close that tells the peer of a connection error, and the end of a WebTransport
+  session's streams, could be skipped. The Ktor server's warning of a peer without WebTransport credit is covered too.
+- HTTP/3: a request body whose channel throws from `cancel` no longer replaces the request's own failure; it is logged and
+  counted like a completion handler that throws. In `kuicksilver-ktor-client` such a body kept an HTTP/2 stream from being given
+  back.
+- HTTP/3: a CONNECT-UDP proxy's socket whose `close()` throws is logged by the endpoint, at most one line a minute. The failure
+  was dropped without a trace.
+- `kuicksilver-ktor-client`: a logger that throws no longer fails a request at the warning of a proxy resolver or of a failed
+  network check, and on Apple platforms a failure inside a native function of a proxy auto-configuration script is the
+  script's error; it ended the process.
+- `kuicksilver-ktor-client`: the warning for a failed background task names the task; it said "connection migration failed"
+  whatever had failed.
+- TLS on Apple platforms: a failure while the answer of the platform's trust evaluation is read rejects the certificate chain.
+  It ended the process.
+- `kuicksilver-ktor-client`: an error while an expired idle connection is closed is logged, the other expired ones are closed
+  and the next pass goes on. It ended the engine's background eviction, and idle connections of both pools then stayed open
+  until the client closed.
+- `kuicksilver-ktor-server`: an application log (`environment.log`) that throws no longer fails the engine's start, ends a
+  listener's accept loop or ends the watch of the certificate, client CA and OCSP files; its exception is dropped, as that of
+  an `observability { logger }` already was. A check of those files that fails in a way the watcher does not expect is logged
+  as a warning, once for a row of the same failure, and tried again.
 - `kuicksilver-ktor-server`: the version check at startup covers `ktor-http` too, whose internals the engine uses; another
   minor version of it was not reported at startup and could fail while a request was served.
 - TLS, Apple platforms: the platform verifier could crash the process (a segmentation fault inside Security.framework)
   when the answer to a certificate evaluation came on another thread before `SecTrustEvaluateAsyncWithError` had returned:
   the answer released the `SecTrust` that call was still using. The verifier now holds it until both are done. Seen twice
   on the iOS simulator; 0.2.0, 0.2.1 and 0.3.0-rc1 have the same code.
+- TCP sockets (`kuicksilver-ktor-network`): when the application stops reading a connection (it cancels the read channel) while
+  a response is still being sent, bytes the peer sends meanwhile no longer reset the connection and cut the response. The socket
+  shuts its receiving direction down only at the peer's end; until then it reads and drops up to 256 KiB of what the peer still
+  sends and leaves the rest to flow control. As before, a close with input unread past that limit, and bytes that arrive after
+  the close, can still reset the connection.
 - QUIC: a peer that stalls for a moment while its socket overflows no longer holds the connection at 1200-byte packets for a
   minute. The lost packets look like a path that stopped carrying large ones, so the size drops to 1200; one probe of the old
   size now follows as soon as the peer answers again, and restores it when it gets through. When it is lost, or the path loses
@@ -260,6 +471,22 @@ Part of [Changelog](changelog.md).
   cancellation.
 - Ktor client: a new HTTP/3 connection no longer waits `happyEyeballsDelay` (250 ms) for an address the host has no route to,
   as an IPv6 address on a host without IPv6 whose answer came first; the next address is tried at once.
+- Ktor client: when every address with a route failed (a refused certificate, a refused connection), an HTTP/3 setup no longer
+  waits until the connect timeout for an address the host has no route to: such an attempt gets 250 ms more from the
+  moment nothing else runs or is left to try, goes on if its address has a route by then, and ends otherwise. The fallback to
+  TCP starts then, `RaceHeadStart.NoRace` included, and the failure reported is the one of an address with a route or
+  that answered, over TCP too. It was a `ConnectTimeoutException` that hid the cause.
+- Ktor client: IPv4-mapped addresses (`::ffff:192.0.2.1`) and duplicates among the addresses an HTTPS answer carried are
+  dropped, as from any other answer; a host given in both forms was tried twice. The RFC 6724 sort takes an IPv4-mapped address as IPv4 in
+  Rule 9 too: with both forms in one list the result depended on the order the addresses came in.
+- Client guide, "Happy Eyeballs": which address a connection ends up at. Over TCP the first one that accepts the connection,
+  so a TLS failure or a silent server there ends the call; over HTTP/3 the race goes on, as its handshake includes TLS.
+- `happyEyeballsDelay`'s KDoc and the client guide say what `null` costs: an address that drops connection attempts silently
+  takes the whole connect timeout, and the request fails without a try at the next address.
+- Ktor client with `happyEyeballsDelay = null`: an address that arrives while only attempts without a route are pending is
+  tried at once over HTTP/3. On an IPv6-only network the IPv4 answer asked for as a last resort was never used then.
+- Ktor client: an HTTP/3 attempt at an address without a route that ends because every other address failed is reported by
+  `KuicksilverEventListener.connectFailed` and in `ProtocolDiagnostics.connectFailures`, with a cause that says so.
 - Ktor client with `http3 { migration }`: an HTTP/3 connection whose socket goes just as the first network becomes known is
   moved to a new socket with the calls it carries. The pool could end it while the migrator was replacing the socket.
 - Ktor client: `Http3ConnectionMigration.networks` that ends with a `CancellationException` of its own (a `callbackFlow` that
@@ -367,6 +594,7 @@ Part of [Changelog](changelog.md).
   key for it. The first to complete its handshake stores its key; another must have the same key, or it fails with
   `VerifyReason.PinMismatch`, and the stored key stays. `TofuStore.get` is therefore called a second time right before
   `put`. A store that several processes or instances write to must refuse a `put` for a name that has another pin.
+  When it does, `get` is asked once more and the connection fails with `PinMismatch` too.
 - TLS: the handshake's deadline and a cancellation no longer wait for a platform verifier that is waiting for the network
   (Windows' chain building, a JDK trust manager that checks revocation, a manager given to
   `TrustConfig.fromTrustManager`). The attempt fails when its time is up, and the verifier's call ends by itself, on
@@ -712,6 +940,21 @@ Part of [Changelog](changelog.md).
   (`::ffff:192.0.2.1`), which is what a proxy with one dual-stack listener sends for its IPv4 clients; their connections were
   refused, while the same address in version 2 was not. The IPv4 part takes no leading zeros, and other addresses with a
   dotted part are still refused.
+- Ktor server engine, PROXY protocol: `call.request.origin` reports an IPv4 client that the proxy names in the IPv4-mapped form
+  (`::ffff:192.0.2.1`, from a proxy with a dual-stack listener) as the IPv4 address it is, `192.0.2.1`, as for a client that
+  connects to the server itself, so one access list, limit or log search fits both; the same for the origin's local
+  address. `call.request.proxyHeader` keeps the addresses as the proxy sent them.
+- Ktor server engine, PROXY protocol: the policy of `http3 { earlyData { policy } }` gets the client the header names as the
+  request's `remoteAddress` when it decides over HTTP/1.1 and HTTP/2 (a request a gateway marked `Early-Data`); it got the proxy's.
+- Ktor server engine, PROXY protocol: on a host where HTTP/3 is served to one address family only, `Alt-Svc` is left out by
+  the family of the client the header names, not by the proxy's.
+- Ktor server engine, PROXY protocol: the debug line of a failed TLS handshake names the client the header names next to the
+  proxy. The engine's log lines spell a TCP peer's or client's IPv6 address as `call.request.origin` does (`2001:db8::1`, not all
+  eight groups). The KDoc of `KuicksilverServerEventListener` says whose address each event carries: the TCP peer's, the proxy's, for
+  every connection event; the client is in the calls of `requestStarted` and `requestEnded`.
+- Ktor server engine, PROXY protocol version 2: a CRC32c in a header that names no client (LOCAL, or the family AF_UNSPEC) is
+  verified too, and a mismatch closes the connection, as section 2.2.3 of the specification asks for every header that carries
+  one. Any other LOCAL header is accepted as before, whatever addresses its block holds.
 - Ktor server engine, HTTP/1.1: a response with `OutgoingContent.NoContent` that declares a `Content-Length` above 0 is refused
   like any content that does not match its length (RFC 9110 section 8.6): the connection ends after the responses before it.
   It went out with that length and no content, so the client waited, or read the next response as this one's content. HEAD
@@ -1830,6 +2073,23 @@ Part of [Changelog](changelog.md).
 - Ktor client, macOS and iOS: `timeRange` in a PAC script reads its ranges as Firefox and Chrome do: `timeRange(8, 17)`
   includes the hour from 17:00, and a range with minutes that ends before it starts (`timeRange(22, 0, 6, 0)`) goes past
   midnight.
+- Ktor client, macOS and iOS: every PAC script runs in a JavaScriptCore virtual machine of its own, also in an application
+  whose Kotlin code is a dynamic framework, where they shared one, so one script could wait for another.
+- Ktor client, macOS and iOS: `isPlainHostName` in a PAC script is false for an IPv6 address, as in Firefox; it was true,
+  so a script that connects directly to plain host names did so for such an address too.
+- Ktor client, macOS and iOS: a PAC script may declare a function named `dnsResolve`, `dnsResolveEx`, `myIpAddress` or
+  `myIpAddressEx` itself, as in the browsers; such a script did not load, so the next proxy setting or a direct
+  connection was used.
+- Ktor client, macOS and iOS: a lookup that waits behind a PAC script which runs over its time limit is answered on the
+  next thread, as one made after it, instead of failing with it.
+- Ktor client, macOS and iOS: a PAC script that runs over its time limit is not run again until that run has ended, and
+  scripts that never end on one network no longer keep the next network's from running (at most four threads are held by
+  such scripts in all). Requests meanwhile use the next setting or a direct connection, which is not remembered for them.
+  This needs no `networkId` or `migration`: the engine reads the host's own addresses.
+- Ktor client, macOS and iOS: a PAC script, WPAD's or the settings' URL's, or that there was none, is kept only for the
+  network it was fetched on, as the host's own addresses tell networks apart, also without `networkId` or `migration`;
+  it was used on every next network for up to 30 minutes (WPAD's for 5). Networks that give the host the same addresses
+  still share it.
 - Ktor client, Windows (Kotlin/Native): when more than four hosts are looked up in a PAC or WPAD script at once, the
   others wait for their turn, within the same 5 seconds, instead of using the fixed proxy or a direct connection for 30
   seconds with a warning that the script failed.
@@ -1938,9 +2198,84 @@ Part of [Changelog](changelog.md).
   they hold `quic { flowControl { maxConnectionWindow } }` (15 MiB) together. With the default windows two unread
   responses of 512 KiB or more held up every other request on the connection. Each stream still stops at its own window,
   and a server's connection window follows its application's reading as before.
+- QUIC over the accelerated socket: single datagrams the system refuses to send (a firewall, a missing route, a local address
+  that left the host, a size above the MTU the system knows) count in `datagramsDroppedSocket` of the connection and the
+  endpoint and no longer in `EndpointStats.datagramsSent`, and a refusal for another reason than the size is logged
+  at `Warn` with its errno, each errno once per socket and at most eight per socket. They were counted as sent, so nothing told them from loss in the network. Loss
+  recovery and congestion control treat them as before.
+- QUIC server on a wildcard address: a connection whose first datagram came without a known destination address takes the
+  address from the first packet that decrypts and has one, and answers from it from then on, a PATH_CHALLENGE in that packet
+  included (RFC 9000 section 8.2.2). It stayed on the route's choice of source, which on a host with several addresses can be
+  one the client does not take answers from. A known address never changes.
+- QUIC server with a preferred address: after a client's move there, `PathInfo.localAddress` and `QuicPath.localAddress` of that path
+  name the preferred address, not the original one.
+- CONNECT-UDP proxy on a server with a preferred address: `refuseOwnAddresses` (RFC 9298 section 7) refuses the preferred
+  addresses of both families as targets, whether the client moved there or not, together with the address the connection was
+  opened on. The proxy let them through.
+- QUIC server on macOS and iOS: a wildcard socket knows every IPv4 address of the host as one to answer from. It kept the
+  first 16, and a datagram to a later one was answered from the route's choice of source.
+- QUIC client: `connect` to an IPv6 link-local address (`fe80::/10`) on the accelerated socket, whose addresses carry no zone,
+  fails at once with `QuicException.ConnectionLost.NoViablePath` that says why, not at the handshake timeout. A server counts
+  the datagrams it drops from such addresses in `EndpointStats.datagramsDroppedStateless`.
 
 ### Security
 
+- Ktor server over HTTP/1.1: a request is for its request-target, whatever its Host field says (RFC 9112 sections 3.2.2
+  and 3.3). A CONNECT is judged by the authority it names, with or without a Host field, and so is an absolute-form target
+  of any scheme (before, only `http` and `https`): the 421 check, the replay check and the application's
+  `call.request.local` host, port and uri use the same authority. An absolute URI that names no host (`urn:x`) gets 421,
+  `http:/x`, and `ws` and `wss` targets with userinfo or without a host, get 400, and `wss` over a plain connection gets
+  421 as `https` does.
+- TLS and Ktor client: `HostName.normalize` writes an IPv6 address in the text RFC 5952 recommends (`[2001:DB8:0::1]` is
+  `2001:db8::1`; an IPv4-mapped address stays an IPv6 one), so `TrustConfig.Tofu`, cached TLS sessions and a verifier's
+  `serverName` know an address by one name however a URL spells it. A key a `TofuStore` has under another usual
+  spelling of the address, `2001:0db8::1` among them, is found and then stored under that name; see `TofuStore` for the
+  forms that are not.
+- Ktor client: an IPv6 zone in a URL (`[fe80::1%25en0]`) may hold only ASCII letters, digits, `-`, `.`, `_` and
+  `~`, also where it is percent-encoded; any other character is refused with an `IOException` before a route is chosen.
+  This is the engine's own restriction (RFC 6874 let a zone have any, encoded). An interface whose name has another one, a
+  space for example, is reached by its number: `[fe80::1%254]` for number 4.
+  `FileAltSvcStore` writes only records it would read back, so an origin with a zone is kept in memory only, and reads
+  nothing after an origin with a zone in a file an earlier version wrote.
+- TLS servers with an `sniSelector`: `ClientHelloInfo.serverName` is the client's server name in lower case and without a
+  final dot (RFC 6066 section 3: "DNS hostnames are case-insensitive"), over TCP and QUIC, so the settings a selector gives
+  a name, a client certificate included, apply however the client spells it. The check that answers 421 to a request for
+  another name compares the same text, session tickets are bound to it, and the check covers an HTTP/1.1 `CONNECT`. A
+  selector whose `else` branch answers `null` was not affected.
+- Explicit session ticket keys and QUIC-LB keys: a key that has 16 zero bytes in a row at a multiple of 16 (a ticket
+  key's name, or either half of its AES or HMAC key; the whole of a QUIC-LB key) is refused when the configuration
+  is built (`TlsException.Config` from `SessionTicketConfig`, `IllegalArgumentException` from `newLoadBalancerKey`), as is a
+  `QuicLbNonceReservation.secret()` of 16 zero bytes. Both constructors zero the array they are given, so an array given twice was
+  such a key. Share one `SessionTicketConfig` between servers and connectors, or read the key again for each.
+- Ktor client (breaking): a host's `tls { ech { configLists } }` entry now goes before the `ech` parameter of its HTTPS records,
+  over TCP and QUIC, to every endpoint and `Alt-Svc` alternative, for WebSockets and WebTransport sessions, through proxies and in
+  0-RTT. Before, a record's went first, so whoever forged an unprotected DNS answer could put in a key of its own and read
+  the server name the entry was there to hide. If your entry is outdated, a server that still has a certificate for its
+  `public_name` answers with its current configurations, which costs one more connection; without that certificate the
+  connection fails, where a record's `ech` used to make up for it. Update such an entry, or remove it to use the records.
+- Ktor client: a `tls { ech { configLists } }` key that no request's host can equal (a port, a URL, a wildcard, a space, an
+  empty key, a Unicode name instead of its A-label) fails the engine's creation with an `IllegalArgumentException` that
+  names the key and the reason. The keys and lists of `proxies { tls { ech { configLists } } }` are checked the same way.
+- Ktor client: an IP address as a `tls { ech { configLists } }` key fails the engine's creation too, also in `proxies { }`:
+  ECH hides a host name, and a connection to an address names none. Before, requests to that address failed, or
+  went without ECH when they spelled it another way. A host given as an address needs no entry and works as before.
+- Ktor client: connection coalescing over HTTP/3 tells the certificate verifier that a host's name is hidden also when its
+  ECH configuration comes from its HTTPS record, as over TCP, so the platform's verifier makes no network request about it
+  (RFC 9849 section 10.7). The check of the connection's own origin counts its `configLists` entry in the same way,
+  and no longer the ECH of the other host, over TCP too: a verifier kept from the network for that reason could refuse the
+  origin's own certificate, and the connection was closed to new requests with a warning in the log.
+- Ktor client: when one of an origin's HTTPS records has an `ech` parameter this client can use, an endpoint whose `ech` it
+  cannot use is not connected to, unless `tls { ech { configLists } }` has an entry for the host; nor is such an `Alt-Svc`
+  alternative of an origin whose every endpoint has `ech`. The usable one counts also when its record is for a protocol the
+  request does not use, `h2` for `H3Only` or a WebTransport session. Records without any usable `ech` are used as before,
+  and records of which none fits the request's protocols are as none, whatever `ech` they have (RFC 9460 section 8).
+- Ktor client: the HTTPS records of an origin and those of its cached `Alt-Svc` alternative are used each as they are
+  answered: when the connect timeout ends the wait for one of them, the other's stay in use, with their `ech` parameters,
+  and a request over a secure source (`Exchange(secure = true)`) goes on when the origin's records resolved.
+- Ktor client: a connection whose ECH was rejected with retry configurations is retried with them also when the other side
+  of the race was told that ECH is off (RFC 9849 section 6.1.6).
+- Ktor client: a server that turns ECH off does so for its own endpoint only. The request's connections to another one (the
+  next HTTPS record's, or the origin after an `Alt-Svc` alternative) offer the host's ECH configuration again.
 - HTTP/2, both engines: the memory behind content the application has not read yet follows its size, at most about twice
   the bytes, whatever the size of the DATA frames it came in: small frames are gathered in arrays of up to 4 KiB.
 - HTTP/2, both engines: one SETTINGS frame holds at most 32 parameters, nghttp2's limit, checked on the frame's header

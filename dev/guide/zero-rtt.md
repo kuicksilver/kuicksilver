@@ -9,7 +9,7 @@ name their own switches ([Without Ktor](#without-ktor)).
 - Words such as origin, alternative, route or race: the [glossary](glossary.md).
 - 0-RTT is experimental (`@ExperimentalKuicksilverApi`): the code on this page needs
   `@file:OptIn(ExperimentalKuicksilverApi::class)` ([stability](stability.md#stability-levels)). The design is in
-  [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0015-0rtt-implementation.md).
+  [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0015-0rtt-implementation.md).
 - It exists only over HTTP/3 (QUIC). HTTP/2 and HTTP/1.1 over TCP never send or accept early data.
 
 ## What it buys and what it costs
@@ -140,7 +140,8 @@ A replay can only repeat requests the policy runs early, and the server also lim
 
 1. **A short window.** A ticket's 0-RTT is accepted only while the ticket's age by the server's clock lies within
    [claimed − 1 s, claimed + 9 s] of the age the client claims (OpenSSL's fixed window, 10 s wide; RFC 9846 section 8.3),
-   so a recorded flight is useless at most 10 s after the original.
+   so a recorded flight is useless at most 10 s after the original, by the clock of the server that receives it: keep the
+   clocks of servers that share ticket keys together.
 2. **Once per ticket, per process.** A process-wide replay register remembers every ticket whose 0-RTT it accepted,
    for at least 20 seconds (longer than the window), and refuses that ticket's 0-RTT a second time. Every listener and
    every `http3 { endpoint { loops } }` loop of the process shares it. When it is full (it uses at most 1 MiB), 0-RTT is
@@ -157,8 +158,8 @@ ticket issued by one instance resumes nothing on another (the client just runs a
 sent to another instance gets no 0-RTT. With ticket keys shared between processes (`SessionTicketConfig(keys = …)`, as
 `tls { sessionTickets }` of the Ktor server engine or in a `TlsConfig` of the QUIC API), a replayed flight can be
 accepted once per process that runs at the time: a replayable request may then run once more on each. Keep that in mind
-before calling a request replayable on a multi-instance deployment
-([threat model 3.8](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/threat-model.md#38-0-rtt-and-replay)).
+before calling a request replayable on a multi-instance deployment ([Several servers behind one name](deployment.md#several-servers-behind-one-name))
+([threat model 3.8](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/threat-model.md#38-0-rtt-and-replay)).
 
 **After a start.** A server with explicit ticket keys refuses 0-RTT for the first 20 seconds after its first QUIC endpoint
 with 0-RTT started (RFC 9846 section 8.2), since a flight that the process before it accepted is not in its register.

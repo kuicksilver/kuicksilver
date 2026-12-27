@@ -28,7 +28,13 @@ USO/URO and ECN where the Windows version grants them (`io.capabilities` tells),
 `SO_REUSEPORT` (several loops share one socket); a wildcard address gives a dual-stack socket there too (on a host without IPv6,
 `0.0.0.0` falls back to an IPv4 socket). That goes for a server's endpoint too: `QuicEndpoint.bind` and `Http3Endpoint.bind`
 on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
-([Ktor server engine](server.md)).
+([Ktor server engine](server.md)). A wildcard address is one to bind, not to connect to: `connect` to `0.0.0.0` or `::`
+fails at once with `QuicException.ConnectionLost.NoViablePath`; for a server on the same host use `127.0.0.1` or `::1`. A server on a wildcard address answers each client from the address the client sent to,
+with the `ksl` socket only: with the portable socket, on a host with several addresses, bind an endpoint to each address
+clients use ([Reply addresses](deployment.md#reply-addresses)). The `ksl` socket does not reach IPv6 link-local peers
+(`fe80::/10`), whose addresses mean nothing without an interface: `connect` to one fails at once with
+`QuicException.ConnectionLost.NoViablePath`, and a server drops their datagrams and counts them in
+`EndpointStats.datagramsDroppedStateless`. Use a global, unique local (`fd00::/8`) or IPv4 address on a local network.
 With `IoPreference.Portable`, or where `ksl` cannot open its socket, the JVM and Android use the portable NIO socket;
 `io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per path. Kotlin/Native needs the
 accelerated socket (Linux, Apple, Windows): without it `bind` throws `QuicException.DontFragmentUnavailable`, and with a
@@ -91,7 +97,7 @@ admission policy act before any TLS session exists, so they are the same with or
 ## 0-RTT (opt-in, experimental)
 
 0-RTT lets a returning client send data with its first flight instead of one round trip later (RFC 9001 section 4.6;
-design in [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0015-0rtt-implementation.md)). It is off on both sides by default.
+design in [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0015-0rtt-implementation.md)). It is off on both sides by default.
 
 > **Replay warning.** An attacker who sees the client's first flight can send it to the server again. Write early only
 > what is safe to execute twice, and act on anything else only after `awaitHandshake()`. When 0-RTT helps, what must

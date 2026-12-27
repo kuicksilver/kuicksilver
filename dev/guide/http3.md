@@ -263,7 +263,7 @@ connection with `H3_EXCESSIVE_LOAD`. `http3Settings { expert { glitchProtection 
 
 A connection whose QUIC configuration has a qlog sink ([QUIC: qlog](quic-operations.md#qlog)) gets its HTTP/3 events in the same
 trace as the transport's, in the schema of that trace: qlog 0.3 with the events of draft-ietf-quic-qlog-h3-events-04
-([ADR-0021](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0021-qlog-http3-events.md)). Every frame sent and read is there as `http:frame_created` or
+([ADR-0021](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0021-qlog-http3-events.md)). Every frame sent and read is there as `http:frame_created` or
 `http:frame_parsed` with its stream, its length and its contents (the fields of a HEADERS frame, the settings of a
 SETTINGS frame, the identifier of a GOAWAY); unidirectional streams as `http:stream_type_set`; SETTINGS also as
 `http:parameters_set` and, for a 0-RTT client, the remembered ones as `http:parameters_restored`; the QPACK dynamic
@@ -303,7 +303,8 @@ of them); one that arrives after the field replaces it.
 ## Extended CONNECT and datagrams
 
 A server that accepts Extended CONNECT (RFC 9220) sets `enableConnectProtocol = true`; a client calls `connect`, which
-waits for the server's SETTINGS and fails with `Http3Exception.Settings` if the server did not opt in. The result is an
+waits for the server's SETTINGS (bound the call with `withTimeout`: a server that sends none holds it) and fails with
+`Http3Exception.Settings` if the server did not opt in. The result is an
 `Http3Stream`: a byte stream both ways (WebSocket frames for `:protocol = websocket`, the protocol's own framing otherwise,
 or capsules, see [Capsules](#capsules-experimental)) plus HTTP datagrams bound to the stream (RFC 9297). `Http3Stream.headers` holds the peer's fields: the CONNECT request's on
 the server, the 2xx response's on the client (for example `sec-websocket-protocol`, RFC 9220 section 3). Each
@@ -415,8 +416,9 @@ error=dns_error`, a timeout (`resolveTimeout`, 5 s) 504 with `dns_timeout`. Then
 (`UdpTargetFilter.PublicOnly` by default): loopback, private, link-local, multicast, broadcast and the other special-purpose
 addresses are refused with 403 and `destination_ip_prohibited` before any socket exists, an IPv4-mapped, NAT64 or 6to4
 address is judged by its IPv4 address, and the socket sends to the very address the filter allowed, so a later DNS answer
-cannot move it. The proxy's own addresses are refused as well (`refuseOwnAddresses`: the address the request's
-connection reached, the listener's own); other addresses of the host (NAT aliases) go to `and UdpTargetFilter.excluding(...)`,
+cannot move it. The proxy's own addresses are refused as well (`refuseOwnAddresses`: every address the request's
+connection reached, the listener's own when it is bound to one, and the server's `preferredAddress`es, whether the client
+moved there or not); other addresses of the host (NAT aliases) go to `and UdpTargetFilter.excluding(...)`,
 which refuses an IPv4 address in its IPv4-mapped, NAT64 (`64:ff9b::/96`) and 6to4 forms too;
 `UdpTargetFilter.addresses`, `hosts` and `ports` build allow-lists. Only then the socket is opened (`socketFactory`, on a
 wildcard address of the target's family, within `socketOpenTimeout`, 5 s: a family whose socket did not open in time
@@ -503,7 +505,7 @@ name a draft), and after 0-RTT a client takes a draft-17 server's
 WebTransport settings as the new connection sends them, while it holds a draft-16 or draft-14 server to those it kept
 (their section 3.2).
 Interop note: Safari 27.2 speaks draft-14 and sends `reset_stream_at`, which draft-14 needs
-([interop](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)). The client waits
+([interop](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)). The client waits
 ten seconds for the server's SETTINGS and ten more for the answer to its CONNECT (`WebTransportException.Timeout`). Check the `origin` field before accepting a browser's session. The client offers application
 protocols in `WT-Available-Protocols` and the server picks one of `availableProtocols`; a choice the client did not
 offer fails `webTransport` with `WebTransportException.Alpn` (a `WT-Protocol` that is not a valid Structured Field

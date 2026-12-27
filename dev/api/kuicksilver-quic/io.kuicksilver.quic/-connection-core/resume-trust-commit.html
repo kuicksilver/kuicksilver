@@ -3,7 +3,7 @@
 <head><meta name="robots" content="noindex">
 
     <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
-    <title>verifyPeer</title>
+    <title>resumeTrustCommit</title>
 <link href="../../../images/logo-icon.svg" rel="icon" type="image/svg"><script>var pathToRoot = "../../../";</script>
     <script>document.documentElement.classList.replace("no-js", "js");</script>
     <script>const storage = localStorage.getItem("dokka-dark-mode")
@@ -54,7 +54,7 @@ body > .ksl-head, body > .snapshot { flex: none; }
   .navigation .navigation-controls { background: none; } .navigation .navigation-controls--btn_toc { margin-left: 0; } }
 </style>
 </head>
-<body><div class="ksl-head"><header><a class="name" href="../../../../../index.html">Kuicksilver</a><span class="version"><span>dev</span><script defer src="../../../../../versions.js" data-root="../../../../../" data-version="dev" data-page="api/kuicksilver-tls/io.kuicksilver.tls/-quic-tls-session/verify-peer.html"></script></span><nav class="site" aria-label="Site"><a href="../../../../guide/quickstart.html">Get started</a><a href="../../../../guide/index.html">Guide</a><a href="../../../../api/index.html" aria-current="true">API</a><a href="../../../../guide/changelog.html">Changelog</a><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav></header></div><div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/c4cbac4748f0199347853e41b3bac077cc0d6e6f" title="c4cbac4748f0199347853e41b3bac077cc0d6e6f"><code>c4cbac4748f0</code></a> (2026-12-25T16:51:23Z), not a release.</div>
+<body><div class="ksl-head"><header><a class="name" href="../../../../../index.html">Kuicksilver</a><span class="version"><span>dev</span><script defer src="../../../../../versions.js" data-root="../../../../../" data-version="dev" data-page="api/kuicksilver-quic/io.kuicksilver.quic/-connection-core/resume-trust-commit.html"></script></span><nav class="site" aria-label="Site"><a href="../../../../guide/quickstart.html">Get started</a><a href="../../../../guide/index.html">Guide</a><a href="../../../../api/index.html" aria-current="true">API</a><a href="../../../../guide/changelog.html">Changelog</a><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav></header></div><div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/f6871f3eb54bf9aeb4f138b9c96d02be54a02579" title="f6871f3eb54bf9aeb4f138b9c96d02be54a02579"><code>f6871f3eb54b</code></a> (2026-12-27T05:07:50Z), not a release.</div>
 
 <div class="root">
     <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
@@ -67,7 +67,7 @@ body > .ksl-head, body > .snapshot { flex: none; }
         </div>
         <div class="navigation-controls">
         <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
-                <button class="platform-tag platform-selector common-like" data-active="" aria-pressed="true" data-filter=":kuicksilver-tls/commonMain">common</button>
+                <button class="platform-tag platform-selector common-like" data-active="" aria-pressed="true" data-filter=":kuicksilver-quic/commonMain">common</button>
             <div class="dropdown filter-section--dropdown" data-role="dropdown" id="filter-section-dropdown">
                 <button class="button button_dropdown filter-section--dropdown-toggle" role="combobox" data-role="dropdown-toggle" aria-controls="platform-tags-listbox" aria-haspopup="listbox" aria-expanded="false" aria-label="Toggle source sets"></button>
                 <ul role="listbox" id="platform-tags-listbox" class="dropdown--list" data-role="dropdown-listbox" aria-label="Target filter">
@@ -78,7 +78,7 @@ body > .ksl-head, body > .snapshot { flex: none; }
                     </div>
                         <li role="option" class="dropdown--option platform-selector-option common-like" tabindex="0">
                             <label class="checkbox">
-                                <input type="checkbox" class="checkbox--input" id=":kuicksilver-tls/commonMain" data-filter=":kuicksilver-tls/commonMain">
+                                <input type="checkbox" class="checkbox--input" id=":kuicksilver-quic/commonMain" data-filter=":kuicksilver-quic/commonMain">
                                 <span class="checkbox--icon"></span>
                                 common
                             </label>
@@ -114,12 +114,12 @@ body > .ksl-head, body > .snapshot { flex: none; }
         </nav>
         <div id="resizer" class="resizer" data-item-type="BAR"></div>
         <div id="main" data-item-type="SECTION" role="main">
-<div class="main-content" data-page-type="member" id="content" pageids="kuicksilver-tls::io.kuicksilver.tls/QuicTlsSession/verifyPeer/#kotlin.collections.List[io.kuicksilver.tls.Certificate]/PointingToDeclaration//-1635407269">
-  <div class="breadcrumbs"><a href="../../index.html">kuicksilver-tls</a><span class="delimiter">/</span><a href="../index.html">io.kuicksilver.tls</a><span class="delimiter">/</span><a href="index.html">QuicTlsSession</a><span class="delimiter">/</span><span class="current">verifyPeer</span></div>
+<div class="main-content" data-page-type="member" id="content" pageids="kuicksilver-quic::io.kuicksilver.quic/ConnectionCore/resumeTrustCommit/#kotlin.Throwable?#io.kuicksilver.quic.TimeMark/PointingToDeclaration//42191490">
+  <div class="breadcrumbs"><a href="../../index.html">kuicksilver-quic</a><span class="delimiter">/</span><a href="../index.html">io.kuicksilver.quic</a><span class="delimiter">/</span><a href="index.html">ConnectionCore</a><span class="delimiter">/</span><span class="current">resumeTrustCommit</span></div>
   <div class="cover ">
-    <h1 class="cover"><span>verify</span><wbr><span><span>Peer</span></span></h1>
+    <h1 class="cover"><span>resume</span><wbr><span>Trust</span><wbr><span><span>Commit</span></span></h1>
   </div>
-  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-tls/commonMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">suspend </span><span class="token keyword">fun </span><a href="verify-peer.html"><span class="token function">verifyPeer</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">chain<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../-certificate/index.html">Certificate</a><span class="token operator">&gt;</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../-verify-result/index.html">VerifyResult</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/kuicksilver-tls/src/commonMain/kotlin/io/kuicksilver/tls/QuicTlsSession.kt#L280">source</a>)</span></span></div><p class="paragraph">Runs the configured trust (platform, custom, TOFU, pins) for a <a href="../-drive-result/-want-verify/index.html">DriveResult.WantVerify</a>; the caller then passes the result to <a href="resume-verify.html">resumeVerify</a>.</p></div></div>
+  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="resume-trust-commit.html"><span class="token function">resumeTrustCommit</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">failure<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-throwable/index.html">Throwable</a><span class="token operator">?</span><span class="token punctuation">, </span></span><span class="parameter ">now<span class="token operator">: </span><a href="../-time-mark/index.html">TimeMark</a></span></span><span class="token punctuation">)</span><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionCore.kt#L1504">source</a>)</span></span></div><p class="paragraph">Answers <a href="../-connection-event/-trust-commit-requested/index.html">ConnectionEvent.TrustCommitRequested</a> with what <code class="lang-kotlin">session.commitTrust()</code> threw, null when it returned. Null raises <a href="../-connection-event/-handshake-completed/index.html">ConnectionEvent.HandshakeCompleted</a>; <a href="../../../kuicksilver-tls/io.kuicksilver.tls/-tls-exception/-verify/index.html">TlsException.Verify</a> (the store has another key for the name by now) closes the connection with the alert of a refused certificate, any other failure with INTERNAL_ERROR. IllegalStateException for null while no commit succeeded (not run, still running, failed, cancelled): the request then stays open, for a repeated commit or the failure. An answer after the connection ended, or that nobody waits for, is ignored. <a href="resume-trust-commit.html">now</a> is the time of the call.</p></div></div>
 </div>
     <div class="footer">
         <div class="footer--container">

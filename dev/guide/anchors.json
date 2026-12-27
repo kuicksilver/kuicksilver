@@ -149,6 +149,8 @@
   "connect-fails-at-once-with-transportclosedcode--0x02": "troubleshooting-connections",
   "connect-fails-with-handshake-timeout-after-10s": "troubleshooting-connections",
   "connecting": "troubleshooting-connections",
+  "connecting-to-0000-or--fails": "troubleshooting-connections",
+  "connecting-to-an-ipv6-link-local-address-fails": "troubleshooting-connections",
   "connections-are-refused-or-dropped": "troubleshooting-connections",
   "connections-that-end": "troubleshooting-connections",
   "datagrams-lost-with-loops--1-on-macos-or-windows": "troubleshooting-platforms",

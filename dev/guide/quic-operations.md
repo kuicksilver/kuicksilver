@@ -17,7 +17,10 @@ ports. `cut(address)` makes an address go dark (and `restore` brings it back), `
 counts what vanished; it is safe to share between endpoint loops on different threads. Like a UDP socket, each socket
 holds at most `receiveBuffer` unread datagrams (256 by default) and drops what arrives on top, a datagram larger than the
 receiver's slot is dropped rather than truncated, and `open` on port 0 binds a free ephemeral port (49152 and up) unless
-`assignEphemeralPorts = false`. Marks are always bleached: sockets report no ECN.
+`assignEphemeralPorts = false`. A socket on `0.0.0.0` or `::` takes its port at every address without a socket of its own and
+answers from the address reached, as real ones do; to connect to it, name any address (`10.0.0.2`, `127.0.0.1`), not
+`0.0.0.0`. Sockets behave as plain ones: no ECN marks, one datagram per receive. `open(address, capabilities)`
+(experimental) gives one that carries ECN marks, takes several datagrams per receive or has path MTU discovery on.
 
 ```kotlin
 val network = MemoryNetwork()
@@ -83,7 +86,7 @@ few seconds from any thread (fields are read without a lock and may lag the loop
 | Stateless work | `initialsDropped` (new Initials discarded: a full Initial queue, reflective source ports, admission `Drop`, a connection that could not be set up), `retriesSent`, `invalidTokens`, `versionNegotiations`, `statelessResets`, `statelessRateLimited` |
 | Address tokens | `newTokensIssued`, `newTokensAccepted`, `newTokensRejected` (NEW_TOKEN; see [Admission and endpoint limits](quic-servers.md#admission-and-endpoint-limits)) |
 | Paths | `pathValidations`, `pathValidationFailures` |
-| Internal failures | `uncaughtFailures`, `sendFailures`, `listenerFailures`, `admissionContractViolations` |
+| Failures the endpoint took itself | `uncaughtFailures` (a task of the endpoint, or a completion handler or body channel of the application), `sendFailures`, `listenerFailures`, `admissionContractViolations` |
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
@@ -206,7 +209,8 @@ dropped and counted in `dropped`, so a stalled disk loses trace lines, never thr
 connection in n; `flush()` waits for what is queued and `close()` stops the writer after it. A trace is closed when its
 connection's resources are released, at the latest by `QuicEndpoint.closeAndJoin()`; the Ktor client engine's
 `client.engine.coroutineContext.job.join()` waits for that after `client.close()` ([Closing the
-client](client.md#closing-the-client)).
+client](client.md#closing-the-client)), and the Ktor server's stop waits for it and for the `flush()` of an
+`AsyncQlogSink`, so the traces are complete when a process ends on SIGTERM ([Graceful stop](server.md#graceful-stop)).
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
@@ -215,28 +219,204 @@ val endpointWithAsyncQlog = quicEndpointConfig { observability { qlog = AsyncQlo
 
 ## The sans-IO core directly
 
-`ConnectionCore` has no coroutines and no sockets (ADR-0004): `handleDatagram` feeds it a received datagram,
-`poll` fills a `PacketBatch` with what it wants to send, `nextTimeoutOrNever`/`onTimeout` drive its one timer, `nextEvent`
-drains application-visible events. A caller with its own loop (for example a real-time protocol with its own
-scheduler) can drive it directly instead of going through `QuicEndpoint`.
+`ConnectionCore` and `EndpointCore` have no coroutines and no sockets (ADR-0004), for a caller with its own event loop, such as
+a real-time protocol with its own scheduler. `ConnectionCore` is one connection: `handleDatagram` feeds it a received
+datagram, `poll` fills a `PacketBatch` with what it wants to send, `nextTimeoutOrNever`/`onTimeout` drive its one timer,
+`nextEvent` drains application-visible events. `EndpointCore` holds many and routes datagrams to them; a server needs it.
+
+The two loops below are complete, and a test runs them as they are over UDP. They leave four functions to you:
+
+- `clock()`: a `TimeMark` of a monotonic clock, for example `TimeMark(System.nanoTime())`;
+- `send(buffer, length, address)`: one datagram to your socket;
+- `receiveOrWaitUntil(deadline)`: the next datagram (its `buffer`, `length` and sender `from`), or null once the deadline
+  passed or something woke the loop (an `offLoop` result, or whatever cleared `running`);
+- `offLoop(work) { answer }`: runs the suspending `work` on another thread, then wakes `receiveOrWaitUntil`, which runs `answer`
+  with the `Result` on the thread of the loop. The core is not thread-safe: another thread of yours that wants to write hands
+  its work over the same way.
+
+A client that sends one request and reads the response, with `tls` from any `TrustConfig`, `Tofu` included:
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
-val core = ConnectionCore.client(quic, tlsClientConfig, KslQuicCrypto, remote, Random, now)
-val out = PacketBatch(capacity = 4)
+val core = ConnectionCore.client(quic, tls, KslQuicCrypto, remote, now = clock())
+val out = PacketBatch(capacity = 16)
+val request = "ping".encodeToByteArray()
+val chunk = ByteArray(16 * 1024)
+var response = ""
+var stream = -1L   // the request's
+val sendRequest = {
+    stream = core.openStream(bidi = true)
+    if (stream >= 0) core.writeStream(stream, request, 0, request.size, fin = true)   // may take fewer bytes: see StreamWritable below
+}
 try {
-    while (running) {
-        val n = core.poll(out, now)
-        for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
-        val deadline = core.nextTimeoutOrNever()          // TimeMark.NEVER when no timer is armed; nextTimeout() is the nullable form
-        val datagram = receiveOrWaitUntil(deadline)       // your socket; returns null when the deadline passed first
-        now = clock()
-        if (datagram != null) core.handleDatagram(datagram.buffer, datagram.length, datagram.from, Ecn.NotEct, now)
-        else if (deadline <= now) core.onTimeout(now)
-        while (true) { val event = core.nextEvent() ?: break; handle(event) }
+    while (core.state != ConnectionState.Closed) {
+        // every call below can leave something to send: poll until nothing is left
+        while (true) {
+            val n = core.poll(out, clock())
+            if (n == 0) break
+            for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
+        }
+        val datagram = receiveOrWaitUntil(core.nextTimeoutOrNever())
+        if (datagram != null) core.handleDatagram(datagram.buffer, datagram.length, datagram.from, Ecn.NotEct, clock())
+        // after a datagram too: a socket that always has one ready must not hold the timers back
+        val now = clock()
+        if (core.nextTimeoutOrNever() <= now) core.onTimeout(now)
+        while (true) {
+            when (val event = core.nextEvent() ?: break) {
+                is ConnectionEvent.VerifyRequested ->
+                    offLoop({ event.session.verifyPeer(event.chain) }) { verdict ->
+                        core.resumeVerify(verdict.getOrElse { VerifyResult.Rejected(VerifyReason.Custom("verifier failed")) }, clock())
+                    }
+                // TrustConfig.Tofu, a server met for the first time: its key is stored before the connection is used
+                is ConnectionEvent.TrustCommitRequested ->
+                    offLoop({ event.session.commitTrust() }) { stored -> core.resumeTrustCommit(stored.exceptionOrNull(), clock()) }
+                is ConnectionEvent.HandshakeCompleted -> {
+                    sendRequest()
+                }
+                // openStream gave -1: the server's stream limit was reached, and now it allows more
+                is ConnectionEvent.StreamsAvailable -> {
+                    if (stream < 0) sendRequest()
+                }
+                is ConnectionEvent.StreamReadable -> {
+                    if (event.id != stream) continue   // a stream the server opened is not the response
+                    var n = core.readStream(event.id, chunk, 0, chunk.size)
+                    while (n > 0) {
+                        response += chunk.decodeToString(0, n)
+                        n = core.readStream(event.id, chunk, 0, chunk.size)
+                    }
+                    if (n == -1) core.close(0, "done", clock())   // the state is Closed once the closing period ended, a timer
+                }
+                is ConnectionEvent.Closed -> println("response '$response', ended: ${event.reason.message}")
+                else -> {}
+            }
+        }
     }
-} finally { out.close() }
+} finally {
+    core.release()   // frees the TLS session and the keys, also when an exception left the loop early
+    out.close()
+}
 ```
+
+A server that answers every request (a bidirectional stream, read to its end), and closes its connections once `running` is
+false. It takes no new clients then, and what has not closed five seconds later is dropped:
+
+```kotlin
+@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+val endpoint = EndpointCore(quicEndpointConfig { server = quicServerConfig(tls) })
+val out = PacketBatch(capacity = 16)
+val chunk = ByteArray(16 * 1024)
+val reply = "pong".encodeToByteArray()
+val requests = HashMap<ConnectionCore, MutableSet<Long>>()   // the application's own state of each connection: requests being read
+val finished = LinkedHashSet<Long>()   // the requests of one connection that were read to the end in this round
+var stopAt = TimeMark.NEVER   // set when the server stops: the end of its patience with connections that have not closed
+try {
+    while (true) {
+        if (!running && stopAt == TimeMark.NEVER) {
+            stopAt = clock() + 5.seconds
+            for (c in endpoint.connections()) {
+                c.close(0, "server stops", clock())
+                endpoint.markDirty(c)
+            }
+        }
+        do {
+            val n = endpoint.pollStateless(out)
+            for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
+        } while (endpoint.hasStateless)
+        // the list first, then clearDirty: a connection marked during the round is in the next one
+        val dirty = endpoint.dirtyConnections
+        endpoint.clearDirty()
+        for (c in dirty) {
+            finished.clear()
+            try {
+                while (true) {
+                    when (val event = c.nextEvent() ?: break) {
+                        // the bit 0x2 marks a unidirectional stream: read it, but there is no way to answer on it
+                        is ConnectionEvent.StreamOpened -> {
+                            if ((event.id and 0x2) == 0L) requests[c]?.add(event.id)
+                        }
+                        is ConnectionEvent.StreamReadable -> {
+                            var n = c.readStream(event.id, chunk, 0, chunk.size)
+                            while (n > 0) n = c.readStream(event.id, chunk, 0, chunk.size)
+                            if (n == -1 && requests[c]?.remove(event.id) == true) finished += event.id   // the end, or a reset
+                        }
+                        // the client gave the request up
+                        is ConnectionEvent.StreamReset -> {
+                            requests[c]?.remove(event.id)
+                            finished -= event.id
+                        }
+                        // the client wants no answer: writing to the stream would throw
+                        is ConnectionEvent.StopSendingReceived -> {
+                            requests[c]?.remove(event.id)
+                            finished -= event.id
+                        }
+                        is ConnectionEvent.Closed -> {
+                            finished.clear()
+                        }
+                        else -> {}
+                    }
+                }
+                // after the last event: one of them may have taken a finished request back
+                for (id in finished) c.writeStream(id, reply, 0, reply.size, fin = true)
+            } catch (e: Exception) {
+                c.close(1, "server error", clock())   // what fails for one connection ends that one, not the loop
+            }
+            while (true) {
+                val n = c.poll(out, clock())
+                if (n == 0) break
+                for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
+            }
+            if (c.state == ConnectionState.Closed) {
+                requests.remove(c)
+                endpoint.remove(c)   // releases it too
+            }
+        }
+        // before the wait: the last connection may have gone in this round, and then nothing would end the wait
+        if (stopAt != TimeMark.NEVER && (endpoint.connectionCount == 0 || clock() >= stopAt)) break
+        // many connections: keep their deadlines in a heap instead of asking each one
+        val deadline = minOf(stopAt, endpoint.connections().minOfOrNull { it.nextTimeoutOrNever() } ?: TimeMark.NEVER)
+        val datagram = receiveOrWaitUntil(deadline)
+        if (datagram != null) endpoint.handleDatagram(datagram.buffer, datagram.length, datagram.from, Ecn.NotEct, clock())
+        if (stopAt == TimeMark.NEVER) endpoint.processPending(clock())   // makes the connections of new clients
+        while (true) {
+            val c = endpoint.nextAccepted() ?: break
+            requests[c] = HashSet()
+        }
+        val now = clock()
+        for (c in endpoint.connections()) {
+            if (c.nextTimeoutOrNever() <= now) {
+                c.onTimeout(now)
+                endpoint.markDirty(c)
+            }
+        }
+    }
+} finally {
+    endpoint.close()   // releases every connection it still holds, and its own keys
+    out.close()
+}
+```
+
+What such a loop has to keep to:
+
+- **Answer what an event asks.** `VerifyRequested` (a server that asks for client certificates gets it too), `SniRequested` (a server
+  with an `sniSelector`: `session.selectSni(event.clientHello)`, then `resumeSni`) and `TrustCommitRequested` hold the handshake until
+  their `resume…` call; in a server, `markDirty` the connection after it. Unanswered, the connection ends with the handshake timeout.
+- **Run due timers after every datagram**, not only when the wait timed out. Otherwise a sender that never pauses switches off
+  loss detection, the handshake timeout and the idle timeout.
+- **End every connection.** One that reached `Closed` freed its TLS session and its keys. To drop one earlier, call `release()`; the
+  peer is told nothing then, so `close` and `poll` first where it should know. `EndpointCore.remove` and `EndpointCore.close` call it.
+- **Write only where an answer can go.** A stream the client opened as unidirectional (`id and 0x2` is not 0) has no way back, and
+  `StopSendingReceived` ends the sending side of a stream: `writeStream` throws for both. Serve after the last event of a round, and
+  drop what you keep for a stream at `StreamReset` and `StopSendingReceived`, or a client can make it grow.
+- **Keep the connections apart.** What your code throws while it serves one connection has to end that one (`close`), not the loop and
+  all others with it.
+- **Bound the stop.** Make no new connections once it began, look whether any is left before each wait, and give up at a deadline:
+  a closing connection stays for three probe timeouts of its path. `EndpointCore.close` ends the rest.
+- **Open streams from `HandshakeCompleted` on.** `openStream` and `writeStream` throw while `TrustCommitRequested` is unanswered, and
+  only a `commitTrust()` that returned is an answer; one that threw can be called again.
+- **Read events after every call until `nextEvent` returns null.** A `SessionTicket` belongs to you: store it or close it.
+- **Leave `random` at its default**, OpenSSL's CSPRNG. Who can predict it knows the connection IDs.
+- After the `Closed` event, `writeStream` and a `readStream` with nothing left to read throw `IllegalStateException`; before it, calls
+  on an ended connection do nothing.
 
 Stream events tell such a loop when to retry instead of polling: `StreamReadable` after new data, an end or a reset;
 `StreamWritable` once acknowledgements free send-buffer room after `writeStream` took fewer bytes than offered, or once the

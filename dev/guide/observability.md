@@ -14,7 +14,7 @@ Both engines report what they do without a logging dependency, in their `observa
 are stable, the listeners (`eventListener`, `connectionListener`) experimental. The QUIC side
 is the one described in [QUIC: Observability](quic-operations.md#observability): counters, a `KuicksilverLogger`, a
 `ConnectionListener` and qlog.
-[`samples/kq-cli`](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/kq-cli/README.md) puts the client side together in a command line, `kq get -v <url>`:
+[`samples/kq-cli`](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/kq-cli/README.md) puts the client side together in a command line, `kq get -v <url>`:
 the protocol of each response and why, the QUIC connection (handshake time, RTT, ALPN, 0-RTT), the `Alt-Svc` learned
 and a qlog trace per connection, built for macOS, Linux and Windows.
 
@@ -55,7 +55,9 @@ with `HTTP/3.0` and a reason such as `per-IP limit`, `admission policy` or `QUIC
 per endpoint loop; see [Observability](quic-operations.md#observability)), and `requestStarted` / `requestEnded`
 around the application's pipeline with the `ApplicationCall` (its response status) and the pipeline's failure, if any:
 also that of a response whose head went out and whose content did not (the client cut it or stopped taking it, or it did
-not match its `Content-Length`, which is logged as a warning over HTTP/2 and HTTP/3).
+not match its `Content-Length`, which is logged as a warning over HTTP/2 and HTTP/3). On a connector with the [PROXY
+protocol](server-proxies.md#proxy-protocol) the address of every connection event is the TCP peer's, the proxy's; the client
+the header names is in the call (`call.request.origin`), and for a failed TLS handshake in the log's debug line.
 A call cancelled before a response was written for it (its client left, the server stopped) ends with the status 499, the one
 nginx logs for such a request; it is only reported, never sent. A response the application writes for the cancellation itself
 (`StatusPages` with a handler for every exception) counts, and the call ends with its status, unless the client reset the
@@ -125,7 +127,7 @@ never fails a call.
 Every response of the client engine carries a `ProtocolDiagnostics` (experimental): `response.kuicksilverDiagnostics`
 (the call attribute `KuicksilverDiagnosticsKey`) says which `protocol` served the call, the `reason` that
 `protocolSelected` heard last, and, when the call did not go over HTTP/3, why (`fallback`, a `FallbackReason`), with
-the HTTP/3 `alternative` (`host:port`) and its `alternativeSource` (`AltSvc`, `QuicHint`, `Preferred`, `H3Only`, `HttpsRecord`),
+the HTTP/3 `alternative` (`host:port`, an IPv6 address in brackets, `[2001:db8::1]:443`) and its `alternativeSource` (`AltSvc`, `QuicHint`, `Preferred`, `H3Only`, `HttpsRecord`),
 whether the setups `raced` and HTTP/3's `headStart`, the HTTP/3 failure itself (`h3Failure`) when there was one, and
 the number of `attempts`: the first, plus one per repeat by the engine (a request the server did not process after
 GOAWAY or `H3_REQUEST_REJECTED`, or that `closeHttp3Connections()` stopped before it went out; a stale pooled HTTP/1.1

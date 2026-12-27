@@ -550,7 +550,7 @@ request now contains its own failure.
 
 **Other HTTP implementations.** The engine interop bench runs both engines against Ktor's Netty and CIO engines,
 OkHttp, the JDK's HttpClient and Netty's HTTP/2 and HTTP/3 codecs on the JVM; its pairs, scenarios and the peers'
-deviations are in [interop.md](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/interop.md#engine-interop-the-ktor-engines-against-other-http-stacks-jvm-2026-11-13).
+deviations are in [interop.md](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/interop.md#engine-interop-the-ktor-engines-against-other-http-stacks-jvm-2026-11-13).
 
 **Other WebSocket peers.** The engines check every frame against the handshake (RFC 6455 sections 5.1 and 5.2, RFC
 7692 section 6.1), stricter than Ktor's own engines:
@@ -725,7 +725,7 @@ sets up several can take a multiple of it:
 - **With HTTPS records** ([experimental](https://kuicksilver.github.io/kuicksilver/dev/guide/client-http3.md#https-records-experimental)) their resolution and their endpoints
   share twice the timeout, each endpoint gets at most the timeout, and the origin after them gets it again for each
   setup. In all that is at most twice the timeout plus the origin's setups, by mode
-  ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/endpoint-selection.md#budgets)): up to 5 times for `Auto` and `H3Only`; 10 times for
+  ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/endpoint-selection.md#budgets)): up to 5 times for `Auto` and `H3Only`; 10 times for
   `Preferred` (HTTP/3, then TCP); none for an origin whose every endpoint has `ech`; for a WebTransport session once for
   all its connections, and 10 s each for SETTINGS and the CONNECT per try, up to five tries.
 - **To bound the whole call**, set `HttpTimeout`'s `requestTimeoutMillis`: it has no default.
@@ -744,7 +744,7 @@ sets up several can take a multiple of it:
   network with `http3 { migration = Http3ConnectionMigration.followDefaultNetwork(connectivity) }`
   ([Connection migration](https://kuicksilver.github.io/kuicksilver/dev/guide/client-http3.md#connection-migration)), and remember alternatives across app restarts with a
   `FileAltSvcStore`. A runnable Android and iOS app that uses the client engine is
-  [compose-demo](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/compose-demo/README.md): a Compose Multiplatform app (its `androidApp` and iOS targets)
+  [compose-demo](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/compose-demo/README.md): a Compose Multiplatform app (its `androidApp` and iOS targets)
   with a small server; its README says how to start the server and install the app on an emulator or a phone.
 - **iOS.** Through Kotlin Multiplatform (a static framework), with Swift calling a Kotlin facade of yours; first decide
   whether you need Kuicksilver there at all: [iOS](https://kuicksilver.github.io/kuicksilver/dev/guide/ios.md#do-you-need-kuicksilver-on-ios). App Transport Security does
@@ -878,7 +878,7 @@ val client = HttpClient(Kuicksilver) {
 ```
 
 An `http://` request whose origin (host and port as in the URL) is in `http2 { priorKnowledge }` goes over HTTP/2 on
-cleartext TCP (RFC 9113 section 3.3, experimental; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0018-h2c-and-coalescing-in-030.md)): the client
+cleartext TCP (RFC 9113 section 3.3, experimental; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0018-h2c-and-coalescing-in-030.md)): the client
 connection preface right after the TCP connect, no TLS, no ALPN, never `Upgrade: h2c` (deprecated by section 3.1). The
 list is per origin, where OkHttp's `Protocol.H2_PRIOR_KNOWLEDGE` turns a whole client to h2c: the application names the
 servers it knows, and every other `http://` request stays HTTP/1.1. Nothing is learned (section 3.3: a server that once
@@ -944,8 +944,8 @@ request went out on it, an idempotent request goes once more, on a new connectio
 - **HTTP/2.** One connection per route while it has a free stream under the server's SETTINGS_MAX_CONCURRENT_STREAMS;
   it counts once toward `maxConnectionsPerRoute` and `maxConnections` however many requests it carries. When it is
   full a second one opens, within those limits; at the limits a request waits for a free stream within the connect
-  timeout. Requests that start together toward a new origin open one connection: one connects while the others wait for
-  it (ALPN is known only after the TLS handshake) and use it when it is HTTP/2, or connect on their own when it is
+  timeout. A request not yet written when the server lowers that number below what is open is treated the same.
+  Requests that start together toward a new origin open one connection: one connects while the others wait for it (ALPN is known only after the TLS handshake) and use it when it is HTTP/2, or connect on their own when it is
   HTTP/1.1; an origin last seen on HTTP/1.1 does not make them wait. A connection
   without requests for `idleTimeout`, or past `maxConnectionLifetime`, is sent GOAWAY and closes once its requests are
   done; a server's GOAWAY moves new requests to a new connection.
@@ -977,7 +977,7 @@ val client = HttpClient(Kuicksilver) {
 }
 ```
 
-With `pool { coalescing = true }` (off by default; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0018-h2c-and-coalescing-in-030.md)) a request for
+With `pool { coalescing = true }` (off by default; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0018-h2c-and-coalescing-in-030.md)) a request for
 one `https` origin may go on an open HTTP/2 or HTTP/3 connection of another origin, as RFC 9113 section 9.1.1 and RFC 9114
 section 3.3 allow: two names behind one wildcard certificate or one CDN certificate then share a connection, a handshake
 and a congestion window. A request goes there only when both conditions of RFC 9110 section 4.3.3 hold:
@@ -1036,7 +1036,7 @@ coalesce by default; Go's `net/http` and curl do not.
 
 Every connection the engine makes to a host name, HTTP/1.1 and HTTP/2 over TCP, HTTP/3 over QUIC, to the origin, to an
 alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; details and the RFC text in
-[RFC 8305](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/rfc/8305.md)):
+[RFC 8305](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/rfc/8305.md)):
 
 - **Resolution.** With the system's resolver (the default; `network { dns }` sets [your own](#name-resolution-experimental)), the
   name's IPv6 (AAAA) and IPv4 (A) addresses are asked for separately, IPv6 first: one `getaddrinfo`
@@ -1061,10 +1061,20 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   last one started, or as soon as an attempt failed, but never within 10 ms of the last start. The first connection
   wins; the other attempts are cancelled, and one that connected anyway is closed. So an address that drops connection
   attempts silently costs 250 ms, not the request's connect timeout, which bounds all attempts together.
-  `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another.
+  `happyEyeballsDelay` takes 100 ms to 2 s, or null to try one address after another: then only a failure starts the next
+  attempt, so an address that drops them silently takes the whole connect timeout and the request fails without a try at
+  the next address, over TCP and HTTP/3. RFC 8305 (section 5) recommends an upper bound of 2 s, so leave it set unless
+  a second connection attempt must never run beside the first.
+- **What counts as connected.** Over TCP, the TCP handshake: the first address that accepts the connection is the one, and the
+  TLS handshake runs there alone. If that server then refuses TLS, shows a certificate that is not accepted or never answers,
+  the call fails (a server that never answers: with `ConnectTimeoutException`) and no other address is tried. Over HTTP/3
+  the QUIC handshake counts, TLS included, so an address that fails there or stays silent leaves the race to the others.
+  An origin whose addresses are not equally healthy above TCP is best repaired in its DNS.
 - **HTTP/3.** QUIC handshakes race over the addresses in the same way, so a family that drops UDP costs one attempt
   delay, also with `Http3Discovery.H3Only`; a cancelled handshake closes its connection. An address the host has no route
-  to costs no delay: the next one does not wait for it. With `http3 { earlyData { enabled } }`
+  to costs no delay: the next one does not wait for it, and it does not hold back a failure. Once an address that could
+  be reached has failed, no other attempt runs and no address or lookup is left, such attempts get 250 ms more; one whose
+  address has a route by then goes on like any other, else the setup fails with what the reached addresses answered. With `http3 { earlyData { enabled } }`
   the engine remembers which addresses completed a QUIC handshake on this network. Such an address goes before new ones that
   the rules above rank the same up to the longest prefix, so a new address of a higher rank (IPv6 beside IPv4) is still
   tried first. When its turn comes and there is a session ticket for the server, it can send 0-RTT at once and wins the race
@@ -1076,7 +1086,8 @@ alternative and to an HTTP proxy, follows Happy Eyeballs version 2 (RFC 8305; de
   5 minutes, and one that completed a handshake counts for an hour after its last one. Both are forgotten on a network
   change the engine sees (`network { networkId }` or `http3 { migration }`), and
   hold only while the system sends to the address from the same source address, so not through another interface. When
-  every address fails, a server's CONNECTION_REFUSED counts as a refusal (no broken mark) only when every address refused.
+  every address fails, a server's CONNECTION_REFUSED counts as a refusal (no broken mark) only when every address with a
+  route, and every other one that answered, refused.
   The [h3/h1 race](https://kuicksilver.github.io/kuicksilver/dev/guide/client-http3.md#racing-and-fallback) runs on top: each side races the addresses of the request's one
   resolution. An `Alt-Svc` alternative's host and an HTTPS record's endpoint are raced the same way, and
   [connection migration](https://kuicksilver.github.io/kuicksilver/dev/guide/client-http3.md#connection-migration) follows the connection that won.
@@ -1381,14 +1392,14 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   all its connections, then 10 s each for SETTINGS and the CONNECT's answer per try, up to five tries. Later requests skip the endpoints
   marked broken, below;
   `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A WebTransport session's setup has the same budget
-  ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/endpoint-selection.md#budgets)). TLS and the request still name the origin, and the certificate is
+  ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/endpoint-selection.md#budgets)). TLS and the request still name the origin, and the certificate is
   checked against the origin's name whatever the record says; a QUIC endpoint that fails while its TCP side works is
   marked broken like an alternative (`httpsRecordUsed` and `altSvcMarkedBroken` report both). An endpoint reached over
   QUIC alone (`no-default-alpn`, or `H3Only`) that fails is marked only once another way served the same call (the next
   endpoint or the origin), and not for a TargetName that did not resolve, a transient refusal, a refused request, one
   stream's error, a close after GOAWAY or SETTINGS without Extended CONNECT, nor under the origin's own name and port; a marked one is skipped, or tried last when the request has no other way (every endpoint has `ech`;
   in `H3Only` too, the origin over HTTP/3 is another way), and a pooled connection to it is used first. The address hints are not used; the `ech` parameter is
-  offered with `tls { ech { fromHttpsRecords } }` (on by default; without it a record that requires `ech` is skipped,
+  offered with `tls { ech { fromHttpsRecords } }` to a host without a `configLists` entry, which goes first (on by default; without it a record that requires `ech` is skipped,
   [Encrypted Client Hello](https://kuicksilver.github.io/kuicksilver/dev/guide/engine-tls.md#encrypted-client-hello-experimental)), and a malformed record makes the whole answer unusable (section 2.2);
 - `Preferred` and the hosts in `http3 { hints }` try the records' endpoints as `Auto` does and, when none can be
   reached, race HTTP/3 to the origin as without records; `H3Only` and WebTransport sessions try only the endpoints whose
@@ -1475,7 +1486,9 @@ The first alternative marked broken on a network is one Warn line of the engine'
 (<reason>); using TCP for <backoff>. See response.kuicksilverDiagnostics`; a network change arms it again. A server that refuses the QUIC setup with
 `CONNECTION_REFUSED` (it is in `Drain`, stopping, or its accept queue is full: RFC 9000 section 5.2.2) has not shown the
 alternative broken: that call falls back to TCP once (`fallback = Refused`), the alternative stays cached and
-unmarked (RFC 7838 sections 2.2 and 3), and the next call tries HTTP/3 again. Any other close of the setup by the
+unmarked (RFC 7838 sections 2.2 and 3), and the next call tries HTTP/3 again. `INVALID_TOKEN` counts the same: the server
+could not open the token of a Retry, because another instance behind the name sent that Retry or the server restarted since
+(RFC 9000 section 8.1.2), and the next connection starts without it. Any other close of the setup by the
 server still marks it broken. Likewise a connection the server closes with H3_NO_ERROR after it sent GOAWAY (a graceful
 stop whose grace period ended with requests still open: RFC 9114 section 5.2) ended in order: a request in flight on it
 falls back to TCP when it may (idempotent, before its response), and the alternative is not marked broken; a close
@@ -1669,7 +1682,7 @@ What does not survive a network change: HTTP/1.1 and HTTP/2 run over TCP, which 
 HTTP/1.1 and HTTP/2; a call on such a connection fails and the application repeats it. The extra connections a
 server's WebTransport session limit makes (beyond the pooled one) do not follow the network either.
 
-The Compose Multiplatform demo, [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/compose-demo/README.md) (Android and iOS, not
+The Compose Multiplatform demo, [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/compose-demo/README.md) (Android and iOS, not
 published), shows both sides: a download over HTTP/3 with `followDefaultNetwork` and the same download over OkHttp
 (Android) or CIO and Darwin (iOS), while Wi-Fi is turned off, with the `connectionMigrated` events, an optional resume of
 the TCP download with `Range`, and the limits of such a comparison on an emulator.
@@ -1749,7 +1762,7 @@ Where a request's proxy comes from:
 |---|---|---|
 | JVM | `java.net.ProxySelector.getDefault()`: `https.proxyHost`/`http.proxyHost`, `socksProxyHost`, `http.nonProxyHosts`, and with `-Djava.net.useSystemProxies=true` the OS settings; its HTTP proxies (`https.proxyHost`/`https.proxyPort` included: the `https` names the URLs it serves) are always plain HTTP proxies, as on Android, since a `java.net.Proxy` has no scheme; TLS to a proxy needs `proxies { resolver = ProxyResolver { ResolvedProxy.https(..) } }` | as the JDK does |
 | Android | the same: the active network's proxy, PAC through the system | yes (by the system) |
-| macOS, iOS | the system proxy settings via `CFNetworkCopyProxiesForURL` (HTTP, HTTPS, SOCKS; the exceptions list; the settings' "HTTPS" proxy is the plain proxy for `https` URLs) | run by the engine on JavaScriptCore: the PAC URL or script of the settings, or WPAD when they say "auto discover" (DHCP option 252 on macOS, `http`/`https` only; `wpad.<domain>` for each DNS search domain exactly, never a parent domain, though a search domain is used as given; then `http://wpad/wpad.dat` for the resolver to complete, the only candidate on iOS); scripts fetched directly (`http`, `https`, `file`, at most 1 MiB read, kept 30 min, one WPAD found 5 min, until the engine sees a network change; an answer that is no script, such as a captive portal's page, is a failed download, asked for again after 1 min, and WPAD goes on with its next candidate), each lookup's script limited to 2 s; a script that fails within 5 s: the next setting, else direct, and one warning; an answer entry `HTTPS host:port` (Chrome's extension) is an `https://` proxy, port 443 by default; an answer with only proxies the engine cannot use (`SOCKS4`): the next setting, else the request fails; no WPAD script found: logged once at Info |
+| macOS, iOS | the system proxy settings via `CFNetworkCopyProxiesForURL` (HTTP, HTTPS, SOCKS; the exceptions list; the settings' "HTTPS" proxy is the plain proxy for `https` URLs) | run by the engine on JavaScriptCore: the PAC URL or script of the settings, or WPAD when they say "auto discover" (DHCP option 252 on macOS, `http`/`https` only; `wpad.<domain>` for each DNS search domain exactly, never a parent domain, though a search domain is used as given; then `http://wpad/wpad.dat` for the resolver to complete, the only candidate on iOS); scripts fetched directly (`http`, `https`, `file`, at most 1 MiB read, kept 30 min, one WPAD found 5 min, each only for the network it was fetched on, which the engine tells by the host's own addresses, and until `networkId` or `migration` reports a change; an answer that is no script, such as a captive portal's page, is a failed download, asked for again after 1 min, and WPAD goes on with its next candidate), each lookup's script limited to 2 s; a script that fails within 5 s: the next setting, else direct, and one warning; an answer entry `HTTPS host:port` (Chrome's extension) is an `https://` proxy, port 443 by default; an answer with only proxies the engine cannot use (`SOCKS4`): the next setting, else the request fails; no WPAD script found: logged once at Info |
 | Windows | the user's Internet settings via `WinHttpGetIEProxyConfigForCurrentUser` (`host:port` or `http=…;https=…;socks=…`, the bypass list with `<local>`; an entry whose value starts with `https://` is an `https://` proxy, as Chrome reads it, while `https=host:port` is the plain proxy for `https` URLs) | run by WinHTTP (`WinHttpGetProxyForUrl`, WPAD by DHCP and DNS, then the PAC URL), waited for at most 5 s (4 lookups run at once, more wait within that time); a script that fails or takes longer: the fixed proxy next to it, else direct, and one warning; no WPAD script found: the same, logged once at Info, and detection again after 5 minutes |
 | Linux | `ProxyResolvers.Environment` (there is no system API; desktop settings are not read) | — |
 
@@ -1769,6 +1782,15 @@ URL's path; Firefox strips it):
 | `ws://h/p?q` | `ws://h/p?q` (WinHTTP: as `http://` when it refuses `ws`) | `http://h:80/p?q` |
 | `http://h/p?q` | `http://h/` | `http://h:80/` |
 
+A script, the JDK's or Android's `ProxySelector` and CFNetwork get a host in one spelling, whatever the URL has, so that a
+rule, an exception or an `http.nonProxyHosts` entry in that spelling cannot be missed: a name in lower case without a final
+dot, an IPv4 address as a dotted quad (`10.1` and `[::ffff:10.0.0.1]` as `10.0.0.1`), an IPv6 address in the text RFC 5952
+recommends without a zone. Browsers write addresses so too, but keep a final dot and an IPv4-mapped address's IPv6 form.
+Write the entry so too: `[2001:db8::1]` and `*.corp.test` match, `[2001:db8:0:0:0:0:0:1]` and `git.corp.test.` match no
+request. The URL's own spelling is not asked about as well, since a pattern could then match it and mean another
+address: `10.10*` is not for `http://10.10/`, which goes to 10.0.0.10.
+A `ProxyResolver` of your own gets the request's URL as it is.
+
 RFC 6455 section 4.1 asks for a WebSocket's whole URI, resource name included; for `wss` the engine departs from that
 by default for this reason. `engine { proxies { pacFullWebSocketUrl = true } }` (*experimental, delicate*) gives the whole `wss` URI to the
 script the system settings name, given inline (Apple) or by an `https://` or local `file:///` URL (Windows: the "Use setup
@@ -1784,8 +1806,15 @@ the PAC utility functions and the script, and its `FindProxyForURL` call; prepar
 lookups' scripts run meanwhile), 20 distinct names per lookup in total (as Chrome;
 a name looked up by both `dnsResolve` and `dnsResolveEx` counts twice; a name with a NUL resolves to nothing),
 an answer of at most 64 KiB of ASCII without a NUL, a script of at most 1 MiB; an answer entry it cannot read is skipped,
-and an answer with none left counts as a failed script. JavaScriptCore's public API has no memory limit: a script that
-allocates without end is stopped only by the time limit (its thread is given up, threat model 3.20.3).
+and an answer with none left counts as a failed script. A script that runs longer than its limit is not run
+again until that run has ended, and while two such runs of one network go on (the engine reads which one it is from the
+host's own addresses, whatever `networkId` says), or four in all, no script is run: a
+failed script each time (the next setting, else direct), which is not remembered, so the next request asks again; the
+origin whose own lookup waited for the slow script keeps that fallback for the usual 30 seconds. Scripts run one after
+another: one that takes nearly 2 s delays the lookups of other hosts behind it, and a lookup that has waited 5 s in all
+goes on without its script. JavaScriptCore's public API can neither limit a script's memory nor
+stop it: at the time limit the lookup goes on without the script, but one that allocates without end goes on doing so on the
+thread given up to it, until it ends or the system stops the process (threat model 3.20.3).
 
 `ProxyResolvers.Environment` reads the variables as curl does: `https_proxy`/`HTTPS_PROXY` for `https` and `wss`,
 `http_proxy` (lower case only) for `http` and `ws`, then `all_proxy`/`ALL_PROXY`; `no_proxy`/`NO_PROXY` exempts `*`,
@@ -1807,6 +1836,8 @@ is never bypassed.
 An IPv6 address with a zone (`https://[fe80::1%25en0]/`) goes through no proxy: a zone means something on this host
 only (RFC 4007 section 6), and the proxy would take the address on its own link, another node. Such a request fails with
 an `IOException` instead of being sent; exempt the address from the proxy to reach it directly.
+The engine takes a zone of ASCII letters, digits, `-`, `.`, `_` and `~` only; an interface whose name has another character
+(`Ethernet 2`) is reached by its number, `https://[fe80::1%254]/` for number 4.
 
 How a proxy is used. An HTTP proxy gets `CONNECT` tunnels for `https` and for WebSockets, `ws://` included (RFC 6455
 section 4.1, as browsers), and absolute-form requests for plain `http`; a SOCKS proxy is SOCKS5 (RFC 1928, CONNECT only;
@@ -1836,7 +1867,7 @@ rather than speak plain HTTP to what may be an `https://` proxy: use `ResolvedPr
 `ResolvedProxy.http(host, 443)` from a resolver for a plain proxy on that port)
 makes the engine speak TLS to the proxy itself, as curl's HTTPS proxy and Chrome do, before anything else: the CONNECT
 or the absolute-form request, its `Proxy-Authorization` and the CONNECT's target travel inside that TLS session
-([ADR-0023](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0023-https-proxy.md)).
+([ADR-0023](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0023-https-proxy.md)).
 
 - The proxy's certificate is verified against the proxy's host as configured (a DNS name, or an IP address as an IP-ID;
   RFC 9525), which is also its SNI unless it is an IP address (RFC 6066 section 3); the name goes through the engine's
@@ -2267,7 +2298,7 @@ configuration. HTTP/2 is on by default since 0.3.0; its tuning API is experiment
 
 ### h2c on the server
 
-HTTP/2 over cleartext TCP with prior knowledge (h2c, RFC 9113 section 3.3; experimental, off by default; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0018-h2c-and-coalescing-in-030.md))
+HTTP/2 over cleartext TCP with prior knowledge (h2c, RFC 9113 section 3.3; experimental, off by default; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0018-h2c-and-coalescing-in-030.md))
 is for a server behind a TLS-terminating proxy or load balancer, inside a service mesh whose sidecar does the TLS, and
 for gRPC between services: the hop from the proxy to the server keeps HTTP/2's multiplexing instead of falling back to
 HTTP/1.1. It is turned on per plain connector:
@@ -2320,7 +2351,7 @@ SM
 **Cleartext.** Nothing authenticates the client or protects the bytes (CWE-319): serve h2c only behind a trusted network
 or proxy (a loopback hop, a private network, a sidecar that does mTLS), never on a port the internet reaches. When the
 front is an HTTP/1.1 proxy that turns requests into h2c, the server's HTTP/2 message checks (connection-specific fields,
-`content-length` against the content) reject what would smuggle a second request ([threat model 3.23.1](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/threat-model.md#3-23-1-h2c)).
+`content-length` against the content) reject what would smuggle a second request ([threat model 3.23.1](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/threat-model.md#3-23-1-h2c)).
 
 ### Turning HTTP/3 off on the server
 
@@ -2460,10 +2491,16 @@ client's answer or, without one, half that time later; to say goodbye earlier or
 itself when `ApplicationStopPreparing` is raised. At the end of the grace
 period the calls still running are cancelled and the connections left are closed with H3_NO_ERROR (TCP connections still
 writing a response are aborted instead of drained); the stop then waits for those calls to end, until `timeoutMillis`
-after it began at most. As in Ktor's CIO engine, a stop with the timeout equal to the grace period, as
-`ApplicationEngine.stop()`'s defaults (500, 500) are, leaves no time for that last step: the stop may return
-while the sockets cut at the grace deadline are still closing, so pass a `timeoutMillis` above the grace period where a
-restart binds the same port at once.
+after it began at most.
+
+When the stop returns, every listener is closed, also when its time ran out and also with a timeout equal to the grace
+period, as in the defaults of `ApplicationEngine.stop()` (500, 500): the same TCP and UDP ports can be bound at once, and
+the [qlog](https://kuicksilver.github.io/kuicksilver/dev/guide/quic-operations.md#qlog) traces of the connections are complete, those an `AsyncQlogSink` still held included. A stop whose
+time is up waits for that for one more second at most (a disk that hangs under a qlog trace, say), so it ends within the
+larger of the two values plus 1 s, and logs a warning if something was still open then. A second `stop` waits for the same,
+and can end the first one earlier. The stop belongs to the engine, not to its caller: where the coroutine that called
+`engine.stopSuspend` is cancelled (a handler whose client went away), only its wait ends, and the calls in flight keep their
+grace period.
 
 Handlers that block all the threads calls run on do not hold up `EmbeddedServer.stop` or its deadlines. Ktor itself needs a
 thread of `Dispatchers.IO` before some stops reach the engine, though:
@@ -2490,8 +2527,8 @@ update) and Ctrl-C run `EmbeddedServer.stop()` with the engine configuration's `
 // guide:ktor:stop-on-sigterm
 val server =
     embeddedServer(Kuicksilver, configure = {
-        shutdownGracePeriod = 5_000 // ms the calls in flight get to finish
-        shutdownTimeout = 10_000 // ms the stop waits at most: above the grace period, see above
+        shutdownGracePeriod = 3_000 // ms the calls in flight get to finish
+        shutdownTimeout = 4_000 // ms until the calls still running are given up; the process can take longer, see below
         tlsConnector {
             tls { this.identity = identity }
             port = 443
@@ -2503,14 +2540,98 @@ server.start(wait = true) // SIGTERM or Ctrl-C now stops it gracefully
 ```
 
 ```hocon
-ktor.deployment.shutdownGracePeriod = 5000
-ktor.deployment.shutdownTimeout = 10000
+ktor.deployment.shutdownGracePeriod = 3000
+ktor.deployment.shutdownTimeout = 4000
 ```
 
-Keep the grace period below the time your orchestrator waits before it kills the process (Kubernetes
-`terminationGracePeriodSeconds`, 30 s by default; `docker stop`, 10 s), so the stop finishes before a SIGKILL. A load
-balancer that still sends new connections while the pod terminates sees them refused: a `preStop` delay of a few
+The process ends later than `shutdownTimeout` when the application is slow to close. Ktor stops the engine and closes the
+application one after the other:
+
+| | The engine's stop | The application: its coroutines (`application.launch { }`) end | Together, at most |
+|---|---|---|---|
+| JVM | first: `shutdownTimeout`, plus 1 s when it runs out | after it, at most another `shutdownTimeout` | 2 × `shutdownTimeout` + 1 s |
+| Kotlin/Native | second: `shutdownTimeout`, plus 1 s when it runs out | before it, with no bound | the application's own time + `shutdownTimeout` + 1 s |
+| Kotlin/Native with [the engine first](#stopping-a-kotlinnative-server) | first, and once more after the application: at once, or as long again when a handler still blocks its thread | between the two, with no bound | the application's own time + 2 × (`shutdownTimeout` + 1 s) |
+
+Subscribers of `ApplicationStopping` and `ApplicationStopped` come on top on both: nothing bounds them. An idle server whose
+application has nothing left to do stops at once.
+
+Keep that total, not the grace period alone, below the time after which your orchestrator kills the process: 10 s for
+`docker stop`, 30 s for Kubernetes (`terminationGracePeriodSeconds`), a `preStop` delay included. Ktor's defaults (1000, 5000)
+can take 11 s on the JVM, which `docker stop` cuts. The pair above, 3000 and 4000, takes 9 s at most; under Kubernetes'
+30 s with a `preStop` delay of 5 s, 10000 and 11000 take 28 s. On Kotlin/Native, see that the application's coroutines end when
+they are cancelled.
+
+A load balancer that still sends new connections while the pod terminates sees them refused: a `preStop` delay of a few
 seconds before SIGTERM lets it notice first.
+
+#### Stopping a Kotlin/Native server
+
+On Kotlin/Native Ktor (3.6.1) closes the application before it stops the engine, on the JVM after it. So there, for every
+engine, a call in flight finds closed what the application closes on `ApplicationStopping` (a connection pool, a client),
+and `call.application.async { }` fails in it, however long the grace period is. To have the engine stopped first, subscribe
+before the start, and so before the application's modules do. This is for the `main` of a Kotlin/Native program only:
+
+```kotlin
+// guide:ktor:stop-engine-first
+val server =
+    embeddedServer(Kuicksilver, configure = {
+        shutdownGracePeriod = 3_000
+        shutdownTimeout = 4_000
+        tlsConnector {
+            tls { this.identity = identity }
+            port = 443
+        }
+    }) { module() }
+server.monitor.subscribe(ApplicationStopping) {
+    server.engine.stop(server.engineConfig.shutdownGracePeriod, server.engineConfig.shutdownTimeout)
+}
+server.start(wait = true)
+```
+
+The engine does not do this by itself, because of one difference: the subscriber does not see the arguments of
+`server.stop(gracePeriodMillis, timeoutMillis)`, so with it every stop on Kotlin/Native takes the configured two values, an
+explicit `server.stop(100, 200)` too. Where you stop the server yourself with other values, call `server.engine.stop` with them
+first, then `server.stop`. Ktor stops the engine a second time after
+the application. That returns at once, unless a handler blocks its thread, which cannot be cancelled: then it takes the
+same time again, so where handlers block, 2000 and 3000 are the values for the 10 s of `docker stop`.
+
+Leave the subscriber out on the JVM. The engine is stopped first there anyway, a handler that blocks its thread makes the
+stop wait for a second `shutdownTimeout`, and `server.reload()`, which closes the application to load it again, would stop
+the engine for good. It needs the server object, so it is for `embeddedServer`, not `EngineMain`.
+
+Do not call `server.stop()` in the application's own scope (`call.application.launch { server.stop() }`) on Kotlin/Native: it
+waits for the application's coroutines, its own included, and never returns, and the server goes on serving. Use a scope of
+your own (`CoroutineScope(Dispatchers.Default).launch { server.stop() }`). With the subscriber above the engine does stop and
+`start(wait = true)` returns; the call of `stop` still does not. On the JVM such a call returns, after a whole
+`shutdownTimeout` spent on waiting for itself.
+
+#### Failing in a module
+
+Do not call `exitProcess` (or `System.exit`) in a module: on the JVM the process then never ends, with any Ktor engine. The
+call waits for Ktor's shutdown hook, the hook for the start to finish, and the start for the module; SIGTERM
+does not end it either. Throw instead: the start fails, `start` throws the exception, and a `main` that lets it
+through ends the process with exit code 1. On Kotlin/Native `exitProcess` in a module ends the process at once.
+
+#### Signals and exit codes
+
+What `start` registers on Kotlin/Native is Ktor's one signal handler for the process, for SIGTERM and SIGINT (Ctrl-C). It
+differs from the JVM's shutdown hooks, one per server:
+
+| | JVM | Kotlin/Native |
+|---|---|---|
+| Several servers in one process | every one stops | only the one started last stops; the others go on until the process ends, and their calls are cut |
+| `start(wait = false)`, or a server that has stopped already | the process ends once the hooks have run | the signal stops the server and does not end the process: it goes on until `main` returns |
+| A signal while the modules load | no port is opened; the modules still load to their end, then the process ends | the same |
+| Exit code after SIGTERM, after Ctrl-C | 143, 130 | 0 where `main` returns after `start(wait = true)` |
+| `exitProcess(n)` in a handler | a graceful stop first; the call that asked for it cannot end, so it takes the whole `shutdownTimeout`; exit code `n` | the process ends at once and every call in flight is cut; exit code `n` |
+| SIGHUP (a terminal that closes) | as SIGTERM | not handled: the process ends at once |
+
+- With several servers on Kotlin/Native, stop the others yourself once the last one has: after its `start(wait = true)`
+  returned.
+- After `start(wait = false)` on Kotlin/Native, end `main` yourself once the server is down.
+- systemd counts the JVM's 143 as a success with `SuccessExitStatus=143`.
+- A second SIGTERM or Ctrl-C during the stop changes nothing: the stop ends within its bounds.
 
 ### TLS on 443 and a cleartext port
 
@@ -2571,7 +2692,7 @@ The host is checked as a client checks it: against the subjectAltName of the cer
 The port is not checked: a certificate names none. On a connector with an `sniSelector`, which may give each name its own
 certificate, client-certificate requirement and trust, a request must also be for the name the connection was set up for
 (its SNI name, or an IP address when the client sent no SNI), so a request cannot reach a name that requires a client
-certificate over a connection that asked for none. So a certificate must name every host the server is reached under,
+certificate over a connection that asked for none. That holds for an HTTP/1.1 `CONNECT` too, by its target. So a certificate must name every host the server is reached under,
 `localhost` and the addresses included where clients use them.
 
 Behind a gateway that terminates TLS and forwards requests for names the certificate here does not carry (it re-encrypts
@@ -2622,8 +2743,8 @@ get("/") {
 ```
 
 `tlsConnector { proxyProtocol { … } }` takes the header before the TLS handshake (HAProxy `send-proxy-v2`
-on a TCP-mode backend). The rules ([ADR-0022](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0022-proxy-protocol.md), the details in
-[spec-haproxy-proxy-protocol.md](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/rfc/spec-haproxy-proxy-protocol.md)):
+on a TCP-mode backend). The rules ([ADR-0022](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0022-proxy-protocol.md), the details in
+[spec-haproxy-proxy-protocol.md](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/rfc/spec-haproxy-proxy-protocol.md)):
 
 - Only the sources given to `trust(…)` may send the header, and every connection to the connector must come from one of them: any
   other peer is closed at accept, before a byte is read (an event `connectionRefused` with the reason
@@ -2635,11 +2756,16 @@ on a TCP-mode backend). The rules ([ADR-0022](https://github.com/kuicksilver/kui
   spec's bound for a TCP retransmit; `requestHeaderTimeout` must then be at least 3 s too, or the start fails); otherwise it is reset (reason `PROXY protocol header`). Health checks of the proxy
   must send one too (HAProxy sends LOCAL with `send-proxy-v2`); a LOCAL header, whatever family and length it carries, or
   an `UNKNOWN` one leaves the origin as the connection's.
+- An IPv4 client has one spelling in `call.request.origin`, `192.0.2.1`, also when a proxy with a dual-stack listener names it in
+  the IPv4-mapped form (`::ffff:192.0.2.1`); `call.request.proxyHeader` keeps the address as sent.
 - `call.request.local` stays the TCP connection, for logs that need the real hop. `XForwardedHeaders` and
   `ForwardedHeaders` overwrite the origin whenever their fields are present, and behind an L4 proxy those fields come
   from the client: install them only when an HTTP proxy in front of the server sets or strips them. `call.request.proxyHeader` gives the whole header:
   version, command, family, both addresses and ports, and the version 2 TLVs (`alpn`, `authority`, `uniqueId`, `ssl`,
-  `netns`, any other by type); a CRC32c TLV is verified before the connection is served.
+  `netns`, any other by type); a CRC32c TLV is verified before the connection is served,
+  also in a LOCAL header.
+- The policy of `http3 { earlyData { policy } }` sees the client the header names as the request's `remoteAddress`; the proxy's
+  address for a header that names no client.
 - `http2 { repeatOffenderPenalty }` counts the client the header names and never the proxy (a flood behind a header that
   names no client strikes nobody); `tcp { maxConnectionsPerIp }` counts TCP peers, so on such a connector it limits each proxy's
   connections: leave it off there, or size it for a proxy.
@@ -2658,7 +2784,7 @@ on a TCP-mode backend). The rules ([ADR-0022](https://github.com/kuicksilver/kui
 
 - Words such as origin, alternative, route or race: the [glossary](https://kuicksilver.github.io/kuicksilver/dev/guide/glossary.md).
 - A complete example: [Ktor engines: Minimal example](https://kuicksilver.github.io/kuicksilver/dev/guide/ktor.md#minimal-example) and the
-  [http3-server sample](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/http3-server/README.md). Every option with its key: [configuration: HOCON
+  [http3-server sample](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/http3-server/README.md). Every option with its key: [configuration: HOCON
   keys](https://kuicksilver.github.io/kuicksilver/dev/guide/configuration-ktor.md#hocon-keys).
 
 ### EngineMain and configuration keys
@@ -2745,7 +2871,7 @@ kuicksilver {
 }
 ```
 
-[samples/http3-server](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/http3-server/README.md) is such a server, with `kuicksilver.http2.enabled`,
+[samples/http3-server](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/http3-server/README.md) is such a server, with `kuicksilver.http2.enabled`,
 `kuicksilver.http3.altSvc` and `kuicksilver.connector.proxyProtocol.trustedSources` taken from environment variables (`${?NAME}`), and a
 test that starts it with its `application.conf`.
 
@@ -2844,8 +2970,9 @@ label that is not all digits. An internationalized name is written as its A-labe
 `bücher.example`, as IDNA's ToASCII or `idn2` gives it): a non-ASCII pattern is refused, as the TLS layer refuses a
 non-ASCII host, and an `xn--` label must be valid Punycode. The host is the request URL's: the pins of every pattern
 that matches it count, and one match is enough. A host no pattern matches has no pins; once any pin is configured, a
-request whose host the TLS layer cannot take as a name (`127.1`, `2130706433`, an IPv6 zone) fails with
-`TlsException.Config` rather than going unpinned. A `*` anywhere else or in front of an IP literal, a `sha1/` pin (use the
+request whose host the TLS layer cannot take as a name (`127.1`, `2130706433`, a name with `_`) fails with
+`TlsException.Config` rather than going unpinned. An IPv6 address with a zone (`[fe80::1%25en0]`) meets the pins of the
+address, `fe80::1`; a pattern has no zone. A `*` anywhere else or in front of an IP literal, a `sha1/` pin (use the
 `sha256/` pin of the same key) or a pin that is not 32 bytes fails when the client is built.
 
 **When no pin matches**, the handshake fails with `TlsException.Verify` whose `reason` is `VerifyReason.PinMismatch`;
@@ -3142,7 +3269,9 @@ protocol, and the `Alt-Svc` its TCP responses carry leads to a QUIC endpoint tha
 function: it may look the identity up (a cache, a store); on QUIC it runs off the connection's loop while that handshake
 waits, and a handshake that times out meanwhile cancels it. On QUIC it runs for each new connection's ClientHello, before
 the client's address is validated (as RFC 9001 section 4.3 notes, a server that parses the ClientHello to decide can
-require a Retry first): keep it cheap, or let `http3 { endpoint { admission } }` ask unvalidated clients for a Retry. A ClientHello without a server name (a client that connected
+require a Retry first): keep it cheap, or let `http3 { endpoint { admission } }` ask unvalidated clients for a Retry. The name comes in lower case and
+without a final dot however the client wrote it (RFC 6066 section 3: "DNS hostnames are case-insensitive"), so compare it
+with lower-case names. A ClientHello without a server name (a client that connected
 to an address) reaches it with `serverName == null`, and `null` from it then means the connector's own identity
 (`defaultIdentity`). An answer's `alpn` restricts its name: without one the name gets every protocol of the connector;
 with one TCP negotiates from that list without `h3` (which identifies HTTP/3 over QUIC only, RFC 9114 section 3.1; a list
@@ -3215,11 +3344,12 @@ The engine offers Encrypted Client Hello (RFC 9849) on every `https://` connecti
 the network names only the configuration's `public_name`, and the origin's name travels encrypted. Where the
 configuration comes from, for each connection:
 
-1. the `ech` parameter of the HTTPS record whose endpoint the connection goes to (RFC 9848), when `network { httpsRecords }`
+1. `tls { ech { configLists } }` for the request's host, given out of band (keys compared as host names: case and a trailing dot
+   do not matter; two keys for one host, an IP address, and a key no request's host can equal, fail the engine's creation);
+2. else the `ech` parameter of the HTTPS record whose endpoint the connection goes to (RFC 9848), when it holds an ECHConfig this
+   client can use, `network { httpsRecords }`
    looks records up (in every discovery mode, and for WebTransport sessions) and `tls { ech { fromHttpsRecords } }` is on (the default; it does nothing
    while `httpsRecords` is `Off`, the default);
-2. else `tls { ech { configLists } }` for the request's host, given out of band (keys compared as host names: case, a trailing dot
-   and IPv6 brackets do not matter, and two keys for one host fail the engine's creation);
 3. else none, and the connection sends GREASE ECH (`tls { ech { grease } }`, on by default, RFC 9849 section 6.2.1), so that it
    looks like one with ECH.
 
@@ -3236,18 +3366,34 @@ val client =
     }
 ```
 
+- **Your entry goes first.** Whoever forges an unprotected DNS answer can put a key of its own into the record's `ech` and
+  read the origin's name (RFC 9849 section 10.2). An entry protects the name against that: the host is offered the entry at every
+  endpoint, and its records' `ech` keys are not used (which endpoints there are, and whether the request may fall back to the
+  origin, the records still say). A host without an entry has only its records' `ech`, which is as trustworthy as the
+  resolver they come from: use a protected one (`Exchange(secure = true)`), or turn the records' `ech` off for the whole
+  client with `tls { ech { fromHttpsRecords = false } }`, which leaves hosts without an entry without ECH.
+- **Keep an entry up to date**, or leave it out where the records are enough. An outdated entry costs one more connection for each new connection to the host, as long as the
+  server still has a certificate for the entry's `public_name`: it answers with its current configurations, or
+  says that it has no ECH any more (next point). Without such a certificate the connection fails, as RFC 9849 section 6.1.6
+  requires, also when the record's `ech` would have served: it is not tried instead.
 - **Rejection.** A server that cannot decrypt the configuration (it rotated its keys) answers with its retry
   configurations after the client authenticated it for the `public_name`: the engine retries once, on a new connection
   to the addresses the request already resolved (over HTTP/3 the same address; over TCP the race of those addresses
   again), with them (RFC 9849 section 6.1.6), or without ECH when the server sent none, or none of a version this client
-  supports ("securely disabled"). Retry configurations of the supported version of which none is usable fail the
+  supports ("securely disabled"; the record's `ech` is not tried in between when the offer was your entry). Retry configurations of the supported version of which none is usable fail the
   request instead: never a retry with the name in the clear. A retry that is rejected again fails the request with
   `TlsException.EchRejected` in its causes. No request is processed on a rejected connection: a 0-RTT request the server
-  ignored there is sent again on the retry. Retry configurations are used for that retry only, never stored.
+  ignored there is sent again on the retry. Retry configurations are used for that retry only, never stored. The QUIC and
+  TCP sides of a race to one endpoint share the retry; a side whose own rejection brought retry configurations uses them
+  also when the other side's disabled ECH. What one endpoint answered does not hold for another (the next record's, an
+  alternative service and the origin behind it): the connection to that one offers the configuration again.
 - **SVCB-reliant.** When every endpoint of the origin's HTTPS records has an `ech` parameter, the request never falls back
   to a connection without it: not to the origin's own address, not to the endpoint an AliasMode chain appends, not to an
   `Alt-Svc` alternative whose own records have none (RFC 9848 sections 5.1 and 6); when no endpoint can be reached the
-  request fails. With ECH from the records the engine also sends no ClientHello before the records resolved (section 5.3),
+  request fails. That holds whether or not this client can use the `ech` values. Every endpoint means every one the
+  request's protocols fit: records of which none does (only `h3` with HTTP/3 off) are as none, whatever `ech` they have
+  (RFC 9460 section 8), and the request goes to the origin; in a build without ECH (a system OpenSSL),
+  which is not ECH-capable, the records' `ech` is ignored and the request falls back as without it. With ECH from the records the engine also sends no ClientHello before the records resolved (section 5.3),
   within the connect timeout: `httpsRecordWait` does not apply then. A request that an open connection takes needs no
   ClientHello and does not wait for them.
 - **0-RTT.** With `http3 { earlyData { enabled } }` the early data goes under the inner ClientHello's session. A server that rejects ECH
@@ -3271,12 +3417,18 @@ val client =
   after the server securely disabled ECH included; other hosts keep TLS 1.2.
 - **Unusable configurations.** A `configLists` entry with no ECHConfig this build can use, or any entry in a build without
   ECH (a system OpenSSL), fails the engine's creation with `IllegalArgumentException` (two different messages): a list
-  given for a host never turns into GREASE with the host's name in the clear. The engine builds each entry's client
+  given for a host never turns into GREASE with the host's name in the clear. So does a key no request's host can equal,
+  with the reason: one with a port, a scheme, a path, a wildcard or a space, an empty one, a Unicode name (the engine takes
+  a host only as its A-label, `xn--...`); and so does an IP address, since a ClientHello names no address (RFC 6066 section 3) and there is nothing to hide. `proxies { tls { ech { configLists } } }` is held to the same rules. The engine builds each entry's client
   configuration when it is created, for that check: a `TlsException.Config` from that build becomes the entry's
   `IllegalArgumentException`, whose message names the host. An HTTPS record's `ech` with nothing usable
-  is different: that connection sends GREASE, as RFC 9849 section 6.1 allows ("If no compatible configuration is found,
-  then the client SHOULD proceed as described in Section 6.2"); a record whose `mandatory` names `ech` is skipped then,
-  since it must not be reached without ECH (RFC 9848 section 5).
+  is different: with a `configLists` entry for the host it changes nothing, the entry is offered. Without an entry the endpoint is left
+  out when another of the records has an `ech` this client can use, also one for a protocol the request does not use (`h2`
+  for `H3Only` or a WebTransport session), and when none has, the connection sends
+  GREASE, as RFC 9849 section 6.1 allows ("If no compatible configuration is found, then the client SHOULD proceed as
+  described in Section 6.2"); a record whose `mandatory` names `ech` is skipped then: without an entry it must not be
+  reached (RFC 9848 section 5), and with one its endpoint is left out too, though the entry could be offered there; the
+  request goes to the next endpoint or the origin, with the entry.
 - **What it does not hide.** The DNS queries for the origin's records and addresses (protect them with DNS over HTTPS),
   the server's address, and the traffic's sizes and timing.
 
@@ -3583,7 +3735,7 @@ val server = embeddedServer(Kuicksilver, configure = {
 ```
 
 A whole application on this route and on the client's `webTransport` is
-[samples/webtransport-chat](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/webtransport-chat/README.md): a chat room with a bidirectional stream per
+[samples/webtransport-chat](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/webtransport-chat/README.md): a chat room with a bidirectional stream per
 member for the messages and datagrams for the typing indicators, its refusals as session close codes, and a test that
 runs the server and its clients in one JVM.
 
@@ -3597,7 +3749,7 @@ A page talks to such a route with the browser's `WebTransport` API. What a brows
 - **An origin the route admits.** Browsers always send `origin`: the default `sameHostOrigin` admits a page served by
   this server; a page served elsewhere needs a `checkOrigin` of your own.
 - **Stream codes up to 255.** Chrome and Firefox negotiate draft-02, whose stream error codes are 8 bits
-  (`session.maxStreamErrorCode`); Safari negotiates draft-14 ([interop](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/interop.md)).
+  (`session.maxStreamErrorCode`); Safari negotiates draft-14 ([interop](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/interop.md)).
 - **Datagrams through `createWritable()`** where the browser has it (Safari, the current W3C API), else through the
   older `datagrams.writable` (Chrome, Firefox).
 
@@ -3685,7 +3837,7 @@ Extended CONNECT and `reset_stream_at` turned on for a WebTransport-capable conn
 each (with `network { httpsRecords }` the records' resolution and the endpoints' connections share twice `connectTimeout`,
 each endpoint at most one, and the origin, tried after them, gets one of its own: at most 2 × `connectTimeout`, then
 one for the origin and 10 s each for its SETTINGS and the CONNECT's answer, per connection the session tries;
-[endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/endpoint-selection.md#budgets) has the worst case of each mode).
+[endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/endpoint-selection.md#budgets) has the worst case of each mode).
 There is no fallback: a server without WebTransport fails with `Http3Exception.Settings`. Refused with
 `UnsupportedOperationException`: `http3 { enabled = false }`, and a proxy that applies to the URL — WebTransport runs
 over UDP, which an HTTP proxy does not carry — unless the host is exempt from the proxy or
@@ -3882,7 +4034,7 @@ Both engines report what they do without a logging dependency, in their `observa
 are stable, the listeners (`eventListener`, `connectionListener`) experimental. The QUIC side
 is the one described in [QUIC: Observability](https://kuicksilver.github.io/kuicksilver/dev/guide/quic-operations.md#observability): counters, a `KuicksilverLogger`, a
 `ConnectionListener` and qlog.
-[`samples/kq-cli`](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/kq-cli/README.md) puts the client side together in a command line, `kq get -v <url>`:
+[`samples/kq-cli`](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/kq-cli/README.md) puts the client side together in a command line, `kq get -v <url>`:
 the protocol of each response and why, the QUIC connection (handshake time, RTT, ALPN, 0-RTT), the `Alt-Svc` learned
 and a qlog trace per connection, built for macOS, Linux and Windows.
 
@@ -3924,7 +4076,9 @@ with `HTTP/3.0` and a reason such as `per-IP limit`, `admission policy` or `QUIC
 per endpoint loop; see [Observability](https://kuicksilver.github.io/kuicksilver/dev/guide/quic-operations.md#observability)), and `requestStarted` / `requestEnded`
 around the application's pipeline with the `ApplicationCall` (its response status) and the pipeline's failure, if any:
 also that of a response whose head went out and whose content did not (the client cut it or stopped taking it, or it did
-not match its `Content-Length`, which is logged as a warning over HTTP/2 and HTTP/3).
+not match its `Content-Length`, which is logged as a warning over HTTP/2 and HTTP/3). On a connector with the [PROXY
+protocol](https://kuicksilver.github.io/kuicksilver/dev/guide/server-proxies.md#proxy-protocol) the address of every connection event is the TCP peer's, the proxy's; the client
+the header names is in the call (`call.request.origin`), and for a failed TLS handshake in the log's debug line.
 A call cancelled before a response was written for it (its client left, the server stopped) ends with the status 499, the one
 nginx logs for such a request; it is only reported, never sent. A response the application writes for the cancellation itself
 (`StatusPages` with a handler for every exception) counts, and the call ends with its status, unless the client reset the
@@ -3995,7 +4149,7 @@ never fails a call.
 Every response of the client engine carries a `ProtocolDiagnostics` (experimental): `response.kuicksilverDiagnostics`
 (the call attribute `KuicksilverDiagnosticsKey`) says which `protocol` served the call, the `reason` that
 `protocolSelected` heard last, and, when the call did not go over HTTP/3, why (`fallback`, a `FallbackReason`), with
-the HTTP/3 `alternative` (`host:port`) and its `alternativeSource` (`AltSvc`, `QuicHint`, `Preferred`, `H3Only`, `HttpsRecord`),
+the HTTP/3 `alternative` (`host:port`, an IPv6 address in brackets, `[2001:db8::1]:443`) and its `alternativeSource` (`AltSvc`, `QuicHint`, `Preferred`, `H3Only`, `HttpsRecord`),
 whether the setups `raced` and HTTP/3's `headStart`, the HTTP/3 failure itself (`h3Failure`) when there was one, and
 the number of `attempts`: the first, plus one per repeat by the engine (a request the server did not process after
 GOAWAY or `H3_REQUEST_REJECTED`, or that `closeHttp3Connections()` stopped before it went out; a stale pooled HTTP/1.1
@@ -4223,7 +4377,7 @@ name their own switches ([Without Ktor](#without-ktor)).
 - Words such as origin, alternative, route or race: the [glossary](https://kuicksilver.github.io/kuicksilver/dev/guide/glossary.md).
 - 0-RTT is experimental (`@ExperimentalKuicksilverApi`): the code on this page needs
   `@file:OptIn(ExperimentalKuicksilverApi::class)` ([stability](https://kuicksilver.github.io/kuicksilver/dev/guide/stability.md#stability-levels)). The design is in
-  [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0015-0rtt-implementation.md).
+  [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0015-0rtt-implementation.md).
 - It exists only over HTTP/3 (QUIC). HTTP/2 and HTTP/1.1 over TCP never send or accept early data.
 
 ### What it buys and what it costs
@@ -4357,7 +4511,8 @@ A replay can only repeat requests the policy runs early, and the server also lim
 
 1. **A short window.** A ticket's 0-RTT is accepted only while the ticket's age by the server's clock lies within
    [claimed − 1 s, claimed + 9 s] of the age the client claims (OpenSSL's fixed window, 10 s wide; RFC 9846 section 8.3),
-   so a recorded flight is useless at most 10 s after the original.
+   so a recorded flight is useless at most 10 s after the original, by the clock of the server that receives it: keep the
+   clocks of servers that share ticket keys together.
 2. **Once per ticket, per process.** A process-wide replay register remembers every ticket whose 0-RTT it accepted,
    for at least 20 seconds (longer than the window), and refuses that ticket's 0-RTT a second time. Every listener and
    every `http3 { endpoint { loops } }` loop of the process shares it. When it is full (it uses at most 1 MiB), 0-RTT is
@@ -4374,8 +4529,8 @@ ticket issued by one instance resumes nothing on another (the client just runs a
 sent to another instance gets no 0-RTT. With ticket keys shared between processes (`SessionTicketConfig(keys = …)`, as
 `tls { sessionTickets }` of the Ktor server engine or in a `TlsConfig` of the QUIC API), a replayed flight can be
 accepted once per process that runs at the time: a replayable request may then run once more on each. Keep that in mind
-before calling a request replayable on a multi-instance deployment
-([threat model 3.8](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/threat-model.md#38-0-rtt-and-replay)).
+before calling a request replayable on a multi-instance deployment ([Several servers behind one name](https://kuicksilver.github.io/kuicksilver/dev/guide/deployment.md#several-servers-behind-one-name))
+([threat model 3.8](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/threat-model.md#38-0-rtt-and-replay)).
 
 **After a start.** A server with explicit ticket keys refuses 0-RTT for the first 20 seconds after its first QUIC endpoint
 with 0-RTT started (RFC 9846 section 8.2), since a flight that the process before it accepted is not in its register.
@@ -4688,9 +4843,12 @@ The pod spec should declare `containerPort: 443` with `protocol: TCP` and anothe
   tokens are also bound to the address the server sees.
 - **Rolling updates.** A graceful stop already does what an HTTP/3 client needs ([Graceful stop](https://kuicksilver.github.io/kuicksilver/dev/guide/server.md#graceful-stop)):
   GOAWAY to every live HTTP/3 connection, and new QUIC clients refused with CONNECTION_REFUSED (under the stateless rate
-  limit) instead of timing out. Stop the server with Ktor's `shutdownGracePeriod` and `shutdownTimeout`; the larger of the
-  two bounds the stop (keep the timeout ≥ the grace period), so keep the `preStop` delay plus `shutdownTimeout` below
-  the pod's `terminationGracePeriodSeconds`.
+  limit) instead of timing out. Set Ktor's `shutdownGracePeriod` and `shutdownTimeout` (keep the timeout above the grace
+  period) for the time the process may take to end, which is longer than `shutdownTimeout`: on the JVM up to 2 ×
+  `shutdownTimeout` + 1 s, on Kotlin/Native the time the application's own coroutines take, which nothing bounds, plus
+  `shutdownTimeout` + 1 s ([Stopping on SIGTERM](https://kuicksilver.github.io/kuicksilver/dev/guide/server.md#stopping-on-sigterm)). That and the `preStop` delay have to fit in the pod's
+  `terminationGracePeriodSeconds` (30 s): 10000 and 11000 do on the JVM, with a `preStop` delay of 5 s. For `docker stop` and
+  its 10 s, 3000 and 4000 do; Ktor's defaults, 1000 and 5000, can take 11 s.
   Clients like the Kuicksilver client recover quickly: it treats `CONNECTION_REFUSED` as transient, and a connection
   the pod closes with H3_NO_ERROR after its GOAWAY (at the end of the grace period) as an orderly end; either way the affected call falls
   back to TCP once (when it may be repeated) and the next one tries HTTP/3 again, which another pod may take. Neither
@@ -4865,11 +5023,21 @@ direct server return. A connection keeps the server address its client first rea
 later arrive at another of the server's addresses are processed, and the answers still leave from the first one (only a
 client migrates, and it does so by changing its own address).
 
+So a server address that goes away takes its connections with it. After a container was renumbered, a floating IP moved to
+another host or a DNAT target changed, the system refuses to send from the old address: `datagramsDroppedSocket` rises (per
+connection and in the endpoint's stats), the log says once per errno and socket "the system refused to send a datagram on the UDP
+socket ...", and each connection ends by its idle timeout, after which its client connects to the address it finds then.
+(macOS lets some datagrams from an address that is gone out, so there the count can stay low.) To take an address out of
+service, stop accepting on it and drain its connections first.
+
 Before 0.3.0, and still with the portable socket (`IoPreference.Portable`, the JVM without the native library, a
 Kotlin/Native target without `ksl_udp`; the log says "using the portable socket" when it falls back), the kernel picks
 the source from the route to the client: on such hosts the answers leave from the wrong address and QUIC never
 connects while TCP works. There, bind the connector's `host` to the address clients send to (one connector per address
 when there are several).
+
+A client that sends to the host's IPv6 link-local address (`fe80::...`), from its own, gets no answer over QUIC: the accelerated socket
+drops such datagrams (`EndpointStats.datagramsDroppedStateless` counts them). Give the host a global or unique local address.
 
 #### Connection IDs and several instances
 
@@ -4897,6 +5065,78 @@ configuration agent assigned each instance and a `nonceReservation` (a durable c
 each address, or accept that a client that changes address while connected to a multi-instance pool reconnects. The engine does not offer a QUIC
 preferred address (`QuicServerConfig.preferredAddress`, [QUIC: Migration and paths](https://kuicksilver.github.io/kuicksilver/dev/guide/quic-transport.md#migration-and-paths)) either;
 that needs the QUIC API directly.
+
+### Several servers behind one name
+
+By default instances share nothing but the certificate, and nothing breaks: a client that reaches another instance, or the
+same one after a restart, pays one full handshake. This is what to share, and in which order to change it. How packets find
+their instance is [above](#connection-ids-and-several-instances).
+
+#### Session tickets
+
+Every process makes its own ticket keys. To resume across instances, give all of them the same
+`tls { sessionTickets = SessionTicketConfig(keys = …) }`:
+
+- A key is 80 random bytes: 16 of name, 32 for AES, 32 for HMAC. The names must differ. Whoever has a key can forge and read
+  tickets, so keep it in the secret store that keeps the private key.
+- The arrays are zeroed when the configuration is built. Share one `SessionTicketConfig` object between connectors, or read
+  the key again for each; an array used before is refused.
+- A ticket resumes only under the certificate it was issued under (the same leaf, not only the same name), and on a
+  connector with client certificates only with the same `clientAuth`, client CAs and CRLs. Anything else is a full handshake,
+  so expect those while half of the instances have a new certificate.
+- Tickets of 0.2.x resume nothing on 0.3.0.
+
+The first key encrypts, every key decrypts, and the library does not rotate explicit keys. The configuration is read at the
+start, so changing a key takes three rollouts:
+
+1. Add the new key as the last one on every instance.
+2. Make it the first one on every instance.
+3. Remove the old key once `ticketLifetime` (12 hours by default) has passed since the second rollout ended.
+
+With the new key first from the beginning, the tickets of the updated instances mean a full handshake on the others until the
+rollout ends.
+
+#### 0-RTT
+
+With shared ticket keys and `http3 { earlyData { enabled = true } }`:
+
+- A recorded early request can run once more on every other instance that runs at the time
+  ([How the server limits replays](https://kuicksilver.github.io/kuicksilver/dev/guide/zero-rtt.md#how-the-server-limits-replays)).
+- Every instance refuses 0-RTT for the first 20 seconds after its start and goes on in 1-RTT.
+- Keep the instances' clocks within a second of each other. The 10 seconds in which a recorded flight can be used are counted
+  on the clock of the instance that receives it, and one whose clock is far off refuses genuine 0-RTT as well.
+- Instances with other `http3 { quic { } }` limits or HTTP/3 settings refuse each other's 0-RTT and resume in 1-RTT, so a
+  rollout that changes those has less 0-RTT until it ends.
+
+#### Turning HTTP/3 on or off
+
+`Alt-Svc` speaks for the whole name. When half of the instances announce HTTP/3 and the balancer sends a QUIC packet to one
+that does not listen on UDP, the attempt times out, the call goes over TCP, and the client leaves HTTP/3 alone for minutes.
+So first roll out HTTP/3 with `http3 { altSvc = false }` and the UDP port open, then turn `altSvc` on in a second rollout. To
+take HTTP/3 away, first set every instance to `Http3Advertising.Clear`
+([Turning HTTP/3 off without a restart](#turning-http3-off-without-a-restart)), and remove the listener at least 24 hours later.
+
+#### Encrypted Client Hello
+
+Give every instance the same ECH keys. With different ones, the client's one retry can reach an instance that rejects it
+again, and the call can fail. To change the key ([Encrypted Client Hello on the
+server](https://kuicksilver.github.io/kuicksilver/dev/guide/engine-tls.md#encrypted-client-hello-on-the-server)):
+
+1. Add the new key with `inRetryConfigs = false` on every instance.
+2. Publish the new configuration in DNS, and make the new key the one with `inRetryConfigs = true` on every instance.
+3. Remove the old key when the DNS TTL of the old record has run out.
+
+#### QUIC-LB connection IDs
+
+Every server of the pool has the same key, a server ID of its own and a `nonceReservation` store of its own. The store goes
+with the server ID and key: move it when the server ID moves to another host. An empty store under a server ID and key that
+were in use before repeats old connection IDs, so when a store is lost, use a new key. The old and the new process of a rolling
+update may share the store: its `advance` must be one atomic step ([QUIC: Behind a load balancer](https://kuicksilver.github.io/kuicksilver/dev/guide/quic-servers.md#behind-a-load-balancer)).
+
+#### What is never shared
+
+Address tokens (Retry, NEW_TOKEN) and Stateless Reset keys stay in one process. An instance therefore cannot end a connection
+of another one, and clients of an instance that crashed notice it by their idle timeout.
 
 ### The host
 
@@ -5005,7 +5245,7 @@ open connections out of use with `client.closeHttp3Connections()`
 ### Security limits
 
 The HTTP/3 listener runs the QUIC endpoint's protections ([QUIC: Admission and endpoint limits](https://kuicksilver.github.io/kuicksilver/dev/guide/quic-servers.md#admission-and-endpoint-limits),
-[threat model 3.1](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/threat-model.md#31-amplification) and [3.2](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/threat-model.md#32-resource-exhaustion)):
+[threat model 3.1](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/threat-model.md#31-amplification) and [3.2](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/threat-model.md#32-resource-exhaustion)):
 
 - **Amplification.** Before a client's address is validated, the server sends at most three times what it received
   (RFC 9000 section 8.1).
@@ -5013,7 +5253,7 @@ The HTTP/3 listener runs the QUIC endpoint's protections ([QUIC: Admission and e
   Retry under handshake load; `ConnectionAdmission.AlwaysRetry` always does. Clients that bring a valid address token skip
   it.
 - **Hard limits.** `http3 { endpoint { maxConnections } }` 10 000, `maxConnectionsPerIp` 256 and `acceptQueue` 128 per
-  listener ([QUIC connection limits](#quic-connection-limits)), and stateless answers (Retry, refusals, Version Negotiation, Stateless Reset) rate-limited to 8 per second per
+  listener ([QUIC connection limits](#quic-connection-limits)), and stateless answers (Retry, refusals, Version Negotiation; Stateless Reset apart, under the same limits) rate-limited to 8 per second per
   address and 1000 in total (`http3 { endpoint { expert { statelessPerAddressPerSecond, statelessTotalPerSecond } } }`,
   experimental). A client beyond a hard limit is refused at once with CONNECTION_REFUSED; past the rate limits it gets no
   answer and sees a handshake timeout. This is why a source NAT in front
@@ -5155,7 +5395,7 @@ with `fallback=HandshakeTimeout` or `marked broken` is a server that announces H
 | `tcpdump` shows Initials, no answer | the host firewall drops them; the stateless rate limit or the admission policy drops them (all clients behind one NAT address: `engine.http3Stats` shows `connectionsRefusedLimits` and `statelessRateLimited` growing, [QUIC connection limits](#quic-connection-limits)); answers leave from another source address ([reply addresses](#reply-addresses)) |
 | `curl --http3-only` fails with a TLS error | the certificate does not cover the name; with an `sniSelector`, a name it answers `null` for (`unrecognized_name`, CRYPTO_ERROR 0x170) |
 | Client `fallback = HandshakeTimeout`, then `BrokenAlternative` | UDP blocked on the client's network or in front of the server |
-| Client `fallback = Refused` | the server is in `Drain`, stopping, or its accept queue is full (`h3Failure` code 0x2, CONNECTION_REFUSED: transient, the next call tries HTTP/3 again); another code: the server's QUIC listener |
+| Client `fallback = Refused` | the server is in `Drain`, stopping, or its accept queue is full (`h3Failure` code 0x2, CONNECTION_REFUSED: transient, the next call tries HTTP/3 again), or could not open its Retry token (0xb, INVALID_TOKEN: transient too); another code: the server's QUIC listener |
 | Client `fallback = TlsFailure` | the certificate on the UDP side, its `h3` ALPN |
 | Client `fallback = NoAlternative` on every call | the client never saw `Alt-Svc` (a proxy strips it), or the alternative's port is unprivileged for a privileged origin |
 | Connections drop when clients change networks | an L4 load balancer with several instances ([Connection IDs](#connection-ids-and-several-instances)) |
@@ -5399,7 +5639,7 @@ failed and why ([troubleshooting](https://kuicksilver.github.io/kuicksilver/dev/
 ### Retrofit
 
 Retrofit builds its calls on OkHttp, and Kuicksilver cannot be put under it: a bridge is an idea without a version
-([roadmap](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/roadmap.md#ideas-without-a-version)). If you need one, say so in an issue. Three ways to go:
+([roadmap](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/roadmap.md#ideas-without-a-version)). If you need one, say so in an issue. Three ways to go:
 
 1. **Keep Retrofit on OkHttp.** Nothing changes and nothing breaks, and those calls get no HTTP/3. Move the calls that
    gain most (large downloads, calls on mobile networks) to a Ktor client first.
@@ -5511,7 +5751,7 @@ embeddedServer(Kuicksilver, configure = {
   | Netty / CIO setting | Kuicksilver |
   |---|---|
   | `connectionGroupSize`, `workerGroupSize`, `callGroupSize` | not used: calls run on `Dispatchers.IO` (on Kotlin/Native on 64 threads beside it), the engine's own work on threads beside it |
-  | `shutdownGracePeriod`, `shutdownTimeout` | the same Ktor options and `ktor.deployment.*` keys ([Stopping on SIGTERM](https://kuicksilver.github.io/kuicksilver/dev/guide/server.md#stopping-on-sigterm)) |
+  | `shutdownGracePeriod`, `shutdownTimeout` | the same Ktor options and `ktor.deployment.*` keys ([Stopping on SIGTERM](https://kuicksilver.github.io/kuicksilver/dev/guide/server.md#stopping-on-sigterm)); on Kotlin/Native Ktor closes the application first, with every engine: [the order of the JVM](https://kuicksilver.github.io/kuicksilver/dev/guide/server.md#stopping-a-kotlinnative-server) |
   | CIO `connectionIdleTimeoutSeconds` (`ktor.deployment.connectionIdleTimeoutSeconds`) | `tcp { idleTimeout }` (45 s), set from the same key by `EngineMain` |
   | Netty `requestReadTimeoutSeconds` | `requestHeaderTimeout` (30 s) for the request head; a request body that sends nothing for `tcp { idleTimeout }` fails the handler's read |
   | Netty `responseWriteTimeoutSeconds` | a response the client takes nothing of ends the connection after the longer of `tcp { idleTimeout }` and 5 minutes |
@@ -5597,7 +5837,7 @@ published in 0.3.0-rc1; an option that moved to a block in 0.3.0 is `0.3.0`). *S
 experimental block makes everything in it experimental, `expert { }` is always experimental, and an experimental option
 inside a stable block is one whose type is experimental or a feature with an ADR of its own (each such exception is listed in
 `tools/check/config-table.spec`). 🔒 marks an option whose wrong value weakens security, opens a denial of service or leaks
-data (`@SecuritySensitive`, [threat model](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/threat-model.md)): read its description before you change it.
+data (`@SecuritySensitive`, [threat model](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/threat-model.md)): read its description before you change it.
 
 All configuration objects are immutable and validated when built: a builder's `build()` (or the DSL function around it),
 the creation of the client engine or the start of the server throws `IllegalArgumentException` naming the first value out
@@ -5756,14 +5996,14 @@ verify another name with `TrustConfig.ExpectedName`) and the handshake deadline 
 #### `engine { tls { ech { } } }`
 
 `EchClientConfig`, *experimental* (guide: [Encrypted Client Hello](https://kuicksilver.github.io/kuicksilver/dev/guide/engine-tls.md#encrypted-client-hello-experimental)). A
-connection offers the `ech` of the HTTPS record of its endpoint, else the `configLists` entry of its host, else GREASE ECH;
+connection offers the `configLists` entry of its host, else the `ech` of the HTTPS record of its endpoint when this client can use it, else GREASE ECH;
 over TCP and QUIC alike, TLS 1.3 only.
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `configLists` | `Map<String, EchConfigList>` | empty | 0.3.0 | experimental | | ECHConfigLists given out of band, by request host: every connection for that origin offers it (directly, to an `Alt-Svc` alternative, inside a proxy tunnel) unless an HTTPS record's endpoint brings its own; those connections are TLS 1.3 only whatever `tls { versions }` says (RFC 9849 section 6.1) |
+| `configLists` | `Map<String, EchConfigList>` | empty | 0.3.0 | experimental | | ECHConfigLists given out of band, by request host: every connection for that origin offers it (directly, to an `Alt-Svc` alternative, inside a proxy tunnel), also when the host's HTTPS records have an `ech` of their own; a key no request's host can equal (a port, a scheme, a wildcard, a Unicode name), or an IP address, fails the engine's creation; those connections are TLS 1.3 only whatever `tls { versions }` says (RFC 9849 section 6.1) |
 | `grease` | `Boolean` | `true` | 0.3.0 | experimental | | GREASE ECH on every TLS connection that offers no configuration (RFC 9849 section 6.2.1) |
-| `fromHttpsRecords` | `Boolean` | `true` | 0.3.0 | experimental | | offer the `ech` parameter of the origin's HTTPS records (RFC 9848), which `network { httpsRecords }` must look up: no ClientHello before the records resolved (section 5.3), and no fallback to a connection without them when every endpoint has `ech` (section 5.1, SVCB-reliant); those connections are TLS 1.3 only |
+| `fromHttpsRecords` | `Boolean` | `true` | 0.3.0 | experimental | | offer the `ech` parameter of the origin's HTTPS records (RFC 9848) for a host without a `configLists` entry; `network { httpsRecords }` must look them up. With or without an entry: no ClientHello before the records resolved (section 5.3), and no fallback to a connection without them when every endpoint has `ech` (section 5.1, SVCB-reliant); an endpoint whose `ech` cannot be used is left out when another of the records has a usable one, also one for a protocol the request does not use (with no `configLists` entry for the host); no effect in a build without ECH; those connections are TLS 1.3 only |
 
 #### `engine { tls { pins { } } }`
 
@@ -5797,7 +6037,7 @@ limits `webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initialMaxDa
 |---|---|---|---|---|---|---|
 | `enabled` | `Boolean` | `true` | 0.3.0 | stable | | `false`: every request goes over TCP (HTTP/2 or HTTP/1.1); with `discovery = H3Only` the engine's creation fails |
 | `discovery` | `Http3Discovery` | `Http3Discovery.Auto` | 0.2.0 | stable | | `Auto` (TCP first, HTTP/3 after `Alt-Svc`), `Preferred` (HTTP/3 first, TCP fallback), `H3Only` (no TCP); proxied requests never use HTTP/3 |
-| `hints` | `Set<HostPort>` | empty | 0.3.0 | stable | | origins known to speak HTTP/3 (Cronet's `addQuicHint`): HTTP/3 from their first request, as `Preferred`; `HostPort(host, port)` compares the host as in URLs, without regard to case |
+| `hints` | `Set<HostPort>` | empty | 0.3.0 | stable | | origins known to speak HTTP/3 (Cronet's `addQuicHint`): HTTP/3 from their first request, as `Preferred`; `HostPort(host, port)` compares hosts, not their spelling: case, a final dot, the form of an IP address and an IPv6 zone make no difference |
 | `altSvcStore` | `AltSvcStore` | `InMemoryAltSvcStore()` | 0.2.0 | stable | | where alternatives live; `FileAltSvcStore(path)` keeps them across restarts (on the JVM and Android also `FileAltSvcStore(file)` with a `java.io.File`, from API 24) |
 | `allowed` | `() -> Boolean` | `{ true }` | 0.3.0 | stable | | kill switch read once per `https://` request and `webTransport` call: false sends a request over TCP, HTTP/2 included (`H3Only` requests and `webTransport` fail with `UnsupportedOperationException`); a switch that throws allows HTTP/3 and is logged at most once per 5 minutes ([Turning HTTP/3 off remotely](https://kuicksilver.github.io/kuicksilver/dev/guide/client-http3.md#turning-http3-off-remotely)) |
 | `migration` | `Http3ConnectionMigration?` | `null` (connections stay on the network they were opened on) | 0.3.0 | experimental | | pooled HTTP/3 connections follow the network (RFC 9000 section 9): `Http3ConnectionMigration.followDefaultNetwork(connectivity)` on Android, `followDefaultNetwork()` on iOS and macOS; while `network { networkId }` is not set, its networks are the engine's network ([Connection migration](https://kuicksilver.github.io/kuicksilver/dev/guide/client-http3.md#connection-migration)) |
@@ -5885,7 +6125,7 @@ limits `webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initialMaxDa
 | `dns` | `Dns` | `Dns.System` | 0.3.0 | experimental | 🔒 | resolves host names (the origin's, an alternative's, an HTTPS record target's, a proxy's; never an IP literal, never the origin's behind an HTTP or `socks5h` proxy); the answer is sorted by RFC 6724 and raced with Happy Eyeballs; bounded by the connect timeout; SNI and certificate checks use the host name, never the answer ([Name resolution](https://kuicksilver.github.io/kuicksilver/dev/guide/client.md#name-resolution-experimental)) |
 | `httpsRecords` | `HttpsRecordSource` | `HttpsRecordSource.Off` | 0.3.0 | experimental | | HTTPS resource records (RFC 9460) as a source of HTTP/3 and of ECH in `Auto`: `System` (the OS resolver) or `Exchange { query -> response }` (your DNS-over-HTTPS client); an `http://` request to an origin with usable records gets a `307` to its `https` URL ([HTTPS records](https://kuicksilver.github.io/kuicksilver/dev/guide/client-http3.md#https-records-experimental)) |
 | `httpsRecordWait` | `Duration` | 50 ms | 0.3.0 | experimental | | how long a request waits for the HTTPS records after the origin's addresses resolved; 50 ms (RFC 9460 section 5.1) to 1 s |
-| `happyEyeballsDelay` | `Duration?` | 250 ms | 0.3.0 | stable | | Happy Eyeballs (RFC 8305) for the TCP and QUIC connects: the delay before the next address is tried while earlier attempts are pending; 100 ms..2 s, or `null` to try one address after another ([Happy Eyeballs](https://kuicksilver.github.io/kuicksilver/dev/guide/client.md#happy-eyeballs)) |
+| `happyEyeballsDelay` | `Duration?` | 250 ms | 0.3.0 | stable | | Happy Eyeballs (RFC 8305) for the TCP and QUIC connects: the delay before the next address is tried while earlier attempts are pending; 100 ms..2 s, or `null` to try one address after another, which lets one silent address use up the connect timeout ([Happy Eyeballs](https://kuicksilver.github.io/kuicksilver/dev/guide/client.md#happy-eyeballs)) |
 | `networkId` | `(() -> String?)?` | `null` (not set) | 0.3.0 | stable | | identifies the current network; a change forgets broken marks, QUIC confirmation, RTTs, the addresses that answered QUIC, HTTPS records and alternatives without `persist=1`, closes idle TCP connections and reuses none of those in use; while it is not set, the networks `http3 { migration }` follows take its place, and without either the engine sees no network change; called at the start of every request, one at a time: return quickly and make no request with this client from it (it would wait for itself) |
 
 #### `engine { proxies { } }`
@@ -6119,8 +6359,8 @@ RESET_STREAM_AT and needs QUIC datagrams.
 | `connectionIdLength` | `Int` (bytes) | 8 | 0.3.0 | experimental | | length (4..20) of the connection IDs the listeners issue; with `loadBalancer` the QUIC-LB configuration's, and setting it fails the start (`... is derived by the engine`) |
 | `initialAdmissionQueue` | `Int` | 1024 | 0.3.0 | experimental | | new Initials queued for admission per receive batch, at least 1; more are dropped |
 | `rejectInitialFromReflectivePorts` | `Boolean` | `true` | 0.3.0 | experimental, delicate | 🔒 | drop Initials from source ports 53, 123, 1900, 5353 and 11211 (reflection attacks) |
-| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1 |
-| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1 |
+| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1; Stateless Resets are counted apart, under the same limit |
+| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1; Stateless Resets are counted apart, under the same limit |
 
 #### `configure { webSockets { } }`
 
@@ -6326,7 +6566,7 @@ WebTransport sessions, and keep an explicit value.
 | `maxAckDelay` | `Duration` | 25 ms | 0.3.0 | experimental | | our `max_ack_delay`, 0..2^14-1 ms in whole milliseconds (advertised and used as the ACK deadline alike) |
 | `ackDelayExponent` | `Int` | 3 | 0.3.0 | experimental | | our `ack_delay_exponent`, 0..20 |
 | `activeConnectionIdLimit` | `Int` | 4 | 0.3.0 | experimental | | our `active_connection_id_limit`, at least 2: connection IDs of the peer kept for migration and rotation |
-| `initialVersion` | `VersionProfile?` | `null` (the first of `versions`) | 0.3.0 | experimental | | the version of a client's first flight, one of `versions`: prefer v2 while starting in v1 (RFC 9368) |
+| `initialVersion` | `VersionProfile?` | `null` (the first of `versions`) | 0.3.0 | experimental | | the version of a client's first flight, one of `versions`: prefer v2 while starting in v1 (RFC 9368); a server that upgrades it then gets no resumption and no 0-RTT from this client (RFC 9369 section 5) |
 | `initialRtt` | `Duration` | 333 ms | 0.3.0 | experimental | | RTT assumed before the first sample, in (0, 10 s]: the first PTO is 3 x this and a path validation lasts at least 6 x this; a client endpoint replaces it with the last smoothed RTT to the same server address ([fixed limits](#fixed-limits)) |
 | `cancelErrorCode` | `Long` | 0 | 0.3.0 | experimental | | code of the STOP_SENDING / RESET_STREAM sent when a stream channel is cancelled, or when a peer stream is given up before it was accepted, 0..2^62-1; HTTP/3 uses its own codes (left at 0, `Http3Endpoint` makes it `H3_REQUEST_REJECTED` on a server and `H3_REQUEST_CANCELLED` on a client) |
 | `greaseQuicBit` | `Boolean` | `true` | 0.3.0 | experimental | | send the fixed bit randomly when the peer allows it (RFC 9287) |
@@ -6399,8 +6639,8 @@ client-only endpoint), `toBuilder()`. The one place for the connection ID length
 |---|---|---|---|---|---|---|
 | `initialAdmissionQueue` | `Int` | 1024 | 0.3.0 | experimental | | new Initials queued for admission per receive batch, at least 1; more are dropped |
 | `rejectInitialFromReflectivePorts` | `Boolean` | `true` | 0.3.0 | experimental, delicate | 🔒 | drop Initials from source ports 53, 123, 1900, 5353 and 11211 (reflection attacks) |
-| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1 |
-| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1 |
+| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1; Stateless Resets are counted apart, under the same limit |
+| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1; Stateless Resets are counted apart, under the same limit |
 
 #### Other QUIC options
 
@@ -6474,7 +6714,11 @@ drives QUIC, TLS over TCP and `Socket.tls()`; its properties stay readable (a `T
 | `ticketLifetime` | `Duration` | 12 hours | 0.2.0 | stable | | how long a ticket stays valid, at least 1 s, at most `rotateEvery / 2` |
 
 The keys stay in native memory: generated keys never reach Kotlin, explicit keys are copied there when the configuration
-is built and the given arrays are zeroed (keep the keys in your secret store, not in the arrays).
+is built and the given arrays are zeroed (keep the keys in your secret store, not in the arrays). An array therefore serves
+once: share one `SessionTicketConfig` object between servers and connectors, or read the key again for each. A key with 16
+zero bytes at its name, its AES key or its HMAC key (an array used before, or filled in part) is refused with
+`TlsException.Config`, and so is a list in which two keys have the same name (the first 16 bytes), of which the second
+would never decrypt a ticket.
 
 #### TrustConfig
 
@@ -6697,7 +6941,7 @@ above under the new name only. Behaviour that changed with the defaults is in th
 | `tls { … }` (a `TlsConfig.Builder` lambda) | `tls { … }` (`ClientTlsConfig`: `versions`, `cipherSuites`, `keyExchangeGroups`, `revocation`, `certificateCompression`, `keylog`, `ech { }`) | ALPN, the server name and the handshake deadline are derived |
 | `tls { handshakeTimeout }` | `connectTimeout` | it bounds the TLS handshake with the rest of the connection's setup |
 | `tls { sessionTickets }`, `tls { genericAlerts }` | no replacement | ticket keys are a server's; the client sends the specific alert (`tlsConfig(role) { expert { genericAlerts } }` stays for the low-level API) |
-| `tls { echConfigList }` | `tls { ech { configLists = mapOf(host to list) } }` | per host; else the HTTPS record's |
+| `tls { echConfigList }` | `tls { ech { configLists = mapOf(host to list) } }` | per host, before the HTTPS record's |
 | `quic = quicConfig { … }` | `http3 { quic { … } }` | `handshakeTimeout` (= `connectTimeout`), `expert { resetStreamAt; cancelErrorCode }` are derived |
 | `quic = quicConfig { handshakeTimeout }` | `connectTimeout` | `http3 { quic { handshakeTimeout } }` is refused |
 | `maxConnectionsCount` | `pool { maxConnections }` | |
@@ -6853,6 +7097,8 @@ Search this page for the exact text or code you see; the table sends you to the 
 | `no_application_protocol`, TLS alert 120 (`TransportClosed(code = 0x0178)`), `the server chose ALPN`, `ALPN h3 required` | [ALPN mismatch](#the-handshake-fails-with-an-alpn-mismatch) |
 | `"Idle timeout after 30s"`, `StatelessReset`, `ApplicationClosed` | [connections that end](#connections-that-end) |
 | `ConnectionLost.ZeroRttRejected`, `StreamError.EarlyDataRejected`, `fallback = ZeroRttRejected` | [0-RTT is rejected](#0-rtt-is-rejected) |
+| `NoViablePath` with "is the unspecified address" | [connecting to 0.0.0.0](#connecting-to-0000-or--fails) |
+| `NoViablePath` with "is an IPv6 link-local address, which needs a zone" | [link-local addresses](#connecting-to-an-ipv6-link-local-address-fails) |
 | `Http11RequiredException`, `fallback = H2Refused`, `Http2Exception` | [HTTP/2 failures](#calls-over-http2-fail-or-a-server-misbehaves-with-http2) |
 | a Ktor client SSE session (`client.sse {}`, `serverSentEventsSession()`) that gets no events and ends without an error over HTTP/3 | [SSE sessions without events](#an-sse-session-gets-no-events-over-http3) |
 | responses come over HTTP/2 or HTTP/1.1, never HTTP/3 | [another engine](#httpclient-uses-another-engine), then [the client never uses HTTP/3](#the-ktor-client-never-uses-http3-or-stops-using-it) |
@@ -6910,9 +7156,9 @@ Search this page for the exact text or code you see; the table sends you to the 
 
 | Tool | How to turn it on | What it tells you |
 |---|---|---|
-| Logger | `quicEndpointConfig { observability { logger = KuicksilverLogger.platform(LogLevel.Debug) } }`; Ktor client and server `observability { logger = … }` (default: the platform's logger at `Warn`, `KuicksilverLogger.Default`; the Ktor server's default is its `environment.log`) | `Debug`: each connection's lifecycle (`"<client\|server> connection <id> opened, peer <address>"`, `"connection <id> handshake complete, ALPN <alpn>"`, `"connection <id> path changed (<reason>): <old> -> <new>"`, `"connection <id> closed[ before its handshake completed]: <reason>"`); `Info`: an endpoint shutting down or closing; `Warn`: degradations such as the fallback to the portable socket; `Error`: an endpoint loop that died. Lines of `KuicksilverLogger.stderr(level)` start with `kuicksilver: <LEVEL>` |
+| Logger | `quicEndpointConfig { observability { logger = KuicksilverLogger.platform(LogLevel.Debug) } }`; Ktor client and server `observability { logger = … }` (default: the platform's logger at `Warn`, `KuicksilverLogger.Default`; the Ktor server's default is its `environment.log`) | `Debug`: each connection's lifecycle (`"<client\|server> connection <id> opened, peer <address>"`, `"connection <id> handshake complete, ALPN <alpn>"`, `"connection <id> path changed (<reason>): <old> -> <new>"`, `"connection <id> closed[ before its handshake completed]: <reason>"`); `Info`: an endpoint shutting down or closing; `Warn`: degradations such as the fallback to the portable socket; `Error`: an endpoint loop that died, a task of it or code of yours that threw. Lines of `KuicksilverLogger.stderr(level)` start with `kuicksilver: <LEVEL>` |
 | Connection listener | `quicEndpointConfig { observability { connectionListener } }` (Ktor client and server: `observability { connectionListener }`) | `onOpened`, `onHandshakeCompleted`, `onZeroRtt`, `onPathChanged`, `onPathsUpdated` (paths and their connection IDs, `ConnectionInfo.paths`) and `onClosed` with the `QuicException.ConnectionLost` reason |
-| Endpoint counters | `QuicEndpoint.stats` / `Http3Endpoint.stats` (`EndpointStats`); Ktor server `engine.http3Stats` | refusals (`connectionsRefusedAcceptQueue`, `connectionsRefusedAdmission`, `connectionsRefusedLimits`, `connectionsRefusedShutdown`, `initialsDropped`), failed handshakes (`handshakesFailedTimeout`, `handshakesFailedTls`, `handshakesFailedOther`), 0-RTT, datagrams dropped at the socket or in a queue, path validations, internal failures (`uncaughtFailures`, `sendFailures`, `listenerFailures`) |
+| Endpoint counters | `QuicEndpoint.stats` / `Http3Endpoint.stats` (`EndpointStats`); Ktor server `engine.http3Stats` | refusals (`connectionsRefusedAcceptQueue`, `connectionsRefusedAdmission`, `connectionsRefusedLimits`, `connectionsRefusedShutdown`, `initialsDropped`), failed handshakes (`handshakesFailedTimeout`, `handshakesFailedTls`, `handshakesFailedOther`), 0-RTT, datagrams dropped at the socket or in a queue, path validations, failures the endpoint took itself (`uncaughtFailures`: a task of ours or code of yours, `sendFailures`, `listenerFailures`) |
 | Connection counters | `QuicConnection.stats` (`ConnectionStats`) | `smoothedRtt`, `minRtt`, `cwnd`, `bytesInFlight`, `lostPackets`, `ptoCount`, `pathMtu`, `ecnState`, `datagramsDropped`, `datagramsDroppedSend`, `datagramsDroppedSocket`, `glitchTokensSpent`, `authenticationFailures`, `invalidResets` |
 | qlog | `quicEndpointConfig { observability { qlog = AsyncQlogSink(DirectoryQlogSink(dir)) } }`; Ktor client and server `observability { qlog = … }`; on Android `qlogDirectory(context)` (API 26 and up) gives a sink in the app's cache directory | one `<odcid>_<client\|server>_<random>.sqlog` file (JSON-SEQ) per connection, in a directory only this user can change, readable with qvis; `ConnectionInfo.id` and the logger's `<id>` are the same original destination connection ID |
 | Ktor client events | `engine { observability { eventListener = object : KuicksilverEventListener() { … } } }` | why a protocol was chosen (`protocolSelected` with a `ProtocolReason`), the race (`raceEnded`), `altSvcUsed`, `altSvcMarkedBroken`, `fallback`, `retry`, pool reuse, `connectFailed` (a TCP, proxy, TLS or QUIC setup that failed, with its address) |
@@ -7016,7 +7262,7 @@ with `http3 { earlyData { enabled = true } }`, so without it only a lost datagra
   2 days): not resuming would change nothing there.
 - `H3Only` fails the call with `ServerConnectionIdChanged` once the attempt ends; the raw QUIC API fails `connect` with it.
 
-Interop: [msquic's provisional SCID](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21).
+Interop: [msquic's provisional SCID](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21).
 
 #### `connect` fails at once with `TransportClosed(code = 0x02)`
 
@@ -7050,7 +7296,7 @@ text of `Custom` come unchanged from the certificate and the verifier.
 | `VerifyReason` | Alert | Usual cause and fix |
 |---|---|---|
 | `UnknownIssuer` | 48 | the chain does not lead to a trusted root: a private CA without `TrustConfig.AnchoredCa`, a server that does not send its intermediates, the JVM's `cacerts` lacking a corporate root (the JVM verifier uses the JDK store, not the OS store). Also the fallback for platform failures without a better mapping |
-| `HostnameMismatch(expected, presented)` | 42 | the certificate's names (`presented`) do not include `serverName`; connecting by IP literal to a certificate without that IP is the common case. Fix the name, or use `TrustConfig.ExpectedName` behind a proxy; the check cannot be disabled |
+| `HostnameMismatch(expected, presented)` | 42 | the certificate's names (`presented`) do not include `serverName`; connecting by IP literal to a certificate without that IP is the common case. Fix the name, or use `TrustConfig.ExpectedName` behind a proxy; the check cannot be disabled. With ECH: the server rejected the offered configuration, and its certificate does not cover that configuration's `public_name`, so its newer keys cannot be trusted; an outdated `tls { ech { configLists } }` entry does this: update or remove it ([Encrypted Client Hello](https://kuicksilver.github.io/kuicksilver/dev/guide/engine-tls.md#encrypted-client-hello-experimental)) |
 | `PinMismatch(chainPins, host)` | 42 | no pin of the host's `tls { pins { } }` (or of `TrustConfig.Pinned`) matches the validated chain, or a `TrustConfig.Tofu` key changed; the message is `PinMismatch(host=<host>, chain=[<pins>])`: `host` is the request's host whose pins failed, `chainPins` what the chain has, leaf first, in the `sha256/` text. Under the default `PinScope.Leaf` only the leaf's pin counts, even when the chain also holds a pinned CA key (`scope = PinScope.AnyInValidatedChain` for OkHttp's rule). Rotate pins before rotating keys |
 | `Expired`, `NotYetValid` | 45 | certificate dates, or a wrong device clock |
 | `Revoked`, `UnknownRevocationStatus` | 44, 48 | the platform verifier's revocation policy (JVM PKIX, Apple, Windows soft-fail on the leaf) |
@@ -7207,8 +7453,16 @@ unused connections on the client side.
 `ConnectionLost.Internal` is a bug, a `TofuStore` that failed to store a key, or a failing endpoint loop. The peer gets a
 CONNECTION_CLOSE with `INTERNAL_ERROR` (0x01, reason "internal error"); the exception itself stays on your side. When the
 loop itself died nothing is sent, and the peer sees an idle timeout. A loop that died is logged at `Error` ("endpoint <address> loop <n>: <what>; closing the
-endpoint"), and exceptions that escaped a loop coroutine are counted in `EndpointStats.uncaughtFailures`. Please report
-it with the stack trace of its `cause`.
+endpoint"). An exception that ended a single task of the loop does not end the endpoint: it is counted in
+`EndpointStats.uncaughtFailures` and logged at `Error` with its stack trace ("endpoint <address> loop <n>: a task of the
+loop failed and was dropped: <exception>"), at most one line a minute per loop. Please report either with the stack trace
+of its `cause`.
+
+The same counter and level also cover your own code that the library calls: a completion handler (`invokeOnCompletion` of a
+`Deferred` of the library: `closed`, a stream's final sizes, `trailers`, `bodyReceived`) and the `cancel` of a request body
+that is a channel of your own making. When one throws, the line says "endpoint <address> loop <n>: the application's own
+code failed (a completion handler attached to a connection or a stream, or a request body's cancel): <exception>", at most
+once a minute per loop whatever the line above did. The connection goes on. The fix is in the code its stack trace names.
 
 #### 0-RTT is rejected
 
@@ -7294,8 +7548,26 @@ search for 60 s, unless one probe of the old size gets through once the peer ans
   connection), so a peer that stops reading one stream (without STOP_SENDING) holds that stream's writer only, and a
   `flush()` of more than the peer's credit waits for the peer to read.
 - **The socket refuses datagrams**: a rising `ConnectionStats.datagramsDroppedSocket` (or `EndpointStats.datagramsDroppedSocket`)
-  means the send buffer, not the network, is the bottleneck.
+  means the host, not the network, loses them: the send buffer is full, or the system refuses single datagrams (a firewall,
+  a missing route, a local address that left the host after a renumbering, a size above the MTU the system knows, which a
+  few path MTU probes may meet). For a refusal other than the size the logger says at `Warn`, once per errno and
+  socket (at most eight lines per socket): "the system refused to send a datagram on the UDP socket <address> (errno <n>)".
+  One line need not concern every client: an ICMP error about a single peer can cause it too.
 - **ECN**: `ConnectionStats.ecnState` is `Failed` when a path bleached or mangled marks; that is harmless, ECN is just off.
+
+#### Connecting to 0.0.0.0 or :: fails
+
+`NoViablePath` with "the connect target ... is the unspecified address": `0.0.0.0` and `::` are what a server binds to listen on
+every address of its host; they name no host to connect to (RFC 1122 section 3.2.1.3, RFC 4291 section 2.5.2). Connect to an
+address of the server, `127.0.0.1` or `::1` when it runs on the same host. The usual way in is
+`connect(server.localAddress)` with a server bound to `0.0.0.0`: take the port from it, not the address. `connect` ran into the
+handshake timeout there before 0.3.0.
+
+#### Connecting to an IPv6 link-local address fails
+
+`NoViablePath` with "the connect target ... is an IPv6 link-local address, which needs a zone (interface)": the accelerated
+socket's addresses carry no zone, so it can neither send to `fe80::/10` nor answer it. `connect` ran into the handshake timeout
+there before 0.3.0. Use a global, unique local (`fd00::/8`) or IPv4 address of the peer.
 
 ### Platforms
 
@@ -7307,7 +7579,8 @@ no such second socket: QUIC is not used there ([below](#quic-is-not-used-dontfra
 
 - When a bind of the accelerated socket is refused, the logger says once per process at `Warn`: "accelerated UDP socket
   refused on <address> (<reason>); using the portable socket". The reason is the failing system call and its error
-  ("<step>: <strerror>", on Windows "<step>: WSA error <n>").
+  ("<step>: <strerror>", on Windows "<step>: WSA error <n>"). A port that is in use is no such refusal: the bind fails
+  with it, and a server on port 0 tries another pair of ports.
 - When the one-time loopback probe fails, for example because a sandbox refuses every `bind`, the same once-per-process
   warning reads "accelerated UDP socket unavailable (<reason>); using the portable socket". Without a logger line (a
   `KuicksilverLogger.None` endpoint), tell by `QuicConnection.stats.pathMtu` staying at 1200 and `ecnState` never
@@ -7352,8 +7625,9 @@ a `configId` the current or previous configuration still holds with another key,
 still names the configuration before it": use another codepoint, or wait one more change). `EndpointStats.loadBalancerNoncesExhausted`
 above 0, with the `Warn` line "QUIC-LB: the nonces of configuration … are spent", means the endpoint issues unroutable IDs:
 roll out a configuration with a new key. `loadBalancerReservationFailures` above 0, with the `Warn` line "QUIC-LB: the nonce
-reservation could not be stored", means `QuicLbNonceReservation.store` threw (a full disk, say): fix the store; it is
-retried after a back-off. `IllegalArgumentException` "every configuration with this key … must bring the same
+reservation could not be stored", means `QuicLbNonceReservation.load` or `advance` threw (a full disk, say), or other processes moved the mark at every try:
+fix the store; it is retried after a back-off. An `advance` that always answers false (a `load` that gives an old mark, say) ends
+here too. `IllegalArgumentException` "every configuration with this key … must bring the same
 nonceReservation" means two configurations of one key (or, in clear, one nonce length) disagree about the reservation. "this nonceReservation already keeps the nonce counter of another key or nonce length" means
 the opposite, one reservation for two of them: give each key and nonce length its own instance and store. "QuicLbNonceReservation.load() gave …"
 means the store answered a mark below 0, which was never stored: it is damaged, so repair it, or roll out a new key with a new store. "a plaintext configuration needs a nonceReservation" and "an encrypted configuration needs a nonceReservation too" mean a `QuicLbConfig` without a reservation:
@@ -7417,7 +7691,7 @@ them. The `kuicksilver-native` AAR carries these rules as `proguard.txt`, and R8
 copies the `proguard.txt` of every `io.kuicksilver` AAR into its own rules, verbatim. As of 0.3.0 they are the two
 blocks below (`kuicksilver-native`: the JNI names), the `ServiceLoader` rule further down (`kuicksilver-ktor-client`),
 and four blocks that keep helpers out of R8's inlining, so that no loop Android 7 (API 24 and 25) can deoptimize into
-a GC abort comes back ([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/art7-deopt-loops.md); they matter only there, not on the JVM):
+a GC abort comes back ([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/art7-deopt-loops.md); they matter only there, not on the JVM):
 
 ```proguard
 -keep,includedescriptorclasses class io.kuicksilver.native.KslNative {
@@ -7651,9 +7925,10 @@ The client's per-host pins are checked when they are added (`add`) and when the 
 - "<block> cannot be combined with trust = <trust>": pins never sit on `TrustConfig.Tofu` or `TrustConfig.Custom`
   (also inside `ExpectedName`), which decide alone (ADR-0011).
 
-With pins configured, a request whose host the TLS layer cannot take as a server name (`https://127.1/`, `2130706433`, an
-IPv6 zone, a non-ASCII host) fails with `TlsException.Config` ("invalid host name …" and the like) before it connects:
-pins fail closed, never open.
+With pins configured, a request whose host the TLS layer cannot take as a server name (`https://127.1/`, `2130706433`, a
+name with `_`) fails with `TlsException.Config` ("invalid host name …" and the like) instead of going unpinned: pins fail
+closed, never open. (A non-ASCII host is refused with an `IOException` with or without pins.) The zone of an IPv6 address
+does not count: `https://[fe80::1%25en0]/` meets the pins of `fe80::1`.
 
 #### `TrustConfig.fromPemFile` refuses the file
 
@@ -7794,7 +8069,7 @@ when a call that could have used HTTP/3 went over TCP; `null` when it went over 
 | `UdpUnreachable` | not produced in 0.3.0; a blocked UDP port shows as `HandshakeTimeout` |
 | `QuicUnavailable` | this host's UDP socket cannot set Don't Fragment, so QUIC is not used: [QUIC is not used without Don't Fragment](#quic-is-not-used-dontfragmentunavailable) |
 | `H3NotReady` | TCP won the race before HTTP/3 answered; not a failure, the QUIC setup goes on |
-| `Refused` | the server closed the connection during setup without a TLS alert, or version negotiation failed. CONNECTION_REFUSED (0x2: the server is draining, stopping or its accept queue is full); transient, the next call tries HTTP/3 again ([refusals](#connections-are-refused-or-dropped)). Any other code marks the alternative broken |
+| `Refused` | the server closed the connection during setup without a TLS alert, or version negotiation failed. CONNECTION_REFUSED (0x2: the server is draining, stopping or its accept queue is full) and INVALID_TOKEN (0xb: another instance sent the Retry) are transient, the next call tries HTTP/3 again ([refusals](#connections-are-refused-or-dropped)). Any other code marks the alternative broken |
 | `TlsFailure` | a TLS alert or a local verification failure in the QUIC handshake: [certificate errors](#the-handshake-fails-with-a-certificate-error), [ALPN mismatch](#the-handshake-fails-with-an-alpn-mismatch) |
 | `Http3Error` | the HTTP/3 connection failed as a whole: an HTTP/3 or QPACK error, a stateless reset, an idle timeout, no viable path |
 | `ZeroRttRejected` | the server rejected 0-RTT: [0-RTT is rejected](#0-rtt-is-rejected) |
@@ -7988,7 +8263,8 @@ offers only `http/1.1` again, as in 0.2; report the server's behaviour (with the
   `transfer-encoding` or `connection`, an uppercase field name, a content-length that does not match the body). Fix the
   server; the engine does not accept such responses over HTTP/2.
 - `Http2Exception.FieldSectionTooLarge`: the response's header fields exceed `http2 { settings { maxFieldSectionSize } }`
-  (64 KiB); raise it only for a server you trust.
+  (64 KiB); raise it only for a server you trust. When its message names the request, the request's fields
+  exceed what the server allows, and it was not sent.
 - `Http2Exception.ConnectionClosed` mentioning PING: `pingInterval` is set and the server did not answer a PING within
   it; raise the interval or leave it at `null` (no PINGs, the default).
 
@@ -8139,13 +8415,16 @@ import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.ConnectionCore
+import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.ConnectionInfo
 import io.kuicksilver.quic.ConnectionListener
+import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.Datagram
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.DatagramPolicy
 import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.Ecn
+import io.kuicksilver.quic.EndpointCore
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.MemoryTokenStore
@@ -8156,6 +8435,7 @@ import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicLbConfig
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.incomingConnections
 import io.kuicksilver.quic.incomingStreams
@@ -8172,6 +8452,8 @@ import io.kuicksilver.tls.KslQuicCrypto
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.TrustConfig
+import io.kuicksilver.tls.VerifyReason
+import io.kuicksilver.tls.VerifyResult
 import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -8183,7 +8465,6 @@ import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readString
-import kotlin.random.Random
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -8193,7 +8474,7 @@ Kuicksilver's QUIC layer (`io.kuicksilver:kuicksilver-quic`) implements QUIC v1 
 configured, the compatible version negotiation of RFC 9368/9369 towards QUIC v2 (RFC 9369). There are two levels of
 API: a coroutine wrapper (`QuicEndpoint`/`QuicConnection`/`QuicStream`) for applications, and a sans-IO core
 (`ConnectionCore`/`EndpointCore`) for callers with their own event loop (ADR-0004). The code blocks below compile and
-run as `GuideSamplesTest` (`kuicksilver-quic/src/jvmTest`).
+run as `GuideSamplesTest` and `OwnLoopGuideSamplesTest` (`kuicksilver-quic/src/jvmTest`).
 
 ### A complete example: custom ALPN, streams and datagrams
 
@@ -8359,6 +8640,17 @@ A client that prefers v2 but must start in v1 (the widely deployed version) sets
 with `versions = listOf(VersionProfile.V2, VersionProfile.V1)`: the first flight is v1, the server upgrades it through
 compatible version negotiation (RFC 9368 section 2.3).
 
+Such a client does not resume against a server that upgrades it. Session tickets and NEW_TOKEN tokens belong to the version
+the connection ended up with, and a client may not start a connection of another version with them (RFC 9369 section 5):
+each connection starts in v1 with a ticket and a token for v2, so it runs a full handshake, without 0-RTT and without
+skipping a Retry. `connectEarly` then sends no early data, and under `EarlyDataState.Required` it fails with
+`ZeroRttRejected`. Where resumption matters more, leave `initialVersion` unset: the client starts in v2, the version of its
+tickets, at the price of one more round trip (a Version Negotiation) with a server that speaks only v1. With such a server
+it never resumes either, for the same reason: the connection starts in v2, and that server's tickets and tokens are for v1.
+
+A server for HTTP/3 keeps v1 in its `versions`: `h3` in Alt-Svc or DNS does not say which QUIC versions it means, and some
+clients speak only v1 (RFC 9369 section 4).
+
 Which version a connection ended up with is `QuicConnection.version` (experimental, 0.3.0): `VersionProfile.V1` or
 `VersionProfile.V2`, null until the handshake settled it. With more than one version configured it can differ from the
 one the client's first flight offered, so read it rather than `versions` or `initialVersion`. It is set before
@@ -8392,7 +8684,13 @@ USO/URO and ECN where the Windows version grants them (`io.capabilities` tells),
 `SO_REUSEPORT` (several loops share one socket); a wildcard address gives a dual-stack socket there too (on a host without IPv6,
 `0.0.0.0` falls back to an IPv4 socket). That goes for a server's endpoint too: `QuicEndpoint.bind` and `Http3Endpoint.bind`
 on `0.0.0.0` also take IPv6 clients. The Ktor server's connectors do not: there `host = "0.0.0.0"` is IPv4 alone
-([Ktor server engine](https://kuicksilver.github.io/kuicksilver/dev/guide/server.md)).
+([Ktor server engine](https://kuicksilver.github.io/kuicksilver/dev/guide/server.md)). A wildcard address is one to bind, not to connect to: `connect` to `0.0.0.0` or `::`
+fails at once with `QuicException.ConnectionLost.NoViablePath`; for a server on the same host use `127.0.0.1` or `::1`. A server on a wildcard address answers each client from the address the client sent to,
+with the `ksl` socket only: with the portable socket, on a host with several addresses, bind an endpoint to each address
+clients use ([Reply addresses](https://kuicksilver.github.io/kuicksilver/dev/guide/deployment.md#reply-addresses)). The `ksl` socket does not reach IPv6 link-local peers
+(`fe80::/10`), whose addresses mean nothing without an interface: `connect` to one fails at once with
+`QuicException.ConnectionLost.NoViablePath`, and a server drops their datagrams and counts them in
+`EndpointStats.datagramsDroppedStateless`. Use a global, unique local (`fd00::/8`) or IPv4 address on a local network.
 With `IoPreference.Portable`, or where `ksl` cannot open its socket, the JVM and Android use the portable NIO socket;
 `io.capabilities` says what the socket can do and the core adapts (ECN validation, PMTUD) per path. Kotlin/Native needs the
 accelerated socket (Linux, Apple, Windows): without it `bind` throws `QuicException.DontFragmentUnavailable`, and with a
@@ -8458,7 +8756,7 @@ admission policy act before any TLS session exists, so they are the same with or
 ### 0-RTT (opt-in, experimental)
 
 0-RTT lets a returning client send data with its first flight instead of one round trip later (RFC 9001 section 4.6;
-design in [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0015-0rtt-implementation.md)). It is off on both sides by default.
+design in [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0015-0rtt-implementation.md)). It is off on both sides by default.
 
 > **Replay warning.** An attacker who sees the client's first flight can send it to the server again. Write early only
 > what is safe to execute twice, and act on anything else only after `awaitHandshake()`. When 0-RTT helps, what must
@@ -8637,8 +8935,10 @@ jitter is derived from send and ACK times. Each path gets its own controller, so
 
 When the socket refuses datagrams (a send that fails, or a full send buffer that takes only part of a batch; the portable
 JVM socket waits up to 5 ms once for room), the rest of the batch is lost: loss recovery repairs it and
-`stats.datagramsDroppedSocket` counts it per connection. A steady rise there means the socket, not the network, is the
-bottleneck.
+`stats.datagramsDroppedSocket` counts it per connection, and with it every single datagram the system refused (a firewall, a
+missing route, a local address that left the host, a size above the MTU the system knows). A steady rise there means the
+host, not the network, loses them. Refusals other than for the size are logged at `Warn`, each errno once per socket and at
+most eight per socket.
 
 ### Path MTU
 
@@ -8844,6 +9144,12 @@ peer and retires the old one; a connection ID the peer retired keeps routing for
 arrive (at most 32 retired IDs per connection route at once; beyond that the oldest stops early). `migration { allow = false }` advertises `disable_active_migration` and drops datagrams from other addresses; a
 move to a loopback or link-local address from a connection that did not start on one is refused unless
 `migration { allowToLoopback }` (delicate) is set.
+
+The server's own address does not migrate: apart from the move to its preferred address, QUIC lets only the client change
+address (RFC 9000 section 9). A connection keeps the server address it was opened on for its whole life. When that address
+leaves the host (a renumbered container, a floating IP that moved) the connection ends by its idle timeout, also when the
+client's packets still arrive at another address of the host, and the client connects anew. The refused datagrams show in
+`stats.datagramsDroppedSocket` and in the log ([Reply addresses](https://kuicksilver.github.io/kuicksilver/dev/guide/deployment.md#reply-addresses)).
 
 A client moves on its own with a second socket:
 
@@ -9052,7 +9358,7 @@ What each mode buys: handshakes (most of a server's CPU) and the work of many co
 In-process routing keeps receiving sequential: one receive system call per datagram on Darwin, so a bulk transfer over
 many connections gains less than handshakes do, and the gain stops where that one receiver is saturated. One connection
 never runs faster with more loops: it lives on one loop, by design. More loops than cores gain nothing. Measured on an
-Apple Silicon Mac with in-process routing ([Benchmarks: Several loops on one socket](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/benchmarks.md#several-loops-on-one-socket-s34-2026-11-07)):
+Apple Silicon Mac with in-process routing ([Benchmarks: Several loops on one socket](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/benchmarks.md#several-loops-on-one-socket-s34-2026-11-07)):
 4 loops complete 3.3–3.5 times the handshakes of one; 8 bulk connections move 1.2–1.3 times the bytes, where the
 receiver's one `recvmsg` per datagram is saturated.
 
@@ -9108,14 +9414,86 @@ so they show no pattern and none repeats: every endpoint of the process that use
 clear, the same nonce length), with any server ID, draws from one counter. These counters live as long as the process.
 The draft forbids reusing a nonce (section 9.6), and a new process knows nothing of the last one's counter, so every
 configuration brings a `nonceReservation` (`reservation` above: your implementation of `QuicLbNonceReservation`), with a
-key as well as in clear: `QuicLbConfig` refuses one without. A reservation stores a high-water mark durably (`load()`, `store(mark)`, for instance an fsync'd file per key and nonce length),
-one block of 65,536 nonces ahead of need, and the next process starts past it; in clear it also keeps a 16-byte random
-`secret()` that keys the permutation. It holds one mark, so each key and nonce length (in clear, each nonce length) needs
-its own instance and its own file: an instance that another one uses is refused with `IllegalArgumentException`. When the file
-cannot be read, `load()` must throw, never answer 0 (a mark below 0 is refused). A crash skips the rest of a block and never reuses one. A failed `store` is
-retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one store a round, nothing drawn
-meanwhile) and counted in `EndpointStats.loadBalancerReservationFailures`; once the reserved nonces are used up, the
-requests in between get an unroutable ID.
+key as well as in clear: `QuicLbConfig` refuses one without. A reservation keeps a high-water mark durably: `load()` reads
+it, and `advance(from, to)` stores the next one, a block of 65,536 nonces ahead of need. The next process starts past it. In
+clear the reservation also keeps a 16-byte random `secret()` that keys the permutation. It holds one mark, so each key and
+nonce length (in clear, each nonce length) needs its own instance and its own store: an instance that another one uses is
+refused with `IllegalArgumentException`. A store in a file, on the JVM:
+
+```kotlin
+@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+// guide:quic:load-balancer-store
+// 24 bytes on a local disk: the mark (8), then the secret (16). Whoever sets the server up makes the file, once.
+class FileNonceReservation(
+    private val file: Path,
+) : QuicLbNonceReservation {
+    // no CREATE: a file that is gone is an error, not a mark of 0
+    @Synchronized
+    private fun <T> open(use: (FileChannel) -> T): T = FileChannel.open(file, READ, WRITE).use(use)
+
+    private fun FileChannel.bytes(
+        at: Long,
+        size: Int,
+    ): ByteBuffer {
+        val b = ByteBuffer.allocate(size)
+        while (b.hasRemaining()) if (read(b, at + b.position()) < 0) throw EOFException("$file is cut short")
+        return b.flip()
+    }
+
+    override fun load(): Long = open { it.bytes(0, 8).getLong() }
+
+    override fun advance(
+        from: Long,
+        to: Long,
+    ): Boolean =
+        open { ch ->
+            // tryLock, not lock: the call must end in bounded time; a failed one is tried again
+            val lock = ch.tryLock() ?: throw IOException("another process has $file locked")
+            lock.use {
+                if (ch.bytes(0, 8).getLong() != from) return@open false
+                val b = ByteBuffer.allocate(8).putLong(to).flip()
+                while (b.hasRemaining()) ch.write(b, b.position().toLong())
+                ch.force(true) // on disk before the nonces are used
+                true
+            }
+        }
+
+    override fun secret(): ByteArray = open { ch -> ByteArray(16).also { ch.bytes(8, 16).get(it) } }
+}
+```
+
+Its imports are `java.nio.ByteBuffer`, `java.nio.channels.FileChannel`, `java.nio.file.Path`,
+`java.nio.file.StandardOpenOption.READ` and `.WRITE`, `java.io.IOException` and `java.io.EOFException`. Make the file once per
+server ID and key, before the first start, with 8 zero bytes and 16 random ones.
+
+What a store must do:
+
+- **Compare and write in one atomic step.** `advance` stores `to` only while the stored mark still is `from`, and answers
+  false otherwise: another process reserved a block meanwhile, and this one goes on past it. With that, the old and the new
+  process of a rolling update may overlap on one store: they reserve different blocks, and the mark never goes down. Without
+  it, two processes can use the same nonces. A file store holds a lock around both, as above; a database runs one conditional
+  update (`UPDATE … SET mark = :to WHERE mark = :from`, true when it changed a row). Only a store that one process at a time
+  ever uses, not even during an update, may do without.
+- **Be durable before `advance` returns.** The nonces below `to` are used next. A crash skips the rest of a block and never
+  reuses one, and so does a write whose answer was lost.
+- **Throw when it cannot read or store**, and never answer 0 for a store that is missing or damaged (a mark below 0 is
+  refused). A `load()` that throws while the endpoint is built, or in `updateLoadBalancer`, fails that call. Later failures
+  are retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one try a round,
+  nothing drawn meanwhile) and counted in `EndpointStats.loadBalancerReservationFailures`; once the reserved nonces are used
+  up, the requests in between get an unroutable ID.
+- **Return in bounded time.** Both calls also run on the endpoint's loops.
+
+**One store per server.** The servers of a pool share the key and differ in their server IDs, and each server keeps a store of
+its own, which goes with its server ID and key:
+
+- Server IDs that one process uses under one key share one store: give their configurations the same instance (the endpoint
+  refuses another one). After such a change, keep using that store.
+- When a server ID moves to another host, move its store with it (a copy, when the old host goes on under the key with another
+  server ID). **An empty store under a server ID and key that were in use
+  before repeats the connection IDs of then, one by one** (the nonces follow from the key), and the endpoint cannot notice it.
+- When a store is lost, use a new key.
+- Do not use one server ID first in clear and then encrypted, or the other way round (draft section 9.7): the endpoint
+  refuses it only as long as the process runs.
 
 To roll out a new configuration (a new key, say), give it to the load balancers first, then to each server:
 
@@ -9159,9 +9537,9 @@ with its ID; when that many live, the nonce is spent unused rather than any live
 never release it): its nonce is spent unused past a full pool, counted in `EndpointStats.loadBalancerNoncesWasted`. After
 a Retry the connection keeps that SCID as its one server ID; one of the previous configuration then gets the change's
 NEW_CONNECTION_ID that retires it, and an unroutable one made only because no nonce was reserved is replaced. An
-update builds the new configuration on `Dispatchers.IO` (a reservation's first `store` may fsync there), off the
+update builds the new configuration on `Dispatchers.IO` (a reservation's first `advance` may fsync there), off the
 endpoint's loops, and switches to it on them, one update at a time; a caller cancelled after the switch leaves it in force. The call cannot be
-cancelled while it waits for the reservation's `store` or for a loop: a store that hangs, or a wedged loop, holds it (a
+cancelled while it waits for the reservation or for a loop: a store that hangs, or a wedged loop, holds it (a
 group switches on loop 0 and the other loops move their connections in the background, after the call returned; one
 that does not within 5 s is logged and moves them once it runs again).
 Later stores run on the loop that draws past half a block; after a failed store the retries are paced by the receive
@@ -9211,7 +9589,8 @@ address is a contract violation: the endpoint drops the Initial and counts it in
 instead of sending a second Retry. An exception out of `admit` is treated as `Drop` and counted the same way. Stateless
 answers (Retry, Version Negotiation, Stateless Reset, INVALID_TOKEN close) are rate limited per address
 (`expert { statelessPerAddressPerSecond }`, 8) and in total (`expert { statelessTotalPerSecond }`, 1000), both in
-`quicEndpointConfig { }`. `QuicEndpoint.stats` exposes every
+`quicEndpointConfig { }`; Stateless Resets have a budget of their own under the same two limits, so the packets of
+connections lost in a crash do not hold up the Retry of new clients. `QuicEndpoint.stats` exposes every
 counter, summed over the loops (see [Observability](#observability)).
 
 **NEW_TOKEN.** Once a connection's handshake is confirmed, the server sends the client one address-validation token
@@ -9343,7 +9722,10 @@ ports. `cut(address)` makes an address go dark (and `restore` brings it back), `
 counts what vanished; it is safe to share between endpoint loops on different threads. Like a UDP socket, each socket
 holds at most `receiveBuffer` unread datagrams (256 by default) and drops what arrives on top, a datagram larger than the
 receiver's slot is dropped rather than truncated, and `open` on port 0 binds a free ephemeral port (49152 and up) unless
-`assignEphemeralPorts = false`. Marks are always bleached: sockets report no ECN.
+`assignEphemeralPorts = false`. A socket on `0.0.0.0` or `::` takes its port at every address without a socket of its own and
+answers from the address reached, as real ones do; to connect to it, name any address (`10.0.0.2`, `127.0.0.1`), not
+`0.0.0.0`. Sockets behave as plain ones: no ECN marks, one datagram per receive. `open(address, capabilities)`
+(experimental) gives one that carries ECN marks, takes several datagrams per receive or has path MTU discovery on.
 
 ```kotlin
 // guide:quic:memory-network
@@ -9410,7 +9792,7 @@ few seconds from any thread (fields are read without a lock and may lag the loop
 | Stateless work | `initialsDropped` (new Initials discarded: a full Initial queue, reflective source ports, admission `Drop`, a connection that could not be set up), `retriesSent`, `invalidTokens`, `versionNegotiations`, `statelessResets`, `statelessRateLimited` |
 | Address tokens | `newTokensIssued`, `newTokensAccepted`, `newTokensRejected` (NEW_TOKEN; see [Admission and endpoint limits](#admission-and-endpoint-limits)) |
 | Paths | `pathValidations`, `pathValidationFailures` |
-| Internal failures | `uncaughtFailures`, `sendFailures`, `listenerFailures`, `admissionContractViolations` |
+| Failures the endpoint took itself | `uncaughtFailures` (a task of the endpoint, or a completion handler or body channel of the application), `sendFailures`, `listenerFailures`, `admissionContractViolations` |
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
@@ -9537,7 +9919,8 @@ dropped and counted in `dropped`, so a stalled disk loses trace lines, never thr
 connection in n; `flush()` waits for what is queued and `close()` stops the writer after it. A trace is closed when its
 connection's resources are released, at the latest by `QuicEndpoint.closeAndJoin()`; the Ktor client engine's
 `client.engine.coroutineContext.job.join()` waits for that after `client.close()` ([Closing the
-client](https://kuicksilver.github.io/kuicksilver/dev/guide/client.md#closing-the-client)).
+client](https://kuicksilver.github.io/kuicksilver/dev/guide/client.md#closing-the-client)), and the Ktor server's stop waits for it and for the `flush()` of an
+`AsyncQlogSink`, so the traces are complete when a process ends on SIGTERM ([Graceful stop](https://kuicksilver.github.io/kuicksilver/dev/guide/server.md#graceful-stop)).
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
@@ -9547,29 +9930,206 @@ val endpointWithAsyncQlog = quicEndpointConfig { observability { qlog = AsyncQlo
 
 ### The sans-IO core directly
 
-`ConnectionCore` has no coroutines and no sockets (ADR-0004): `handleDatagram` feeds it a received datagram,
-`poll` fills a `PacketBatch` with what it wants to send, `nextTimeoutOrNever`/`onTimeout` drive its one timer, `nextEvent`
-drains application-visible events. A caller with its own loop (for example a real-time protocol with its own
-scheduler) can drive it directly instead of going through `QuicEndpoint`.
+`ConnectionCore` and `EndpointCore` have no coroutines and no sockets (ADR-0004), for a caller with its own event loop, such as
+a real-time protocol with its own scheduler. `ConnectionCore` is one connection: `handleDatagram` feeds it a received
+datagram, `poll` fills a `PacketBatch` with what it wants to send, `nextTimeoutOrNever`/`onTimeout` drive its one timer,
+`nextEvent` drains application-visible events. `EndpointCore` holds many and routes datagrams to them; a server needs it.
+
+The two loops below are complete, and a test runs them as they are over UDP. They leave four functions to you:
+
+- `clock()`: a `TimeMark` of a monotonic clock, for example `TimeMark(System.nanoTime())`;
+- `send(buffer, length, address)`: one datagram to your socket;
+- `receiveOrWaitUntil(deadline)`: the next datagram (its `buffer`, `length` and sender `from`), or null once the deadline
+  passed or something woke the loop (an `offLoop` result, or whatever cleared `running`);
+- `offLoop(work) { answer }`: runs the suspending `work` on another thread, then wakes `receiveOrWaitUntil`, which runs `answer`
+  with the `Result` on the thread of the loop. The core is not thread-safe: another thread of yours that wants to write hands
+  its work over the same way.
+
+A client that sends one request and reads the response, with `tls` from any `TrustConfig`, `Tofu` included:
 
 ```kotlin
 @file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
 // guide:quic:core-loop
-val core = ConnectionCore.client(quic, tlsClientConfig, KslQuicCrypto, remote, Random, now)
-val out = PacketBatch(capacity = 4)
+val core = ConnectionCore.client(quic, tls, KslQuicCrypto, remote, now = clock())
+val out = PacketBatch(capacity = 16)
+val request = "ping".encodeToByteArray()
+val chunk = ByteArray(16 * 1024)
+var response = ""
+var stream = -1L   // the request's
+val sendRequest = {
+    stream = core.openStream(bidi = true)
+    if (stream >= 0) core.writeStream(stream, request, 0, request.size, fin = true)   // may take fewer bytes: see StreamWritable below
+}
 try {
-    while (running) {
-        val n = core.poll(out, now)
-        for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
-        val deadline = core.nextTimeoutOrNever()          // TimeMark.NEVER when no timer is armed; nextTimeout() is the nullable form
-        val datagram = receiveOrWaitUntil(deadline)       // your socket; returns null when the deadline passed first
-        now = clock()
-        if (datagram != null) core.handleDatagram(datagram.buffer, datagram.length, datagram.from, Ecn.NotEct, now)
-        else if (deadline <= now) core.onTimeout(now)
-        while (true) { val event = core.nextEvent() ?: break; handle(event) }
+    while (core.state != ConnectionState.Closed) {
+        // every call below can leave something to send: poll until nothing is left
+        while (true) {
+            val n = core.poll(out, clock())
+            if (n == 0) break
+            for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
+        }
+        val datagram = receiveOrWaitUntil(core.nextTimeoutOrNever())
+        if (datagram != null) core.handleDatagram(datagram.buffer, datagram.length, datagram.from, Ecn.NotEct, clock())
+        // after a datagram too: a socket that always has one ready must not hold the timers back
+        val now = clock()
+        if (core.nextTimeoutOrNever() <= now) core.onTimeout(now)
+        while (true) {
+            when (val event = core.nextEvent() ?: break) {
+                is ConnectionEvent.VerifyRequested ->
+                    offLoop({ event.session.verifyPeer(event.chain) }) { verdict ->
+                        core.resumeVerify(verdict.getOrElse { VerifyResult.Rejected(VerifyReason.Custom("verifier failed")) }, clock())
+                    }
+                // TrustConfig.Tofu, a server met for the first time: its key is stored before the connection is used
+                is ConnectionEvent.TrustCommitRequested ->
+                    offLoop({ event.session.commitTrust() }) { stored -> core.resumeTrustCommit(stored.exceptionOrNull(), clock()) }
+                is ConnectionEvent.HandshakeCompleted -> {
+                    sendRequest()
+                }
+                // openStream gave -1: the server's stream limit was reached, and now it allows more
+                is ConnectionEvent.StreamsAvailable -> {
+                    if (stream < 0) sendRequest()
+                }
+                is ConnectionEvent.StreamReadable -> {
+                    if (event.id != stream) continue   // a stream the server opened is not the response
+                    var n = core.readStream(event.id, chunk, 0, chunk.size)
+                    while (n > 0) {
+                        response += chunk.decodeToString(0, n)
+                        n = core.readStream(event.id, chunk, 0, chunk.size)
+                    }
+                    if (n == -1) core.close(0, "done", clock())   // the state is Closed once the closing period ended, a timer
+                }
+                is ConnectionEvent.Closed -> println("response '$response', ended: ${event.reason.message}")
+                else -> {}
+            }
+        }
     }
-} finally { out.close() }
+} finally {
+    core.release()   // frees the TLS session and the keys, also when an exception left the loop early
+    out.close()
+}
 ```
+
+A server that answers every request (a bidirectional stream, read to its end), and closes its connections once `running` is
+false. It takes no new clients then, and what has not closed five seconds later is dropped:
+
+```kotlin
+@file:OptIn(ExperimentalKuicksilverApi::class)   // experimental API (at the top of the file)
+// guide:quic:core-server-loop
+val endpoint = EndpointCore(quicEndpointConfig { server = quicServerConfig(tls) })
+val out = PacketBatch(capacity = 16)
+val chunk = ByteArray(16 * 1024)
+val reply = "pong".encodeToByteArray()
+val requests = HashMap<ConnectionCore, MutableSet<Long>>()   // the application's own state of each connection: requests being read
+val finished = LinkedHashSet<Long>()   // the requests of one connection that were read to the end in this round
+var stopAt = TimeMark.NEVER   // set when the server stops: the end of its patience with connections that have not closed
+try {
+    while (true) {
+        if (!running && stopAt == TimeMark.NEVER) {
+            stopAt = clock() + 5.seconds
+            for (c in endpoint.connections()) {
+                c.close(0, "server stops", clock())
+                endpoint.markDirty(c)
+            }
+        }
+        do {
+            val n = endpoint.pollStateless(out)
+            for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
+        } while (endpoint.hasStateless)
+        // the list first, then clearDirty: a connection marked during the round is in the next one
+        val dirty = endpoint.dirtyConnections
+        endpoint.clearDirty()
+        for (c in dirty) {
+            finished.clear()
+            try {
+                while (true) {
+                    when (val event = c.nextEvent() ?: break) {
+                        // the bit 0x2 marks a unidirectional stream: read it, but there is no way to answer on it
+                        is ConnectionEvent.StreamOpened -> {
+                            if ((event.id and 0x2) == 0L) requests[c]?.add(event.id)
+                        }
+                        is ConnectionEvent.StreamReadable -> {
+                            var n = c.readStream(event.id, chunk, 0, chunk.size)
+                            while (n > 0) n = c.readStream(event.id, chunk, 0, chunk.size)
+                            if (n == -1 && requests[c]?.remove(event.id) == true) finished += event.id   // the end, or a reset
+                        }
+                        // the client gave the request up
+                        is ConnectionEvent.StreamReset -> {
+                            requests[c]?.remove(event.id)
+                            finished -= event.id
+                        }
+                        // the client wants no answer: writing to the stream would throw
+                        is ConnectionEvent.StopSendingReceived -> {
+                            requests[c]?.remove(event.id)
+                            finished -= event.id
+                        }
+                        is ConnectionEvent.Closed -> {
+                            finished.clear()
+                        }
+                        else -> {}
+                    }
+                }
+                // after the last event: one of them may have taken a finished request back
+                for (id in finished) c.writeStream(id, reply, 0, reply.size, fin = true)
+            } catch (e: Exception) {
+                c.close(1, "server error", clock())   // what fails for one connection ends that one, not the loop
+            }
+            while (true) {
+                val n = c.poll(out, clock())
+                if (n == 0) break
+                for (i in 0 until n) send(out.buffer(i), out.length(i), out.address(i)!!)
+            }
+            if (c.state == ConnectionState.Closed) {
+                requests.remove(c)
+                endpoint.remove(c)   // releases it too
+            }
+        }
+        // before the wait: the last connection may have gone in this round, and then nothing would end the wait
+        if (stopAt != TimeMark.NEVER && (endpoint.connectionCount == 0 || clock() >= stopAt)) break
+        // many connections: keep their deadlines in a heap instead of asking each one
+        val deadline = minOf(stopAt, endpoint.connections().minOfOrNull { it.nextTimeoutOrNever() } ?: TimeMark.NEVER)
+        val datagram = receiveOrWaitUntil(deadline)
+        if (datagram != null) endpoint.handleDatagram(datagram.buffer, datagram.length, datagram.from, Ecn.NotEct, clock())
+        if (stopAt == TimeMark.NEVER) endpoint.processPending(clock())   // makes the connections of new clients
+        while (true) {
+            val c = endpoint.nextAccepted() ?: break
+            requests[c] = HashSet()
+        }
+        val now = clock()
+        for (c in endpoint.connections()) {
+            if (c.nextTimeoutOrNever() <= now) {
+                c.onTimeout(now)
+                endpoint.markDirty(c)
+            }
+        }
+    }
+} finally {
+    endpoint.close()   // releases every connection it still holds, and its own keys
+    out.close()
+}
+```
+
+What such a loop has to keep to:
+
+- **Answer what an event asks.** `VerifyRequested` (a server that asks for client certificates gets it too), `SniRequested` (a server
+  with an `sniSelector`: `session.selectSni(event.clientHello)`, then `resumeSni`) and `TrustCommitRequested` hold the handshake until
+  their `resume…` call; in a server, `markDirty` the connection after it. Unanswered, the connection ends with the handshake timeout.
+- **Run due timers after every datagram**, not only when the wait timed out. Otherwise a sender that never pauses switches off
+  loss detection, the handshake timeout and the idle timeout.
+- **End every connection.** One that reached `Closed` freed its TLS session and its keys. To drop one earlier, call `release()`; the
+  peer is told nothing then, so `close` and `poll` first where it should know. `EndpointCore.remove` and `EndpointCore.close` call it.
+- **Write only where an answer can go.** A stream the client opened as unidirectional (`id and 0x2` is not 0) has no way back, and
+  `StopSendingReceived` ends the sending side of a stream: `writeStream` throws for both. Serve after the last event of a round, and
+  drop what you keep for a stream at `StreamReset` and `StopSendingReceived`, or a client can make it grow.
+- **Keep the connections apart.** What your code throws while it serves one connection has to end that one (`close`), not the loop and
+  all others with it.
+- **Bound the stop.** Make no new connections once it began, look whether any is left before each wait, and give up at a deadline:
+  a closing connection stays for three probe timeouts of its path. `EndpointCore.close` ends the rest.
+- **Open streams from `HandshakeCompleted` on.** `openStream` and `writeStream` throw while `TrustCommitRequested` is unanswered, and
+  only a `commitTrust()` that returned is an answer; one that threw can be called again.
+- **Read events after every call until `nextEvent` returns null.** A `SessionTicket` belongs to you: store it or close it.
+- **Leave `random` at its default**, OpenSSL's CSPRNG. Who can predict it knows the connection IDs.
+- After the `Closed` event, `writeStream` and a `readStream` with nothing left to read throw `IllegalStateException`; before it, calls
+  on an ended connection do nothing.
 
 Stream events tell such a loop when to retry instead of polling: `StreamReadable` after new data, an end or a reset;
 `StreamWritable` once acknowledgements free send-buffer room after `writeStream` took fewer bytes than offered, or once the
@@ -9789,7 +10349,7 @@ The Ktor server engine can watch the CA file too: `tls { clientCaFile(path); rel
 
 A server's `sniSelector` chooses each handshake's identity from the ClientHello (RFC 6066 section 3), over TCP
 (`TlsConnection`) and QUIC (`QuicTlsSession`, HTTP/3) alike. It sees a `ClientHelloInfo` (the server name, null without
-SNI; the ALPN offer; the signature schemes) while the handshake is paused, and returns a
+SNI, in lower case and without a final dot, so compare it with lower-case names; the ALPN offer; the signature schemes) while the handshake is paused, and returns a
 `ServerTlsOverride(identity, alpn, clientAuth, trust)` (with `ocspStapling` and `keyExchangeGroups`, experimental) or
 null:
 
@@ -9943,7 +10503,19 @@ ship your roots with `TrustConfig.AnchoredCa`.
 `TrustConfig.Tofu` stores the first key seen for a name. When several connections reach a new name at once, the first to
 complete its handshake stores its key and the others must have the same, or they fail with `PinMismatch`. Within a process
 Kuicksilver sees to that for each `TofuStore` instance; a store that several processes or instances write to must refuse
-(throw from) a `put` for a name that has another pin by then.
+(throw from) a `put` for a name that has another pin by then; the connection then fails with `PinMismatch` as well.
+
+The store's names are host names without a port, so all services of a host share one key; a host whose services have keys of
+their own needs a `TofuStore` for each. An IPv6 address has one name, the text RFC 5952 recommends (`2001:db8::1`, no
+brackets), however the URL spells it. Up to 0.3.0-rc1 the store was given the URL's spelling. An entry of that time is still
+found: when the store has none under the address's name, it is asked for the spelling of the connection and for the
+address's usual spellings, at most 134 (no `::` or one for any run of zero groups; leading zeros in all groups, in none, or
+in the non-zero groups up to one of them, as in `2001:0db8::1`; the last 32 bits in hex or as an IPv4 address), and the key found
+is stored under the address's name once a handshake with it completed. Only a spelling that pads otherwise
+(`2001:db8:0:00::1`) is not found from another one; if your store may hold one, rename it to `HostName.normalize(name).value`.
+Kuicksilver deletes nothing: the older entry stays and decides again if the new one goes, so to rename an entry or to
+forget a host, delete the older spelling too. The lookups run one after another within the handshake and count in its
+timeout and in the Ktor client's connect timeout; keep the names in memory if one lookup is slow.
 
 `TrustConfig.Custom` hands trust to your verifier and still
 runs the shared name check afterwards (it is marked `@DelicateKuicksilverApi` for that reason).
@@ -10291,7 +10863,7 @@ WebPKI-like RSA-2048 leaf and intermediate about a quarter (2,464 to 1,876 bytes
   certificate from the peer is an `unexpected_message` (10).
 
 The algorithms are built into the bundled OpenSSL from pinned, verified releases of zlib and brotli
-([ADR-0025](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0025-zlib-and-brotli-in-libcrypto.md)). On Android and iOS only brotli's decoder is built, to keep the
+([ADR-0025](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0025-zlib-and-brotli-in-libcrypto.md)). On Android and iOS only brotli's decoder is built, to keep the
 library small (about 230 KB added, against about 510 KB with the encoder elsewhere): there a server compresses its chain with
 zlib, and a client sends its own certificate uncompressed; both still take brotli and zlib from the peer.
 
@@ -10565,7 +11137,7 @@ connection with `H3_EXCESSIVE_LOAD`. `http3Settings { expert { glitchProtection 
 
 A connection whose QUIC configuration has a qlog sink ([QUIC: qlog](https://kuicksilver.github.io/kuicksilver/dev/guide/quic-operations.md#qlog)) gets its HTTP/3 events in the same
 trace as the transport's, in the schema of that trace: qlog 0.3 with the events of draft-ietf-quic-qlog-h3-events-04
-([ADR-0021](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0021-qlog-http3-events.md)). Every frame sent and read is there as `http:frame_created` or
+([ADR-0021](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0021-qlog-http3-events.md)). Every frame sent and read is there as `http:frame_created` or
 `http:frame_parsed` with its stream, its length and its contents (the fields of a HEADERS frame, the settings of a
 SETTINGS frame, the identifier of a GOAWAY); unidirectional streams as `http:stream_type_set`; SETTINGS also as
 `http:parameters_set` and, for a 0-RTT client, the remembered ones as `http:parameters_restored`; the QPACK dynamic
@@ -10605,7 +11177,8 @@ of them); one that arrives after the field replaces it.
 ### Extended CONNECT and datagrams
 
 A server that accepts Extended CONNECT (RFC 9220) sets `enableConnectProtocol = true`; a client calls `connect`, which
-waits for the server's SETTINGS and fails with `Http3Exception.Settings` if the server did not opt in. The result is an
+waits for the server's SETTINGS (bound the call with `withTimeout`: a server that sends none holds it) and fails with
+`Http3Exception.Settings` if the server did not opt in. The result is an
 `Http3Stream`: a byte stream both ways (WebSocket frames for `:protocol = websocket`, the protocol's own framing otherwise,
 or capsules, see [Capsules](#capsules-experimental)) plus HTTP datagrams bound to the stream (RFC 9297). `Http3Stream.headers` holds the peer's fields: the CONNECT request's on
 the server, the 2xx response's on the client (for example `sec-websocket-protocol`, RFC 9220 section 3). Each
@@ -10722,8 +11295,9 @@ error=dns_error`, a timeout (`resolveTimeout`, 5 s) 504 with `dns_timeout`. Then
 (`UdpTargetFilter.PublicOnly` by default): loopback, private, link-local, multicast, broadcast and the other special-purpose
 addresses are refused with 403 and `destination_ip_prohibited` before any socket exists, an IPv4-mapped, NAT64 or 6to4
 address is judged by its IPv4 address, and the socket sends to the very address the filter allowed, so a later DNS answer
-cannot move it. The proxy's own addresses are refused as well (`refuseOwnAddresses`: the address the request's
-connection reached, the listener's own); other addresses of the host (NAT aliases) go to `and UdpTargetFilter.excluding(...)`,
+cannot move it. The proxy's own addresses are refused as well (`refuseOwnAddresses`: every address the request's
+connection reached, the listener's own when it is bound to one, and the server's `preferredAddress`es, whether the client
+moved there or not); other addresses of the host (NAT aliases) go to `and UdpTargetFilter.excluding(...)`,
 which refuses an IPv4 address in its IPv4-mapped, NAT64 (`64:ff9b::/96`) and 6to4 forms too;
 `UdpTargetFilter.addresses`, `hosts` and `ports` build allow-lists. Only then the socket is opened (`socketFactory`, on a
 wildcard address of the target's family, within `socketOpenTimeout`, 5 s: a family whose socket did not open in time
@@ -10812,7 +11386,7 @@ name a draft), and after 0-RTT a client takes a draft-17 server's
 WebTransport settings as the new connection sends them, while it holds a draft-16 or draft-14 server to those it kept
 (their section 3.2).
 Interop note: Safari 27.2 speaks draft-14 and sends `reset_stream_at`, which draft-14 needs
-([interop](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)). The client waits
+([interop](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)). The client waits
 ten seconds for the server's SETTINGS and ten more for the answer to its CONNECT (`WebTransportException.Timeout`). Check the `origin` field before accepting a browser's session. The client offers application
 protocols in `WT-Available-Protocols` and the server picks one of `availableProtocols`; a choice the client did not
 offer fails `webTransport` with `WebTransportException.Alpn` (a `WT-Protocol` that is not a valid Structured Field
@@ -10997,7 +11571,7 @@ dependencies {
 }
 ```
 
-**A runnable app.** [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/compose-demo/README.md) is a Compose Multiplatform app (Android
+**A runnable app.** [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/compose-demo/README.md) is a Compose Multiplatform app (Android
 and iOS) built on the client engine, with a minified release build type.
 
 ### Ktor 3.6.x, held in the build
@@ -11063,7 +11637,7 @@ The library's release dex, minified or not, is checked for such loops site by si
 remaining site judged harmless), and the AARs' consumer rules keep R8 from creating new ones; its debug dex has known
 sites. Test API 24 and 25 with a release build (`isMinifyEnabled = true`, or a
 non-debuggable build) before you blame the app for an abort that reads `Tried to mark ... not contained by any spaces`
-([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/art7-deopt-loops.md)).
+([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/art7-deopt-loops.md)).
 
 ### Is HTTP/3 used?
 
@@ -11091,7 +11665,7 @@ Decide this first:
   what that path is: Apple's stack, outside Kuicksilver's control and outside its test matrix. Do not expect the
   guarantees Kuicksilver documents (RFC-strict behaviour, the same errors, timeouts and trust settings as on the other
   platforms). What Kuicksilver checks of Apple's stack is one manual run, nothing more: Safari's WebTransport over HTTP/3
-  against the Ktor server (the Safari row of [interop.md](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)).
+  against the Ktor server (the Safari row of [interop.md](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)).
   No test runs `URLSession` or Ktor's Darwin engine against a Kuicksilver server.
 - **WebTransport, CONNECT-UDP, raw QUIC, a server inside the app, Encrypted Client Hello, or the same behaviour on every
   platform:** use Kuicksilver through Kotlin Multiplatform, as this page describes, together with the OpenSSL and App
@@ -11108,14 +11682,14 @@ Decide this first:
   requests (`HttpClient(Kuicksilver)`), `-http3` or `-quic` for HTTP/3-only protocols and raw QUIC.
 
 **Minimal example.** The Gradle setup is in [Kotlin Multiplatform: klibs and one framework](#kotlin-multiplatform-klibs-and-one-framework),
-and a running app in [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/ios/README.md).
+and a running app in [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/ios/README.md).
 
 Kuicksilver runs on iOS through Kotlin/Native (`iosArm64`, `iosSimulatorArm64`). OpenSSL 4.1 and the `ksl` C shim are
 linked statically into your app with every OpenSSL symbol renamed to `ksl_ossl_*` (ADR-0007), so another OpenSSL or
 BoringSSL in the same app does not clash with it. The QUIC socket is the accelerated `ksl` socket (ECN, DF; no GSO/GRO
 on Darwin). Certificates are checked by SecTrust when you use `TrustConfig.Platform`.
 
-The working example is [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/ios/README.md): a SwiftUI app over a small Kotlin facade, with
+The working example is [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/ios/README.md): a SwiftUI app over a small Kotlin facade, with
 GET through one shared `HttpClient(Kuicksilver)` (HTTP/3 first, TCP when it fails) or, for comparison, on a raw
 `Http3Endpoint`, a raw QUIC echo with an RTT and path-event log, and a server mode advertised over Bonjour.
 
@@ -11207,7 +11781,7 @@ SwiftPM resolves the tag of that version in that repository, reads its `Package.
 `https://github.com/kuicksilver/kuicksilver/releases/download/v0.3.0-rc1/Kuicksilver.xcframework.zip`, which it accepts only
 if its SHA-256 is the checksum there. The release signs the zip with the release key (`.asc` next to it) and lists it in
 the build provenance; `tools/verify/verify-release.sh` checks both and that the Swift package's `Package.swift` names
-exactly that zip ([Verifying a release](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/verifying.md#the-swift-package)). A release candidate is tagged too
+exactly that zip ([Verifying a release](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/verifying.md#the-swift-package)). A release candidate is tagged too
 (`0.3.0-rc1`); SwiftPM never picks a prerelease for a version range, so name it with `exact: "0.3.0-rc1"`. In Swift
 (`import Kuicksilver`), `KuicksilverInfo.shared.VERSION` names the version you got.
 
@@ -11238,13 +11812,13 @@ The zip is reproducible on the same toolchain: the klibs name the sources relati
 the framework binary relative to it, the zip has fixed
 timestamps and order, and the slices are listed in a fixed order, so the same commit and Xcode give the same checksum
 in any checkout directory. Only the native libraries inside are compared with an independent rebuild by
-`verify-release.sh` ([Which native libraries are reproducible](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/verifying.md#which-native-libraries-are-reproducible));
+`verify-release.sh` ([Which native libraries are reproducible](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/verifying.md#which-native-libraries-are-reproducible));
 the Kotlin code is not.
 
 ### Privacy manifest
 
 Apple requires a privacy manifest that declares every "required reason" API an app or SDK uses. Kuicksilver's is
-[`kuicksilver-native/apple/PrivacyInfo.xcprivacy`](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/kuicksilver-native/apple/PrivacyInfo.xcprivacy): no tracking,
+[`kuicksilver-native/apple/PrivacyInfo.xcprivacy`](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/kuicksilver-native/apple/PrivacyInfo.xcprivacy): no tracking,
 no collected data, one API category.
 
 | Category | Symbols in a Release arm64 link | Where from | Reason |
@@ -11503,7 +12077,7 @@ short: QUIC needs a TLS 1.3 stack with an interface that Apple's TLS APIs do not
 
 ### 3. Privacy manifest
 
-Ship [`kuicksilver-native/apple/PrivacyInfo.xcprivacy`](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/kuicksilver-native/apple/PrivacyInfo.xcprivacy) or
+Ship [`kuicksilver-native/apple/PrivacyInfo.xcprivacy`](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/kuicksilver-native/apple/PrivacyInfo.xcprivacy) or
 merge its entries into your app's manifest (the Maven artifacts do not carry the file; [template 6](#6-privacy-manifest)
 below is the same manifest, ready to paste) ([ios.md, Privacy manifest](https://kuicksilver.github.io/kuicksilver/dev/guide/ios.md#privacy-manifest) explains the audit):
 no tracking, no collected data, and one required-reason category, file timestamp APIs with reason `C617.1` (OpenSSL's
@@ -11717,7 +12291,7 @@ new products, an email saying nothing has changed is sent instead.
 Central: a snapshot of `main`, a patched copy, or a build with their own compiler and flags for the native code (for
 example to add hardening flags a distribution requires).
 
-**Before you start.** The tools the build needs are listed in [CONTRIBUTING.md, Building](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/CONTRIBUTING.md#building):
+**Before you start.** The tools the build needs are listed in [CONTRIBUTING.md, Building](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/CONTRIBUTING.md#building):
 a JDK, a C compiler, Docker for the Linux and Windows native code, the Android NDK for the AAR and, on macOS, Xcode for
 the Apple targets. The NDK's `llvm-ar` writes the Apple builds' intermediate archives (`build/openssl/<target>`, which the
 double build compares): Xcode's `ranlib` leaves uninitialised bytes in an archive's index. The archives a klib ships are
@@ -11798,7 +12372,7 @@ What else to know:
   know of; one found later is added there), and the hosted jobs that
   build the libraries a release reuses fail if one is set (the pinned NDK's LLVM tools their setup names, and an
   `SDKROOT` that is the selected Xcode's macOS SDK, give the same build and pass). A build with your own flags is therefore not byte-identical to
-  a release, and comparing it with one ([verifying.md](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/verifying.md)) is expected to differ.
+  a release, and comparing it with one ([verifying.md](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/verifying.md)) is expected to differ.
 - **Tests.** `tools/check/native-flags-test.sh` checks all of the above (it runs in the gate's reproducibility step).
   The C tests (`tools/c-test.sh`) are a test build with sanitizers: they honour `CC`, and take extra flags as their
   second argument instead of `CFLAGS`.

@@ -88,7 +88,7 @@ with `http3 { earlyData { enabled = true } }`, so without it only a lost datagra
   2 days): not resuming would change nothing there.
 - `H3Only` fails the call with `ServerConnectionIdChanged` once the attempt ends; the raw QUIC API fails `connect` with it.
 
-Interop: [msquic's provisional SCID](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21).
+Interop: [msquic's provisional SCID](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21).
 
 ### `connect` fails at once with `TransportClosed(code = 0x02)`
 
@@ -122,7 +122,7 @@ text of `Custom` come unchanged from the certificate and the verifier.
 | `VerifyReason` | Alert | Usual cause and fix |
 |---|---|---|
 | `UnknownIssuer` | 48 | the chain does not lead to a trusted root: a private CA without `TrustConfig.AnchoredCa`, a server that does not send its intermediates, the JVM's `cacerts` lacking a corporate root (the JVM verifier uses the JDK store, not the OS store). Also the fallback for platform failures without a better mapping |
-| `HostnameMismatch(expected, presented)` | 42 | the certificate's names (`presented`) do not include `serverName`; connecting by IP literal to a certificate without that IP is the common case. Fix the name, or use `TrustConfig.ExpectedName` behind a proxy; the check cannot be disabled |
+| `HostnameMismatch(expected, presented)` | 42 | the certificate's names (`presented`) do not include `serverName`; connecting by IP literal to a certificate without that IP is the common case. Fix the name, or use `TrustConfig.ExpectedName` behind a proxy; the check cannot be disabled. With ECH: the server rejected the offered configuration, and its certificate does not cover that configuration's `public_name`, so its newer keys cannot be trusted; an outdated `tls { ech { configLists } }` entry does this: update or remove it ([Encrypted Client Hello](engine-tls.md#encrypted-client-hello-experimental)) |
 | `PinMismatch(chainPins, host)` | 42 | no pin of the host's `tls { pins { } }` (or of `TrustConfig.Pinned`) matches the validated chain, or a `TrustConfig.Tofu` key changed; the message is `PinMismatch(host=<host>, chain=[<pins>])`: `host` is the request's host whose pins failed, `chainPins` what the chain has, leaf first, in the `sha256/` text. Under the default `PinScope.Leaf` only the leaf's pin counts, even when the chain also holds a pinned CA key (`scope = PinScope.AnyInValidatedChain` for OkHttp's rule). Rotate pins before rotating keys |
 | `Expired`, `NotYetValid` | 45 | certificate dates, or a wrong device clock |
 | `Revoked`, `UnknownRevocationStatus` | 44, 48 | the platform verifier's revocation policy (JVM PKIX, Apple, Windows soft-fail on the leaf) |
@@ -279,8 +279,16 @@ unused connections on the client side.
 `ConnectionLost.Internal` is a bug, a `TofuStore` that failed to store a key, or a failing endpoint loop. The peer gets a
 CONNECTION_CLOSE with `INTERNAL_ERROR` (0x01, reason "internal error"); the exception itself stays on your side. When the
 loop itself died nothing is sent, and the peer sees an idle timeout. A loop that died is logged at `Error` ("endpoint <address> loop <n>: <what>; closing the
-endpoint"), and exceptions that escaped a loop coroutine are counted in `EndpointStats.uncaughtFailures`. Please report
-it with the stack trace of its `cause`.
+endpoint"). An exception that ended a single task of the loop does not end the endpoint: it is counted in
+`EndpointStats.uncaughtFailures` and logged at `Error` with its stack trace ("endpoint <address> loop <n>: a task of the
+loop failed and was dropped: <exception>"), at most one line a minute per loop. Please report either with the stack trace
+of its `cause`.
+
+The same counter and level also cover your own code that the library calls: a completion handler (`invokeOnCompletion` of a
+`Deferred` of the library: `closed`, a stream's final sizes, `trailers`, `bodyReceived`) and the `cancel` of a request body
+that is a channel of your own making. When one throws, the line says "endpoint <address> loop <n>: the application's own
+code failed (a completion handler attached to a connection or a stream, or a request body's cancel): <exception>", at most
+once a minute per loop whatever the line above did. The connection goes on. The fix is in the code its stack trace names.
 
 ### 0-RTT is rejected
 
@@ -366,8 +374,26 @@ search for 60 s, unless one probe of the old size gets through once the peer ans
   connection), so a peer that stops reading one stream (without STOP_SENDING) holds that stream's writer only, and a
   `flush()` of more than the peer's credit waits for the peer to read.
 - **The socket refuses datagrams**: a rising `ConnectionStats.datagramsDroppedSocket` (or `EndpointStats.datagramsDroppedSocket`)
-  means the send buffer, not the network, is the bottleneck.
+  means the host, not the network, loses them: the send buffer is full, or the system refuses single datagrams (a firewall,
+  a missing route, a local address that left the host after a renumbering, a size above the MTU the system knows, which a
+  few path MTU probes may meet). For a refusal other than the size the logger says at `Warn`, once per errno and
+  socket (at most eight lines per socket): "the system refused to send a datagram on the UDP socket <address> (errno <n>)".
+  One line need not concern every client: an ICMP error about a single peer can cause it too.
 - **ECN**: `ConnectionStats.ecnState` is `Failed` when a path bleached or mangled marks; that is harmless, ECN is just off.
+
+### Connecting to 0.0.0.0 or :: fails
+
+`NoViablePath` with "the connect target ... is the unspecified address": `0.0.0.0` and `::` are what a server binds to listen on
+every address of its host; they name no host to connect to (RFC 1122 section 3.2.1.3, RFC 4291 section 2.5.2). Connect to an
+address of the server, `127.0.0.1` or `::1` when it runs on the same host. The usual way in is
+`connect(server.localAddress)` with a server bound to `0.0.0.0`: take the port from it, not the address. `connect` ran into the
+handshake timeout there before 0.3.0.
+
+### Connecting to an IPv6 link-local address fails
+
+`NoViablePath` with "the connect target ... is an IPv6 link-local address, which needs a zone (interface)": the accelerated
+socket's addresses carry no zone, so it can neither send to `fe80::/10` nor answer it. `connect` ran into the handshake timeout
+there before 0.3.0. Use a global, unique local (`fd00::/8`) or IPv4 address of the peer.
 
 ---
 

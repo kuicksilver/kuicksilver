@@ -24,7 +24,7 @@ The host is checked as a client checks it: against the subjectAltName of the cer
 The port is not checked: a certificate names none. On a connector with an `sniSelector`, which may give each name its own
 certificate, client-certificate requirement and trust, a request must also be for the name the connection was set up for
 (its SNI name, or an IP address when the client sent no SNI), so a request cannot reach a name that requires a client
-certificate over a connection that asked for none. So a certificate must name every host the server is reached under,
+certificate over a connection that asked for none. That holds for an HTTP/1.1 `CONNECT` too, by its target. So a certificate must name every host the server is reached under,
 `localhost` and the addresses included where clients use them.
 
 Behind a gateway that terminates TLS and forwards requests for names the certificate here does not carry (it re-encrypts
@@ -72,8 +72,8 @@ get("/") {
 ```
 
 `tlsConnector { proxyProtocol { … } }` takes the header before the TLS handshake (HAProxy `send-proxy-v2`
-on a TCP-mode backend). The rules ([ADR-0022](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/adr/0022-proxy-protocol.md), the details in
-[spec-haproxy-proxy-protocol.md](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/rfc/spec-haproxy-proxy-protocol.md)):
+on a TCP-mode backend). The rules ([ADR-0022](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0022-proxy-protocol.md), the details in
+[spec-haproxy-proxy-protocol.md](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/rfc/spec-haproxy-proxy-protocol.md)):
 
 - Only the sources given to `trust(…)` may send the header, and every connection to the connector must come from one of them: any
   other peer is closed at accept, before a byte is read (an event `connectionRefused` with the reason
@@ -85,11 +85,16 @@ on a TCP-mode backend). The rules ([ADR-0022](https://github.com/kuicksilver/kui
   spec's bound for a TCP retransmit; `requestHeaderTimeout` must then be at least 3 s too, or the start fails); otherwise it is reset (reason `PROXY protocol header`). Health checks of the proxy
   must send one too (HAProxy sends LOCAL with `send-proxy-v2`); a LOCAL header, whatever family and length it carries, or
   an `UNKNOWN` one leaves the origin as the connection's.
+- An IPv4 client has one spelling in `call.request.origin`, `192.0.2.1`, also when a proxy with a dual-stack listener names it in
+  the IPv4-mapped form (`::ffff:192.0.2.1`); `call.request.proxyHeader` keeps the address as sent.
 - `call.request.local` stays the TCP connection, for logs that need the real hop. `XForwardedHeaders` and
   `ForwardedHeaders` overwrite the origin whenever their fields are present, and behind an L4 proxy those fields come
   from the client: install them only when an HTTP proxy in front of the server sets or strips them. `call.request.proxyHeader` gives the whole header:
   version, command, family, both addresses and ports, and the version 2 TLVs (`alpn`, `authority`, `uniqueId`, `ssl`,
-  `netns`, any other by type); a CRC32c TLV is verified before the connection is served.
+  `netns`, any other by type); a CRC32c TLV is verified before the connection is served,
+  also in a LOCAL header.
+- The policy of `http3 { earlyData { policy } }` sees the client the header names as the request's `remoteAddress`; the proxy's
+  address for a header that names no client.
 - `http2 { repeatOffenderPenalty }` counts the client the header names and never the proxy (a flood behind a header that
   names no client strikes nobody); `tcp { maxConnectionsPerIp }` counts TCP peers, so on such a connector it limits each proxy's
   connections: leave it off there, or size it for a proxy.

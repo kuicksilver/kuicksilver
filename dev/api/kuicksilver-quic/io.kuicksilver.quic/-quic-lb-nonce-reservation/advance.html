@@ -1,0 +1,142 @@
+<!doctype html>
+<html class="no-js" lang="en">
+<head><meta name="robots" content="noindex">
+
+    <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
+    <title>advance</title>
+<link href="../../../images/logo-icon.svg" rel="icon" type="image/svg"><script>var pathToRoot = "../../../";</script>
+    <script>document.documentElement.classList.replace("no-js", "js");</script>
+    <script>const storage = localStorage.getItem("dokka-dark-mode")
+      if (storage == null) {
+        const osDarkSchemePreferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (osDarkSchemePreferred === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      } else {
+        const savedDarkMode = JSON.parse(storage)
+        if (savedDarkMode === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      }
+    </script>
+<script type="text/javascript" src="../../../scripts/sourceset_dependencies.js" async></script>
+<link href="../../../styles/style.css" rel="Stylesheet">
+<link href="../../../styles/main.css" rel="Stylesheet">
+<link href="../../../styles/prism.css" rel="Stylesheet">
+<link href="../../../styles/logo-styles.css" rel="Stylesheet">
+<link href="../../../ui-kit/ui-kit.min.css" rel="Stylesheet">
+<script type="text/javascript" src="../../../scripts/safe-local-storage_blocking.js"></script>
+<script type="text/javascript" src="../../../scripts/navigation-loader.js" async></script>
+<script type="text/javascript" src="../../../scripts/platform-content-handler.js" async></script>
+<script type="text/javascript" src="../../../scripts/main.js" defer></script>
+<script type="text/javascript" src="../../../scripts/prism.js" async></script>
+<script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer></script><style class="ksl-api">
+:root { --ksl-bg: #ffffff; --ksl-fg: #1b1f23; --ksl-muted: #59626b; --ksl-line: #d6dbe0; --ksl-link: #005c87;
+  --color-background-nav: #353c43; --color-background-nav-dt: #1d2226; --color-key-blue: #0b6e9e; --color-key-blue-hover: #005c87; }
+.theme-dark { --ksl-bg: #14171a; --ksl-fg: #e3e7ea; --ksl-muted: #9aa4ad; --ksl-line: #353c43; --ksl-link: #72bfe4; }
+body { display: flex; flex-direction: column; } body > .root { flex: 1 1 auto; height: auto; min-height: 0; }
+body > .ksl-head, body > .snapshot { flex: none; }
+.ksl-head { background: var(--ksl-bg); color: var(--ksl-fg); border-bottom: 1px solid var(--ksl-line); padding: 10px 24px;
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+.ksl-head header, .ksl-head nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; } 
+.ksl-head header { gap: 8px 20px; padding: 0; margin: 0; width: auto; position: static; } .ksl-head nav { flex: 1 1 auto; }
+.ksl-head a { color: var(--ksl-fg); text-decoration: none; } .ksl-head a:hover { color: var(--ksl-link); text-decoration: underline; }
+.ksl-head .name { font-weight: 600; font-size: 18px; }
+.ksl-head a[aria-current] { font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.ksl-head .version, .ksl-head select { color: var(--ksl-muted); font: inherit; font-size: 14px; }
+.ksl-head select { background: var(--ksl-bg); border: 1px solid var(--ksl-line); border-radius: 4px; padding: 2px 4px; }
+.ksl-head :focus-visible { outline: 2px solid var(--ksl-link); outline-offset: 2px; }
+.navigation .library-name--link, .navigation #library-version, .navigation .navigation-controls--break { display: none; }
+.snapshot { background: #fff8c5; color: #3b2300; padding: 8px 24px; font: 14px/1.5 sans-serif; border-bottom: 1px solid #d4a72c; }
+.snapshot a { color: #0969da; } .snapshot code { color: inherit; background: none; }
+.theme-dark .snapshot { background: #3b2e00; color: #f0d58c; border-color: #9e6a03; } .theme-dark .snapshot a { color: #79c0ff; }
+@media (max-width: 760px) { .ksl-head { padding: 10px 16px; } .ksl-head nav { flex-basis: 100%; } .snapshot { padding: 8px 16px; }
+  .navigation .navigation-controls { background: none; } .navigation .navigation-controls--btn_toc { margin-left: 0; } }
+</style>
+</head>
+<body><div class="ksl-head"><header><a class="name" href="../../../../../index.html">Kuicksilver</a><span class="version"><span>dev</span><script defer src="../../../../../versions.js" data-root="../../../../../" data-version="dev" data-page="api/kuicksilver-quic/io.kuicksilver.quic/-quic-lb-nonce-reservation/advance.html"></script></span><nav class="site" aria-label="Site"><a href="../../../../guide/quickstart.html">Get started</a><a href="../../../../guide/index.html">Guide</a><a href="../../../../api/index.html" aria-current="true">API</a><a href="../../../../guide/changelog.html">Changelog</a><a href="https://github.com/kuicksilver/kuicksilver">GitHub</a></nav></header></div><div class="snapshot" role="note"><strong>Development snapshot</strong> of <a href="https://github.com/kuicksilver/kuicksilver/commit/f6871f3eb54bf9aeb4f138b9c96d02be54a02579" title="f6871f3eb54bf9aeb4f138b9c96d02be54a02579"><code>f6871f3eb54b</code></a> (2026-12-27T05:07:50Z), not a release.</div>
+
+<div class="root">
+    <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
+<a class="library-name--link" href="../../../index.html" tabindex="1">
+                    Kuicksilver
+            </a>        <button class="navigation-controls--btn navigation-controls--btn_toc ui-kit_mobile-only" id="toc-toggle" type="button">Toggle table of contents
+        </button>
+        <div class="navigation-controls--break ui-kit_mobile-only"></div>
+        <div class="library-version" id="library-version">0.3.0-SNAPSHOT
+        </div>
+        <div class="navigation-controls">
+        <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
+                <button class="platform-tag platform-selector common-like" data-active="" aria-pressed="true" data-filter=":kuicksilver-quic/commonMain">common</button>
+            <div class="dropdown filter-section--dropdown" data-role="dropdown" id="filter-section-dropdown">
+                <button class="button button_dropdown filter-section--dropdown-toggle" role="combobox" data-role="dropdown-toggle" aria-controls="platform-tags-listbox" aria-haspopup="listbox" aria-expanded="false" aria-label="Toggle source sets"></button>
+                <ul role="listbox" id="platform-tags-listbox" class="dropdown--list" data-role="dropdown-listbox" aria-label="Target filter">
+                    <div class="dropdown--header"><span>Target filter</span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close target filter">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                        <li role="option" class="dropdown--option platform-selector-option common-like" tabindex="0">
+                            <label class="checkbox">
+                                <input type="checkbox" class="checkbox--input" id=":kuicksilver-quic/commonMain" data-filter=":kuicksilver-quic/commonMain">
+                                <span class="checkbox--icon"></span>
+                                common
+                            </label>
+                        </li>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </ul>
+            <button class="navigation-controls--btn navigation-controls--btn_theme" id="theme-toggle-button" type="button">Switch theme
+            </button>
+            <div class="navigation-controls--btn navigation-controls--btn_search" id="searchBar" role="button">Search in
+                API
+            </div>
+        </div>
+    </header>
+    <div id="container">
+        <nav id="leftColumn" class="sidebar" data-item-type="SECTION" data-item-config="{&quot;defaultSize&quot;: 280, &quot;minSize&quot;: 200, &quot;maxSize&quot;: 400}">
+            <a class="toc--skip-link" href="#main">Skip to content</a>
+            <div class="dropdown theme-dark_mobile" data-role="dropdown" id="toc-dropdown">
+                <ul role="listbox" id="toc-listbox" class="dropdown--list dropdown--list_toc-list" data-role="dropdown-listbox" aria-label="Table of contents">
+                    <div class="dropdown--header">
+                            <span>
+                                    Kuicksilver
+                            </span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close table of contents">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                    <div class="sidebar--inner" id="sideMenu"></div>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </nav>
+        <div id="resizer" class="resizer" data-item-type="BAR"></div>
+        <div id="main" data-item-type="SECTION" role="main">
+<div class="main-content" data-page-type="member" id="content" pageids="kuicksilver-quic::io.kuicksilver.quic/QuicLbNonceReservation/advance/#kotlin.Long#kotlin.Long/PointingToDeclaration//42191490">
+  <div class="breadcrumbs"><a href="../../index.html">kuicksilver-quic</a><span class="delimiter">/</span><a href="../index.html">io.kuicksilver.quic</a><span class="delimiter">/</span><a href="index.html">QuicLbNonceReservation</a><span class="delimiter">/</span><span class="current">advance</span></div>
+  <div class="cover ">
+    <h1 class="cover"><span><span>advance</span></span></h1>
+  </div>
+  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":kuicksilver-quic/commonMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">fun </span><a href="advance.html"><span class="token function">advance</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">from<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter ">to<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/QuicLbConfig.kt#L158">source</a>)</span></span></div><p class="paragraph">Stores <a href="advance.html">to</a> as the mark if the stored mark still is <a href="advance.html">from</a>, and returns true; returns false and stores nothing when it is another one: another process that shares the store reserved a block meanwhile, and the endpoint reserves past that one. <a href="advance.html">to</a> is above <a href="advance.html">from</a>, so the stored mark only goes up.</p><p class="paragraph"><strong>One atomic step.</strong> No other process may store between the comparison and the write, or both use the same nonces: a file store holds an exclusive file lock around both, a database runs one conditional update (<code class="lang-kotlin">UPDATE … SET mark = :to WHERE mark = :from</code>, true when it changed a row). A store that only one process at a time ever uses, not even during an update, may compare and write without a lock: the endpoints of a process make one call at a time.</p><p class="paragraph"><strong>Durable before it returns</strong> (an fsync'd file, say): the nonces below <a href="advance.html">to</a> are used next. A throw means that nothing is known to be stored; when the write was made after all and only its answer was lost, that is safe: the next <a href="load.html">load</a> shows the mark, and its block is skipped.</p><p class="paragraph">Called on an endpoint loop's thread, outside any lock, once per <a href="-companion/-b-l-o-c-k.html">BLOCK</a> nonces and ahead of need (the first one when an update builds the configuration, off the loops). It must return or throw in bounded time, so wait for a lock or a connection with a limit: a store that hangs stalls that loop and holds <code class="lang-kotlin">QuicEndpoint.updateLoadBalancer</code>, which cannot be cancelled while it waits. A throw is counted in <code class="lang-kotlin">EndpointStats.loadBalancerReservationFailures</code> and logged; it is retried after a back-off counted in receive batches (one, doubling to 1,024, times the loops; about one try a round, nothing drawn meanwhile), and once the reserved nonces are used up the requests in between get unroutable IDs. A few answers of false in a row count as one such failure.</p></div></div>
+</div>
+    <div class="footer">
+        <div class="footer--container">
+            <a href="#content" id="go-to-top-link" class="footer--button footer--button_go-to-top"></a>
+            <div class="footer--content">
+                <div>
+                    <span>Generated by </span>
+                    <a class="footer--link footer--link_external" href="https://github.com/Kotlin/dokka">
+                        Dokka
+                    </a>
+                    <div>© 2026 Copyright</div>
+                </div>
+            </div>
+        </div>
+    </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>

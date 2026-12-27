@@ -83,7 +83,7 @@ WebTransport sessions, and keep an explicit value.
 | `maxAckDelay` | `Duration` | 25 ms | 0.3.0 | experimental | | our `max_ack_delay`, 0..2^14-1 ms in whole milliseconds (advertised and used as the ACK deadline alike) |
 | `ackDelayExponent` | `Int` | 3 | 0.3.0 | experimental | | our `ack_delay_exponent`, 0..20 |
 | `activeConnectionIdLimit` | `Int` | 4 | 0.3.0 | experimental | | our `active_connection_id_limit`, at least 2: connection IDs of the peer kept for migration and rotation |
-| `initialVersion` | `VersionProfile?` | `null` (the first of `versions`) | 0.3.0 | experimental | | the version of a client's first flight, one of `versions`: prefer v2 while starting in v1 (RFC 9368) |
+| `initialVersion` | `VersionProfile?` | `null` (the first of `versions`) | 0.3.0 | experimental | | the version of a client's first flight, one of `versions`: prefer v2 while starting in v1 (RFC 9368); a server that upgrades it then gets no resumption and no 0-RTT from this client (RFC 9369 section 5) |
 | `initialRtt` | `Duration` | 333 ms | 0.3.0 | experimental | | RTT assumed before the first sample, in (0, 10 s]: the first PTO is 3 x this and a path validation lasts at least 6 x this; a client endpoint replaces it with the last smoothed RTT to the same server address ([fixed limits](#fixed-limits)) |
 | `cancelErrorCode` | `Long` | 0 | 0.3.0 | experimental | | code of the STOP_SENDING / RESET_STREAM sent when a stream channel is cancelled, or when a peer stream is given up before it was accepted, 0..2^62-1; HTTP/3 uses its own codes (left at 0, `Http3Endpoint` makes it `H3_REQUEST_REJECTED` on a server and `H3_REQUEST_CANCELLED` on a client) |
 | `greaseQuicBit` | `Boolean` | `true` | 0.3.0 | experimental | | send the fixed bit randomly when the peer allows it (RFC 9287) |
@@ -156,8 +156,8 @@ client-only endpoint), `toBuilder()`. The one place for the connection ID length
 |---|---|---|---|---|---|---|
 | `initialAdmissionQueue` | `Int` | 1024 | 0.3.0 | experimental | | new Initials queued for admission per receive batch, at least 1; more are dropped |
 | `rejectInitialFromReflectivePorts` | `Boolean` | `true` | 0.3.0 | experimental, delicate | 🔒 | drop Initials from source ports 53, 123, 1900, 5353 and 11211 (reflection attacks) |
-| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1 |
-| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1 |
+| `statelessPerAddressPerSecond` | `Int` | 8 | 0.3.0 | experimental | 🔒 | stateless answers (Retry, Version Negotiation, Stateless Reset, refusals) per client address per second, at least 1; Stateless Resets are counted apart, under the same limit |
+| `statelessTotalPerSecond` | `Int` | 1000 | 0.3.0 | experimental | 🔒 | stateless answers per second over all addresses, at least 1; Stateless Resets are counted apart, under the same limit |
 
 ### Other QUIC options
 
@@ -231,7 +231,11 @@ drives QUIC, TLS over TCP and `Socket.tls()`; its properties stay readable (a `T
 | `ticketLifetime` | `Duration` | 12 hours | 0.2.0 | stable | | how long a ticket stays valid, at least 1 s, at most `rotateEvery / 2` |
 
 The keys stay in native memory: generated keys never reach Kotlin, explicit keys are copied there when the configuration
-is built and the given arrays are zeroed (keep the keys in your secret store, not in the arrays).
+is built and the given arrays are zeroed (keep the keys in your secret store, not in the arrays). An array therefore serves
+once: share one `SessionTicketConfig` object between servers and connectors, or read the key again for each. A key with 16
+zero bytes at its name, its AES key or its HMAC key (an array used before, or filled in part) is refused with
+`TlsException.Config`, and so is a list in which two keys have the same name (the first 16 bytes), of which the second
+would never decrypt a ticket.
 
 ### TrustConfig
 

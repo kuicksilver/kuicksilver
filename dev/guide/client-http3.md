@@ -161,14 +161,14 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   all its connections, then 10 s each for SETTINGS and the CONNECT's answer per try, up to five tries. Later requests skip the endpoints
   marked broken, below;
   `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A WebTransport session's setup has the same budget
-  ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/docs/spec/endpoint-selection.md#budgets)). TLS and the request still name the origin, and the certificate is
+  ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/endpoint-selection.md#budgets)). TLS and the request still name the origin, and the certificate is
   checked against the origin's name whatever the record says; a QUIC endpoint that fails while its TCP side works is
   marked broken like an alternative (`httpsRecordUsed` and `altSvcMarkedBroken` report both). An endpoint reached over
   QUIC alone (`no-default-alpn`, or `H3Only`) that fails is marked only once another way served the same call (the next
   endpoint or the origin), and not for a TargetName that did not resolve, a transient refusal, a refused request, one
   stream's error, a close after GOAWAY or SETTINGS without Extended CONNECT, nor under the origin's own name and port; a marked one is skipped, or tried last when the request has no other way (every endpoint has `ech`;
   in `H3Only` too, the origin over HTTP/3 is another way), and a pooled connection to it is used first. The address hints are not used; the `ech` parameter is
-  offered with `tls { ech { fromHttpsRecords } }` (on by default; without it a record that requires `ech` is skipped,
+  offered with `tls { ech { fromHttpsRecords } }` to a host without a `configLists` entry, which goes first (on by default; without it a record that requires `ech` is skipped,
   [Encrypted Client Hello](engine-tls.md#encrypted-client-hello-experimental)), and a malformed record makes the whole answer unusable (section 2.2);
 - `Preferred` and the hosts in `http3 { hints }` try the records' endpoints as `Auto` does and, when none can be
   reached, race HTTP/3 to the origin as without records; `H3Only` and WebTransport sessions try only the endpoints whose
@@ -255,7 +255,9 @@ The first alternative marked broken on a network is one Warn line of the engine'
 (<reason>); using TCP for <backoff>. See response.kuicksilverDiagnostics`; a network change arms it again. A server that refuses the QUIC setup with
 `CONNECTION_REFUSED` (it is in `Drain`, stopping, or its accept queue is full: RFC 9000 section 5.2.2) has not shown the
 alternative broken: that call falls back to TCP once (`fallback = Refused`), the alternative stays cached and
-unmarked (RFC 7838 sections 2.2 and 3), and the next call tries HTTP/3 again. Any other close of the setup by the
+unmarked (RFC 7838 sections 2.2 and 3), and the next call tries HTTP/3 again. `INVALID_TOKEN` counts the same: the server
+could not open the token of a Retry, because another instance behind the name sent that Retry or the server restarted since
+(RFC 9000 section 8.1.2), and the next connection starts without it. Any other close of the setup by the
 server still marks it broken. Likewise a connection the server closes with H3_NO_ERROR after it sent GOAWAY (a graceful
 stop whose grace period ended with requests still open: RFC 9114 section 5.2) ended in order: a request in flight on it
 falls back to TCP when it may (idempotent, before its response), and the alternative is not marked broken; a close
@@ -447,7 +449,7 @@ What does not survive a network change: HTTP/1.1 and HTTP/2 run over TCP, which 
 HTTP/1.1 and HTTP/2; a call on such a connection fails and the application repeats it. The extra connections a
 server's WebTransport session limit makes (beyond the pooled one) do not follow the network either.
 
-The Compose Multiplatform demo, [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/c4cbac4748f0199347853e41b3bac077cc0d6e6f/samples/compose-demo/README.md) (Android and iOS, not
+The Compose Multiplatform demo, [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/compose-demo/README.md) (Android and iOS, not
 published), shows both sides: a download over HTTP/3 with `followDefaultNetwork` and the same download over OkHttp
 (Android) or CIO and Darwin (iOS), while Wi-Fi is turned off, with the `connectionMigrated` events, an optional resume of
 the TCP download with `Range`, and the limits of such a comparison on an emulator.

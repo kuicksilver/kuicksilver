@@ -413,7 +413,7 @@
      "heading": "§2.2, §2.4, §3; RFC 9000 §5.2.2, §10.2.3, §20.1 — CONNECTION_REFUSED is no broken alternative",
      "status": "✅",
      "since": "0.3.0",
-     "summary": "A QUIC setup the server refuses with CONNECTION_REFUSED falls back to HTTP/1.1 for that call only and leaves the alternative cached and unmarked."
+     "summary": "A QUIC setup the server refuses with CONNECTION_REFUSED falls back to HTTP/1.1 for that call only and leaves the alternative cached and unmarked; INVALID_TOKEN counts the same."
     },
     {
      "anchor": "s2-4-close-after-goaway",
@@ -1331,6 +1331,12 @@
       },
       {
        "name": "ProtocolDiagnosticsTest.connectionRefusedIsTransient",
+       "files": [
+        "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ProtocolDiagnosticsTest.kt"
+       ]
+      },
+      {
+       "name": "ProtocolDiagnosticsTest.invalidTokenIsTransient",
        "files": [
         "kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ProtocolDiagnosticsTest.kt"
        ]
@@ -3495,6 +3501,24 @@
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathTest.kt"
        ]
+      },
+      {
+       "name": "PathValidationOrderTest.everyOrderHoldsTheValidationInvariants",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathValidationOrderTest.kt"
+       ]
+      },
+      {
+       "name": "SimulatorTest.aLostPathChallengeDoesNotEndTheTransferAfterARebind",
+       "files": [
+        "kuicksilver-testing/src/commonTest/kotlin/io/kuicksilver/testing/SimulatorTest.kt"
+       ]
+      },
+      {
+       "name": "SimulatorTest.rebindUnderRandomLossFinishes",
+       "files": [
+        "kuicksilver-testing/src/commonTest/kotlin/io/kuicksilver/testing/SimulatorTest.kt"
+       ]
       }
      ],
      "verify": [],
@@ -3548,6 +3572,12 @@
       }
      ],
      "tests": [
+      {
+       "name": "HandshakeRebindGapsTest.aFlightTheSecondAddressesBudgetHoldsLeavesWithItsNextInitial",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/HandshakeRebindGapsTest.kt"
+       ]
+      },
       {
        "name": "PathTest.forgedInitialFromThirdAddressDoesNotMovePath",
        "files": [
@@ -3887,6 +3917,36 @@
        "name": "aNewClientAddressTakesTheLocalAddressItsDatagramReached",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathTest.kt"
+       ]
+      },
+      {
+       "name": "aConnectionOpenedWithAnUnknownDestinationLearnsIt",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathTest.kt"
+       ]
+      },
+      {
+       "name": "aChallengeOnAPathWithoutALocalAddressIsAnsweredFromWhereItArrived",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathTest.kt"
+       ]
+      },
+      {
+       "name": "negative_aForgedOrRepeatedOneRttDatagramDoesNotTeachTheLocalAddress",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PathTest.kt"
+       ]
+      },
+      {
+       "name": "LocalAddressTest.aPathOnThePreferredAddressShowsThatAddress",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/LocalAddressTest.kt"
+       ]
+      },
+      {
+       "name": "LocalAddressTest.aPathOnThePreferredAddressDoesNotInheritTheReportedAddress",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/LocalAddressTest.kt"
        ]
       },
       {

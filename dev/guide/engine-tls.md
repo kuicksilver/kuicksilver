@@ -85,8 +85,9 @@ label that is not all digits. An internationalized name is written as its A-labe
 `bücher.example`, as IDNA's ToASCII or `idn2` gives it): a non-ASCII pattern is refused, as the TLS layer refuses a
 non-ASCII host, and an `xn--` label must be valid Punycode. The host is the request URL's: the pins of every pattern
 that matches it count, and one match is enough. A host no pattern matches has no pins; once any pin is configured, a
-request whose host the TLS layer cannot take as a name (`127.1`, `2130706433`, an IPv6 zone) fails with
-`TlsException.Config` rather than going unpinned. A `*` anywhere else or in front of an IP literal, a `sha1/` pin (use the
+request whose host the TLS layer cannot take as a name (`127.1`, `2130706433`, a name with `_`) fails with
+`TlsException.Config` rather than going unpinned. An IPv6 address with a zone (`[fe80::1%25en0]`) meets the pins of the
+address, `fe80::1`; a pattern has no zone. A `*` anywhere else or in front of an IP literal, a `sha1/` pin (use the
 `sha256/` pin of the same key) or a pin that is not 32 bytes fails when the client is built.
 
 **When no pin matches**, the handshake fails with `TlsException.Verify` whose `reason` is `VerifyReason.PinMismatch`;
@@ -376,7 +377,9 @@ protocol, and the `Alt-Svc` its TCP responses carry leads to a QUIC endpoint tha
 function: it may look the identity up (a cache, a store); on QUIC it runs off the connection's loop while that handshake
 waits, and a handshake that times out meanwhile cancels it. On QUIC it runs for each new connection's ClientHello, before
 the client's address is validated (as RFC 9001 section 4.3 notes, a server that parses the ClientHello to decide can
-require a Retry first): keep it cheap, or let `http3 { endpoint { admission } }` ask unvalidated clients for a Retry. A ClientHello without a server name (a client that connected
+require a Retry first): keep it cheap, or let `http3 { endpoint { admission } }` ask unvalidated clients for a Retry. The name comes in lower case and
+without a final dot however the client wrote it (RFC 6066 section 3: "DNS hostnames are case-insensitive"), so compare it
+with lower-case names. A ClientHello without a server name (a client that connected
 to an address) reaches it with `serverName == null`, and `null` from it then means the connector's own identity
 (`defaultIdentity`). An answer's `alpn` restricts its name: without one the name gets every protocol of the connector;
 with one TCP negotiates from that list without `h3` (which identifies HTTP/3 over QUIC only, RFC 9114 section 3.1; a list
@@ -449,11 +452,12 @@ The engine offers Encrypted Client Hello (RFC 9849) on every `https://` connecti
 the network names only the configuration's `public_name`, and the origin's name travels encrypted. Where the
 configuration comes from, for each connection:
 
-1. the `ech` parameter of the HTTPS record whose endpoint the connection goes to (RFC 9848), when `network { httpsRecords }`
+1. `tls { ech { configLists } }` for the request's host, given out of band (keys compared as host names: case and a trailing dot
+   do not matter; two keys for one host, an IP address, and a key no request's host can equal, fail the engine's creation);
+2. else the `ech` parameter of the HTTPS record whose endpoint the connection goes to (RFC 9848), when it holds an ECHConfig this
+   client can use, `network { httpsRecords }`
    looks records up (in every discovery mode, and for WebTransport sessions) and `tls { ech { fromHttpsRecords } }` is on (the default; it does nothing
    while `httpsRecords` is `Off`, the default);
-2. else `tls { ech { configLists } }` for the request's host, given out of band (keys compared as host names: case, a trailing dot
-   and IPv6 brackets do not matter, and two keys for one host fail the engine's creation);
 3. else none, and the connection sends GREASE ECH (`tls { ech { grease } }`, on by default, RFC 9849 section 6.2.1), so that it
    looks like one with ECH.
 
@@ -469,18 +473,34 @@ val client =
     }
 ```
 
+- **Your entry goes first.** Whoever forges an unprotected DNS answer can put a key of its own into the record's `ech` and
+  read the origin's name (RFC 9849 section 10.2). An entry protects the name against that: the host is offered the entry at every
+  endpoint, and its records' `ech` keys are not used (which endpoints there are, and whether the request may fall back to the
+  origin, the records still say). A host without an entry has only its records' `ech`, which is as trustworthy as the
+  resolver they come from: use a protected one (`Exchange(secure = true)`), or turn the records' `ech` off for the whole
+  client with `tls { ech { fromHttpsRecords = false } }`, which leaves hosts without an entry without ECH.
+- **Keep an entry up to date**, or leave it out where the records are enough. An outdated entry costs one more connection for each new connection to the host, as long as the
+  server still has a certificate for the entry's `public_name`: it answers with its current configurations, or
+  says that it has no ECH any more (next point). Without such a certificate the connection fails, as RFC 9849 section 6.1.6
+  requires, also when the record's `ech` would have served: it is not tried instead.
 - **Rejection.** A server that cannot decrypt the configuration (it rotated its keys) answers with its retry
   configurations after the client authenticated it for the `public_name`: the engine retries once, on a new connection
   to the addresses the request already resolved (over HTTP/3 the same address; over TCP the race of those addresses
   again), with them (RFC 9849 section 6.1.6), or without ECH when the server sent none, or none of a version this client
-  supports ("securely disabled"). Retry configurations of the supported version of which none is usable fail the
+  supports ("securely disabled"; the record's `ech` is not tried in between when the offer was your entry). Retry configurations of the supported version of which none is usable fail the
   request instead: never a retry with the name in the clear. A retry that is rejected again fails the request with
   `TlsException.EchRejected` in its causes. No request is processed on a rejected connection: a 0-RTT request the server
-  ignored there is sent again on the retry. Retry configurations are used for that retry only, never stored.
+  ignored there is sent again on the retry. Retry configurations are used for that retry only, never stored. The QUIC and
+  TCP sides of a race to one endpoint share the retry; a side whose own rejection brought retry configurations uses them
+  also when the other side's disabled ECH. What one endpoint answered does not hold for another (the next record's, an
+  alternative service and the origin behind it): the connection to that one offers the configuration again.
 - **SVCB-reliant.** When every endpoint of the origin's HTTPS records has an `ech` parameter, the request never falls back
   to a connection without it: not to the origin's own address, not to the endpoint an AliasMode chain appends, not to an
   `Alt-Svc` alternative whose own records have none (RFC 9848 sections 5.1 and 6); when no endpoint can be reached the
-  request fails. With ECH from the records the engine also sends no ClientHello before the records resolved (section 5.3),
+  request fails. That holds whether or not this client can use the `ech` values. Every endpoint means every one the
+  request's protocols fit: records of which none does (only `h3` with HTTP/3 off) are as none, whatever `ech` they have
+  (RFC 9460 section 8), and the request goes to the origin; in a build without ECH (a system OpenSSL),
+  which is not ECH-capable, the records' `ech` is ignored and the request falls back as without it. With ECH from the records the engine also sends no ClientHello before the records resolved (section 5.3),
   within the connect timeout: `httpsRecordWait` does not apply then. A request that an open connection takes needs no
   ClientHello and does not wait for them.
 - **0-RTT.** With `http3 { earlyData { enabled } }` the early data goes under the inner ClientHello's session. A server that rejects ECH
@@ -504,12 +524,18 @@ val client =
   after the server securely disabled ECH included; other hosts keep TLS 1.2.
 - **Unusable configurations.** A `configLists` entry with no ECHConfig this build can use, or any entry in a build without
   ECH (a system OpenSSL), fails the engine's creation with `IllegalArgumentException` (two different messages): a list
-  given for a host never turns into GREASE with the host's name in the clear. The engine builds each entry's client
+  given for a host never turns into GREASE with the host's name in the clear. So does a key no request's host can equal,
+  with the reason: one with a port, a scheme, a path, a wildcard or a space, an empty one, a Unicode name (the engine takes
+  a host only as its A-label, `xn--...`); and so does an IP address, since a ClientHello names no address (RFC 6066 section 3) and there is nothing to hide. `proxies { tls { ech { configLists } } }` is held to the same rules. The engine builds each entry's client
   configuration when it is created, for that check: a `TlsException.Config` from that build becomes the entry's
   `IllegalArgumentException`, whose message names the host. An HTTPS record's `ech` with nothing usable
-  is different: that connection sends GREASE, as RFC 9849 section 6.1 allows ("If no compatible configuration is found,
-  then the client SHOULD proceed as described in Section 6.2"); a record whose `mandatory` names `ech` is skipped then,
-  since it must not be reached without ECH (RFC 9848 section 5).
+  is different: with a `configLists` entry for the host it changes nothing, the entry is offered. Without an entry the endpoint is left
+  out when another of the records has an `ech` this client can use, also one for a protocol the request does not use (`h2`
+  for `H3Only` or a WebTransport session), and when none has, the connection sends
+  GREASE, as RFC 9849 section 6.1 allows ("If no compatible configuration is found, then the client SHOULD proceed as
+  described in Section 6.2"); a record whose `mandatory` names `ech` is skipped then: without an entry it must not be
+  reached (RFC 9848 section 5), and with one its endpoint is left out too, though the entry could be offered there; the
+  request goes to the next endpoint or the origin, with the entry.
 - **What it does not hide.** The DNS queries for the origin's records and addresses (protect them with DNS over HTTPS),
   the server's address, and the traffic's sizes and timing.
 

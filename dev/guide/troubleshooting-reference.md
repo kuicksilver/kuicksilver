@@ -124,9 +124,10 @@ The client's per-host pins are checked when they are added (`add`) and when the 
 - "<block> cannot be combined with trust = <trust>": pins never sit on `TrustConfig.Tofu` or `TrustConfig.Custom`
   (also inside `ExpectedName`), which decide alone (ADR-0011).
 
-With pins configured, a request whose host the TLS layer cannot take as a server name (`https://127.1/`, `2130706433`, an
-IPv6 zone, a non-ASCII host) fails with `TlsException.Config` ("invalid host name …" and the like) before it connects:
-pins fail closed, never open.
+With pins configured, a request whose host the TLS layer cannot take as a server name (`https://127.1/`, `2130706433`, a
+name with `_`) fails with `TlsException.Config` ("invalid host name …" and the like) instead of going unpinned: pins fail
+closed, never open. (A non-ASCII host is refused with an `IOException` with or without pins.) The zone of an IPv6 address
+does not count: `https://[fe80::1%25en0]/` meets the pins of `fe80::1`.
 
 ### `TrustConfig.fromPemFile` refuses the file
 
@@ -267,7 +268,7 @@ when a call that could have used HTTP/3 went over TCP; `null` when it went over 
 | `UdpUnreachable` | not produced in 0.3.0; a blocked UDP port shows as `HandshakeTimeout` |
 | `QuicUnavailable` | this host's UDP socket cannot set Don't Fragment, so QUIC is not used: [QUIC is not used without Don't Fragment](troubleshooting-platforms.md#quic-is-not-used-dontfragmentunavailable) |
 | `H3NotReady` | TCP won the race before HTTP/3 answered; not a failure, the QUIC setup goes on |
-| `Refused` | the server closed the connection during setup without a TLS alert, or version negotiation failed. CONNECTION_REFUSED (0x2: the server is draining, stopping or its accept queue is full); transient, the next call tries HTTP/3 again ([refusals](troubleshooting-connections.md#connections-are-refused-or-dropped)). Any other code marks the alternative broken |
+| `Refused` | the server closed the connection during setup without a TLS alert, or version negotiation failed. CONNECTION_REFUSED (0x2: the server is draining, stopping or its accept queue is full) and INVALID_TOKEN (0xb: another instance sent the Retry) are transient, the next call tries HTTP/3 again ([refusals](troubleshooting-connections.md#connections-are-refused-or-dropped)). Any other code marks the alternative broken |
 | `TlsFailure` | a TLS alert or a local verification failure in the QUIC handshake: [certificate errors](troubleshooting-connections.md#the-handshake-fails-with-a-certificate-error), [ALPN mismatch](troubleshooting-connections.md#the-handshake-fails-with-an-alpn-mismatch) |
 | `Http3Error` | the HTTP/3 connection failed as a whole: an HTTP/3 or QPACK error, a stateless reset, an idle timeout, no viable path |
 | `ZeroRttRejected` | the server rejected 0-RTT: [0-RTT is rejected](troubleshooting-connections.md#0-rtt-is-rejected) |
@@ -461,7 +462,8 @@ offers only `http/1.1` again, as in 0.2; report the server's behaviour (with the
   `transfer-encoding` or `connection`, an uppercase field name, a content-length that does not match the body). Fix the
   server; the engine does not accept such responses over HTTP/2.
 - `Http2Exception.FieldSectionTooLarge`: the response's header fields exceed `http2 { settings { maxFieldSectionSize } }`
-  (64 KiB); raise it only for a server you trust.
+  (64 KiB); raise it only for a server you trust. When its message names the request, the request's fields
+  exceed what the server allows, and it was not sent.
 - `Http2Exception.ConnectionClosed` mentioning PING: `pingInterval` is set and the server did not answer a PING within
   it; raise the interval or leave it at `null` (no PINGs, the default).
 
