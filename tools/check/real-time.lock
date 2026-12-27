@@ -181,7 +181,6 @@ poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/CancelledFlu
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/DatagramApiTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ErrorModelTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/LocalAddressTest.kt	3
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/MigrationApiTest.kt	4
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/MigrationHandoverTest.kt	3
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NegotiatedVersionTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NetworkMigratorTest.kt	3

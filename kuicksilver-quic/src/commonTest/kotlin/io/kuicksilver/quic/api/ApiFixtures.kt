@@ -27,6 +27,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.yield
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Two endpoints over an in-memory datagram pair (all platforms). */
 @OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
@@ -161,6 +163,13 @@ internal suspend fun awaitSpareConnectionId(c: io.kuicksilver.quic.QuicConnectio
         while (!c.core.cids.hasSparePeerForTest || c.core.state != io.kuicksilver.quic.ConnectionState.Confirmed) kotlinx.coroutines.yield()
     }
 }
+
+/**
+ * How long the validation of a new path lasts without an answer (RFC 9000 section 8.2.4): three times the PTO of a path with no
+ * RTT sample, kInitialRtt + 4 x kInitialRtt / 2 (RFC 9002 section 6.2.2) and the peer's max_ack_delay of 25 ms. In virtual time
+ * over a [MemoryNetwork] the PTO of the current path, whose round trip takes no time, is the smaller one.
+ */
+internal val newPathValidationTimeout: Duration = (333.milliseconds * 3 + 25.milliseconds) * 3
 
 /** Until nothing [loop]'s connections sent waits for an answer: no datagram or loss timer flushes the loop meanwhile. */
 internal suspend fun awaitSettled(loop: EndpointLoop) {
