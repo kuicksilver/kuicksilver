@@ -25,6 +25,9 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -48,6 +51,13 @@ internal class TlsVersionRelay private constructor(
 
     /** The same of the server's engine. */
     suspend fun serverSaid(): String = withTimeout(20.seconds) { server.await() }
+
+    private val marks = MutableStateFlow(0)
+
+    /** Returns once [count] octets of the value [MARK], which no head holds, came from the server's engine. */
+    suspend fun awaitMarksOfServer(count: Int) {
+        withTimeout(20.seconds) { marks.first { it >= count } }
+    }
 
     /** One half: a raw session over [socket]. */
     private class Half(
@@ -91,8 +101,11 @@ internal class TlsVersionRelay private constructor(
             }
         }
 
-        /** Hands every byte to [other]; how this half ended. */
-        suspend fun pumpTo(other: Half): String {
+        /** Hands every byte to [other], and shows it to [seen] first; how this half ended. */
+        suspend fun pumpTo(
+            other: Half,
+            seen: (ByteArray, Int) -> Unit = { _, _ -> },
+        ): String {
             val plain = ByteArray(16 * 1024)
             while (true) {
                 val n =
@@ -104,6 +117,7 @@ internal class TlsVersionRelay private constructor(
                     }
                 drain()
                 if (n > 0) {
+                    seen(plain, n)
                     other.write(plain, n)
                 } else if (n == -KslConst.EOF) {
                     return CLOSE_NOTIFY
@@ -141,6 +155,9 @@ internal class TlsVersionRelay private constructor(
     }
 
     companion object {
+        /** What a test's payload is made of to be told from everything else ([awaitMarksOfServer]). */
+        const val MARK: Byte = -0x5b
+
         private const val CLOSE_NOTIFY = "close_notify"
         private const val NOTHING = "nothing"
 
@@ -217,7 +234,7 @@ internal class TlsVersionRelay private constructor(
                     runCatching { toServer.end(word) }
                 }
                 launch {
-                    val word = toServer.pumpTo(toClient)
+                    val word = toServer.pumpTo(toClient) { b, n -> marks.update { it + (0 until n).count { i -> b[i] == MARK } } }
                     server.complete(word)
                     runCatching { toClient.end(word) }
                 }

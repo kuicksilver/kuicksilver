@@ -69,6 +69,9 @@ import io.ktor.server.websocket.WebSockets as ServerWebSockets
 import io.ktor.server.websocket.webSocket as serverWebSocket
 import io.kuicksilver.ktor.client.Kuicksilver as KuicksilverClient
 
+/** Half a WebSocket frame's payload, in octets. */
+private const val HALF = 50
+
 /**
  * A message the application cut, between our two engines over TLS 1.3 and TLS 1.2: the side that cut it ends TLS with an error
  * alert or, where OpenSSL has none to send (a TLS 1.3 client, a TLS 1.2 server), with close_notify (RFC 9846 section 6.1), and
@@ -225,9 +228,13 @@ class CutMessageOverTlsTest {
 
     @Test fun negative_aCutHttp2RequestFailsAtTheServer() = cutRequest(length = null, h2 = true)
 
-    /** A handler that answers a WebSocket's handshake, writes half a frame and fails. */
+    /**
+     * A handler that answers a WebSocket's handshake, writes half a frame and fails once [arrived] returned: what the engine has not
+     * sent by then would be dropped, on a slow host the answer to the handshake too.
+     */
     private class HalfAFrame(
         private val key: String,
+        private val arrived: suspend () -> Unit,
     ) : OutgoingContent.ProtocolUpgrade() {
         override val headers: Headers =
             Headers.build {
@@ -242,16 +249,27 @@ class CutMessageOverTlsTest {
             engineContext: CoroutineContext,
             userContext: CoroutineContext,
         ): Job {
-            output.writeFully(byteArrayOf(0x82.toByte(), 100) + ByteArray(50)) // a final binary frame of 100 bytes
+            // a final binary frame of 100 bytes
+            output.writeFully(byteArrayOf(0x82.toByte(), 100) + ByteArray(HALF) { TlsVersionRelay.MARK })
             output.flush()
+            arrived()
             throw IOException("the session failed inside its frame")
         }
     }
 
-    @Test fun negative_aWebSocketCutInsideAFrameFailsAtTheClient() =
+    @Test fun negative_aWebSocketCutInsideAFrameFailsAtTheClient() {
+        val relays = versions.associateWith { CompletableDeferred<TlsVersionRelay>() }
+        var calls = 0
         overEachVersion(module = {
-            routing { get("/ws") { call.respond(HalfAFrame(assertNotNull(call.request.header(HttpHeaders.SecWebSocketKey)))) } }
+            routing {
+                get("/ws") {
+                    val relay = relays.getValue(versions[calls++]).await()
+                    val key = assertNotNull(call.request.header(HttpHeaders.SecWebSocketKey))
+                    call.respond(HalfAFrame(key) { relay.awaitMarksOfServer(HALF) })
+                }
+            }
         }) { client, url, relay, version ->
+            relays.getValue(version).complete(relay)
             val session = CompletableDeferred<Job>()
             val failure =
                 runCatching {
@@ -271,6 +289,7 @@ class CutMessageOverTlsTest {
             )
             assertEquals(if (version == KslConst.TLS1_3) "alert 80" else "close_notify", relay.serverSaid())
         }
+    }
 
     /** [this] ends without a frame and without the peer's Close (RFC 6455 section 7.1.5: 1006, or no reason at all). */
     private suspend fun DefaultWebSocketSession.assertCut(version: Int) {
