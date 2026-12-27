@@ -39,6 +39,7 @@ import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitSendStopped
+import io.kuicksilver.testkit.steppedTest
 import io.kuicksilver.tls.TlsConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -160,8 +161,8 @@ class ServerWebSocketCloseOrderTest {
      * wait. Before, the HTTP/1.1 server's held end ignored the stop.
      */
     @Test fun negative_h1StopReleasesTheEndHeldForPongs() =
-        serverTest {
-            val (server, port) = tlsServer { routes() }
+        steppedTest {
+            val (server, port) = tlsServer(configure = { seamsForTest = seams }) { routes() }
             val selector = SelectorManager(Dispatchers.IO)
             var stopped = false
             try {
@@ -183,21 +184,19 @@ class ServerWebSocketCloseOrderTest {
                     while (tls.input.readLine(LineEnding.Lenient)!!.isNotEmpty()) continue
                     assertEquals(8, readServerFrame(tls.input), "the server's Close")
                     val end = async { runCatching { tls.input.discard() } }
-                    assertNull(withTimeoutOrNull(SLOW_CLIENT) { end.await() }, "the end is held: no close_notify yet")
-                    val started = TimeSource.Monotonic.markNow()
-                    val stop = launch(Dispatchers.IO) { server.stop(10_000, 20_000) }
-                    withTimeout(10.seconds) { end.await() }
-                    val took = started.elapsedNow()
+                    clock.awaitTimer(CLOSE_WAIT) // the end is held
+                    assertTrue(!end.isCompleted, "no close_notify yet")
+                    val stop = launch(Dispatchers.IO) { server.stopSuspend(10_000, 20_000) }
+                    end.await() // with all of the close wait to come: the clock stands still
                     assertNull(tls.input.closedCause, "the server's close_notify: the held end went in order")
-                    assertTrue(took < 3.seconds, "the server's end took $took after the stop, the close wait is 5 s")
                     tls.close()
                     socket.close()
-                    withTimeout(10.seconds) { stop.join() }
+                    pollsPass { stop.join() }
                     stopped = true
                 }
             } finally {
                 selector.close()
-                if (!stopped) server.stop(100, 500)
+                if (!stopped) pollsPass { server.stopSuspend(0, 0) }
             }
         }
 
@@ -863,6 +862,9 @@ class ServerWebSocketCloseOrderTest {
     private companion object {
         /** How long the slow clients hold their FIN back: a behaviour under test, not a wait. */
         val SLOW_CLIENT = 500.milliseconds
+
+        /** How long the server holds its end for Pongs. */
+        val CLOSE_WAIT = 5.seconds
 
         /** The server's wait for the client's close_notify in the TLS tests (its own is 3 s): the slow path, made long. */
         val PEER_WAIT = 30.seconds

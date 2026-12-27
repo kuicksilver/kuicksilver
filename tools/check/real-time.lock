@@ -67,7 +67,7 @@ clock kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/S
 clock kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/ServerH3Test.kt	2
 clock kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/ServerObservabilityTest.kt	3
 clock kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/ServerStopReleaseTest.kt	2
-clock kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/ServerWebSocketCloseOrderTest.kt	7
+clock kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/ServerWebSocketCloseOrderTest.kt	6
 clock kuicksilver-ktor-server/src/commonTest/kotlin/io/kuicksilver/ktor/server/ServerWebSocketH2Test.kt	2
 clock kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/StopWithPooledClientsJvmTest.kt	1
 clock kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/browser/ChromeWebTransportTest.kt	2

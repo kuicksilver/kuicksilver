@@ -8,9 +8,12 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.engine.connector
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.path
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
@@ -23,12 +26,16 @@ import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.network.http1.PeerTruncation
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.SteppedTestScope
+import io.kuicksilver.testkit.steppedTest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,18 +59,23 @@ class ServerH1BodyTest {
         idleSeconds: Int = 1,
         configure: KuicksilverApplicationEngine.Configuration.() -> Unit = {},
         log: CapturedLog? = null,
+        stepped: SteppedTestScope? = null,
         module: Application.() -> Unit,
         block: suspend (Int) -> Unit,
     ) {
         val server =
             kuicksilverServer(log, configure = {
                 configure()
+                seamsForTest = stepped?.seams
                 tcp { idleTimeout = idleSeconds.seconds }
                 connector {
                     host = "127.0.0.1"
                     port = 0
                 }
-            }, module = module)
+            }) {
+                intercept(ApplicationCallPipeline.Setup) { if (call.request.path() == "/body") reached.send(Unit) }
+                module()
+            }
         server.startSuspend(false)
         try {
             block(
@@ -73,17 +85,31 @@ class ServerH1BodyTest {
                     .port,
             )
         } finally {
-            server.stop(100, 500)
+            if (stepped == null) server.stopSuspend(100, 500) else stepped.pollsPass { server.stopSuspend(0, 0) }
         }
     }
 
     private val stalledPost = "POST /body HTTP/1.1\r\nHost: s\r\nContent-Length: 100\r\n\r\n0123456789"
 
+    /** A request to `/body` reached its handler. */
+    private val reached = Channel<Unit>(Channel.UNLIMITED)
+
+    /**
+     * What [call] returns, which sends [stalledPost]: once that is with its handler, the clock moves by what the server's deadline
+     * for the body, 1 s, has left.
+     */
+    private suspend fun SteppedTestScope.timedOut(call: suspend () -> String): String {
+        val answer = async { call() }
+        reached.receive()
+        val moves = launch { while (true) clock.advanceOverSeveral(clock.awaitTimerWithin(1.seconds)) }
+        return answer.await().also { moves.cancel() }
+    }
+
     /** The 408 has a fixed body: the exception's message ("No byte of the request body for 1s") is not sent. */
     @Test fun negative_bodyTimeout408HasAFixedBody() =
-        serverTest {
-            plainServer(module = { routing { post("/body") { call.respondText(call.receiveText()) } } }) { port ->
-                val r = withTimeout(10.seconds) { rawHttp(port, stalledPost, tls = null) }
+        steppedTest {
+            plainServer(stepped = this, module = { routing { post("/body") { call.respondText(call.receiveText()) } } }) { port ->
+                val r = timedOut { rawHttp(port, stalledPost, tls = null) }
                 assertTrue(r.startsWith("HTTP/1.1 408 "), r)
                 assertEquals("Request Timeout", r.substringAfter("\r\n\r\n"), r)
                 assertTrue(r.contains("\r\nConnection: close\r\n"), r)
@@ -92,8 +118,8 @@ class ServerH1BodyTest {
 
     /** An application that catches the failed read and answers 500 itself keeps its 500. */
     @Test fun applicationsOwn500AfterABodyTimeoutStays() =
-        serverTest {
-            plainServer(module = {
+        steppedTest {
+            plainServer(stepped = this, module = {
                 routing {
                     post("/body") {
                         try {
@@ -105,7 +131,7 @@ class ServerH1BodyTest {
                     }
                 }
             }) { port ->
-                val r = withTimeout(10.seconds) { rawHttp(port, stalledPost, tls = null) }
+                val r = timedOut { rawHttp(port, stalledPost, tls = null) }
                 assertTrue(r.startsWith("HTTP/1.1 500 "), r)
                 assertEquals("app", r.substringAfter("\r\n\r\n"), r)
             }
@@ -113,14 +139,14 @@ class ServerH1BodyTest {
 
     /** StatusPages runs first: its answer to the failed read stays, a 500 included. */
     @Test fun statusPagesAnswerToABodyTimeoutStays() =
-        serverTest {
-            plainServer(module = {
+        steppedTest {
+            plainServer(stepped = this, module = {
                 install(StatusPages) {
                     exception<Throwable> { call, _ -> call.respondText("pages", status = HttpStatusCode.InternalServerError) }
                 }
                 routing { post("/body") { call.respondText(call.receiveText()) } }
             }) { port ->
-                val r = withTimeout(10.seconds) { rawHttp(port, stalledPost, tls = null) }
+                val r = timedOut { rawHttp(port, stalledPost, tls = null) }
                 assertTrue(r.startsWith("HTTP/1.1 500 "), r)
                 assertEquals("pages", r.substringAfter("\r\n\r\n"), r)
             }
@@ -133,15 +159,15 @@ class ServerH1BodyTest {
      * earlier handler can no longer wait for the later one's timeout: it fails right away.
      */
     @Test fun negative_earlierPipelinedRequestsOwn500IsNotRelabelled() =
-        serverTest {
+        steppedTest {
             val log = CapturedLog()
-            plainServer(log = log, module = {
+            plainServer(log = log, stepped = this, module = {
                 routing {
                     get("/first") { error("the first request fails on its own") }
                     post("/body") { call.receiveText() }
                 }
             }) { port ->
-                val r = withTimeout(10.seconds) { rawHttp(port, "GET /first HTTP/1.1\r\nHost: s\r\n\r\n" + stalledPost, tls = null) }
+                val r = timedOut { rawHttp(port, "GET /first HTTP/1.1\r\nHost: s\r\n\r\n" + stalledPost, tls = null) }
                 assertTrue(r.startsWith("HTTP/1.1 500 "), r)
                 assertTrue(r.contains("HTTP/1.1 408 "), r)
                 log.assertLogged("ERROR", "Unhandled: GET - /first", "the first request fails on its own")
