@@ -118,7 +118,11 @@ internal val GET = listOf(":method" to "GET", ":scheme" to "https", ":authority"
 
 internal val POST = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/")
 
-/** In virtual time: what needs no timer is done within this. Below every timer of QUIC and HTTP/3 (max_ack_delay is 25 ms). */
+/**
+ * In virtual time: what needs no timer is done within this. Below the timers a wait could hide behind: a delayed
+ * acknowledgment (25 ms), a first probe timeout (999 ms), every deadline of HTTP/3. Not below all of them: on a path without
+ * delay the loss delay is 1 ms (RFC 9002 section 6.1.2, kGranularity) and a probe timeout with an RTT sample little more.
+ */
 internal val PROMPT = kotlin.time.Duration.parse("5ms")
 
 /**
@@ -203,4 +207,21 @@ internal suspend fun awaitNoEndedDrainer(
         }
     kotlinx.coroutines.withTimeoutOrNull(kotlin.time.Duration.parse("10s")) { while (held() != null) kotlinx.coroutines.yield() }
         ?: kotlin.test.fail("the server's drainers still hold ${held()} after its readers ended")
+}
+
+/**
+ * What [send] gives the network for [to] arrives back to back once it returned, in the order sent: a stream's last bytes and
+ * the CONNECTION_CLOSE after them, say, before the receiver's application runs.
+ */
+internal suspend fun io.kuicksilver.http3.QuicPair.inOneBatch(
+    to: io.ktor.network.sockets.InetSocketAddress,
+    send: suspend () -> Unit,
+) {
+    val held =
+        ArrayList<Triple<io.ktor.network.sockets.InetSocketAddress, io.ktor.network.sockets.InetSocketAddress, ByteArray>>()
+    net.drop = { from, dest, bytes -> dest == to && held.add(Triple(from, dest, bytes)) }
+    send()
+    net.drop = null
+    kotlin.test.assertTrue(held.size > 1, "the bytes and the close are in ${held.size} datagram(s)")
+    for ((from, dest, bytes) in held) net.deliver(from, dest, bytes)
 }

@@ -19,6 +19,7 @@ import io.kuicksilver.http3.qpack.QpackError
 import io.kuicksilver.http3.qpack.entrySize
 import io.kuicksilver.io.keptCancellation
 import io.kuicksilver.quic.Initiator
+import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.receiveAborted
 import io.kuicksilver.quic.receivedAll
@@ -237,7 +238,7 @@ internal suspend fun H3Session.pumpBody(
         // body then fails with the connection's reason, which is what the reader needs, not the pump's own cancellation
         if (closed.isCompleted) {
             val reason = closed.getCompleted()
-            out.cancel(reason)
+            if (tunnel || abandoned?.tunnel == true) out.lose(reason) else out.cancel(reason)
             settleFailed(trailers, reason)
         } else {
             // kept: the pump's own cancellation is a JobCancellationException, which ktor-io drops outside the coroutines
@@ -304,6 +305,10 @@ internal suspend fun H3Session.pumpBody(
             out.closedCause != null
         ) {
             runCatching { st.stopSending(if (isServer) Http3ErrorCode.NO_ERROR else Http3ErrorCode.REQUEST_CANCELLED) }
+        } else if ((tunnel || abandoned?.tunnel == true) && H3Session.transportCause(e) is QuicException.ConnectionLost) {
+            // what came before the loss is whole capsules or WebSocket frames, often the peer's reason for leaving
+            // (a WT_CLOSE_SESSION, a Close frame) in the packet before its CONNECTION_CLOSE: the reader still gets it
+            out.lose(mapped)
         } else {
             out.cancel(mapped)
         }

@@ -22,6 +22,7 @@ import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.awaitOutputStopped
+import io.kuicksilver.http3.runtime.inOneBatch
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
 import io.kuicksilver.http3.runtime.readVarInt
 import io.kuicksilver.http3.useScoped
@@ -505,6 +506,25 @@ class WebTransportCloseTest {
         }
 
     /**
+     * The same from a peer that sends no FIN before its CONNECTION_CLOSE: the capsule came whole and before the connection
+     * was lost, so the session ends with it (draft-ietf-webtrans-http3-16 section 6), not with (0, "").
+     */
+    @Test fun closeCapsuleWithoutFinRightBeforeConnectionCloseKeepsItsCode() =
+        virtualTest {
+            QuicPair.open(H3Fixtures.quic).useScoped { q ->
+                val r = rawSession(q)
+                q.inOneBatch(q.server.localAddress) {
+                    r.connect.output.writeFully(r.raw.data(capsule(0x2843, closeValue(7, "bye".encodeToByteArray()))))
+                    r.connect.output.flush()
+                    r.raw.quic.close(Http3ErrorCode.NO_ERROR, "")
+                }
+                val seen = withTimeout(PROMPT) { r.server.closed.await() }
+                assertEquals(7L to "bye", seen.code to seen.reason, "closed with $seen")
+                assertNull(seen.cause)
+            }
+        }
+
+    /**
      * The capsule readers of a session run late (a loaded host, a paused VM): the grace that readers of the peer's streams
      * get once the connection is lost (`H3Session.DRAIN_GRACE`) is over before they reach the WT_CLOSE_SESSION that arrived
      * ahead of the CONNECTION_CLOSE. They wait for nothing but the stream's input and each other, so the grace is not
@@ -514,8 +534,8 @@ class WebTransportCloseTest {
     @Test fun negative_closeCapsuleReadAfterTheDrainGraceKeepsItsCode() = virtualTest { closeCapsuleReadAfterTheGrace(fin = true) }
 
     /**
-     * The same with the CONNECT stream cut short: the capsule came, its FIN did not. The stream's own reader is under the
-     * grace then (its message can no longer complete); the capsule it handed on before the grace ran out is still read.
+     * The same with the CONNECT stream cut short: the capsule came, its FIN did not. The stream's own reader ends with the
+     * lost connection then, and the capsule it took before that is still read.
      */
     @Test fun negative_closeCapsuleWithoutFinReadAfterTheDrainGraceKeepsItsCode() =
         virtualTest {
@@ -524,7 +544,7 @@ class WebTransportCloseTest {
             )
         }
 
-    private suspend fun VirtualTestScope.closeCapsuleReadAfterTheGrace(fin: Boolean) {
+    private suspend fun closeCapsuleReadAfterTheGrace(fin: Boolean) {
         QuicPair.open(H3Fixtures.quic).useScoped { q ->
             val r = rawSession(q)
             val session = r.serverConnection.session
@@ -551,10 +571,7 @@ class WebTransportCloseTest {
             if (fin) r.connect.output.flushAndClose() else r.connect.output.flush()
             r.raw.quic.close(Http3ErrorCode.NO_ERROR, "")
             q.net.drop = null
-            for ((from, to, bytes) in held) {
-                q.net.deliver(from, to, bytes)
-                if (!fin) pass(1.milliseconds) // the stream's own reader hands the capsule on before the connection is lost
-            }
+            for ((from, to, bytes) in held) q.net.deliver(from, to, bytes)
             val seen = withTimeout(PROMPT) { r.server.closed.await() }
             assertEquals(7L to "bye", seen.code to seen.reason, "closed with $seen")
             assertNull(seen.cause)
