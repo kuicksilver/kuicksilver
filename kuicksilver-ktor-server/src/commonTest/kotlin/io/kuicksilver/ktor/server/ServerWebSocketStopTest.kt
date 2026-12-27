@@ -284,6 +284,8 @@ class ServerWebSocketStopTest {
                         peer.input.cancel()
                         clock.advanceOverSeveral(grace - asked.elapsedNow())
                         pollsPass { stop.join() }
+                        val more = asked.elapsedNow() - grace // only polls pass
+                        assertTrue(more < 1.seconds, "$protocol: the stop took $more after its grace period")
                         stopped = true
                         if (forced) assertTrue(server.engine.stopWasForcedForTest, "$protocol: the handler ended by itself")
                     }
