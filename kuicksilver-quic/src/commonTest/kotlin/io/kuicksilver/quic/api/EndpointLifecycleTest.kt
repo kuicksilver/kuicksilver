@@ -79,7 +79,6 @@ class EndpointLifecycleTest {
                     // a cancelled connect leaves nothing behind; the connection closes (one closing period, 3 PTO) instead of retrying until the handshake timeout
                     val loop = p.client as EndpointLoop
                     val job = launch { p.client.connect(p.server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build()) }
-                    // until the loop has the connection (a fixed wait raced the loop's thread taking it), read on the loop
                     awaitUntil("the loop has the connection", 10.seconds) { loop.core.connectionCount == 1 }
                     val closing = 333.milliseconds * 3 * 3 // 3 x PTO, with no RTT sample (RFC 9002 section 6.2.2)
                     job.cancel()
@@ -188,10 +187,12 @@ class EndpointLifecycleTest {
                     val job = launch { runCatching { p.client.connect(p.server.localAddress, config) } }
                     v.entered.await() // the handshake waits for the verdict
                     assertTrue(!v.ended.isCompleted)
+                    val from = elapsed
                     job.cancel()
                     job.join()
                     val end = withTimeoutOrNull(10.seconds) { v.ended.await() }
                     assertIs<CancellationException>(end, "the verifier of a connection that ended keeps running")
+                    assertEquals(from, elapsed, "cancelled at once, not when the closing period ends")
                 }
             }
         }
@@ -214,6 +215,7 @@ class EndpointLifecycleTest {
                     assertTrue(v.entered.isCompleted, "the handshake reached the verifier")
                     val end = withTimeoutOrNull(10.seconds) { v.ended.await() }
                     assertIs<CancellationException>(end, "the verifier of a handshake that timed out keeps running")
+                    assertEquals(1.seconds, elapsed - from, "cancelled at once, not when the closing period ends")
                 }
             }
         }

@@ -6929,6 +6929,8 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.SocketLostTest.negative_
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.SocketLostTest.negative_serverSocketLossStillEndsTheServerEndpoint
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.SocketLostTest.socketLostBeforeConfirmationEndsTheConnectionAtOnce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StalledStreamTest.aTinySendBufferStillCarriesAStream
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StalledStreamTest.aTinySendBufferStillCarriesAStreamOnRealThreads
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StalledStreamTest.aWakeUpBeforeTheWriterWaitsIsKept
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StalledStreamTest.negative_manyStalledStreamsDoNotStallTheOthers
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StalledStreamTest.negative_oneStalledStreamDoesNotStallTheOthers
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamBridgeTest.cancelledFlushLosesNoBytes

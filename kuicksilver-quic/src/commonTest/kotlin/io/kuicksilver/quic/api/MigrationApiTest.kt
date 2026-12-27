@@ -11,6 +11,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.CoreFixtures
+import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.MemoryDatagramIo
@@ -33,6 +34,8 @@ import io.kuicksilver.testkit.VirtualTestScope
 import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -463,17 +466,23 @@ class MigrationApiTest {
                 withTimeout(30.seconds) {
                     // a socket handed to addPath is either adopted by a path or closed, never leaked
                     val (c, s) = p.connect()
-                    val cancelled = p.net.open(InetSocketAddress("10.0.0.3", 3001))
-                    val job = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { c.addPath(cancelled) }
-                    job.cancel()
-                    job.join()
-                    assertTrue(
-                        cancelled.closed ||
-                            c.paths.any {
-                                it.localAddress == cancelled.localAddress
-                            },
-                        "a cancelled addPath closed the socket or adopted it",
-                    )
+                    // cancelled before the loop took the socket, and once the path has it, on the way back to the caller
+                    for ((i, adopted) in listOf(false, true).withIndex()) {
+                        val io = p.net.open(InetSocketAddress("10.0.0.3", 3010 + i))
+                        lateinit var job: Job
+                        val cancelling =
+                            object : DatagramIo by io {
+                                override val capabilities get() = io.capabilities.also { if (adopted) job.cancel() }
+                            }
+                        // unconfined: the loop is on another dispatcher for it, as for an application
+                        job = launch(Dispatchers.Unconfined, CoroutineStart.LAZY) { c.addPath(cancelling) }
+                        job.start()
+                        if (!adopted) job.cancel()
+                        job.join()
+                        assertTrue(job.isCancelled, "adopted=$adopted: addPath was cancelled")
+                        assertTrue(io.closed, "adopted=$adopted: the socket is closed")
+                        assertEquals(1, c.paths.size, "adopted=$adopted: no path is left of it")
+                    }
                     c.close(0, "done")
                     withTimeout(5.seconds) { c.closed.await() }
                     val late = p.net.open(InetSocketAddress("10.0.0.3", 3002))
