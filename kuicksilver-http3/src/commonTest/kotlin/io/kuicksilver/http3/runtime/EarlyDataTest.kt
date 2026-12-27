@@ -28,7 +28,10 @@ import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.runtime.QuicStreamLimits
+import io.kuicksilver.testkit.beforeNextLook
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.KslQuicCrypto
+import io.kuicksilver.tls.RuntimeSeams
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
@@ -39,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -48,6 +52,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,6 +63,12 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+
+/** The whole of a test that goes through several of the server's probe timeouts or connections. */
+private val WHOLE = 3.seconds
+
+/** The time the critical streams get in the tests of that deadline. */
+private val CRITICAL_DEADLINE = 200.milliseconds
 
 /** HTTP/3 over 0-RTT (RFC 8470, RFC 9114 section 7.2.4.2, ADR-0015): early safe requests, gated unsafe ones, 425 and replay. */
 @OptIn(ExperimentalKuicksilverApi::class, ExperimentalAtomicApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
@@ -71,6 +82,8 @@ class EarlyDataTest {
     )
 
     private class Fixture(
+        /** The test's virtual time: both endpoints, the sessions, the network and the server's handlers run in it. */
+        seams: RuntimeSeams,
         policy: Http3EarlyDataPolicy,
         private val clientSettings: Http3Settings = Http3Settings.Default,
         /** Handles the server's CONNECT requests instead of the echo (which reads the body first). */
@@ -79,7 +92,7 @@ class EarlyDataTest {
         private val clientQlog: io.kuicksilver.quic.QlogSink? = null,
         settings: Http3Settings.Builder.() -> Unit = {},
     ) : AutoCloseable {
-        val net = MemoryNet()
+        val net = MemoryNet(seams)
         private val a = net.open(InetSocketAddress("10.0.0.1", 1111))
         private val b = net.open(InetSocketAddress("10.0.0.2", 443))
 
@@ -94,7 +107,7 @@ class EarlyDataTest {
 
         // accept()/acceptRequest() end with an exception when the endpoint or a connection closes: on Kotlin/Native an
         // unhandled one would end the test process
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> })
+        val scope = CoroutineScope(seams + SupervisorJob() + seams.dispatcher + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> })
         lateinit var server: Http3Endpoint
         lateinit var client: Http3Endpoint
         val serverSettings: Http3Settings =
@@ -207,8 +220,8 @@ class EarlyDataTest {
      * keys) that now sends 0, while the same settings accept it.
      */
     @Test fun h3DatagramChangeInvalidatesEarlyData(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(PROMPT) {
                 for ((resumerDatagrams, expected) in listOf(true to true, false to false)) {
                     assertEquals(
                         expected,
@@ -231,8 +244,8 @@ class EarlyDataTest {
      * PRIORITY_UPDATE and GOAWAY frames of a long connection are not kept for its whole life.
      */
     @Test fun negative_acceptedZeroRttReleasesTheEarlyControlCopy(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(PROMPT) {
                 val accepted =
                     earlyAcceptedAfterResuming(issuer = http3Settings {}, resumer = http3Settings {}) { c, _ ->
                         awaitCondition("the early control copy released") {
@@ -278,12 +291,17 @@ class EarlyDataTest {
         /** Runs once the early request was answered, with the client connection and the resuming server's connections. */
         after: suspend (Http3Connection, () -> List<Http3Connection>) -> Unit = { _, _ -> },
     ): Boolean? {
-        val net = MemoryNet()
+        val seams = currentCoroutineContext()[RuntimeSeams]
+        val net = MemoryNet(seams)
         val a = net.open(InetSocketAddress("10.0.0.1", 1111))
         clientIo(a)
         val b1 = net.open(InetSocketAddress("10.0.0.2", 443))
         val b2 = net.open(InetSocketAddress("10.0.0.3", 443))
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> })
+        val scope =
+            CoroutineScope(
+                (seams ?: EmptyCoroutineContext) + SupervisorJob() + (seams?.dispatcher ?: Dispatchers.Default) +
+                    kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> },
+            )
 
         suspend fun server(
             io: io.kuicksilver.quic.DatagramIo,
@@ -399,10 +417,10 @@ class EarlyDataTest {
      * (the streams are opened again under the new parameters), or the connection ends before the server's answer.
      */
     @Test fun negative_zeroRttIsNotHeldToTheCriticalStreamsDeadline(): Unit =
-        runBlocking {
+        virtualTest {
             H3Session.criticalStreamsDeadlineForTest = kotlin.time.Duration.ZERO
             try {
-                withTimeout(30.seconds) {
+                withTimeout(PROMPT) {
                     assertEquals(
                         true,
                         earlyAcceptedAfterResuming(issuer = http3Settings {}, resumer = http3Settings {}, earlyRequest = true),
@@ -425,11 +443,11 @@ class EarlyDataTest {
                                 // the network drops the server's packets meanwhile: its answer has not arrived
                                 assertFalse(c.quic.isHandshakeComplete, "the server's answer arrived")
                                 c.close() // before the server's answer
-                                ended.complete(withTimeout(10.seconds) { c.closed.await() })
+                                ended.complete(withTimeout(PROMPT) { c.closed.await() })
                             },
                         )
                     assertNull(answer)
-                    val end = withTimeout(10.seconds) { ended.await() }
+                    val end = withTimeout(PROMPT) { ended.await() }
                     assertFalse(
                         end is io.kuicksilver.http3.Http3Exception.Protocol &&
                             end.h3Code == io.kuicksilver.http3.Http3ErrorCode.GENERAL_PROTOCOL_ERROR,
@@ -449,14 +467,14 @@ class EarlyDataTest {
      * H3_GENERAL_PROTOCOL_ERROR; before, its third open waited until the connection ended.
      */
     @Test fun negative_rejectionWithFewerUniStreamsDuringTheAttemptGetsTheDeadline(): Unit =
-        runBlocking {
-            H3Session.criticalStreamsDeadlineForTest = 200.milliseconds
+        virtualTest {
+            H3Session.criticalStreamsDeadlineForTest = CRITICAL_DEADLINE
             try {
                 // connectEarly returns once the SETTINGS went out, so here it throws the connection's error; before, it
                 // waited until the connection ended
                 val e =
                     assertFailsWith<io.kuicksilver.http3.Http3Exception.Protocol> {
-                        withTimeout(10.seconds) {
+                        withTimeout(WHOLE) {
                             earlyAcceptedAfterResuming(
                                 issuer = http3Settings {},
                                 resumer = http3Settings {},
@@ -474,6 +492,7 @@ class EarlyDataTest {
                         }
                     }
                 assertEquals(io.kuicksilver.http3.Http3ErrorCode.GENERAL_PROTOCOL_ERROR, e.h3Code)
+                assertTrue(elapsed in CRITICAL_DEADLINE..CRITICAL_DEADLINE + PROMPT, "at the deadline: $elapsed")
             } finally {
                 H3Session.criticalStreamsDeadlineForTest = null
             }
@@ -487,12 +506,12 @@ class EarlyDataTest {
      * gets the deadline.
      */
     @Test fun negative_answerBetweenTheDeadlineReadsStillGetsTheDeadline(): Unit =
-        runBlocking {
-            H3Session.criticalStreamsDeadlineForTest = 200.milliseconds
+        virtualTest {
+            H3Session.criticalStreamsDeadlineForTest = CRITICAL_DEADLINE
             try {
                 val e =
                     assertFailsWith<io.kuicksilver.http3.Http3Exception.Protocol> {
-                        withTimeout(10.seconds) {
+                        withTimeout(WHOLE) {
                             earlyAcceptedAfterResuming(
                                 issuer = http3Settings {},
                                 resumer = http3Settings {},
@@ -506,6 +525,7 @@ class EarlyDataTest {
                         }
                     }
                 assertEquals(io.kuicksilver.http3.Http3ErrorCode.GENERAL_PROTOCOL_ERROR, e.h3Code)
+                assertTrue(elapsed in CRITICAL_DEADLINE..CRITICAL_DEADLINE + PROMPT, "at the deadline: $elapsed")
             } finally {
                 H3Session.criticalStreamsDeadlineForTest = null
             }
@@ -517,17 +537,21 @@ class EarlyDataTest {
      * section 9.2.2), once, and the caller gets the answer. The server sees the request exactly once.
      */
     @Test fun earlyRequestIsSentAgainAfterRejection(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(FIRST_PTO + PROMPT) {
                 val seen = AtomicInt(0)
+                var sentAgain = 0
                 val accepted =
                     earlyAcceptedAfterResuming(
                         issuer = http3Settings {},
                         resumer = http3Settings { h3Datagram = false },
                         earlyRequest = true,
                         resumerRequests = seen,
-                    )
+                        // the server's flight is lost, so the request leaves in 0-RTT and the rejection comes after it
+                        beforeRequest = { _, _ -> beforeNextLook() },
+                    ) { c, _ -> sentAgain = withContext(c.session.dispatcher) { c.session.earlyRejectedRetries } }
                 assertEquals(false, accepted)
+                assertEquals(1, sentAgain, "the client sent the lost request again")
                 assertEquals(1, seen.load())
             }
         }
@@ -539,9 +563,9 @@ class EarlyDataTest {
      * the network holds back here.
      */
     @Test fun clientSendsSettingsIn0Rtt(): Unit =
-        runBlocking {
-            Fixture(Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
-                withTimeout(30.seconds) {
+        virtualTest {
+            Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
+                withTimeout(FIRST_PTO + PROMPT) {
                     f.start()
                     f.warmUp()
                     val clientAddr = InetSocketAddress("10.0.0.1", 1111)
@@ -549,10 +573,10 @@ class EarlyDataTest {
                     f.net.drop = { _, to, _ -> holding.load() == 1 && to == clientAddr }
                     val before = f.accepted.size
                     val c = f.client.connectEarly(f.server.localAddress, H3Fixtures.client())
-                    while (f.accepted.size == before) kotlinx.coroutines.yield() // accepted in 0-RTT
+                    awaitCondition("a connection accepted in 0-RTT") { f.accepted.size > before }
                     val s = f.accepted.last()
                     // a bound, not a wait: the client's handshake cannot complete while the network holds its flight back
-                    val got = withTimeoutOrNull(10.seconds) { s.session.peerSettings.first { it != null } }
+                    val got = withTimeoutOrNull(PROMPT) { s.session.peerSettings.first { it != null } }
                     assertTrue(got != null, "the client's SETTINGS did not arrive while its handshake waited")
                     assertEquals(false, c.quic.isHandshakeComplete, "the client's SETTINGS went out before its handshake completed")
                     holding.store(0)
@@ -573,8 +597,8 @@ class EarlyDataTest {
      * that is sent again reuses its stream ID, review 2026-10-28 H3C-1), and both dynamic tables work on the connection.
      */
     @Test fun rejectedZeroRttReopensTheControlAndQpackStreams(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(PROMPT) {
                 val seen = AtomicInt(0)
                 val dynamic = http3Settings { qpack { enableDynamicTable() } }
                 val headers = Http3Headers.of("x-session-detail" to "a value worth putting into the dynamic table")
@@ -716,8 +740,8 @@ class EarlyDataTest {
      * H3_INTERNAL_ERROR).
      */
     @Test fun aRejectionNotedAsTheFirstAttemptEndsLeavesTheStreamsToTheNextOne(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(FIRST_PTO + PROMPT) {
                 val hold = AtomicInt(1)
                 val superseded = AtomicInt(0)
                 val endedIn0Rtt = AtomicInt(0) // 1: the first attempt ended in 0-RTT, 2: after the handshake
@@ -740,7 +764,7 @@ class EarlyDataTest {
                                     // recorded, asserted after the run: a throw here would surface as an H3_INTERNAL_ERROR
                                     endedIn0Rtt.store(if (session.quic.isHandshakeComplete) 2 else 1)
                                     hold.store(0) // the server's flight comes, and its control stream with it
-                                    while (!session.zeroRttRejectionNotedForTest) kotlinx.coroutines.yield()
+                                    awaitCondition("the rejection noted", FIRST_PTO * 2) { session.zeroRttRejectionNotedForTest }
                                     if (session.criticalGen != gen) superseded.incrementAndFetch()
                                 }
                             }
@@ -778,8 +802,8 @@ class EarlyDataTest {
      * stream is closed at any point, this MUST be treated as a connection error of type H3_CLOSED_CRITICAL_STREAM").
      */
     @Test fun liveCriticalStreamsSurviveARejectionNotedWhileTheyAreSetUp(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(PROMPT) {
                 val attempts = AtomicInt(0)
                 val accepted =
                     earlyAcceptedAfterResuming(
@@ -795,7 +819,7 @@ class EarlyDataTest {
 
                                     H3Session.AttemptStep.ControlWritten -> {
                                         // the server's control stream is taken meanwhile, and the rejection noted
-                                        while (!session.zeroRttRejectionNotedForTest) kotlinx.coroutines.yield()
+                                        awaitCondition("the rejection noted", FIRST_PTO * 2) { session.zeroRttRejectionNotedForTest }
                                     }
 
                                     else -> {}
@@ -819,8 +843,8 @@ class EarlyDataTest {
      * one set of critical streams.
      */
     @Test fun anAttemptTheRejectionInterruptsIsMadeAgain(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(FIRST_PTO + PROMPT) {
                 val attempts = AtomicInt(0)
                 // the server's packets are dropped, so the client stays in 0-RTT, until its first attempt opened its streams
                 val hold = AtomicInt(1)
@@ -860,8 +884,8 @@ class EarlyDataTest {
      * of the dropped streams still go quietly: they name early requests the server never saw).
      */
     @Test fun negative_encoderInstructionsForADroppedGenerationFailTheConnection(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(FIRST_PTO + PROMPT) {
                 val hold = AtomicInt(1)
                 val accepted =
                     earlyAcceptedAfterResuming(
@@ -892,7 +916,7 @@ class EarlyDataTest {
                                 )
                             }
                         }
-                        val e = withTimeout(10.seconds) { session.closed.await() }
+                        val e = withTimeout(PROMPT) { session.closed.await() }
                         val p = kotlin.test.assertIs<io.kuicksilver.http3.Http3Exception.Protocol>(e)
                         assertEquals(io.kuicksilver.http3.Http3ErrorCode.INTERNAL_ERROR, p.h3Code, "$e")
                     }
@@ -906,8 +930,8 @@ class EarlyDataTest {
      * request now).
      */
     @Test fun controlFramesOfTheDroppedControlStreamAreSentAgainWhenStillWanted(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(FIRST_PTO + PROMPT) {
                 val accepted =
                     earlyAcceptedAfterResuming(
                         issuer = http3Settings {},
@@ -942,8 +966,8 @@ class EarlyDataTest {
      * instead of retrying at once, so the session's only thread stays free, and it ends once the connection does.
      */
     @Test fun aControlWriteInTheRejectionWindowWaitsInsteadOfSpinning(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(FIRST_PTO + PROMPT) {
                 val reached = kotlinx.coroutines.CompletableDeferred<Unit>()
                 val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
                 val conn = kotlin.concurrent.atomics.AtomicReference<Http3Connection?>(null)
@@ -981,8 +1005,8 @@ class EarlyDataTest {
                                     }
                                 }
                             }
-                        while (c.session.criticalWriteFailuresForTest.load() == 0) kotlinx.coroutines.yield() // it met the dropped stream
-                        withTimeout(5.seconds) { withContext(c.session.dispatcher) { kotlinx.coroutines.yield() } }
+                        awaitCondition("the write meeting the dropped stream") { c.session.criticalWriteFailuresForTest.load() > 0 }
+                        beforeNextLook()
                         assertEquals(0, retries.load(), "it retried on the failed stream instead of waiting for the handshake's end")
                         assertTrue(!write.isCompleted, "it waits for the handshake's end")
                         // the connection ends; its close waits behind the stalled flush, which reports the rejection and the
@@ -990,7 +1014,7 @@ class EarlyDataTest {
                         // ends with the connection instead of waiting for streams that never come
                         c.quic.close()
                         gate.complete(Unit)
-                        withTimeout(10.seconds) { write.join() }
+                        withTimeout(PROMPT) { write.join() }
                         assertEquals(1, retries.load(), "one try for the new control stream, after the handshake's end")
                     },
                 ) { _, _ -> }
@@ -1003,8 +1027,8 @@ class EarlyDataTest {
      * session's dispatcher first (the hook fails the call otherwise).
      */
     @Test fun rejectionBookkeepingRunsOnTheSessionDispatcher(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(PROMPT) {
                 val accepted =
                     earlyAcceptedAfterResuming(
                         issuer = http3Settings {},
@@ -1026,10 +1050,10 @@ class EarlyDataTest {
      * its qlog trace as `http:parameters_restored` (draft-ietf-quic-qlog-h3-events-04).
      */
     @Test fun storedSettingsAreLoggedAsRestored(): Unit =
-        runBlocking {
+        virtualTest {
             val sink = MemoryQlogSink()
-            Fixture(Http3EarlyDataPolicy.WaitForHandshake(), clientQlog = sink) { maxFieldSectionSize = 1_000 }.use { f ->
-                withTimeout(20.seconds) {
+            Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake(), clientQlog = sink) { maxFieldSectionSize = 1_000 }.use { f ->
+                withTimeout(PROMPT) {
                     f.start()
                     f.warmUp()
                     val c = f.client.connectEarly(f.server.localAddress, H3Fixtures.client())
@@ -1059,9 +1083,9 @@ class EarlyDataTest {
      * the server's SETTINGS of the new connection arrived, and one within it is answered.
      */
     @Test fun storedSettingsBindTheZeroRttRequests(): Unit =
-        runBlocking {
-            Fixture(Http3EarlyDataPolicy.WaitForHandshake()) { maxFieldSectionSize = 1_000 }.use { f ->
-                withTimeout(20.seconds) {
+        virtualTest {
+            Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake()) { maxFieldSectionSize = 1_000 }.use { f ->
+                withTimeout(ROUND_TRIP + PROMPT) {
                     f.start()
                     f.warmUp()
                     f.net.delay = 50.milliseconds
@@ -1096,9 +1120,9 @@ class EarlyDataTest {
      * the default holds, no limit. They are held back here after the handshake.
      */
     @Test fun negative_storedSettingsStopBindingWithTheRejection(): Unit =
-        runBlocking {
+        virtualTest {
             for (accept in listOf(true, false)) {
-                withTimeout(30.seconds) {
+                withTimeout(WHOLE) {
                     val issuer = http3Settings { maxFieldSectionSize = 1_000 }
                     val settingsMayApply = CompletableDeferred<Unit>()
 
@@ -1138,15 +1162,15 @@ class EarlyDataTest {
      * than its ticket context says (a test hook); ours never does.
      */
     @Test fun negative_settingsIncompatibleWithTheStoredOnesAreSettingsError(): Unit =
-        runBlocking {
+        virtualTest {
             val changes =
                 listOf<(List<Pair<Long, Long>>) -> List<Pair<Long, Long>>>(
                     { l -> l.map { if (it.first == maxField) it.first to 500L else it } },
                     { l -> l.filter { it.first != maxField } },
                 )
             for (change in changes) {
-                Fixture(Http3EarlyDataPolicy.WaitForHandshake()) { maxFieldSectionSize = 1_000 }.use { f ->
-                    withTimeout(20.seconds) {
+                Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake()) { maxFieldSectionSize = 1_000 }.use { f ->
+                    withTimeout(PROMPT) {
                         f.start()
                         f.warmUp()
                     }
@@ -1156,7 +1180,7 @@ class EarlyDataTest {
                         // which then fails with the connection error itself; otherwise the connection ends with it. Any other
                         // end (a rejected 0-RTT, a transport failure on a loaded host) fails here with what it was
                         val end: Throwable =
-                            withTimeout(20.seconds) {
+                            withTimeout(PROMPT) {
                                 try {
                                     val c = f.client.connectEarly(f.server.localAddress, H3Fixtures.client())
                                     // a rejected 0-RTT would leave the connection healthy and closed never complete:
@@ -1190,7 +1214,7 @@ class EarlyDataTest {
      * of type QPACK_DECODER_STREAM_ERROR, not the H3_SETTINGS_ERROR of RFC 9114 section 7.2.4.2 (before 0.3.0).
      */
     @Test fun negative_qpackCapacityChangedAfter0RttIsDecoderStreamError(): Unit =
-        runBlocking {
+        virtualTest {
             val capacity = io.kuicksilver.http3.frame.SettingsId.QPACK_MAX_TABLE_CAPACITY
             val changes =
                 listOf<(List<Pair<Long, Long>>) -> List<Pair<Long, Long>>>(
@@ -1198,15 +1222,15 @@ class EarlyDataTest {
                     { l -> l.filter { it.first != capacity } },
                 )
             for (change in changes) {
-                Fixture(Http3EarlyDataPolicy.WaitForHandshake()) { qpack { enableDynamicTable() } }.use { f ->
-                    withTimeout(20.seconds) {
+                Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake()) { qpack { enableDynamicTable() } }.use { f ->
+                    withTimeout(PROMPT) {
                         f.start()
                         f.warmUp()
                     }
                     H3Session.createdForTest = { if (it.isServer) it.ourSettingsForTest = change }
                     try {
                         val end: Throwable =
-                            withTimeout(20.seconds) {
+                            withTimeout(PROMPT) {
                                 try {
                                     val c = f.client.connectEarly(f.server.localAddress, H3Fixtures.client())
                                     if (runCatching { c.quic.awaitHandshake() }.isSuccess) {
@@ -1241,7 +1265,7 @@ class EarlyDataTest {
      * sends a lower SETTINGS_WT_INITIAL_MAX_DATA, or omits it.
      */
     @Test fun negative_webTransportFlowControlLoweredAfter0RttIsSettingsError(): Unit =
-        runBlocking {
+        virtualTest {
             val data = io.kuicksilver.http3.frame.SettingsId.WT_INITIAL_MAX_DATA
             val draft16 = { l: List<Pair<Long, Long>> -> l.filter { it.first != io.kuicksilver.http3.frame.SettingsId.WT_ENABLED_DRAFT17 } }
             val changes =
@@ -1250,18 +1274,18 @@ class EarlyDataTest {
                     { l -> draft16(l).filter { it.first != data } },
                 )
             for (change in changes) {
-                Fixture(Http3EarlyDataPolicy.WaitForHandshake()) {
+                Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake()) {
                     enableConnectProtocol = true
                     webTransport { enabled = true }
                 }.use { f ->
-                    withTimeout(20.seconds) {
+                    withTimeout(PROMPT) {
                         f.start()
                         f.warmUp()
                     }
                     H3Session.createdForTest = { if (it.isServer) it.ourSettingsForTest = change }
                     try {
                         val end: Throwable =
-                            withTimeout(20.seconds) {
+                            withTimeout(PROMPT) {
                                 try {
                                     val c = f.client.connectEarly(f.server.localAddress, H3Fixtures.client())
                                     if (runCatching { c.quic.awaitHandshake() }.isSuccess) {
@@ -1292,7 +1316,7 @@ class EarlyDataTest {
      * value is the one used.
      */
     @Test fun webTransportSettingsChangedAfter0RttAreTakenAsSentInDraft17(): Unit =
-        runBlocking {
+        virtualTest {
             val data = io.kuicksilver.http3.frame.SettingsId.WT_INITIAL_MAX_DATA
             val changes =
                 listOf<Pair<(List<Pair<Long, Long>>) -> List<Pair<Long, Long>>, Long?>>(
@@ -1300,17 +1324,17 @@ class EarlyDataTest {
                     { l: List<Pair<Long, Long>> -> l.filter { it.first != data } } to null,
                 )
             for ((change, expected) in changes) {
-                Fixture(Http3EarlyDataPolicy.WaitForHandshake()) {
+                Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake()) {
                     enableConnectProtocol = true
                     webTransport { enabled = true }
                 }.use { f ->
-                    withTimeout(20.seconds) {
+                    withTimeout(PROMPT) {
                         f.start()
                         f.warmUp()
                     }
                     H3Session.createdForTest = { if (it.isServer) it.ourSettingsForTest = change }
                     try {
-                        withTimeout(20.seconds) {
+                        withTimeout(PROMPT) {
                             val c = f.client.connectEarly(f.server.localAddress, H3Fixtures.client())
                             c.quic.awaitHandshake()
                             assertEquals(true, c.quic.earlyDataAccepted, "the server did not accept 0-RTT")
@@ -1334,8 +1358,8 @@ class EarlyDataTest {
      * one with the same values does.
      */
     @Test fun webTransportFlowControlChangeInvalidatesEarlyData(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(PROMPT) {
                 val issuer = io.kuicksilver.http3.webtransport.wtOn
                 val changed =
                     listOf<Http3Settings.Builder.() -> Unit>(
@@ -1357,9 +1381,9 @@ class EarlyDataTest {
      * once the early request was answered.
      */
     @Test fun negative_acceptedZeroRttLeavesNoHeaderState(): Unit =
-        runBlocking {
-            Fixture(Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
-                withTimeout(20.seconds) {
+        virtualTest {
+            Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
+                withTimeout(ROUND_TRIP + PROMPT) {
                     f.start()
                     f.warmUp()
                     f.net.delay = 50.milliseconds
@@ -1375,8 +1399,8 @@ class EarlyDataTest {
 
     /** Rejected 0-RTT: the early request's stream is dropped and sent again; nothing of its head stays held on either side. */
     @Test fun negative_rejectedZeroRttLeavesNoHeaderState(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(PROMPT) {
                 val accepted =
                     earlyAcceptedAfterResuming(
                         issuer = http3Settings {},
@@ -1396,9 +1420,9 @@ class EarlyDataTest {
      * request fails, and neither side keeps a reservation, a waiter or an armed deadline.
      */
     @Test fun negative_zeroRttLostBeforeTheAnswerLeavesNoHeaderState(): Unit =
-        runBlocking {
-            Fixture(Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
-                withTimeout(20.seconds) {
+        virtualTest {
+            Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
+                withTimeout(PROMPT) {
                     f.start()
                     f.warmUp()
                     // the warm-up's connection and requests are none of what follows
@@ -1407,7 +1431,7 @@ class EarlyDataTest {
                     f.net.drop = { _, to, _ -> to.port == 1111 } // nothing of the server reaches the client
                     val c = f.client.connectEarly(f.server.localAddress, H3Fixtures.client())
                     val call = async { runCatching { c.request(f.get(early = true)) } }
-                    awaitCondition("the server answering the early request", 15.seconds) { f.last?.early == true }
+                    awaitCondition("the server answering the early request") { f.last?.early == true }
                     assertEquals(warmed + 1, f.accepted.size, "the early request came on a connection of its own")
                     val server = f.accepted.last()
                     assertTrue(call.isActive, "the request still waits for its response head")
@@ -1425,9 +1449,9 @@ class EarlyDataTest {
         }
 
     @Test fun earlyGetIsAnsweredIn0Rtt(): Unit =
-        runBlocking {
-            Fixture(Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
-                withTimeout(20.seconds) {
+        virtualTest {
+            Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
+                withTimeout(FIRST_PTO + ROUND_TRIP + PROMPT) {
                     f.start()
                     f.warmUp()
                     f.net.delay = 50.milliseconds // a round trip the 0-RTT request can beat
@@ -1452,9 +1476,9 @@ class EarlyDataTest {
      * chance to go out in 0-RTT and waits. The server's own gate would hide a POST that did ([Fixture.heldEarly] counts it).
      */
     @Test fun unsafeRequestWaitsForHandshakeOnTheClient(): Unit =
-        runBlocking {
-            Fixture(Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
-                withTimeout(20.seconds) {
+        virtualTest {
+            Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
+                withTimeout(FIRST_PTO + PROMPT) {
                     f.start()
                     f.warmUp()
                     f.last = null // the warm-up's requests
@@ -1465,7 +1489,7 @@ class EarlyDataTest {
                     // the session takes both in this order: each starts on the session's dispatcher
                     val post = async(start = CoroutineStart.UNDISPATCHED) { c.request(f.post(early = true)) }
                     val get = async(start = CoroutineStart.UNDISPATCHED) { c.request(f.get(early = true)) }
-                    awaitCondition("the server answering the GET in 0-RTT", 15.seconds) {
+                    awaitCondition("the server answering the GET in 0-RTT") {
                         f.last?.let { it.method == "GET" && it.early } ==
                             true
                     }
@@ -1499,9 +1523,9 @@ class EarlyDataTest {
         }
 
     @Test fun negative_unsafeMethodNotProcessedInEarlyData(): Unit =
-        runBlocking {
-            Fixture(Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
-                withTimeout(20.seconds) {
+        virtualTest {
+            Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
+                withTimeout(WHOLE) {
                     f.start()
                     f.warmUp()
                     f.net.delay = 50.milliseconds
@@ -1548,7 +1572,7 @@ class EarlyDataTest {
                     val v = f.client.connectEarly(f.server.localAddress, H3Fixtures.client())
                     v.session.testSendUnsafeEarly = true
                     val pending = f.scope.launch { v.request(f.post()) }
-                    while (f.heldEarly < 2) kotlinx.coroutines.yield()
+                    awaitCondition("the replayed POST held", ROUND_TRIP) { f.heldEarly == 2 }
                     assertEquals(
                         true,
                         f.accepted
@@ -1613,22 +1637,22 @@ class EarlyDataTest {
     /** The server's WebTransport sessions are all gone and nothing waits in its fair queues. */
     private suspend fun assertNoWebTransportLeft(s: H3Session) {
         val left =
-            withTimeoutOrNull(5.seconds) {
-                while (withContext(s.dispatcher) { s.wtSessions.isNotEmpty() || !s.wtFairness.idleForTest }) kotlinx.coroutines.yield()
+            withTimeoutOrNull(ROUND_TRIP) {
+                while (withContext(s.dispatcher) { s.wtSessions.isNotEmpty() || !s.wtFairness.idleForTest }) beforeNextLook()
             }
         assertTrue(left != null, "a WebTransport session slot or a fair queue turn is left")
     }
 
     /** A WebTransport CONNECT that came in 0-RTT is held until the handshake completes, then admitted as usual. */
     @Test fun negative_webTransportConnectIn0RttWaitsForTheHandshake(): Unit =
-        runBlocking {
+        virtualTest {
             val ranAfterHandshake = kotlinx.coroutines.CompletableDeferred<Boolean>()
             val onConnect: suspend (io.kuicksilver.http3.Http3ServerRequest, Http3Connection) -> Unit = { r, c ->
                 ranAfterHandshake.complete(c.quic.isHandshakeComplete)
                 r.acceptWebTransport()
             }
-            Fixture(Http3EarlyDataPolicy.WaitForHandshake(), wtClient, onConnect, settings = wtServer).use { f ->
-                withTimeout(20.seconds) {
+            Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake(), wtClient, onConnect, settings = wtServer).use { f ->
+                withTimeout(FIRST_PTO + ROUND_TRIP * 3) {
                     f.start()
                     f.warmUp()
                     f.net.delay = 50.milliseconds
@@ -1657,14 +1681,14 @@ class EarlyDataTest {
      * slot is free again (with webTransportMaxSessions = 1 the client's CONNECT after the handshake is admitted).
      */
     @Test fun negative_webTransportConnectAnswered425LeavesNoSlot(): Unit =
-        runBlocking {
+        virtualTest {
             val seen = AtomicInt(0)
             val onConnect: suspend (io.kuicksilver.http3.Http3ServerRequest, Http3Connection) -> Unit = { r, _ ->
                 seen.incrementAndFetch()
                 r.acceptWebTransport()
             }
-            Fixture(Http3EarlyDataPolicy.Reject425(), wtClient, onConnect, settings = wtServer).use { f ->
-                withTimeout(20.seconds) {
+            Fixture(seams, Http3EarlyDataPolicy.Reject425(), wtClient, onConnect, settings = wtServer).use { f ->
+                withTimeout(ROUND_TRIP * 2 + PROMPT) {
                     f.start()
                     f.warmUp()
                     f.net.delay = 50.milliseconds
@@ -1692,20 +1716,20 @@ class EarlyDataTest {
      * application never sees it, and nothing of it stays.
      */
     @Test fun negative_webTransportConnectHeldWhenTheConnectionIsLostIsDropped(): Unit =
-        runBlocking {
+        virtualTest {
             val seen = AtomicInt(0)
             val onConnect: suspend (io.kuicksilver.http3.Http3ServerRequest, Http3Connection) -> Unit = { r, _ ->
                 seen.incrementAndFetch()
                 r.acceptWebTransport()
             }
-            Fixture(Http3EarlyDataPolicy.WaitForHandshake(), wtClient, onConnect, settings = wtServer).use { f ->
-                withTimeout(20.seconds) {
+            Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake(), wtClient, onConnect, settings = wtServer).use { f ->
+                withTimeout(ROUND_TRIP + PROMPT) {
                     f.start()
                     f.warmUp()
                     f.net.delay = 50.milliseconds
                     val c = f.connectEarly()
                     earlyWebTransportConnect(c)
-                    while (f.heldEarly < 1) kotlinx.coroutines.yield()
+                    awaitCondition("the CONNECT held", ROUND_TRIP) { f.heldEarly == 1 }
                     // the client's handshake never reaches the server, which then loses the connection
                     f.net.drop = { from, _, _ -> from.port == 1111 }
                     val server = f.accepted.last()
@@ -1724,8 +1748,8 @@ class EarlyDataTest {
      * client.
      */
     @Test fun negative_webTransportConnectInRejected0RttLeavesNothing(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(FIRST_PTO + PROMPT) {
                 val seen = AtomicInt(0)
                 var st: io.kuicksilver.quic.QuicStream? = null
                 val accepted =
@@ -1767,11 +1791,11 @@ class EarlyDataTest {
      * next to a safe one that runs at once.
      */
     @Test fun negative_everyUnsafeEarlyRequestIsGated(): Unit =
-        runBlocking {
+        virtualTest {
             for (policy in listOf(Http3EarlyDataPolicy.WaitForHandshake(), Http3EarlyDataPolicy.Reject425())) {
                 val waits = policy is Http3EarlyDataPolicy.WaitForHandshake
-                Fixture(policy).use { f ->
-                    withTimeout(20.seconds) {
+                Fixture(seams, policy).use { f ->
+                    withTimeout(FIRST_PTO + PROMPT) {
                         f.start()
                         f.warmUp()
                         f.last = null
@@ -1829,9 +1853,9 @@ class EarlyDataTest {
 
     /** The 425 this layer answers itself carries the server's own response fields (its `date`, RFC 9110 section 6.6.1). */
     @Test fun negative_the425CarriesTheServersOwnFields(): Unit =
-        runBlocking {
-            Fixture(Http3EarlyDataPolicy.Reject425(), wtClient, { r, _ -> r.acceptWebTransport() }, settings = wtServer).use { f ->
-                withTimeout(20.seconds) {
+        virtualTest {
+            Fixture(seams, Http3EarlyDataPolicy.Reject425(), wtClient, { r, _ -> r.acceptWebTransport() }, settings = wtServer).use { f ->
+                withTimeout(ROUND_TRIP + PROMPT) {
                     f.start()
                     f.server.serverHost = io.kuicksilver.http3.Http3ServerHost(ownResponseFields = { listOf("date" to "now") })
                     f.warmUp()
@@ -1848,9 +1872,9 @@ class EarlyDataTest {
         }
 
     @Test fun reject425PolicyAndOneRetry(): Unit =
-        runBlocking {
-            Fixture(Http3EarlyDataPolicy.Reject425()).use { f ->
-                withTimeout(20.seconds) {
+        virtualTest {
+            Fixture(seams, Http3EarlyDataPolicy.Reject425()).use { f ->
+                withTimeout(ROUND_TRIP * 2 + PROMPT) {
                     f.start()
                     f.warmUp()
                     f.net.delay = 50.milliseconds
@@ -1865,8 +1889,8 @@ class EarlyDataTest {
                     // the rejected request is forgotten too, not only the one that ran (its stream, PRIORITY_UPDATE routing)
                     val s = f.accepted.last().session
                     val left =
-                        withTimeoutOrNull(5.seconds) {
-                            while (withContext(s.dispatcher) { s.activeServerRequests.isNotEmpty() }) kotlinx.coroutines.yield()
+                        withTimeoutOrNull(ROUND_TRIP) {
+                            while (withContext(s.dispatcher) { s.activeServerRequests.isNotEmpty() }) beforeNextLook()
                         }
                     assertTrue(left != null, "a request the server answered with 425 is still registered")
                 }
@@ -1883,8 +1907,8 @@ class EarlyDataTest {
     @Test fun earlyRequestHoldsNoStreamCreditOnceAnsweredWhenRejected(): Unit = noCreditHeldAfterTheEarlyRequest(accept = false)
 
     private fun noCreditHeldAfterTheEarlyRequest(accept: Boolean) =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(PROMPT) {
                 val accepted =
                     earlyAcceptedAfterResuming(
                         issuer = http3Settings {},
@@ -1907,9 +1931,9 @@ class EarlyDataTest {
      * answer: the server's request ends (its answer fails), and nothing of it stays registered.
      */
     @Test fun earlyRequestEndsWhenTheConnectionIsLostBeforeTheAnswer(): Unit =
-        runBlocking {
-            Fixture(Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
-                withTimeout(20.seconds) {
+        virtualTest {
+            Fixture(seams, Http3EarlyDataPolicy.WaitForHandshake()).use { f ->
+                withTimeout(PROMPT) {
                     f.start()
                     f.warmUp()
                     val warmed = f.accepted.size
@@ -1921,7 +1945,7 @@ class EarlyDataTest {
                     c.close()
                     request.cancel()
                     val sc = f.accepted.last()
-                    withTimeout(10.seconds) { sc.closed.await() }
+                    withTimeout(PROMPT) { sc.closed.await() }
                     awaitCondition("the early request ending on the server") {
                         withContext(sc.session.dispatcher) { sc.session.activeServerRequests.isEmpty() }
                     }
@@ -1936,8 +1960,8 @@ class EarlyDataTest {
      * ended nothing waits or stays kept on either side.
      */
     private fun creditQueueAfter0Rtt(accept: Boolean) =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(PROMPT) {
                 val wt =
                     io.kuicksilver.http3.webtransport
                         .wtLimits(data = 4000)
@@ -1999,8 +2023,8 @@ class EarlyDataTest {
      * for meanwhile never comes to exist (no CONNECT goes in 0-RTT), so no credit queue, turn or session is left.
      */
     @Test fun negative_webTransportCreditQueueWhenLostBefore0RttAnswerLeavesNothing(): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+        virtualTest {
+            withTimeout(PROMPT) {
                 val wt =
                     io.kuicksilver.http3.webtransport
                         .wtLimits(data = 4000)

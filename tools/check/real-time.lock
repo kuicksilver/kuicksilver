@@ -116,7 +116,7 @@ poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/Con
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/BodyCancelTest.kt	1
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/ConnectionEndTest.kt	3
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/ConnectionTest.kt	2
-poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/EarlyDataTest.kt	10
+poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/EarlyDataTest.kt	2
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/HandOffCancellationTest.kt	1
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RawPeer.kt	1
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WebTransportFlowControlTest.kt	2

@@ -61,9 +61,6 @@ private val FALLBACK = H3Session.GOAWAY_CLOSE_FALLBACK
 /** A header deadline after GOAWAY below [Http3Settings.maxHeaderBlockTime], which has the same default and starts earlier. */
 private val HEAD_DEADLINE = 5.seconds
 
-/** RFC 9000 section 18.2: the default max_ack_delay. */
-private val MAX_ACK_DELAY = 25.milliseconds
-
 /** 4 MiB over a path without delay. */
 private val TRANSFER = 500.milliseconds
 

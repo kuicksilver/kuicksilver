@@ -121,6 +121,18 @@ internal val POST = listOf(":method" to "POST", ":scheme" to "https", ":authorit
 /** In virtual time: what needs no timer is done within this. Below every timer of QUIC and HTTP/3 (max_ack_delay is 25 ms). */
 internal val PROMPT = kotlin.time.Duration.parse("5ms")
 
+/**
+ * RFC 9002 section 6.2.2: the first probe timeout of a connection without an RTT sample, 3 * 333 ms. A flight the network
+ * dropped comes again then.
+ */
+internal val FIRST_PTO = kotlin.time.Duration.parse("999ms")
+
+/** RFC 9000 section 18.2: the default max_ack_delay, which the acknowledgment of a lone packet may take. */
+internal val MAX_ACK_DELAY = kotlin.time.Duration.parse("25ms")
+
+/** Over a [io.kuicksilver.http3.MemoryNet] with a delay of 50 ms each way. */
+internal val ROUND_TRIP = kotlin.time.Duration.parse("100ms")
+
 /** The bound of a wait: [PROMPT] in virtual time, where a longer one met a timer that is not meant; else [real]. */
 internal suspend fun atMost(real: kotlin.time.Duration): kotlin.time.Duration = if (inVirtualTime()) PROMPT else real
 
