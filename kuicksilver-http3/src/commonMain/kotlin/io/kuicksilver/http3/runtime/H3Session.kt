@@ -727,7 +727,12 @@ internal class H3Session(
     /** Test hook: [activeRequests] as a flow, so a test can wait for every request stream to be accounted for. */
     internal val activeRequestsForTest: StateFlow<Int> get() = activeRequestCount
 
-    /** Server: how long a request stream may take to complete its HEADERS once the final GOAWAY went out; internal for tests. */
+    /**
+     * Server: how long a request stream may take to complete its HEADERS once the final GOAWAY went out; internal for tests.
+     * With the defaults `maxHeaderBlockTime`, as long and counted from the stream's first byte, ends a slow request first, so
+     * this matters when that is above it, for a 431 that waits for the client's credit (its head is over and no longer timed)
+     * and for a response whose field sections the client cannot decode yet ([responseHandedOver]).
+     */
     var headerDeadlineAfterGoAway: Duration = HEADER_DEADLINE_AFTER_GOAWAY
 
     /**

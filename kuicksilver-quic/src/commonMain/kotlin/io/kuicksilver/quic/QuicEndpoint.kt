@@ -438,7 +438,8 @@ public val QuicConnection.lastResort: kotlinx.coroutines.CoroutineExceptionHandl
 
 /**
  * The dispatcher and the clock a test gave [this] connection's endpoint ([io.kuicksilver.tls.RuntimeSeams]), for a protocol on
- * it: its coroutines and timers then follow the same time. Null in production.
+ * it: its coroutines and timers then follow the same time. Null in production, and for an object of a test's own that wraps a
+ * connection: a session on such a wrapper runs on real threads and real time, also in a test that has a time of its own.
  */
 @InternalKuicksilverApi
 public val QuicConnection.seams: io.kuicksilver.tls.RuntimeSeams?

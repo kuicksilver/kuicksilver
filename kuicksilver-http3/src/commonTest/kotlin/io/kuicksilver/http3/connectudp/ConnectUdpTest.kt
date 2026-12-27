@@ -147,7 +147,6 @@ internal class ProxyRig(
             // tests send no ICMP: as root (the local matrix's containers) the real probe opens a raw socket, and a real Packet
             // Too Big lowers the kernel's cached path MTU of its destination for every later test in that network namespace;
             // a test of RFC 9298 section 6.1 sets its own probe and sender (LinuxIcmpCheckTest alone sends real ones)
-            if (seams != null) it.impl.clock = seams.time
             it.impl.probeForTest = { PacketTooBigSender.Probe(false, "tests send no ICMP") }
         }
 
