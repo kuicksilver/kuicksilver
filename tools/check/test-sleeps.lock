@@ -114,7 +114,6 @@ kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ConveniencesTest.
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/DatagramApiTest.kt	7
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/EndpointLifecycleTest.kt	2
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ErrorModelTest.kt	1
-kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ObservabilityTest.kt	12
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicApiTest.kt	2
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/RuntimeRobustnessTest.kt	5
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ShutdownTest.kt	2

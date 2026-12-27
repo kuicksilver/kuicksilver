@@ -27,15 +27,15 @@ import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.ZeroRttOutcome
 import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.quic.runtime.LoopGroup
+import io.kuicksilver.testkit.VirtualTestScope
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.KeylogSink
 import io.kuicksilver.tls.KslQuicCrypto
 import io.kuicksilver.tls.QuicCrypto
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -141,12 +141,10 @@ class ObservabilityTest {
     }
 
     /**
-     * Polls [cond] for up to five seconds: the loops publish their counters on their own threads. For what a loop does as soon
-     * as it runs, never for a connection leaving its endpoint: that waits for the closing period ([awaitNoConnections]).
+     * Polls [cond] for up to five seconds. For what a loop does as soon as it runs, never for a connection leaving its
+     * endpoint: that waits for the closing period ([awaitNoConnections]).
      */
-    private suspend fun eventually(cond: () -> Boolean) {
-        withTimeout(5.seconds) { while (!cond()) delay(10) }
-    }
+    private suspend fun VirtualTestScope.eventually(cond: () -> Boolean) = awaitUntil("the condition", 5.seconds) { cond() }
 
     /** Returns once [endpoint]'s loop ran everything queued on it before this call: what it had begun is done and visible here. */
     private suspend fun turnOf(endpoint: QuicEndpoint) {
@@ -172,20 +170,21 @@ class ObservabilityTest {
 
     /**
      * Waits until [endpoint] holds no connection. A closed connection stays for its closing or draining period, 3 x PTO (RFC
-     * 9000 section 10.2), and the PTO comes from the measured RTT (RFC 9002 section 6.2.1): no constant bounds it. One handshake
-     * round trip that took half a second (a starved CI host) makes it more than five seconds, and with no RTT sample at
-     * all it is 3 s. So the wait lasts as long as the periods the connections themselves name, and five seconds more for a
-     * late loop: a connection still there after that was not removed when its period ended.
+     * 9000 section 10.2), and the PTO comes from the measured RTT (RFC 9002 section 6.2.1): no constant bounds it. So the wait
+     * lasts as long as the periods the connections themselves name: until then one is there, and then none.
      */
-    private suspend fun awaitNoConnections(endpoint: QuicEndpoint) {
+    private suspend fun VirtualTestScope.awaitNoConnections(endpoint: QuicEndpoint) {
         val left = closingPeriodLeft(endpoint)
-        // a period of minutes is a regression (a wrong unit, a backed-off PTO), not a slow host: fail it instead of waiting
-        check(left < 30.seconds) { "a closing period of $left" }
-        withTimeout(left + 5.seconds) { while (endpoint.stats.connectionsActive != 0L) delay(10) }
+        // a period of minutes is a regression (a wrong unit, a backed-off PTO)
+        check(left > 1.milliseconds && left < 30.seconds) { "a closing period of $left" }
+        pass(left - 1.milliseconds)
+        assertTrue(endpoint.stats.connectionsActive > 0, "a connection stays for its closing period of $left")
+        pass(1.milliseconds)
+        assertEquals(0, endpoint.stats.connectionsActive, "and leaves at its end")
     }
 
     @Test fun statsCountAHandshakeOnBothSides(): Unit =
-        runBlocking {
+        virtualTest {
             endpoints().use { e ->
                 withTimeout(20.seconds) {
                     val accepted = async { e.server.accept().also { serveEcho(it) } }
@@ -204,13 +203,13 @@ class ObservabilityTest {
                     assertTrue(cs.datagramsSent >= 1 && cs.datagramsReceived >= 1, "$cs")
                     c.close(0, "done")
                 }
-                awaitNoConnections(e.clients[0]) // outside the 20 s: the closing period has no constant bound
+                awaitNoConnections(e.clients[0])
                 assertEquals(0, e.clients[0].stats.handshakesFailedOther, "a closed connection whose handshake completed is no failure")
             }
         }
 
     @Test fun statsCountAcceptQueueRefusals(): Unit =
-        runBlocking {
+        virtualTest {
             endpoints(clients = 2, server = { acceptQueue = 1 }).use { e ->
                 withTimeout(20.seconds) {
                     e.clients[0].connect(e.server.localAddress, clientConfig()) // waits in the accept queue, never accepted
@@ -235,7 +234,7 @@ class ObservabilityTest {
         }
 
     @Test fun statsCountAdmissionAndLimitRefusals(): Unit =
-        runBlocking {
+        virtualTest {
             var n = 0
             val admission =
                 ConnectionAdmission {
@@ -273,7 +272,7 @@ class ObservabilityTest {
         }
 
     @Test fun aTlsFailureCountsAsATlsHandshakeFailure(): Unit =
-        runBlocking {
+        virtualTest {
             endpoints(crypto = KslQuicCrypto).use { e ->
                 withTimeout(20.seconds) {
                     val lost =
@@ -289,7 +288,7 @@ class ObservabilityTest {
         }
 
     @Test fun zeroRttCountsOfferedAndAccepted(): Unit =
-        runBlocking {
+        virtualTest {
             val heard = ArrayList<ZeroRttOutcome>()
             val listener =
                 object : ConnectionListener {
@@ -307,7 +306,7 @@ class ObservabilityTest {
                     val first = e.clients[0].connect(e.server.localAddress, clientConfig(early = EarlyDataState.Allowed))
                     assertEquals("one", echo(first, "one"))
                     val sessions = (e.clients[0] as EndpointLoop).sessions
-                    while (sessions.size() == 0) yield()
+                    awaitUntil("a session ticket") { sessions.size() > 0 }
                     first.close()
                     val second = e.clients[0].connectEarly(e.server.localAddress, clientConfig(early = EarlyDataState.Allowed))
                     assertEquals("two", echo(second, "two"))
@@ -324,9 +323,24 @@ class ObservabilityTest {
         }
 
     @Test fun groupStatsSumEveryLoop(): Unit =
-        runBlocking {
+        virtualTest {
             val net = MemoryNetwork()
             val other = InetSocketAddress("10.0.0.3", 2222)
+            // one first connection ID in 65536 names the other loop (a format byte of 1, then the loop's number): that loop then
+            // answers, here from its own address, which the client does not know. Such an Initial is lost, and the client that
+            // got no answer connects again, with another ID
+            net.lose = { _, to, bytes ->
+                val toLoop = if (to == serverAddr) 0 else 1
+                bytes[0] < 0 && (to == serverAddr || to == other) && bytes[6].toInt() == 1 && bytes[7].toInt() == 1 - toLoop
+            }
+
+            suspend fun connect(
+                client: QuicEndpoint,
+                to: InetSocketAddress,
+            ) {
+                var c: QuicConnection? = null
+                while (c == null) c = withTimeoutOrNull(5.seconds) { client.connect(to, clientConfig()) }
+            }
             val config =
                 QuicEndpointConfig
                     .Builder()
@@ -351,8 +365,8 @@ class ObservabilityTest {
                 }
             try {
                 withTimeout(20.seconds) {
-                    clients[0].connect(serverAddr, clientConfig())
-                    clients[1].connect(other, clientConfig())
+                    connect(clients[0], serverAddr)
+                    connect(clients[1], other)
                     eventually { group.stats.connectionsAccepted == 2L }
                     val s = group.stats
                     assertEquals(2, s.handshakesCompleted, "$s")
@@ -391,7 +405,7 @@ class ObservabilityTest {
     }
 
     @Test fun theListenerHearsTheLifecycleInOrder(): Unit =
-        runBlocking {
+        virtualTest {
             val server = Recorder()
             val client = Recorder()
             endpoints(
@@ -418,7 +432,7 @@ class ObservabilityTest {
         }
 
     @Test fun aThrowingListenerIsCountedAndTheConnectionLives(): Unit =
-        runBlocking {
+        virtualTest {
             val throwing =
                 object : ConnectionListener {
                     override fun onOpened(connection: ConnectionInfo): Unit = throw IllegalStateException("listener bug")
@@ -454,7 +468,7 @@ class ObservabilityTest {
         }
 
     @Test fun aListenerThrowingCancellationNeverStopsTheEndpointOrHangsAConnection(): Unit =
-        runBlocking {
+        virtualTest {
             // a callback may throw a CancellationException it did not mean (Future.get() on a cancelled JDK future): it is the
             // listener's failure, not the loop's cancellation; the server still hands the connection to accept() and `closed`
             // completes on both sides
@@ -504,7 +518,7 @@ class ObservabilityTest {
      * client's next one, which completes the connection.
      */
     @Test fun aThrowingOnRefusedIsCountedAndTheEndpointServesOn(): Unit =
-        runBlocking {
+        virtualTest {
             val refusals = kotlin.concurrent.atomics.AtomicInt(0)
             val throwing =
                 object : ConnectionListener {
@@ -526,7 +540,9 @@ class ObservabilityTest {
                 withTimeout(20.seconds) {
                     val accepted = async { e.server.accept().also { serveEcho(it) } }
                     // the dropped Initial is sent again on its PTO and admitted then
+                    val from = elapsed
                     val c = e.clients[0].connect(e.server.localAddress, clientConfig())
+                    assertEquals(999.milliseconds, elapsed - from, "one PTO of the initial RTT of 333 ms (RFC 9002 section 6.2.2)")
                     assertEquals("still works", echo(c, "still works"))
                     accepted.await()
                     assertEquals(1, refusals.load())
@@ -537,7 +553,7 @@ class ObservabilityTest {
         }
 
     @Test fun aThrowingLoggerIsCountedAndNeverStopsTheEndpoint(): Unit =
-        runBlocking {
+        virtualTest {
             val throwing =
                 object : KuicksilverLogger {
                     override fun isEnabled(level: LogLevel) = true
@@ -563,7 +579,7 @@ class ObservabilityTest {
         }
 
     @Test fun aFailingQlogSinkIsLoggedAtWarn(): Unit =
-        runBlocking {
+        virtualTest {
             val warnings = Lines()
             val logger =
                 object : KuicksilverLogger {
@@ -604,7 +620,7 @@ class ObservabilityTest {
         }
 
     @Test fun anAdmissionPolicyThrowingCancellationIsAContractViolation(): Unit =
-        runBlocking {
+        virtualTest {
             var n = 0
             val admission =
                 ConnectionAdmission {
@@ -614,7 +630,9 @@ class ObservabilityTest {
                 withTimeout(20.seconds) {
                     // the first Initial is dropped (fail closed); the client's retransmission is admitted
                     val accepted = async { e.server.accept().also { serveEcho(it) } }
+                    val from = elapsed
                     val c = e.clients[0].connect(e.server.localAddress, clientConfig())
+                    assertEquals(999.milliseconds, elapsed - from, "one PTO of the initial RTT of 333 ms (RFC 9002 section 6.2.2)")
                     assertEquals("admitted", echo(c, "admitted"))
                     accepted.await()
                     assertEquals(1, e.server.stats.admissionContractViolations, "${e.server.stats}")
@@ -623,7 +641,7 @@ class ObservabilityTest {
         }
 
     @Test fun debugLoggingOfAHandshakeLogsNoSecret(): Unit =
-        runBlocking {
+        virtualTest {
             // threat model: keys, traffic secrets, tickets and tokens never reach a log, even at debug level. The keylog sink sees
             // every secret of both sides; none of them (nor the session ticket the client stores) may appear in a logged line
             val secrets = Lines()
@@ -654,7 +672,7 @@ class ObservabilityTest {
                     val first = e.clients[0].connect(e.server.localAddress, clientConfig(tls, EarlyDataState.Allowed))
                     assertEquals("secret?", echo(first, "secret?"))
                     val sessions = (e.clients[0] as EndpointLoop).sessions
-                    while (sessions.size() == 0) yield()
+                    awaitUntil("a session ticket") { sessions.size() > 0 }
                     first.close(0, "done")
                     val second = e.clients[0].connectEarly(e.server.localAddress, clientConfig(tls, EarlyDataState.Allowed))
                     assertEquals("again", echo(second, "again"))
@@ -673,14 +691,20 @@ class ObservabilityTest {
             val logged = lines.all.joinToString("\n").lowercase()
             assertTrue("handshake complete" in logged, "debug logging is on: $logged")
             assertTrue("0-rtt accepted" in logged, "the resumed connection is logged too: $logged")
-            assertEquals(4, lines.all.count { " closed" in it }, "both ends of both connections logged their end: $logged")
+            assertEquals(
+                4,
+                lines.all.count {
+                    Regex("^connection \\S+ closed").containsMatchIn(it)
+                },
+                "both ends of both connections logged their end: $logged",
+            )
             val all = secrets.all
             assertTrue(all.size >= 8, "the keylog saw the secrets of both sides: ${all.size}")
             for (s in all) assertTrue(s.length >= 32 && s !in logged, "a secret reached the log")
         }
 
     @Test fun aStalledRoundTripStretchesTheClosingPeriodPastFiveSeconds(): Unit =
-        runBlocking {
+        virtualTest {
             // what CI run 48278898810 hit in debugLoggingOfAHandshakeLogsNoSecret, made on purpose: the client's Initial waits
             // 800 ms on the way (there a starved host held a loop up), so its first RTT sample is at least that: smoothed RTT
             // 800 ms, RTT variance 400 ms, a PTO of 2.4 s (RFC 9002 sections 5.3 and 6.2.1). The few short samples that follow
@@ -695,7 +719,7 @@ class ObservabilityTest {
                     val accepted = async { e.server.accept() }
                     val connecting = async { e.clients[0].connect(e.server.localAddress, clientConfig(quic = patient)) }
                     e.net.awaitHeld(serverAddr, 1)
-                    delay(800.milliseconds)
+                    pass(800.milliseconds)
                     e.net.release(serverAddr)
                     val c = connecting.await()
                     val s = accepted.await()
@@ -708,15 +732,17 @@ class ObservabilityTest {
                         }
                     val period = checkNotNull(pto) { "the connection is closing" } * 3
                     assertTrue(period > 5.seconds, "five seconds were never enough for this connection to leave: $period")
+                    assertEquals(period, closingPeriodLeft(loop), "the closing period (RFC 9000 section 10.2)")
                     // what a test may wait for instead comes at once: the peer hears the close while the period runs
                     s.closed.await()
                     assertTrue(closingPeriodLeft(e.clients[0]) > Duration.ZERO, "the close was heard within the closing period")
+                    awaitNoConnections(e.clients[0])
                 }
             }
         }
 
     @Test fun negative_anOpenConnectionIsInNoClosingPeriod(): Unit =
-        runBlocking {
+        virtualTest {
             endpoints().use { e ->
                 withTimeout(20.seconds) {
                     assertEquals(Duration.ZERO, closingPeriodLeft(e.clients[0]), "no connection, nothing to wait for")

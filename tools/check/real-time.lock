@@ -183,7 +183,6 @@ poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/LocalAddress
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/MigrationHandoverTest.kt	3
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NegotiatedVersionTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NetworkMigratorTest.kt	1
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ObservabilityTest.kt	2
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PathInfoTest.kt	4
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PathMtuRefusedTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PreferredSocketRefusalTest.kt	3
