@@ -235,7 +235,7 @@ class ConnectionPlanTest {
         /** A lookup that never answers, over a source that is not protected. */
         Stall,
 
-        /** The records of [Row.endpoints], one second late: the resolution takes part of the records phase. */
+        /** The records of [Row.endpoints], [Row.recordsTake] late: the resolution takes part of the records phase. */
         Slow,
 
         /** A protected source whose lookup fails (RFC 9460 section 3.1). */
@@ -305,6 +305,8 @@ class ConnectionPlanTest {
          */
         val serverWithoutEch: Boolean = false,
         val records: Records = Records.Answer,
+        /** How late [Records.Slow] is. */
+        val recordsTake: Duration = 1.seconds,
         /** The origin's name resolves to no address. */
         val originDead: Boolean = false,
         /** The origin's name resolves to an address nothing answers on (127.0.0.2): its connections time out. */
@@ -828,19 +830,33 @@ class ConnectionPlanTest {
                     ),
                     // the first call without HTTP/3 (the kill switch): its TCP connection to the origin stays in the pool
                     listOf(Outcome.Served(HttpProtocolVersion.HTTP_2_0), Outcome.Served(HttpProtocolVersion.HTTP_2_0)),
-                    // records 1 s late, as r3_endpoint: a real cap
+                    // records 500 ms late: reject.test gets the phase's last second, a real cap as in r3_endpoint. The second
+                    // call waits for them although the pool has a connection to the origin: they come within httpsRecordWait
                     records = Records.Slow,
+                    recordsTake = 500.milliseconds,
                     connectTimeout = 1500.milliseconds,
                     before = { _, i -> if (i == 1) on.store(1) },
                     unmarked = listOf("reject.test"),
                     engine = { _ ->
+                        network { httpsRecordWait = 1.seconds }
                         http3 {
                             allowed = { on.load() == 1 }
                             expert { raceHeadStart = RaceHeadStart.NoRace }
                         }
                     },
-                    // the second call waits only a moment for the records, as the pool has a connection to the origin
-                    waits = listOf(listOf(records(1.seconds)), listOf(records(50.milliseconds))),
+                    waits =
+                        listOf(
+                            listOf(records(500.milliseconds)),
+                            listOf(
+                                records(500.milliseconds),
+                                quic(1500.milliseconds),
+                                // the request's own connection comes up, the repeat's does not
+                                Wait(1.seconds) {
+                                    next("quic")
+                                    setUp()
+                                },
+                            ),
+                        ),
                     servedWith = null,
                 )
             },
@@ -3039,7 +3055,7 @@ class ConnectionPlanTest {
                                 Records.Slow -> {
                                     HttpsRecordsForTest { n ->
                                         steps?.did("records")
-                                        kotlinx.coroutines.delay(1.seconds)
+                                        kotlinx.coroutines.delay(row.recordsTake)
                                         if (n == owner) queries.incrementAndFetch()
                                         if (n == owner) recs else emptyList()
                                     }

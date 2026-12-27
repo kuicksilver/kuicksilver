@@ -7,6 +7,7 @@ package io.kuicksilver.ktor.client
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.network.sockets.SocketTimeoutException
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.sse.SSE
@@ -16,6 +17,7 @@ import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
+import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
@@ -31,6 +33,7 @@ import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.head
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.sse.ServerSentEvent
@@ -175,6 +178,10 @@ class ClientSocketTimeoutTest {
                             }
                         }
                     }
+                    head("/pause") {
+                        held.here()
+                        call.respondText("late")
+                    }
                     get("/pause") {
                         held.here()
                         call.respondText("late")
@@ -291,6 +298,18 @@ class ClientSocketTimeoutTest {
         }
         HttpClient(Kuicksilver) { engine { socketTimeout = null } }.close()
     }
+
+    /**
+     * Ktor's request timeout ends a HEAD whose server never answers. The answer never comes while the test waits: a call that
+     * would only end with it hangs.
+     */
+    @Test fun negative_aRequestTimeoutEndsAHeadThatGetsNoAnswer() =
+        each {
+            client(socketTimeout = null, block = { install(HttpTimeout) { requestTimeoutMillis = short.inWholeMilliseconds } }).use { c ->
+                val e = failure { c.head("$url/pause") }
+                assertIs<HttpRequestTimeoutException>(e, "$proto")
+            }
+        }
 
     /** A server that accepts and stays silent no longer holds a call forever: the default fails it, no `HttpTimeout` needed. */
     @Test fun negative_aSilentServerTimesOutBeforeTheHead() =
@@ -428,16 +447,21 @@ class ClientSocketTimeoutTest {
         }
 
     private suspend fun Run.quietWebSocket(c: HttpClient) {
+        // over HTTP/2 a WebSocket goes on a connection that is there already, else on one of its own over HTTP/1.1
+        assertEquals("ok", withContext(scope.seams.dispatcher) { c.get("$url/ok").bodyAsText() })
+        var over: HttpProtocolVersion? = null
         val answer =
             unhurried(c) {
                 var answer = ""
                 c.webSocket("wss://127.0.0.1:$port/ws") {
+                    over = call.response.version
                     send(Frame.Text("hi"))
                     answer = (incoming.receive() as Frame.Text).readText()
                 }
                 answer
             }
         assertEquals("late:hi", answer, "$proto")
+        assertEquals(version(proto), over)
     }
 
     /** A WebSocket session that is quiet for longer than the timeout is not cut (its pings are the session's own watch). */
