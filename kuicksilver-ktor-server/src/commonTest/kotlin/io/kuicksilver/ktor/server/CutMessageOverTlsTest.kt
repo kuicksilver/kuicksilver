@@ -55,6 +55,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
@@ -252,14 +253,22 @@ class CutMessageOverTlsTest {
             routing { get("/ws") { call.respond(HalfAFrame(assertNotNull(call.request.header(HttpHeaders.SecWebSocketKey)))) } }
         }) { client, url, relay, version ->
             val session = CompletableDeferred<Job>()
-            runCatching {
-                client.webSocket(url.replace("https", "wss") + "/ws") {
-                    session.complete(coroutineContext.job)
-                    withTimeout(20.seconds) { assertCut(version) }
-                    throw IOException("the session was cut") // it ends as the application's failure
-                }
-            }.exceptionOrNull().let { if (it !is IOException) throw assertNotNull(it) }
-            withTimeout(20.seconds) { session.await().join() } // its close wait, before the client's close
+            val failure =
+                runCatching {
+                    client.webSocket(url.replace("https", "wss") + "/ws") {
+                        session.complete(coroutineContext.job)
+                        withTimeout(20.seconds) { assertCut(version) }
+                        throw IOException("the session was cut") // it ends as the application's failure
+                    }
+                }.exceptionOrNull()
+            if (failure !is IOException) throw assertNotNull(failure)
+            assertTrue(session.isCompleted, "the call failed before its session: ${failure.stackTraceToString()}")
+            val job = session.await()
+            // its close wait, before the client's close
+            assertNotNull(
+                withTimeoutOrNull(20.seconds) { job.join() },
+                "the session did not end: $job, its children ${job.children.toList()}, the client's ${client.coroutineContext.job.children.toList()}",
+            )
             assertEquals(if (version == KslConst.TLS1_3) "alert 80" else "close_notify", relay.serverSaid())
         }
 
