@@ -18,8 +18,9 @@ import io.kuicksilver.http3.frame.SettingsId
 import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.readAllBytes
+import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.RawPeer
-import io.kuicksilver.http3.runtime.h3Test
+import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
 import io.kuicksilver.http3.runtime.readVarInt
 import io.kuicksilver.http3.useScoped
@@ -28,6 +29,8 @@ import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.sendCredit
+import io.kuicksilver.testkit.beforeNextLook
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -41,6 +44,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -60,6 +64,8 @@ class WebTransportServerSessionsTest {
         val c: QuicConnection,
         val server: Http3Connection,
         val raw: RawPeer,
+        /** The test's virtual time. */
+        val now: () -> Duration,
     )
 
     private fun serverTest(
@@ -67,16 +73,16 @@ class WebTransportServerSessionsTest {
         clientSettings: List<Pair<Long, Long>> = wtClientFlowSettings(),
         serverQuic: QuicConfig = H3Fixtures.quic,
         clientQuic: QuicConfig = H3Fixtures.quic,
-        netDelay: kotlin.time.Duration = kotlin.time.Duration.ZERO,
+        netDelay: Duration = Duration.ZERO,
         block: suspend CoroutineScope.(Raw) -> Unit,
-    ) = h3Test {
+    ) = virtualTest {
         QuicPair.open(serverQuic).useScoped { q ->
             q.net.delay = netDelay
             val (c, s) = q.connect(clientQuic)
             val server = Http3Connection.server(s, serverSettings)
             val raw = RawPeer(c)
             raw.openControl(clientSettings)
-            block(Raw(c, server, raw))
+            block(Raw(c, server, raw) { elapsed })
         }
     }
 
@@ -86,7 +92,7 @@ class WebTransportServerSessionsTest {
     ) = raw.uni(StreamType.WT_UNI, VarInt.encode(session.id) + text.encodeToByteArray(), fin = true)
 
     private suspend fun WebTransportSession.nextUniText(): String =
-        withTimeout(5.seconds) { acceptUni().input.readAllBytes().decodeToString() }
+        withTimeout(PROMPT) { acceptUni().input.readAllBytes().decodeToString() }
 
     /** A CONNECT the server refuses before the application: reset with H3_REQUEST_REJECTED. */
     private suspend fun Raw.refusedConnect(
@@ -116,7 +122,7 @@ class WebTransportServerSessionsTest {
             out.output.flushAndClose()
             // the server's control and QPACK streams come first: the WebTransport one is the stream of type 0x54
             val body =
-                withTimeout(5.seconds) {
+                withTimeout(PROMPT) {
                     while (true) {
                         val st = r.c.acceptStream()
                         if (st.readVarInt() == StreamType.WT_UNI) return@withTimeout st.input.readAllBytes()
@@ -128,12 +134,9 @@ class WebTransportServerSessionsTest {
             assertTrue(sa.flow != null && sb.flow != null)
             // section 8: the connection's receive window holds what both sessions may have in flight
             @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-            withTimeout(5.seconds) {
-                while (io.kuicksilver.quic.runtime.QuicStreamLimits
-                        .receiveLimit(r.server.quic)!! < 2 * wtOn.webTransportInitialMaxData
-                ) {
-                    kotlinx.coroutines.yield()
-                }
+            awaitCondition("the receive window of two sessions") {
+                io.kuicksilver.quic.runtime.QuicStreamLimits
+                    .receiveLimit(r.server.quic)!! >= 2 * wtOn.webTransportInitialMaxData
             }
         }
 
@@ -144,10 +147,10 @@ class WebTransportServerSessionsTest {
             val (b, sb) = rawSession(r.c, r.server, r.raw)
             val (c3, sc) = rawSession(r.c, r.server, r.raw)
             launch { sa.close(7, "bye") } // returns once the client answered with its FIN, which this client never sends
-            assertEquals(7L, withTimeout(5.seconds) { sa.closed.await() }.code)
+            assertEquals(7L, withTimeout(PROMPT) { sa.closed.await() }.code)
             // the client resets the third session's CONNECT stream
             c3.reset(Http3ErrorCode.REQUEST_CANCELLED)
-            withTimeout(5.seconds) { sc.closed.await() }
+            withTimeout(PROMPT) { sc.closed.await() }
             r.uniTo(b, "still")
             assertEquals("still", sb.nextUniText())
             assertFalse(sb.closed.isCompleted)
@@ -170,9 +173,7 @@ class WebTransportServerSessionsTest {
             a.input.readAllBytes()
             a.output.flushAndClose()
             closing.join()
-            withTimeout(5.seconds) {
-                while (withContextOf(r.server) { a.id in r.server.session.wtSessions }) kotlinx.coroutines.yield()
-            }
+            awaitCondition("the slot free") { withContextOf(r.server) { a.id !in r.server.session.wtSessions } }
             val (_, s3) = rawSession(r.c, r.server, r.raw)
             r.uniTo(b, "b again")
             assertEquals("b again", sb.nextUniText())
@@ -186,7 +187,7 @@ class WebTransportServerSessionsTest {
      * session stalled.
      */
     @Test fun negative_aSessionWhosePeerNeverReadsDoesNotStallTheOthers() =
-        smallBufferTest(clientWindow = 16_384, netDelay = kotlin.time.Duration.ZERO) { r ->
+        smallBufferTest(clientWindow = 16_384, netDelay = Duration.ZERO) { r ->
             val (_, sa) = rawSession(r.c, r.server, r.raw)
             val (_, sb) = rawSession(r.c, r.server, r.raw)
             val share = assertNotNull((sa as WtSessionImpl).sendShareForTest)
@@ -230,7 +231,7 @@ class WebTransportServerSessionsTest {
             // its data arrives whole while the first session keeps writing: the sessions of one urgency take turns on the
             // wire too (section 8), however much earlier the first session's stream was opened
             val bShare = assertNotNull((sb as WtSessionImpl).sendShareForTest)
-            val atOnce = async { withTimeoutOrNull(5.seconds) { bShare.held.first { it > 0L } } }
+            val atOnce = async { withTimeoutOrNull(PROMPT) { bShare.held.first { it > 0L } } }
             assertTrue(r.sendAndReceive(sb, 200_000), "the newcomer's data arrived whole")
             assertNotNull(atOnce.await(), "the newcomer wrote at once")
             assertTrue(share.held.value <= BUFFER - BUFFER / 5)
@@ -245,7 +246,7 @@ class WebTransportServerSessionsTest {
      */
     private fun smallBufferTest(
         clientWindow: Long = 4L shl 20,
-        netDelay: kotlin.time.Duration = 20.milliseconds,
+        netDelay: Duration = 20.milliseconds,
         block: suspend CoroutineScope.(Raw) -> Unit,
     ) = serverTest(
         clientSettings = wtClientFlowSettings(data = 64_000_000),
@@ -274,7 +275,7 @@ class WebTransportServerSessionsTest {
      * the turn, with every session of the connection, waited with it (review of 2026-11-26).
      */
     @Test fun negative_twoStalledSessionsDoNotWedgeAThird() =
-        smallBufferTest(clientWindow = 16_384, netDelay = kotlin.time.Duration.ZERO) { r ->
+        smallBufferTest(clientWindow = 16_384, netDelay = Duration.ZERO) { r ->
             val jobs = ArrayList<kotlinx.coroutines.Job>()
             for (i in 0 until 2) {
                 val (_, session) = rawSession(r.c, r.server, r.raw)
@@ -284,7 +285,7 @@ class WebTransportServerSessionsTest {
                         .launch { runCatching { stuck.output.writeFully(ByteArray(4_000_000)) } }
                 // its writer took the whole credit of the stream and waits for more
                 val quic = (stuck as WtStreamImpl).st
-                withTimeout(10.seconds) { while (quic.sendCredit() > 0L) kotlinx.coroutines.yield() }
+                awaitCondition("the stream's credit used up") { quic.sendCredit() == 0L }
             }
             val (_, third) = rawSession(r.c, r.server, r.raw)
             assertTrue(r.sendAndReceive(third, 50_000), "the third session's data arrived whole")
@@ -302,7 +303,7 @@ class WebTransportServerSessionsTest {
     ): kotlinx.coroutines.Job {
         val stuck = session.openUni()
         val job = server.session.scope.launch { runCatching { stuck.output.writeFully(ByteArray(4_000_000)) } }
-        withTimeout(5.seconds) { share.held.first { it + WtFairness.SEND_QUANTUM > share.cap } }
+        withTimeout(PROMPT) { share.held.first { it + WtFairness.SEND_QUANTUM > share.cap } }
         return job
     }
 
@@ -327,10 +328,10 @@ class WebTransportServerSessionsTest {
             )
         }
         val quic = (out as WtStreamImpl).st
-        withTimeout(10.seconds) { while (quic.sendCredit() > 0L) kotlinx.coroutines.yield() }
-        repeat(100) { kotlinx.coroutines.yield() } // the pump goes on to wait for credit outside the turn
+        awaitCondition("the stream's credit used up") { quic.sendCredit() == 0L }
+        beforeNextLook() // the pump goes on to wait for credit outside the turn
         val peer =
-            withTimeout(5.seconds) {
+            withTimeout(PROMPT) {
                 while (true) {
                     val st = r.c.acceptStream()
                     if (st.id == quic.id) return@withTimeout st
@@ -339,15 +340,15 @@ class WebTransportServerSessionsTest {
                 error("unreachable")
             }
         peer.stopSending(0x10c)
-        kotlinx.coroutines.withTimeoutOrNull(5.seconds) { res.await() }
+        kotlinx.coroutines.withTimeoutOrNull(PROMPT) { res.await() }
         assertTrue(res.isCompleted, "the writer learns of the STOP_SENDING")
     }
 
     @Test fun negative_stopSendingWakesAUniWriterWaitingForCredit() =
-        smallBufferTest(clientWindow = 16_384, netDelay = kotlin.time.Duration.ZERO) { r -> stopWhileWaiting(r, false) }
+        smallBufferTest(clientWindow = 16_384, netDelay = Duration.ZERO) { r -> stopWhileWaiting(r, false) }
 
     @Test fun negative_stopSendingWakesABidiWriterWaitingForCredit() =
-        smallBufferTest(clientWindow = 16_384, netDelay = kotlin.time.Duration.ZERO) { r -> stopWhileWaiting(r, true) }
+        smallBufferTest(clientWindow = 16_384, netDelay = Duration.ZERO) { r -> stopWhileWaiting(r, true) }
 
     /**
      * [session] writes to a stream the client never reads and, with a 16 KiB [smallBufferTest] window, never credits again:
@@ -357,16 +358,17 @@ class WebTransportServerSessionsTest {
         val stuck = session.openUni()
         val job = server.session.scope.launch { runCatching { stuck.output.writeFully(ByteArray(4_000_000)) } }
         val quic = (stuck as WtStreamImpl).st
-        withTimeout(10.seconds) { while (quic.sendCredit() > 0L) kotlinx.coroutines.yield() }
+        awaitCondition("the stream's credit used up") { quic.sendCredit() == 0L }
         return job
     }
 
-    /** [session] sends [size] bytes on a new stream the client reads; whether they all arrived within ten seconds. */
+    /** [session] sends [size] bytes on a new stream the client reads; whether they all arrived within 300 ms. */
     private suspend fun Raw.sendAndReceive(
         session: WebTransportSession,
         size: Int,
     ): Boolean =
         kotlinx.coroutines.coroutineScope {
+            val from = now()
             val out = session.openUni()
             val data = ByteArray(size) { it.toByte() }
             launch {
@@ -383,7 +385,7 @@ class WebTransportServerSessionsTest {
                     @Suppress("UNREACHABLE_CODE")
                     error("unreachable")
                 }
-            data.contentEquals(got)
+            data.contentEquals(got) && now() - from < 300.milliseconds
         }
 
     /**
@@ -398,10 +400,8 @@ class WebTransportServerSessionsTest {
                 val (st, s) = rawSession(r.c, r.server, r.raw)
                 st.reset(Http3ErrorCode.REQUEST_CANCELLED)
                 st.stopSending(Http3ErrorCode.REQUEST_CANCELLED)
-                withTimeout(5.seconds) { s.closed.await() }
-                withTimeout(5.seconds) {
-                    while (withContextOf(r.server) { st.id in r.server.session.wtSessions }) kotlinx.coroutines.yield()
-                }
+                withTimeout(PROMPT) { s.closed.await() }
+                awaitCondition("the slot free") { withContextOf(r.server) { st.id !in r.server.session.wtSessions } }
             }
             r.refusedConnect()
             assertFalse(r.server.closed.isCompleted, "the connection stays")
@@ -420,10 +420,10 @@ class WebTransportServerSessionsTest {
             val (a, sa) = rawSession(r.c, r.server, r.raw)
             repeat(3) { r.uniTo(a, "unread $it") }
             val impl = sa as WtSessionImpl
-            withTimeout(5.seconds) { while (impl.waitingForTest < 3) kotlinx.coroutines.yield() }
+            awaitCondition("three streams waiting for an accept") { impl.waitingForTest == 3 }
             r.c.close()
-            withTimeout(5.seconds) { sa.closed.await() }
-            withTimeout(5.seconds) { while (impl.waitingForTest > 0) kotlinx.coroutines.yield() }
+            withTimeout(PROMPT) { sa.closed.await() }
+            awaitCondition("the accept queues emptied") { impl.waitingForTest == 0 }
         }
 
     /** Two CONNECTs racing for the last slot: exactly one is admitted, the other refused. */
@@ -496,13 +496,13 @@ class WebTransportServerSessionsTest {
                 a.output.writeFully(RawPeer.dataFrame(capsuleBytes(WT_DRAIN_SESSION, ByteArray(0))))
                 a.output.flush()
             }
-            withTimeout(5.seconds) { sa.drainRequested.first { it } }
+            withTimeout(PROMPT) { sa.drainRequested.first { it } }
             assertFalse(sb.drainRequested.value)
             r.raw.control.output
                 .writeFully(r.raw.frame(FrameType.GOAWAY, ControlFrames.goAwayPayload(0)))
             r.raw.control.output
                 .flush()
-            withTimeout(5.seconds) { sb.drainRequested.first { it } }
+            withTimeout(PROMPT) { sb.drainRequested.first { it } }
             assertFalse(sb.closed.isCompleted)
         }
 
@@ -512,8 +512,8 @@ class WebTransportServerSessionsTest {
             val (_, sa) = rawSession(r.c, r.server, r.raw)
             val (_, sb) = rawSession(r.c, r.server, r.raw)
             r.c.close(0x100, "gone")
-            val ia = withTimeout(5.seconds) { sa.closed.await() }
-            val ib = withTimeout(5.seconds) { sb.closed.await() }
+            val ia = withTimeout(PROMPT) { sa.closed.await() }
+            val ib = withTimeout(PROMPT) { sb.closed.await() }
             assertNotNull(ia.cause)
             assertNotNull(ib.cause)
         }
@@ -532,7 +532,7 @@ class WebTransportServerSessionsTest {
         st.output.writeFully(r.raw.wtConnect(st, WtTokens.LEGACY, *extra))
         st.output.flush()
         assertEquals("200", readHeaders(st)[":status"])
-        return withTimeout(5.seconds) { accepted.await() }
+        return withTimeout(PROMPT) { accepted.await() }
     }
 
     private suspend fun <T> withContextOf(
