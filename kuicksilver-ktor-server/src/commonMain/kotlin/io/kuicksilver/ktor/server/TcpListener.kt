@@ -620,6 +620,7 @@ internal fun KuicksilverApplicationEngine.startTcp(
                                             windingDown = {
                                                 (sock as? io.kuicksilver.ktor.network.TlsSocket)?.tls?.recordLimitNear?.isCompleted == true
                                             },
+                                            closesInStages = sock is io.kuicksilver.ktor.network.TlsSocket,
                                         )
                                     // the socket's close ends the output only once the pipeline's writer has ended (stopH1Writer
                                     // below), and a close out of that order fails it without the move (a cut response)

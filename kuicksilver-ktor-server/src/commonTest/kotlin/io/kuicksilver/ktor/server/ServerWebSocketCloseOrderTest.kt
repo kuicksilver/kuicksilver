@@ -33,6 +33,7 @@ import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.network.websocket.PerMessageDeflate
 import io.kuicksilver.ktor.network.websocket.perMessageDeflate
+import io.kuicksilver.ktor.server.h1.lingerForTest
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
@@ -103,13 +104,14 @@ class ServerWebSocketCloseOrderTest {
     /**
      * A raw TLS client that never sends close_notify (nor a FIN) after the closing handshake: the server's close_notify
      * comes, and its TCP FIN right after it, within [FIN_WITHIN], not after the server's wait for the client's
-     * close_notify, stretched here to [PEER_WAIT] (3 s otherwise) so the two are three times apart. Before, the FIN waited
-     * for that close_notify, or for that wait.
+     * close_notify, stretched here to [PEER_WAIT] (3 s otherwise) so the two are three times apart, nor after the pipeline's
+     * linger, stretched to as much (2 s otherwise). Before, the FIN waited for that close_notify, or for one of the two.
      */
     private fun tlsFinComesAtOnce(path: String) =
         serverTest {
             val (server, port) = tlsServer(configure = { tlsCloseTimeoutForTest = PEER_WAIT }) { routes() }
             val selector = SelectorManager(Dispatchers.IO)
+            lingerForTest = PEER_WAIT
             try {
                 coroutineScope {
                     val socket = connectTcp(selector, InetSocketAddress("127.0.0.1", port))
@@ -146,12 +148,14 @@ class ServerWebSocketCloseOrderTest {
                     tls.input.discard()
                     assertNull(tls.input.closedCause, "the server's close_notify")
                     val finAt = withTimeout(PEER_WAIT * 2) { fin.await() }
+                    assertNull(socketIn.closedCause, "the server's end is a FIN, not a reset")
                     val took = finAt - closeSent
                     assertTrue(took < FIN_WITHIN, "the server's FIN came $took after the closing handshake")
                     tls.close()
                     socket.close()
                 }
             } finally {
+                lingerForTest = null
                 selector.close()
                 server.stop(100, 500)
             }
