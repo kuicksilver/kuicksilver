@@ -28,9 +28,12 @@ import io.kuicksilver.ktor.network.WebSocketPongs
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.network.guardWebSocketInput
 import io.kuicksilver.ktor.network.guardWebSocketOutput
+import io.kuicksilver.ktor.server.contract.skipTest
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicEndpoint
+import io.kuicksilver.testkit.SteppedClock
+import io.kuicksilver.testkit.steppedTest
 import io.kuicksilver.tls.TlsConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +47,6 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.testTimeSource
-import kotlinx.coroutines.withTimeout
 import kotlinx.io.IOException
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -230,42 +232,71 @@ class ServerWebSocketStopTest {
 
     private val goingAway = 0x88 to listOf(0x03, 0xE9)
 
+    /** A stop under way, whose deadlines pass as the test says. */
+    private class Stopping(
+        val protocol: String,
+        val peer: Peer,
+        val clock: SteppedClock,
+        /** How long before the end of the grace period the Close goes. */
+        val goodbye: Duration,
+    ) {
+        /** Halfway from the Close to the end of the grace period: the engine ends the session's input. */
+        suspend fun inputEnds() {
+            clock.awaitTimer(goodbye / 2)
+            clock.advance(goodbye / 2)
+        }
+    }
+
     /**
-     * [block] on an open WebSocket on [path] over each protocol while its server stops with [grace] and [timeout]. The Close
-     * goes 200 ms into the stop and the input ends halfway through the rest, so seconds are left for an end in order before
-     * the cut. With [engineTimes] the Close goes when the engine has it go.
+     * [block] on an open WebSocket on [path] over each protocol while its server stops with [grace] and [timeout], from the
+     * moment on when the Close is due. The clock stands still but for what [block] lets pass, then goes on to the end of the
+     * grace period, and the stop ends there; with [forced] it had to cut the session.
      */
     private fun atStop(
         path: String,
-        grace: Long = 8_000,
-        timeout: Long = 10_000,
-        engineTimes: Boolean = false,
-        block: suspend (String, Peer) -> Unit,
-    ) = h3ServerTest {
-        for (protocol in listOf("HTTP/1.1", "HTTP/2", "HTTP/3")) {
-            val (server, port) = tlsServer { routes() }
-            if (!engineTimes) server.engine.webSocketGoodbyeForTest = grace.milliseconds - 200.milliseconds
-            var stopped = false
-            val session: suspend (Peer) -> Unit = { peer ->
-                // the session runs before the stop: the client's Ping is answered
-                peer.send(byteArrayOf(0x89.toByte(), 0x80.toByte(), 0, 0, 0, 0))
-                assertEquals(0x8A to emptyList(), withTimeout(10.seconds) { frame(peer.input) }, protocol)
-                coroutineScope {
-                    val stop = launch(Dispatchers.IO) { server.stopSuspend(grace, timeout) }
-                    withTimeout(15.seconds) { block(protocol, peer) }
-                    peer.input.cancel()
-                    withTimeout(15.seconds) { stop.join() }
-                    stopped = true
+        grace: Duration = 8.seconds,
+        timeout: Duration = 10.seconds,
+        forced: Boolean = false,
+        block: suspend Stopping.() -> Unit,
+    ) {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        steppedTest {
+            for (protocol in listOf("HTTP/1.1", "HTTP/2", "HTTP/3")) {
+                val quic = protocol == "HTTP/3"
+                val (server, port) =
+                    tlsServer(configure = {
+                        seamsForTest = seams
+                        http3 { enabled = quic }
+                    }) { routes() }
+                var stopped = false
+                val session: suspend (Peer) -> Unit = { peer ->
+                    // the session runs before the stop: the client's Ping is answered
+                    peer.send(byteArrayOf(0x89.toByte(), 0x80.toByte(), 0, 0, 0, 0))
+                    assertEquals(0x8A to emptyList(), frame(peer.input), protocol)
+                    val stopping = Stopping(protocol, peer, clock, webSocketGoodbye(grace))
+                    coroutineScope {
+                        val asked = clock.time.markNow()
+                        val stop = launch(Dispatchers.IO) { server.stopSuspend(grace.inWholeMilliseconds, timeout.inWholeMilliseconds) }
+                        clock.awaitTimer(grace, count = if (quic) 2 else 1) // the stop's own, and its HTTP/3 endpoint's
+                        clock.awaitTimer(grace - stopping.goodbye) // no Close before that
+                        clock.advanceOverSeveral(grace - stopping.goodbye)
+                        stopping.block()
+                        peer.input.cancel()
+                        clock.advanceOverSeveral(grace - asked.elapsedNow())
+                        pollsPass { stop.join() }
+                        stopped = true
+                        if (forced) assertTrue(server.engine.stopWasForcedForTest, "$protocol: the handler ended by itself")
+                    }
                 }
-            }
-            try {
-                when (protocol) {
-                    "HTTP/1.1" -> h1(port, path, session)
-                    "HTTP/2" -> h2(port, path, session)
-                    else -> h3(port, path, session)
+                try {
+                    when (protocol) {
+                        "HTTP/1.1" -> h1(port, path, session)
+                        "HTTP/2" -> h2(port, path, session)
+                        else -> h3(port, path, session)
+                    }
+                } finally {
+                    if (!stopped) pollsPass { server.stopSuspend(0, 0) }
                 }
-            } finally {
-                if (!stopped) server.stopSuspend(100, 500)
             }
         }
     }
@@ -280,36 +311,33 @@ class ServerWebSocketStopTest {
     }
 
     @Test fun aStopClosesAnOpenSessionWithGoingAway() =
-        atStop("/ws") { protocol, peer ->
+        atStop("/ws") {
             assertEquals(goingAway, frame(peer.input), protocol)
             peer.send(byteArrayOf(0x88.toByte(), 0x82.toByte(), 0, 0, 0, 0, 0x03, 0xE9.toByte()))
             endsInOrder(protocol, peer.input) // the session's own answer to that Close is no second one
         }
 
-    /**
-     * `ApplicationEngine.stop()`'s defaults leave no time after the grace period: 500 ms both. Longer here, which leaves the
-     * Close a second to arrive in before the cut, not 125 ms; [theCloseGoesOutWithinTheGracePeriod] has the defaults.
-     */
+    /** `ApplicationEngine.stop()`'s defaults leave no time after the grace period: 500 ms both. */
     @Test fun aStopWithoutTimeAfterItsGracePeriodClosesTheSessionToo() =
-        atStop("/ws", grace = 4_000, timeout = 4_000, engineTimes = true) { protocol, peer ->
-            assertEquals(goingAway, frame(peer.input), protocol)
-        }
+        atStop("/ws", grace = 500.milliseconds, timeout = 500.milliseconds) { assertEquals(goingAway, frame(peer.input), protocol) }
 
     @Test fun negative_aClientThatNeverAnswersStillSeesAnEndInOrder() =
-        atStop("/ws") { protocol, peer ->
+        atStop("/ws") {
             assertEquals(goingAway, frame(peer.input), protocol)
+            inputEnds()
             endsInOrder(protocol, peer.input)
         }
 
     @Test fun aRawSessionIsClosedWithGoingAwayToo() =
-        atStop("/raw") { protocol, peer ->
+        atStop("/raw") {
             assertEquals(goingAway, frame(peer.input), protocol)
+            inputEnds()
             endsInOrder(protocol, peer.input)
         }
 
     /** A handler that takes no notice of its session's end is cut with its call; its client has the Close by then. */
     @Test fun negative_aHandlerThatNeverEndsDoesNotKeepTheStop() =
-        atStop("/deaf", grace = 3_000, timeout = 5_000) { protocol, peer -> assertEquals(goingAway, frame(peer.input), protocol) }
+        atStop("/deaf", grace = 3.seconds, timeout = 5.seconds, forced = true) { assertEquals(goingAway, frame(peer.input), protocol) }
 
     /** When the Close goes out and the input ends, in virtual time, for a session that opens [after] the stop was asked for. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
