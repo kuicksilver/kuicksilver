@@ -578,7 +578,7 @@ jobs:
     needs: linux-native
     runs-on: ubuntu-24.04-arm
     permissions: { contents: read }
-    timeout-minutes: 60
+    timeout-minutes: 100   # 45 to 51 minutes as a rule; a slow host took half as long again
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -611,7 +611,7 @@ jobs:
       matrix: { shard: [testing, others] }
     runs-on: windows-2025
     permissions: { contents: read }
-    timeout-minutes: 60
+    timeout-minutes: 100   # 45 to 51 minutes as a rule; a slow host took half as long again
     steps:
       # the C tests read their certificates and keys from kuicksilver-native/src/c/test/testdata, relative to the checkout
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
