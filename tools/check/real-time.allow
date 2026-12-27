@@ -4,3 +4,4 @@ main kuicksilver-testkit/src/commonMain/kotlin/io/kuicksilver/testkit/RealLimit.
 virtual kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/AddressLookupTest.kt | 1 | a lookup that takes real time: the test is that no virtual time passes meanwhile
 virtual kuicksilver-testkit/src/commonTest/kotlin/io/kuicksilver/testkit/VirtualTestTest.kt | 2 | the stray coroutines the harness is to report
 virtual kuicksilver-testkit/src/jvmTest/kotlin/io/kuicksilver/testkit/StrayThreadTest.kt | 1 | the stray coroutine the harness is to report
+poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TlsConnectionTest.kt | 1 | closeNotifySent is a plain property, set by the statement after the one whose octets the peer has just read: there is no event to wait for
