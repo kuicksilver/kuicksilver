@@ -160,6 +160,33 @@ class SteppedTestTest {
             assertEquals(1, most)
         }
 
+    /** A test may move the clock as soon as a `select` armed its timeout, which is before the select waits: the timeout still counts. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // onTimeout
+    @Test
+    fun aTimeoutThatFiresWhileItsSelectStillRegistersEndsTheSelect() =
+        steppedTest {
+            val component = CoroutineScope(Job() + seams.dispatcher)
+            component
+                .launch {
+                    select {
+                        onTimeout(1.seconds) { }
+                        clock.advance(1.seconds)
+                    }
+                }.join()
+            assertEquals(emptyList(), clock.armed())
+            // the next wait of the same coroutine is a new one, as long as the last
+            val twice =
+                component.launch {
+                    repeat(2) { select { onTimeout(1.seconds) { } } }
+                }
+            clock.awaitTimer(1.seconds)
+            clock.advance(1.seconds)
+            clock.awaitTimer(1.seconds)
+            assertTrue(twice.isActive)
+            clock.advance(1.seconds)
+            twice.join()
+        }
+
     @Test fun aCancelledWaitLeavesNoTimer() =
         steppedTest {
             val waits = CoroutineScope(Job() + seams.dispatcher).launch { delay(1.hours) }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
 import kotlin.time.AbstractLongTimeSource
 import kotlin.time.Duration
@@ -39,9 +40,17 @@ public class SteppedClock internal constructor() {
         val fire: () -> Unit,
     )
 
+    private class Fired(
+        val context: CoroutineContext,
+        val millis: Long,
+    )
+
     private val lock = SpinLock()
     private val timers = ArrayList<Timer>() // guarded by lock; few, so searched
     private var now = 0L
+
+    /** The coroutines whose timeout fired and that nothing has resumed or disposed since, with how long it was; guarded by lock. */
+    private val unanswered = ArrayList<Fired>()
 
     /** Set once the test is over: the time goes on by itself from then, so that what the test left behind can end. */
     private var freeSince: TimeMark? = null
@@ -113,6 +122,42 @@ public class SteppedClock internal constructor() {
     /** What each armed timer has left, the next one first. */
     public fun armed(): List<Duration> = lock.withLock { timers.map { (it.at - now).nanoseconds } }.sorted()
 
+    /**
+     * [arm] for the timeout of the coroutine of [context]. A `select` still adding its clauses when its `onTimeout` fires (the test
+     * moved the clock as soon as the timer was armed) does not end by it but arms it anew, for the whole time: that wait is over, and
+     * the clock would have to move twice. Such a timer comes for a coroutine whose last one fired and that nothing has resumed since
+     * ([resumed]): it fires again, on [dispatcher], until the select takes it.
+     */
+    internal fun armTimeout(
+        millis: Long,
+        context: CoroutineContext,
+        dispatcher: CoroutineDispatcher,
+        block: Runnable,
+    ): DisposableHandle {
+        val fire = {
+            lock.withLock { unanswered += Fired(context, millis) }
+            block.run()
+        }
+        val again =
+            lock.withLock {
+                val at = unanswered.indexOfFirst { it.context === context && it.millis == millis }
+                if (at >= 0) unanswered.removeAt(at)
+                at >= 0
+            }
+        if (again) {
+            dispatcher.dispatch(EmptyCoroutineContext, Runnable { fire() })
+            return DisposableHandle { resumed(context) }
+        }
+        val timer = arm(millis, fire)
+        return DisposableHandle {
+            timer.dispose()
+            resumed(context)
+        }
+    }
+
+    /** The coroutine of [context] goes on, or its wait is over: the next timeout it arms is a new one. */
+    internal fun resumed(context: CoroutineContext): Unit = lock.withLock { unanswered.removeAll { it.context === context } }
+
     internal fun arm(
         millis: Long,
         fire: () -> Unit,
@@ -166,7 +211,10 @@ internal class SteppedDispatcher(
     override fun dispatch(
         context: CoroutineContext,
         block: Runnable,
-    ) = real.dispatch(context, block)
+    ) {
+        clock.resumed(context)
+        real.dispatch(context, block)
+    }
 
     override fun limitedParallelism(
         parallelism: Int,
@@ -186,7 +234,7 @@ internal class SteppedDispatcher(
         timeMillis: Long,
         block: Runnable,
         context: CoroutineContext,
-    ): DisposableHandle = clock.arm(timeMillis) { block.run() }
+    ): DisposableHandle = clock.armTimeout(timeMillis, context, real, block)
 
     override fun toString(): String = "SteppedDispatcher($real)"
 }
