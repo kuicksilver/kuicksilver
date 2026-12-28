@@ -736,7 +736,8 @@ static size_t nst(uint8_t *out, const uint8_t *exts, size_t exts_len) {
     out[n++] = 3;
     out[n++] = (uint8_t)(exts_len >> 8);
     out[n++] = (uint8_t)exts_len;
-    memcpy(out + n, exts, exts_len);
+    if (exts_len > 0) /* NULL without extensions */
+        memcpy(out + n, exts, exts_len);
     n += exts_len;
     out[0] = 4;
     out[1] = (uint8_t)((n - 4) >> 16);
