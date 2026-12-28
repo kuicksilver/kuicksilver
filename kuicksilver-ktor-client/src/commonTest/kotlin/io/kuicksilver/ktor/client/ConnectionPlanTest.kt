@@ -493,7 +493,6 @@ class ConnectionPlanTest {
                         test.clock.awaitTimer(w.left, w.timers)
                     }
                 assertNotNull(come, "wait ${i + 1}, of ${w.left}, never came; the client did ${done.value}, waits ${test.clock.armed()}")
-                assertEquals(w.timers, test.clock.armed().count { it == w.left }, "the timers of wait ${i + 1}, ${w.left}")
                 leaving.value = emptySet()
                 test.clock.advanceOverSeveral(w.pass)
                 w.then(this)

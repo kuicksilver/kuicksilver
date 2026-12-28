@@ -145,6 +145,7 @@ class ClientConnectBudgetTest {
                     val waiters = engine.h3.setupWaitersForTest.value
                     val second = async(seams.dispatcher) { runCatching { engine.h3.connection(t, request()) } }
                     engine.h3.setupWaitersForTest.reaches { it > waiters }
+                    clock.awaitTimer(1.seconds) // B waits, its deadline is set
                     clock.advanceOverSeveral(700.milliseconds) // A's ct is over, B's has 300 ms left, and the clock stands still from here
                     first.await()
                     val rb = second.await()
@@ -283,6 +284,7 @@ class ClientConnectBudgetTest {
                         val waiters = engine.h3.setupWaitersForTest.value
                         val second = async(seams.dispatcher) { runCatching { engine.h3.connection(t, bRequest) } }
                         engine.h3.setupWaitersForTest.reaches { it > waiters }
+                        clock.awaitTimer(3.seconds) // B waits, its deadline is set
                         // late in B's budget: B's own setup then has to keep to what is left, not a fresh ct
                         clock.advanceOverSeveral(500.milliseconds)
                         first.cancel()
@@ -339,6 +341,7 @@ class ClientConnectBudgetTest {
                         val bRequest = HttpRequestBuilder().apply { url("https://server.test:$port/") }.build()
                         val second = async(seams.dispatcher) { runCatching { engine.h3.connection(t, bRequest) } }
                         engine.h3.setupWaitersForTest.reaches { it > waiters }
+                        clock.awaitTimer(3.seconds) // B waits, its deadline is set
                         clock.awaitTimer(1.seconds)
                         clock.advanceOverSeveral(1.seconds) // A's ct, with 2 s of B's left
                         val rb = second.await()
@@ -397,6 +400,7 @@ class ClientConnectBudgetTest {
                         bRequest.attributes.put(ConnectBudgetKey, ConnectBudget.attempt(seams.time, 3.seconds, 2100.milliseconds))
                         val second = async(seams.dispatcher) { runCatching { engine.h3.connection(t, bRequest) } }
                         engine.h3.setupWaitersForTest.reaches { it > waiters }
+                        clock.awaitTimer(2100.milliseconds) // B waits, its deadline is set
                         clock.advanceOverSeveral(400.milliseconds)
                         first.cancel()
                         setups.reaches { it == 2 }
@@ -806,6 +810,7 @@ class ClientConnectBudgetTest {
                         val waiters = engine.h3.setupWaitersForTest.value
                         val second = async(seams.dispatcher) { runCatching { engine.h3.connection(t, b) } }
                         engine.h3.setupWaitersForTest.reaches { it > waiters }
+                        clock.awaitTimer(3.seconds) // A's
                         clock.awaitTimer(300.milliseconds)
                         clock.advanceOverSeveral(300.milliseconds)
                         val rb = second.await() // at its own 300 ms: the clock stands still

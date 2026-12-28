@@ -99,12 +99,18 @@ public class SteppedClock internal constructor() {
         for (t in due) t.fire()
     }
 
-    /** Returns once [count] timers are armed that end in exactly [remaining]: the components, or an [advance], have come to that. */
+    /**
+     * Returns once [count] timers are armed that end in exactly [remaining]: the components, or an [advance], have come to that.
+     * Fails when there are more of them: a test that waits for one of two may move the clock before the one it means is armed.
+     */
     public suspend fun awaitTimer(
         remaining: Duration,
         count: Int = 1,
     ) {
-        changes.first { lock.withLock { timers.count { it.at - now == remaining.inWholeNanoseconds } } >= count }
+        fun there() = lock.withLock { timers.count { it.at - now == remaining.inWholeNanoseconds } }
+        changes.first { there() >= count }
+        val all = there()
+        if (all > count) throw AssertionError("$all timers end in $remaining, not $count: name them all, or the test may miss its own")
     }
 
     /**

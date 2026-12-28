@@ -852,7 +852,7 @@ class ClientWebSocketCloseOrderTest {
                     silent.aCloseWaitPasses(wait, hook, "T2")
                     events.await("client END_STREAM")
                     hook.await("in the last wait")
-                    silent.clock.awaitTimer(wait)
+                    silent.clock.awaitTimer(wait, count = 2) // and what is left of the end handlers\' two close waits
                     silent.aCloseWaitPasses(wait, events, "client RST ${Http2ErrorCode.CANCEL}")
                     assertTrue(events.before("client END_STREAM", "client RST ${Http2ErrorCode.CANCEL}"), "${events.timed.value}")
                     endServer.complete(Unit)
@@ -1053,7 +1053,7 @@ class ClientWebSocketCloseOrderTest {
                             silent.aCloseWaitPasses(wait, hook, "T2")
                             events.await("client FIN")
                             hook.await("in the last wait") // the bound of the FIN's own way out is as long
-                            silent.clock.awaitTimer(wait)
+                            silent.clock.awaitTimer(wait, count = 2) // and what is left of the end handlers\' two close waits
                             silent.aCloseWaitPasses(wait, events, "client STOP_SENDING")
                             assertTrue(events.before("client FIN", "client STOP_SENDING"), "${events.timed.value} ${hook.timed.value}")
                             assertFalse(events.has("client RESET_STREAM"), "${events.timed.value}")
