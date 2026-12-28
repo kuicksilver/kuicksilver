@@ -310,8 +310,13 @@ class H1CloseNotifyRuleTest {
                             flipped = true
                             buf[n - 1] = (buf[n - 1].toInt() xor 1).toByte()
                         }
-                        sOut.writeFully(buf, 0, n)
-                        sOut.flush()
+                        // the server's last records may come once the client's reset has ended the socket
+                        val sent =
+                            runCatching {
+                                sOut.writeFully(buf, 0, n)
+                                sOut.flush()
+                            }
+                        if (sent.isFailure) break
                     }
                 }
                 val serverTls = serverScope.async { TlsConnection.server(sIn, out, serverConfig()) }
