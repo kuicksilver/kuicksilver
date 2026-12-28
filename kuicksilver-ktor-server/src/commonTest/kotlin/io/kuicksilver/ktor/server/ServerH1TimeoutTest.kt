@@ -43,7 +43,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readString
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -451,7 +453,10 @@ class ServerH1TimeoutTest {
                         w.flush()
                     }
                     stalled(under, clients) { repeat(clients) { closed.receive() } }
-                    assertEquals(0, server.engine.openTcpSockets.value, "server sockets still open after connectionClosed (tls=$tls)")
+                    // the count follows the socket's job, whose completion the connection may see a moment before the count does
+                    val open = server.engine.openTcpSockets
+                    withContext(Dispatchers.Default) { withTimeoutOrNull(2.seconds) { open.first { it == 0 } } }
+                    assertEquals(0, open.value, "server sockets still open after connectionClosed (tls=$tls)")
                 } finally {
                     sockets.forEach { it.close() }
                     selector.close()
