@@ -66,6 +66,17 @@ class WtCreditOrderTest {
      */
     @Test fun negative_answersOnAcceptedStreamsReadInOrderNeverStall() = answers(size = 20_000, limit = 4000)
 
+    /** What [b] holds, as runs of one byte: "9x600 10x400". */
+    private fun runs(b: ByteArray): String =
+        buildString {
+            var from = 0
+            for (i in 1..b.size) {
+                if (i < b.size && b[i] == b[from]) continue
+                append(if (from == 0) "" else " ").append(b[from]).append('x').append(i - from)
+                from = i
+            }
+        }
+
     private fun sequential(
         streams: Int,
         size: Int,
@@ -83,12 +94,16 @@ class WtCreditOrderTest {
                 }
             }
             var got = 0
+            // which stream each accepted one is, from its bytes: they are accepted as they arrive, and the network may lose or
+            // reorder the packet a stream begins with, so that a later one is there first
+            val order = ArrayList<Int>()
             val read =
                 withTimeoutOrNull(10.seconds) {
                     repeat(streams) { i ->
                         val r = reader.acceptUni()
                         val b = if (i % 2 == 0) ByteArray(size).also { r.input.readFully(it) } else r.input.readByteArray(size)
-                        assertTrue(b.all { it == i.toByte() }, "stream $i read whole and in order")
+                        assertTrue(b.all { it == b[0] }, "accepted stream $i has the bytes of one stream: ${runs(b)}")
+                        order += b[0].toInt()
                         got++
                     }
                 }
@@ -97,6 +112,7 @@ class WtCreditOrderTest {
                 val state = withContext(wd) { "${writer.flow?.sendersForTest} ${writer.flow?.sendDataForTest}" }
                 fail("stalled after $got streams; the writer's places (order:need/kept) and credit: $state")
             }
+            assertEquals(List(streams) { it }, order.sorted(), "each stream once: $order")
             if (serverWrites) awaitAgreement(p.server, server, p.client, client) else awaitAgreement(p.client, client, p.server, server)
             (if (serverWrites) p.server else p.client).awaitFlow(writer) { it.creditIdleForTest }
         }
