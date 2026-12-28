@@ -86,6 +86,7 @@ checks+=(
   "troubleshooting|keep-rules-doc|python3 -I tools/check/keep-rules-doc.py"
   "troubleshooting|keep-rules-doc-test|bash tools/check/keep-rules-doc-test.sh"
   "fuzz-case-sync|fuzz-case-sync|bash tools/check/fuzz-case-sync.sh"
+  "fuzz-seal|fuzz-seal-test|bash tools/check/fuzz-seal-test.sh"
   "fuzz-case-sync|fuzz-case-sync-test|bash tools/check/fuzz-case-sync-test.sh"
   "llms-full|llms-full|bash tools/check/llms-full.sh --check"
   "llms-full|llms-full-test|bash tools/check/llms-full-test.sh"

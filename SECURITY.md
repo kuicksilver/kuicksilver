@@ -26,9 +26,10 @@ Please include:
 Hardening suggestions that are not exploitable may be filed as ordinary issues. If you are unsure, report privately.
 
 Our own findings follow the same rule: a crash found by fuzzing (locally or in the weekly hosted fuzzing run, which
-never uploads reproducers or crash logs) is kept private until it is fixed, and is disclosed as below if it was
+uploads reproducers and crash logs only encrypted for the maintainers) is kept private until it is fixed, and is disclosed as below if it was
 reachable by a peer. That the hosted run of a fuzz target found something is visible to anyone (its job fails); the
-input and the stack trace are not published.
+input is published with the fix, as a regression test. A crash you find with our fuzz targets is yours
+to report as above: attach the input to the private report, nothing needs to be encrypted.
 
 ## What happens next
 

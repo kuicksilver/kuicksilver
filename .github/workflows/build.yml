@@ -147,6 +147,8 @@ jobs:
         run: bash tools/ci/lint-gates.sh --verbose --group troubleshooting
       - name: 'lint: FuzzCase.kt is the same in every fuzz package'
         run: bash tools/ci/lint-gates.sh --verbose --group fuzz-case-sync
+      - name: 'lint: a fuzz finding is sealed for the maintainers'
+        run: bash tools/ci/lint-gates.sh --verbose --group fuzz-seal
       - name: 'lint: llms-full.txt is current'
         run: bash tools/ci/lint-gates.sh --verbose --group llms-full
       - name: 'lint: the translated landing pages match the English quickstart'

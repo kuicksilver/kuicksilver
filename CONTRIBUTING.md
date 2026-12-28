@@ -425,10 +425,11 @@ request without such tests is not merged. The tests run in the automated suites 
   also kept as the `fuzz-corpus-<target>` artifact for 90 days and restored from there when the cache has no entry (only
   from a fuzz run of this repository on `main`, and only its regular files). A finding fails the target's job, which
   notifies the maintainers; that target's corpus is then neither cached nor uploaded in that run, and its reproducer
-  and the slice logs are never uploaded: artifacts of a public repository are public, and a finding stays private until
+  and the slice logs leave the runner only encrypted for the maintainers (`tools/fuzz/seal.sh`, the `fuzz-sealed-<target>`
+  artifact, 30 days; in a fork nothing is uploaded): artifacts of a public repository are public, and a finding stays private until
   it is fixed ([SECURITY.md](SECURITY.md)). That a target found something is visible in the public run; what it found
-  is not. Reproduce it locally with `tools/fuzz/campaign.sh run --targets <target>`. Only `stats.tsv` is uploaded (`fuzz-stats-<target>`);
-  the run summary is the `status` table. A crash you find becomes a `crash-*` input next to the seeds, a unit test that
+  is not. Reproduce it locally with `tools/fuzz/campaign.sh run --targets <target>`. In the clear only `stats.tsv` is uploaded (`fuzz-stats-<target>`);
+  the run summary is the `status` table. A crash you find that a peer could cause goes to us as a private report first ([SECURITY.md](SECURITY.md)), with the input attached. Fixed, it becomes a `crash-*` input next to the seeds, a unit test that
   reproduces it, a fix, and an entry of `tools/fuzz/reproducers.txt`: the fix commit, a plant
   (`tools/fuzz/plants/<name>.patch`, the smallest patch that puts the bug back), the unit test and the piece of the failure
   the input gives with the plant (`tools/check/reproducers.py` checks the entry's form with the repository checks;
