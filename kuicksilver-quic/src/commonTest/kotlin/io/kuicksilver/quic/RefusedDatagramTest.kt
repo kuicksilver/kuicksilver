@@ -184,7 +184,8 @@ class RefusedDatagramTest {
         }
 
     /**
-     * The portable socket's way: it may suspend, and refuses the first slot of every batch of several. With [throwing] it says so
+     * The portable socket's way: it may suspend, and refuses the first slot of every batch of several once [refusing] is set (in a
+     * handshake that slot may be the server's Initial each time, and the client never gets it). With [throwing] it says so
      * as for a datagram above the path MTU (a size that fails no path here), once the others left.
      */
     private class RefusingFirst(
@@ -194,6 +195,8 @@ class RefusedDatagramTest {
         RefusedSlots {
         private var refused = 0
 
+        @Volatile var refusing = false
+
         /** All refusals and all datagrams answered for so far. */
         @Volatile var total = 0
 
@@ -201,7 +204,7 @@ class RefusedDatagramTest {
 
         override fun trySend(batch: PacketBatch): Int {
             refused = 0
-            if (batch.count > 1 && batch.address(0) != null) {
+            if (refusing && batch.count > 1 && batch.address(0) != null) {
                 batch.setAddress(0, InetSocketAddress("10.9.9.9", 9)) // nobody there
                 refused = 1
                 total++
@@ -247,6 +250,7 @@ class RefusedDatagramTest {
                         val accepted = async { server.accept() }
                         val c = client.connect(server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build())
                         val out = accepted.await().openUni().output
+                        io.refusing = true
                         // the client reads: on a slow host the writes run ahead and would fill its window, then wait for ever
                         val reading = launch { c.acceptStream().input.discard() }
                         while (io.total < 5) {
