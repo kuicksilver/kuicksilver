@@ -5,10 +5,11 @@ SPDX-License-Identifier: Apache-2.0
 
 # Loops that ART 7.x can deoptimize into a GC abort
 
-Android 7.0 and 7.1 (API 24 and 25, ART 7.x) are within `minSdk 24`. On API 24 the device tests aborted four times in the
+Android 7.0 and 7.1 (API 24 and 25, ART 7.x) are within `minSdk 24`. On API 24 the device tests aborted five times in the
 GC with `Tried to mark 0xebadde09 not contained by any spaces`: in the ALTSVC frame learner
 (`KuicksilverEngine.learnAltSvcFrames`, run 45685880281) and in the loops of three tests (`ServerH2FloodTest.flood`,
-`ClientH2FloodTest.flooded`, run 44453449060; `CloseWhileWritingTest.closeRace`, run 51856921760). Each was fixed where it was found; this page is the audit of the library
+`ClientH2FloodTest.flooded`, run 44453449060; `CloseWhileWritingTest.closeRace`, run 51856921760), and under the HTTP/2
+connection's read loop (`H2Runtime.readLoop`, run 52295916060). Each was fixed where it was found; this page is the audit of the library
 for the same crash class before 0.3.0-rc1, the check that keeps it audited (`tools/check/art7-loops.sh`) and what it found.
 
 ## The mechanism
@@ -148,7 +149,7 @@ published.
 | D8 `--debug`, after (2026-12-01) | 191 | 886 | 84 | 15 | 787 |
 
 The "after" rows are as of 2026-12-01. As of 2026-12-27 R8's output has 3 sites in 2 methods, 2 automatic and 1 judged
-`one-class`, D8's release output has none, and `tools/check/art7-loops.debug.lock` lists 971 sites in 204 methods (1698
+`one-class`, D8's release output has none, and `tools/check/art7-loops.debug.lock` lists 966 sites in 204 methods (1690
 call instructions).
 
 "Before" is the tree this audit started from (`4214a86e1`), scanned by the final check without the app stub; with the

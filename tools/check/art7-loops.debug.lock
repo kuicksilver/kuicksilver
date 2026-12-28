@@ -21,11 +21,6 @@ io.kuicksilver.http2.runtime.H2Runtime.fill | io.ktor.utils.io.ByteReadChannel.g
 io.kuicksilver.http2.runtime.H2Runtime.fill | java.lang.Number.intValue | 1
 io.kuicksilver.http2.runtime.H2Runtime.fill | kotlinx.io.Source.getBuffer | 1
 io.kuicksilver.http2.runtime.H2Runtime.readLoop | java.lang.Number.intValue | 1
-io.kuicksilver.http2.runtime.H2Runtime.readLoop | java.lang.Number.longValue | 3
-io.kuicksilver.http2.runtime.H2Runtime.readLoop | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 1
-io.kuicksilver.http2.runtime.H2Runtime.readLoop | kotlin.jvm.functions.Function0.invoke | 2
-io.kuicksilver.http2.runtime.H2Runtime.readLoop | kotlinx.coroutines.flow.MutableStateFlow.compareAndSet | 1
-io.kuicksilver.http2.runtime.H2Runtime.readLoop | kotlinx.coroutines.flow.MutableStateFlow.getValue | 1
 io.kuicksilver.http2.runtime.H2Runtime.runTimers | java.lang.Number.longValue | 3
 io.kuicksilver.http2.runtime.H2Runtime.runTimers | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 2
 io.kuicksilver.http2.runtime.H2Runtime.runTimers | kotlin.jvm.functions.Function0.invoke | 1

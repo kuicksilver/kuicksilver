@@ -919,11 +919,7 @@ internal class H2Runtime(
                     transportFailed(input.closedCause ?: ConnectionEndedException.PeerClosed("the peer closed the connection"))
                     return
                 }
-                if (n == 0) continue
-                bytesRead += n // one reader coroutine writes it
-                lastReceived = idleClock()
-                ownWork { withCore { receive(buf, 0, n, clock()) } }
-                if (lock.withLock { core.isClosed }) return
+                if (n > 0 && !received(buf, n)) return
             }
         } catch (e: CancellationException) {
             throw e
@@ -932,6 +928,21 @@ internal class H2Runtime(
         } catch (e: Throwable) {
             transportFailed(e)
         }
+    }
+
+    /**
+     * The first [n] bytes of [buf] go to the core; false when the connection is over. A method of its own: ART 7 can
+     * deoptimize the loop of [readLoop] at a call in it whose receivers are of several classes (the clocks, the events'
+     * callbacks) and abort in the next GC (docs/spec/art7-deopt-loops.md).
+     */
+    private fun received(
+        buf: ByteArray,
+        n: Int,
+    ): Boolean {
+        bytesRead += n // one reader coroutine writes it
+        lastReceived = idleClock()
+        ownWork { withCore { receive(buf, 0, n, clock()) } }
+        return !lock.withLock { core.isClosed }
     }
 
     /**

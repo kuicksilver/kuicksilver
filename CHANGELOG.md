@@ -281,6 +281,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Android 7.0 and 7.1, a debug build: a GC abort ("Tried to mark 0xebadde09") under the read loop of an HTTP/2 connection. It
+  is a fault of that Android version's runtime, seen once in the device tests; the calls that can set it off are out of the
+  loop. By the audit in `docs/spec/art7-deopt-loops.md` a release build has no such place there.
 - HTTP/3: what a tunnel's peer sent right before it closed the connection, without a FIN, is delivered. When the bytes came
   together with the CONNECTION_CLOSE they were dropped: a WebTransport session ended with code 0 instead of the peer's
   `WT_CLOSE_SESSION`, and a WebSocket over HTTP/3 lost the Close frame. A reader of a CONNECT stream (WebSocket, WebTransport,
