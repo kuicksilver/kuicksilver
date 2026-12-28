@@ -271,12 +271,14 @@ class ConnectionPlanTest {
     }
 
     /**
-     * A wait of the client on the test's clock: once [reached], a timer with exactly [left] is armed; then [pass] goes by, and
-     * [then] runs. What the client does before and after it, it does with the clock standing still.
+     * A wait of the client on the test's clock: once [reached], [timers] timers with exactly [left] are armed; then [pass] goes by,
+     * and [then] runs. What the client does before and after it, it does with the clock standing still. All the timers are named: a
+     * clock that moves for the first of them, before the client armed the one the row means, passes that wait by.
      */
     internal class Wait(
         val left: Duration,
         val pass: Duration = left,
+        val timers: Int = 1,
         val then: suspend Steps.() -> Unit = {},
         val reached: suspend Steps.() -> Unit,
     )
@@ -488,9 +490,10 @@ class ConnectionPlanTest {
                 val come =
                     withTimeoutOrNull(20.seconds) {
                         w.reached(this@Steps)
-                        test.clock.awaitTimer(w.left)
+                        test.clock.awaitTimer(w.left, w.timers)
                     }
                 assertNotNull(come, "wait ${i + 1}, of ${w.left}, never came; the client did ${done.value}, waits ${test.clock.armed()}")
+                assertEquals(w.timers, test.clock.armed().count { it == w.left }, "the timers of wait ${i + 1}, ${w.left}")
                 leaving.value = emptySet()
                 test.clock.advanceOverSeveral(w.pass)
                 w.then(this)
@@ -515,10 +518,10 @@ class ConnectionPlanTest {
     ) = Wait(left, then = then) { setUp() }
 
     /** The head start of a QUIC setup over TCP to the same endpoint. */
-    private fun headStart(left: Duration = 10.milliseconds) = Wait(left) { setUp() }
+    private fun headStart(left: Duration = 10.milliseconds) = Wait(left, timers = 2) { setUp() }
 
     /** A TCP connection and what goes on it, with [left] to go. */
-    private fun tcp(left: Duration) = Wait(left) { next("tcp") }
+    private fun tcp(left: Duration) = Wait(left, timers = 2) { next("tcp") }
 
     /** What a running row knows: the origin's port and the endpoints' ports. */
     private class Setup(
@@ -704,7 +707,7 @@ class ConnectionPlanTest {
                 waits =
                     listOf(
                         listOf(
-                            Wait(3.seconds) {
+                            Wait(3.seconds, timers = 4) {
                                 setUp()
                                 joined(3)
                             },
@@ -855,7 +858,7 @@ class ConnectionPlanTest {
                                 records(500.milliseconds),
                                 quic(1500.milliseconds),
                                 // the request's own connection comes up, the repeat's does not
-                                Wait(1.seconds) {
+                                Wait(1.seconds, timers = 2) {
                                     next("quic")
                                     setUp()
                                 },
