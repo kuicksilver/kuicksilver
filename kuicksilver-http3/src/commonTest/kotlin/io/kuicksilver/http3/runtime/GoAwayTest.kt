@@ -9,6 +9,7 @@ import io.kuicksilver.http3.H3Pair
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Exception
+import io.kuicksilver.http3.Http3Settings
 import io.kuicksilver.http3.QuicPair
 import io.kuicksilver.http3.frame.ControlFrames
 import io.kuicksilver.http3.frame.FrameHeaders
@@ -24,6 +25,8 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.quic.awaitSendStopped
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -33,8 +36,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,6 +43,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -53,11 +55,20 @@ internal suspend fun QuicStream.readControlFrame(): Pair<Long, ByteArray> {
         input.readByteArray(n.toInt())
 }
 
+/** How long the server waits for the client to close an idle connection after its GOAWAY. */
+private val FALLBACK = H3Session.GOAWAY_CLOSE_FALLBACK
+
+/** A header deadline after GOAWAY below [Http3Settings.maxHeaderBlockTime], which has the same default and starts earlier. */
+private val HEAD_DEADLINE = 5.seconds
+
+/** 4 MiB over a path without delay. */
+private val TRANSFER = 500.milliseconds
+
 class GoAwayTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     @Test fun twoPhaseIds() =
-        h3Test {
+        virtualTest {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s)
@@ -83,15 +94,16 @@ class GoAwayTest {
                 launch { server.goAway() }
                 val control = ctrl.await()
                 val goAways = ArrayList<Long>()
-                withTimeout(5.seconds) {
-                    while (goAways.size <
-                        2
-                    ) {
-                        val (t, p) = control.readControlFrame()
-                        if (t == FrameType.GOAWAY) goAways += ControlFrames.parseGoAway(p)
+                val at = ArrayList<Duration>()
+                while (goAways.size < 2) {
+                    val (t, p) = control.readControlFrame()
+                    if (t == FrameType.GOAWAY) {
+                        goAways += ControlFrames.parseGoAway(p)
+                        at += elapsed
                     }
                 }
                 assertEquals(listOf((1L shl 62) - 4, 4L), goAways)
+                assertEquals(50.milliseconds, at[1] - at[0], "two round trips, 50 ms at least")
             }
         }
 
@@ -111,7 +123,7 @@ class GoAwayTest {
     }
 
     @Test fun goAwayFailsOnlyHigherStreams() =
-        h3Test {
+        virtualTest {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val client = Http3Connection.client(c)
@@ -132,7 +144,7 @@ class GoAwayTest {
         }
 
     @Test fun requestAfterGoAwayNotProcessed() =
-        h3Test {
+        virtualTest {
             H3Pair.open().useScoped { p ->
                 launch { runCatching { p.server.goAway() } }
                 p.client.goAwayReceived
@@ -150,7 +162,7 @@ class GoAwayTest {
      * IllegalStateException, which failed the call).
      */
     @Test fun requestAfterOwnGoAwayNotProcessed() =
-        h3Test {
+        virtualTest {
             H3Pair.open().useScoped { p ->
                 p.client.goAway()
                 val e = assertFailsWith<Http3Exception.RequestNotProcessed> { p.client.request(get()) }
@@ -162,7 +174,7 @@ class GoAwayTest {
         }
 
     @Test fun increasingGoAwayIdIsIdError() =
-        h3Test {
+        virtualTest {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val client = Http3Connection.client(c)
@@ -179,7 +191,7 @@ class GoAwayTest {
         }
 
     @Test fun rejectedResetIsRetrySafe() =
-        h3Test {
+        virtualTest {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val client = Http3Connection.client(c)
@@ -216,7 +228,7 @@ class GoAwayTest {
      * late; the whole body still arrives, and then the client, idle after GOAWAY, closes the connection itself.
      */
     @Test fun aResponseStillBeingReceivedSurvivesTheGoAwayIdleClose() =
-        h3Test {
+        virtualTest {
             H3Pair.open().use { p ->
                 val size = 4 * 1024 * 1024
                 launch {
@@ -228,24 +240,27 @@ class GoAwayTest {
                 val resp = p.client.request(get())
                 launch { p.server.goAway() }
                 // the client does not read yet: the old server closed ~200 ms after handing the last bytes to QUIC
-                withTimeoutOrNull(1.seconds) { p.server.closed.await() }
-                val body = withTimeout(30.seconds) { resp.body.readAllBytes() }
+                pass(FALLBACK * 2)
+                assertFalse(p.server.closed.isCompleted, "closed with the response unread")
+                val from = elapsed
+                val body = resp.body.readAllBytes()
+                assertTrue(elapsed - from < TRANSFER, "it took ${elapsed - from}")
                 assertEquals(size, body.size, "the whole response arrived")
                 // idle after GOAWAY: the client closes the connection itself, with H3_NO_ERROR
-                val e = withTimeout(10.seconds) { p.client.closed.await() } as Http3Exception.Protocol
+                val e = withTimeout(PROMPT) { p.client.closed.await() } as Http3Exception.Protocol
                 assertEquals(Http3ErrorCode.NO_ERROR, e.h3Code)
             }
         }
 
     /** An idle client that receives GOAWAY closes the connection itself with H3_NO_ERROR (RFC 9114 section 5.2). */
     @Test fun anIdleClientClosesAfterGoAway() =
-        h3Test {
+        virtualTest {
             H3Pair.open().use { p ->
-                p.server.goAway()
-                val e = withTimeout(5.seconds) { p.client.closed.await() }
+                launch { p.server.goAway() } // the first GOAWAY is enough
+                val e = withTimeout(PROMPT) { p.client.closed.await() }
                 assertEquals(Http3ErrorCode.NO_ERROR, assertIs<Http3Exception.Protocol>(e).h3Code)
                 assertEquals(Initiator.Local, e.initiator)
-                val s = withTimeout(5.seconds) { p.server.closed.await() } as Http3Exception.Protocol
+                val s = withTimeout(PROMPT) { p.server.closed.await() } as Http3Exception.Protocol
                 assertEquals(Http3ErrorCode.NO_ERROR, s.h3Code)
                 assertEquals(Initiator.Peer, s.initiator)
             }
@@ -258,11 +273,10 @@ class GoAwayTest {
      * fallback (3 s by default).
      */
     @Test fun aClientThatNeverClosesIsClosedOnlyAfterItsResponseFinished() =
-        h3Test {
+        virtualTest {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s)
-                server.session.goAwayCloseFallback = 300.milliseconds
                 val raw = RawPeer(c)
                 raw.openControl()
                 val st = c.openBidi()
@@ -274,14 +288,20 @@ class GoAwayTest {
                     w.output.writeFully(ByteArray(size))
                     w.finish()
                 }
-                withTimeout(5.seconds) { while (server.session.maxRequestId < st.id) yield() }
+                awaitCondition("the request stream read") { server.session.maxRequestId >= st.id }
                 launch { server.goAway() }
                 // unread for well past the fallback: flow control holds the response back, the stream is not finished
-                assertEquals(null, withTimeoutOrNull(1500.milliseconds) { server.closed.await() }, "closed with the response unread")
-                val got = withTimeout(30.seconds) { st.input.readAllBytes() }
+                pass(FALLBACK * 2)
+                assertFalse(server.closed.isCompleted, "closed with the response unread")
+                val from = elapsed
+                val got = st.input.readAllBytes()
+                val read = elapsed
+                assertTrue(read - from < TRANSFER, "it took ${read - from}")
                 assertTrue(got.size > size, "the whole response (frames included) arrived: ${got.size}")
                 // finished now; the raw client never closes, so the server does, after the fallback, with H3_NO_ERROR
-                val e = withTimeout(10.seconds) { c.closed.await() } as QuicException.ConnectionLost.ApplicationClosed
+                val e = c.closed.await() as QuicException.ConnectionLost.ApplicationClosed
+                val after = elapsed - read
+                assertTrue(after in FALLBACK..FALLBACK + MAX_ACK_DELAY, "the last bytes' acknowledgment, then the fallback: $after")
                 assertEquals(Http3ErrorCode.NO_ERROR, e.code)
                 assertEquals(Initiator.Peer, e.initiator)
             }
@@ -289,7 +309,7 @@ class GoAwayTest {
 
     /** A request below the GOAWAY id whose HEADERS are still arriving counts as in flight: the idle close waits for it (RFC 9114 section 5.2). */
     @Test fun unreadRequestHeadersKeepConnectionOpenAfterGoAway() =
-        h3Test {
+        virtualTest {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s)
@@ -300,13 +320,15 @@ class GoAwayTest {
                 val half = frame.size / 2
                 st.output.writeFully(frame, 0, half)
                 st.output.flush()
-                withTimeout(5.seconds) { while (server.session.maxRequestId < st.id) yield() }
+                awaitCondition("the request stream read") { server.session.maxRequestId >= st.id }
                 server.goAway()
+                pass(FALLBACK * 2)
                 assertFalse(server.closed.isCompleted, "the half-received request keeps the connection open")
                 st.output.writeFully(frame, half, frame.size)
                 st.output.flushAndClose()
                 server.acceptRequest().respond(200).finish()
-                val resp = withTimeout(5.seconds) { st.input.readAllBytes() }
+                val resp = withTimeout(PROMPT) { st.input.readAllBytes() }
+                val answered = elapsed
                 val h = FrameHeaders.parse(resp, 0, resp.size)!!
                 assertEquals(FrameType.HEADERS, h.type)
                 val fields =
@@ -315,31 +337,36 @@ class GoAwayTest {
                         resp.copyOfRange(h.headerSize, h.headerSize + h.length.toInt()),
                     )
                 assertEquals(":status" to "200", (fields as io.kuicksilver.http3.qpack.DecodeResult.Decoded).fields.first())
-                withTimeout(5.seconds) { server.closed.await() }
+                server.closed.await()
+                val after = elapsed - answered
+                assertTrue(after in FALLBACK..FALLBACK + MAX_ACK_DELAY, "the response's acknowledgment, then the fallback: $after")
             }
         }
 
     /** HEADERS that never complete after GOAWAY do not hold the connection forever: the stream is rejected after a deadline. */
     @Test fun incompleteRequestHeadersRejectedAfterGoAwayDeadline() =
-        h3Test {
+        virtualTest {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s)
-                server.session.headerDeadlineAfterGoAway = 300.milliseconds
+                server.session.headerDeadlineAfterGoAway = HEAD_DEADLINE
                 val raw = RawPeer(c)
                 raw.openControl()
                 val st = c.openBidi()
                 val frame = raw.headers(st.id, GET)
                 st.output.writeFully(frame, 0, frame.size / 2)
                 st.output.flush()
-                withTimeout(5.seconds) { while (server.session.maxRequestId < st.id) yield() }
+                awaitCondition("the request stream read") { server.session.maxRequestId >= st.id }
                 server.goAway()
+                val from = elapsed
                 // the stream is reset with H3_REQUEST_REJECTED (it was not processed: RFC 9114 section 5.2), and then the
                 // connection, idle, closes
-                val e = withTimeout(5.seconds) { runCatching { st.input.readAllBytes() }.exceptionOrNull() }
+                val e = runCatching { st.input.readAllBytes() }.exceptionOrNull()
+                assertEquals(HEAD_DEADLINE, elapsed - from)
                 val reset = generateSequence(e) { it.cause }.filterIsInstance<QuicException.StreamError.Reset>().firstOrNull()
                 assertEquals(Http3ErrorCode.REQUEST_REJECTED, reset?.code, "the stream's end: $e")
-                withTimeout(5.seconds) { server.closed.await() }
+                server.closed.await()
+                assertEquals(HEAD_DEADLINE + FALLBACK, elapsed - from)
             }
         }
 
@@ -358,7 +385,7 @@ class GoAwayTest {
         val four = c.openBidi()
         four.output.writeFully(raw.headers(four.id, GET))
         four.output.flushAndClose()
-        val r = withTimeout(5.seconds) { server.acceptRequest() }
+        val r = withTimeout(PROMPT) { server.acceptRequest() }
         assertEquals(4L, r.streamId)
         r.respond(200).finish()
         four.input.readAllBytes()
@@ -379,25 +406,28 @@ class GoAwayTest {
      * connection was closed under it, and the client could not tell whether the request had been processed.
      */
     @Test fun negative_anUnstartedStreamBelowTheGoAwayIdKeepsTheIdleCloseAway() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (raw, zero, server) = unstartedStreamZero(q)
                 val session = server.session
-                session.goAwayCloseFallback = 50.milliseconds
-                withTimeout(5.seconds) { server.goAway() }
+                server.goAway()
                 assertEquals(8L, withContext(session.dispatcher) { session.goAwaySentId })
                 assertFalse(
                     withContext(session.dispatcher) { session.idleAfterGoAway() },
                     "stream 0 is below the GOAWAY id and may still bring a request",
                 )
+                pass(FALLBACK * 2) // short of the header deadline
                 zero.output.writeFully(raw.headers(zero.id, GET))
                 zero.output.flushAndClose()
-                val late = withTimeout(5.seconds) { server.acceptRequest() }
+                val late = withTimeout(PROMPT) { server.acceptRequest() }
                 assertEquals(0L, late.streamId)
                 late.respond(200).finish()
                 assertEquals("200", readHeaders(zero)[":status"])
                 // and with nothing left in flight the server closes
-                assertEquals(Http3ErrorCode.NO_ERROR, withTimeoutOrNull(5.seconds) { peerSawClose(raw.quic) })
+                val answered = elapsed
+                assertEquals(Http3ErrorCode.NO_ERROR, peerSawClose(raw.quic))
+                val after = elapsed - answered
+                assertTrue(after in FALLBACK..FALLBACK + MAX_ACK_DELAY, "the response's acknowledgment, then the fallback: $after")
             }
         }
 
@@ -407,21 +437,23 @@ class GoAwayTest {
      * and the idle close follows.
      */
     @Test fun negative_anUnstartedStreamBelowTheGoAwayIdIsRejectedAtTheHeaderDeadline() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (raw, zero, server) = unstartedStreamZero(q)
                 val session = server.session
-                session.goAwayCloseFallback = 50.milliseconds
-                session.headerDeadlineAfterGoAway = 100.milliseconds
-                withTimeout(5.seconds) { server.goAway() }
-                assertEquals(Http3ErrorCode.REQUEST_REJECTED, withTimeoutOrNull(5.seconds) { awaitOutputStopped(zero) })
-                assertEquals(Http3ErrorCode.NO_ERROR, withTimeoutOrNull(5.seconds) { peerSawClose(raw.quic) })
+                session.headerDeadlineAfterGoAway = HEAD_DEADLINE
+                server.goAway()
+                val from = elapsed
+                assertEquals(Http3ErrorCode.REQUEST_REJECTED, zero.awaitSendStopped())
+                assertEquals(HEAD_DEADLINE, elapsed - from)
+                assertEquals(Http3ErrorCode.NO_ERROR, peerSawClose(raw.quic))
+                assertEquals(HEAD_DEADLINE + FALLBACK, elapsed - from)
             }
         }
 
     /** A stream at or above the final GOAWAY id will be rejected whatever it brings: it does not hold the idle close. */
     @Test fun negative_anUnstartedStreamAboveTheGoAwayIdDoesNotHoldTheIdleClose() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (c, s) = q.connect(H3Fixtures.quic)
                 val server = Http3Connection.server(s, wtOn)
@@ -434,17 +466,17 @@ class GoAwayTest {
                 four.output.writeFully(byteArrayOf(0x40))
                 four.output.flush()
                 awaitCondition("streams 0 and 4 handed out") { withContext(session.dispatcher) { session.requestOpenWithoutHeaders(4) } }
-                session.goAwayCloseFallback = 50.milliseconds
-                session.headerDeadlineAfterGoAway = 100.milliseconds
-                withTimeout(5.seconds) { server.goAway() }
+                server.goAway()
+                val from = elapsed
                 assertEquals(0L, withContext(session.dispatcher) { session.goAwaySentId }, "no request was ever read")
                 assertTrue(withContext(session.dispatcher) { session.idleAfterGoAway() })
-                assertEquals(Http3ErrorCode.NO_ERROR, withTimeoutOrNull(5.seconds) { peerSawClose(c) })
+                assertEquals(Http3ErrorCode.NO_ERROR, peerSawClose(c))
+                assertEquals(FALLBACK, elapsed - from)
             }
         }
 
     @Test fun inFlightRequestsCompleteBeforeIdleClose() =
-        h3Test {
+        virtualTest {
             H3Pair.open().useScoped { p ->
                 val accepted = CompletableDeferred<Unit>()
                 val finalGoAwaySent = CompletableDeferred<Unit>()
@@ -459,9 +491,10 @@ class GoAwayTest {
                         w.finish()
                     }
                 val resp = async { p.client.request(get()) }
-                withTimeout(5.seconds) { accepted.await() } // the request reached the server before its GOAWAY
+                withTimeout(PROMPT) { accepted.await() } // the request reached the server before its GOAWAY
                 p.server.goAway()
                 assertEquals(4L, withContext(p.server.session.dispatcher) { p.server.session.goAwaySentId }, "the final GOAWAY covers it")
+                pass(FALLBACK * 2)
                 assertFalse(p.server.closed.isCompleted, "the unanswered request keeps the connection open")
                 finalGoAwaySent.complete(Unit)
                 assertEquals(
@@ -473,7 +506,7 @@ class GoAwayTest {
                         .decodeToString(),
                 )
                 serving.join()
-                withTimeout(5.seconds) { p.client.closed.await() }
+                withTimeout(PROMPT) { p.client.closed.await() }
             }
         }
 }
@@ -494,13 +527,11 @@ class GlitchLimiterTest {
     }
 
     @Test fun unknownControlFramesFloodClosesExcessiveLoad() =
-        h3Test {
+        virtualTest {
             KslLoader.ensureLoaded()
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s)
-                // the bucket's clock stands still: it cannot refill while a slow device reads the flood
-                server.session.glitchClock = { 0L }
                 val raw = RawPeer(c)
                 raw.openControl()
                 raw.control.output.writeFully(

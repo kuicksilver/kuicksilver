@@ -479,7 +479,7 @@ class TokenStoreTest {
                         server = QuicServerConfig.Builder(CoreFixtures.server()).build()
                         runtime { crypto = KslQuicCrypto }
                         admission = ConnectionAdmission.AlwaysRetry
-                        loops = 2
+                        twoLoopsWithAnAddressEach()
                     }.build()
             val group = LoopGroup.create(config, listOf(net.open(serverAddr), net.open(otherAddr)))
             val client =

@@ -4387,10 +4387,24 @@ class PathTest {
             repeat(5) { p.step() }
             val sent = s.pathResponsesSentForTest
             c.testInjectFrames += 3 to byteArrayOf(0x1a, 1, 2, 3, 4, 5, 6, 7, 8)
-            repeat(2) { p.step() }
-            assertTrue(s.streams.hasStreamData(), "the transfer goes on")
-            assertEquals(sent + 1, s.pathResponsesSentForTest, "answered at once")
-            assertEquals(0, s.paths.responses)
+            // the server's datagrams one by one: one poll may hold the response and all the data ahead of it
+            val one = PacketBatch(1)
+            try {
+                val now = p.now + 10.milliseconds
+                assertEquals(1, c.poll(one, now), "the client's challenge")
+                p.server.handleDatagram(one.buffer(0), one.length(0), p.clientSource, Ecn.NotEct, now)
+                assertEquals(1, s.paths.responses, "the server owes the response")
+                assertTrue(s.streams.hasStreamData(), "data waits")
+                val room = s.cc.cwnd - s.cc.bytesInFlight
+                assertTrue(room >= 2 * s.path.mtu, "the window has room: $room bytes")
+                one.clear()
+                assertEquals(1, s.poll(one, now))
+                assertEquals(sent + 1, s.pathResponsesSentForTest, "in the next datagram")
+                assertEquals(0, s.paths.responses)
+                assertTrue(s.streams.hasStreamData(), "the transfer goes on")
+            } finally {
+                one.close()
+            }
         }
     }
 

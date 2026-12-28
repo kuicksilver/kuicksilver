@@ -27,7 +27,8 @@ import kotlin.concurrent.Volatile
  * while it waits loses nothing.
  *
  * The end and its cause are an empty `ByteChannel`'s, so they read as ktor-io's do: a clean end ([finish]) keeps what was
- * not read, a cause ([cancel], the first one) drops it, and each failing call gets its own copy of it.
+ * not read, a cause ([cancel], the first one) drops it, and each failing call gets its own copy of it. A tunnel whose
+ * connection was lost ([lose]) is the one body with a cause that still gives what it holds first.
  */
 @OptIn(InternalAPI::class)
 internal class BodyChannel : ByteReadChannel {
@@ -53,13 +54,25 @@ internal class BodyChannel : ByteReadChannel {
     /** Pump: what waits here was taken, or the body was cancelled: [hasRoom] is worth asking again. */
     val roomSignal: ReceiveChannel<Unit> get() = freed
 
+    /** [lose]'s cause: the reader gets it once it has read what waits here. */
+    @Volatile private var lost: Throwable? = null
+
     /** The body ended: complete, or with a cause. */
-    val isClosedForWrite: Boolean get() = end.isClosedForWrite
+    val isClosedForWrite: Boolean get() = end.isClosedForWrite || lost != null
 
-    override val closedCause: Throwable? get() = end.closedCause
+    /** The cause the body ended with, whether or not its reader has come to it yet: see [closedCause]. */
+    val failure: Throwable? get() = end.closedCause ?: lost
 
-    override val isClosedForRead: Boolean
-        get() = end.isClosedForWrite && (end.closedCause != null || (queued == 0L && taken.exhausted()))
+    /** The cause as the reader sees it: null while bytes that came before it wait to be read ([lose]). */
+    override val closedCause: Throwable? get() {
+        endOnceRead()
+        return end.closedCause
+    }
+
+    override val isClosedForRead: Boolean get() {
+        endOnceRead()
+        return end.isClosedForWrite && (end.closedCause != null || (queued == 0L && taken.exhausted()))
+    }
 
     /** Pump: adds the first [n] bytes of [bytes]; throws [BodyAbandoned] once the body was cancelled. */
     fun put(
@@ -89,8 +102,26 @@ internal class BodyChannel : ByteReadChannel {
         filled.trySend(Unit)
     }
 
+    /**
+     * Pump: the body ends with [cause], which follows what was put: that is still read. For a tunnel only: its capsules or
+     * WebSocket frames mean something without the rest, unlike a message cut short. And only for a lost connection: a reset
+     * may drop what was not read (RFC 9000 section 3.2). While no reader comes this holds the bytes [cancel] would have
+     * dropped, but no coroutine and no flow-control credit. No effect after [cancel].
+     */
+    fun lose(cause: Throwable) {
+        lost = cause
+        filled.trySend(Unit)
+    }
+
+    /** The reader came to the end of a [lose]d body: from here on its cause is the end. */
+    private fun endOnceRead() {
+        val cause = lost ?: return
+        // queued is 0 only once its bytes are in taken (or dropped), and nothing is put after the cause
+        if (queued == 0L && taken.exhausted()) end.cancel(cause)
+    }
+
     private fun checkOpen() {
-        if (end.isClosedForWrite) throw BodyAbandoned(end.closedCause)
+        if (isClosedForWrite) throw BodyAbandoned(failure)
     }
 
     private fun take() {
@@ -110,20 +141,21 @@ internal class BodyChannel : ByteReadChannel {
     }
 
     override val readBuffer: Source get() {
-        end.closedCause?.let { throw it }
+        closedCause?.let { throw it }
         if (taken.exhausted()) take()
         return taken
     }
 
     override suspend fun awaitContent(min: Int): Boolean {
         while (true) {
-            end.closedCause?.let { throw it }
+            closedCause?.let { throw it }
             if (taken.size >= min) return true
             // read before the queue: the last chunk was put before the end
-            val ended = end.isClosedForWrite
+            val ended = isClosedForWrite
             take()
             if (taken.size >= min) return true
             if (ended) {
+                lost?.let { end.cancel(it) } // fewer bytes than asked for came before the cause
                 end.closedCause?.let { throw it }
                 return false
             }

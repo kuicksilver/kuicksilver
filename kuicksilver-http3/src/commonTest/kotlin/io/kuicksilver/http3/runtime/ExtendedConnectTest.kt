@@ -30,6 +30,7 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.receiveAborted
 import io.kuicksilver.quic.receivedAll
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
@@ -239,6 +240,106 @@ class ExtendedConnectTest {
                 assertEquals(Http3ErrorCode.FRAME_UNEXPECTED, withTimeout(5.seconds) { peerSawClose(c) })
             }
         }
+
+    /**
+     * A WebSocket's peer sends its Close frame and, without a FIN, closes the connection right after (RFC 9220 section 3: the
+     * frames are the CONNECT stream's DATA): the frame came before the loss, so the tunnel's reader gets it, however late it
+     * reads, and then the connection's reason. The session does not wait for that reader to end.
+     */
+    @Test fun closeFrameRightBeforeConnectionCloseIsReadOnTheServer() =
+        virtualTest {
+            QuicPair.open().useScoped { q ->
+                val (c, s) = q.connect()
+                val server = Http3Connection.server(s, connectOn)
+                val raw = RawPeer(c)
+                raw.openControl()
+                val st = c.openBidi()
+                val req =
+                    listOf(
+                        ":method" to "CONNECT",
+                        ":protocol" to "websocket",
+                        ":scheme" to "https",
+                        ":authority" to "a",
+                        ":path" to "/ws",
+                    )
+                st.output.writeFully(raw.headers(st.id, req))
+                st.output.flush()
+                val tunnel = server.acceptRequest().acceptConnect()
+                q.inOneBatch(q.server.localAddress) { closeWithAFrame(raw, st) }
+                readsTheCloseFrame(server, tunnel.input)
+            }
+        }
+
+    @Test fun closeFrameRightBeforeConnectionCloseIsReadOnTheClient() =
+        virtualTest {
+            QuicPair.open().useScoped { q ->
+                val (c, s) = q.connect()
+                val client = Http3Connection.client(c)
+                val raw = RawPeer(s)
+                raw.openControl(listOf(SettingsId.ENABLE_CONNECT_PROTOCOL to 1L))
+                val answering =
+                    async {
+                        s.acceptBidi().also {
+                            it.output.writeFully(raw.headers(it.id, listOf(":status" to "200")))
+                            it.output.flush()
+                        }
+                    }
+                val tunnel = client.connect(connectReq(), "websocket")
+                val st = answering.await()
+                q.inOneBatch(q.client.localAddress) { closeWithAFrame(raw, st) }
+                readsTheCloseFrame(client, tunnel.input)
+            }
+        }
+
+    /**
+     * More than a body holds, no FIN, no reader, and the connection lost: the session still ends, once the grace of its
+     * readers is over, and keeps no more for a reader that comes later than it held before; that much is read, then the cause.
+     */
+    @Test fun negative_anUnreadTunnelOfALostConnectionHoldsNothingBack() =
+        virtualTest {
+            H3Pair.open(serverSettings = connectOn).useScoped { p ->
+                val accepting = async { p.server.acceptRequest().acceptConnect() }
+                val c = p.client.connect(connectReq(), "websocket")
+                val tunnel = accepting.await()
+                val sent = ByteArray(200_000) { it.toByte() }
+                c.output.writeFully(sent)
+                c.output.flush()
+                awaitCondition("the pump waiting for its reader", 1.seconds) { (tunnel.input as BodyReadChannel).pumpWaitsForTest }
+                p.client.close()
+                p.server.session.job
+                    .join()
+                val got = ByteArray(sent.size)
+                var n = 0
+                val end = runCatching { while (n < got.size) n += tunnel.input.readAvailable(got, n, got.size - n) }.exceptionOrNull()
+                assertTrue(n in BodyChannel.LIMIT..BodyChannel.LIMIT + CHUNK, "$n bytes held")
+                assertContentEquals(sent.copyOf(n), got.copyOf(n))
+                assertIs<Http3Exception>(end)
+            }
+        }
+
+    /** RFC 6455 section 5.5.1: a Close frame with status 1000. */
+    private val closeFrame = byteArrayOf(0x88.toByte(), 2, 0x03, 0xE8.toByte())
+
+    private suspend fun closeWithAFrame(
+        raw: RawPeer,
+        st: QuicStream,
+    ) {
+        st.output.writeFully(raw.data(closeFrame))
+        st.output.flush()
+        raw.quic.close(Http3ErrorCode.NO_ERROR, "")
+    }
+
+    private suspend fun readsTheCloseFrame(
+        c: Http3Connection,
+        input: ByteReadChannel,
+    ) {
+        withTimeout(PROMPT) { c.session.job.join() } // nobody has read the tunnel yet
+        assertNull(input.closedCause, "bytes wait to be read before the cause")
+        val got = ByteArray(16)
+        assertContentEquals(closeFrame, got.copyOf(input.readAvailable(got, 0, got.size)))
+        assertFailsWith<Http3Exception> { input.readAvailable(got, 0, got.size) }
+        assertTrue(input.closedCause != null && !input.isClosedForRead, "the tunnel reads as ended in order")
+    }
 
     /** The client side of the same rule: HEADERS from the server after its 2xx closes the connection with H3_FRAME_UNEXPECTED. */
     @Test fun headersOnEstablishedTunnelIsFrameUnexpectedOnClient() =

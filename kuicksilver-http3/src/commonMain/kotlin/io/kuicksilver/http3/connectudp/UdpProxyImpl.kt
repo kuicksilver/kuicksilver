@@ -40,6 +40,7 @@ import io.kuicksilver.quic.ipLiteral
 import io.kuicksilver.quic.isRefusedAsTooLarge
 import io.kuicksilver.quic.reportFailedClose
 import io.kuicksilver.quic.sameIpAs
+import io.kuicksilver.quic.seams
 import io.kuicksilver.quic.specificIpOrNull
 import io.kuicksilver.quic.withUnmappedIp
 import io.kuicksilver.tls.completedWithin
@@ -71,10 +72,12 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /** IPv4 (20) and UDP (8) headers: the largest unfragmented UDP payload on an IPv4 link is its MTU minus 28 (RFC 791, RFC 768). */
@@ -138,9 +141,20 @@ internal class UdpProxyImpl(
 
     /** How long a client's state (its rate and its unanswered targets) outlives its last tunnel. */
     internal var clientRetention: Duration = 2.minutes
-    private val epoch = TimeSource.Monotonic.markNow()
+    private var epoch: TimeMark = clock.markNow()
 
     private fun nowMs(): Long = epoch.elapsedNow().inWholeMilliseconds
+
+    /**
+     * A test that gave the endpoint its time ([io.kuicksilver.quic.seams]) means the proxy too, unless it set [clock] itself:
+     * both clocks are taken from there with the first request. Production has no such time, and nothing changes.
+     */
+    private fun takeTime(quic: QuicConnection?) {
+        val time = quic?.seams?.time ?: return
+        if (clock !== TimeSource.Monotonic) return
+        clock = time
+        epoch = time.markNow()
+    }
 
     /** Tests: how often a tunnel looks for an ICMP unreachable its socket reported. */
     internal var unreachablePoll: Duration = 1.seconds
@@ -288,6 +302,7 @@ internal class UdpProxyImpl(
         request: Http3ServerRequest,
         answered: (Int) -> Unit = {},
     ) {
+        takeTime((request as? ServerRequestImpl)?.quic)
         // section 3.4: an Extended CONNECT with :protocol connect-udp; anything else is not ours to serve
         if (!ConnectUdp.isConnectUdp(request)) return refuse(request, answered, 400, "http_request_error")
         // RFC 9297 section 3.2: a request that rules capsules out is malformed, also one that does not announce them
@@ -367,8 +382,10 @@ internal class UdpProxyImpl(
         quic: QuicConnection?,
     ): DatagramIo {
         val slot = AtomicReference(OPENING)
+        // a test's virtual time must not pass while the factory works on another thread
+        val dispatcher = quic?.seams?.dispatcher ?: EmptyCoroutineContext
         val call =
-            opening.launch {
+            opening.launch(dispatcher) {
                 // the socket, or what the factory threw
                 val outcome: Any =
                     try {

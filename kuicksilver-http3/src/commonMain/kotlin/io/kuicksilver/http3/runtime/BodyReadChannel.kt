@@ -15,7 +15,8 @@ import kotlinx.io.Source
  * the cause. That channel, as ktor-io's own, reports both as "closed for read" and lets `readAvailable` answer -1 for either, which an application
  * cannot tell from a complete body (0.2.0 release gate: a truncated download passed as complete). Here a body with a cause
  * is not at its end: `readBuffer` throws it, as does `awaitContent`, so `readAvailable` and every other ktor-io read fails
- * with the cause, the way `QuicStream.input` does. [closedCause] still tells why.
+ * with the cause, the way `QuicStream.input` does. [closedCause] still tells why. A tunnel's bytes that came before its
+ * connection was lost are read first, and the cause after them ([BodyChannel.lose]).
  *
  * [onCancel] runs when the application cancels the body: the stream is stopped there and then. The pump only notices a
  * cancelled channel at its next write, which a peer that pauses never brings, so the stream and its flow-control credit

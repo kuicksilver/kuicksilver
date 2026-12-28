@@ -24,6 +24,7 @@ import io.kuicksilver.http3.frame.ControlFrames
 import io.kuicksilver.http3.frame.FrameType
 import io.kuicksilver.http3.http3Settings
 import io.kuicksilver.http3.readAllBytes
+import io.kuicksilver.http3.runtime.atMost
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.webTransport
@@ -63,7 +64,7 @@ internal suspend fun CoroutineScope.sessions(p: H3Pair): Pair<WebTransportSessio
     val server = CompletableDeferred<WebTransportSession>()
     launch { server.complete(p.server.acceptRequest().acceptWebTransport()) }
     val client = p.client.webTransport(wtReq())
-    return client to withTimeout(5.seconds) { server.await() }
+    return client to withTimeout(atMost(5.seconds)) { server.await() }
 }
 
 /** The [T] in the cause chain of what [block] throws (ktor-io may wrap the cause a channel was closed with). */

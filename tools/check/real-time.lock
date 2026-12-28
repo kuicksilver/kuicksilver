@@ -88,7 +88,6 @@ clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/AddressLookupTe
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/EndpointLifecycleTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NetworkMigratorTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ShutdownTest.kt	4
-clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StalledStreamTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/TofuRuntimeTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/ClosingPeriodRecordTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/StuckDeadlineNetTest.kt	1
@@ -117,12 +116,10 @@ poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/Con
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/BodyCancelTest.kt	1
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/ConnectionEndTest.kt	3
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/ConnectionTest.kt	2
-poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/EarlyDataTest.kt	10
-poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/GoAwayTest.kt	3
+poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/EarlyDataTest.kt	2
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/HandOffCancellationTest.kt	1
-poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RawPeer.kt	2
+poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RawPeer.kt	1
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WebTransportFlowControlTest.kt	2
-poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WebTransportServerSessionsTest.kt	8
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtDraftVersionsTest.kt	2
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtReliableResetTest.kt	6
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtTurnsTest.kt	1
@@ -181,11 +178,9 @@ poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/CancelledFlu
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/DatagramApiTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ErrorModelTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/LocalAddressTest.kt	3
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/MigrationApiTest.kt	4
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/MigrationHandoverTest.kt	3
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NegotiatedVersionTest.kt	1
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NetworkMigratorTest.kt	3
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ObservabilityTest.kt	2
+poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NetworkMigratorTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PathInfoTest.kt	4
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PathMtuRefusedTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PreferredSocketRefusalTest.kt	3
@@ -193,7 +188,6 @@ poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicSniApiTe
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ResumptionDeadlineTest.kt	2
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/SocketLostDuringMigrationTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/SocketLostTest.kt	3
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StalledStreamTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamBridgeTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamRetirementTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamsBlockedReportTest.kt	3

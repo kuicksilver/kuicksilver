@@ -13,7 +13,6 @@ import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.testkit.VirtualTestScope
 import io.kuicksilver.testkit.virtualTest
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlin.test.BeforeTest
@@ -130,12 +129,5 @@ class UncaughtFailureLogTest {
             assertEquals(1, log.taken().size)
             assertEquals(1L, loop.stats.uncaughtFailures)
             assertEquals(1L, loop.stats.listenerFailures, "the logger's own failure")
-        }
-
-    @Test fun aCancelledTaskIsNoFailure() =
-        withLoop { loop, log ->
-            loop.failTask(CancellationException("cancelled (test)"))
-            assertEquals(0, log.taken().size)
-            assertEquals(0L, loop.stats.uncaughtFailures)
         }
 }

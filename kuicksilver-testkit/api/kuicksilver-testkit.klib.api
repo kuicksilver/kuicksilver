@@ -42,3 +42,4 @@ final class io.kuicksilver.testkit/VirtualTestScope : kotlinx.coroutines/Corouti
 
 final fun io.kuicksilver.testkit/steppedTest(kotlin.time/Duration = ..., kotlin.coroutines/SuspendFunction1<io.kuicksilver.testkit/SteppedTestScope, kotlin/Unit>) // io.kuicksilver.testkit/steppedTest|steppedTest(kotlin.time.Duration;kotlin.coroutines.SuspendFunction1<io.kuicksilver.testkit.SteppedTestScope,kotlin.Unit>){}[0]
 final fun io.kuicksilver.testkit/virtualTest(kotlin.time/Duration = ..., kotlin.coroutines/SuspendFunction1<io.kuicksilver.testkit/VirtualTestScope, kotlin/Unit>) // io.kuicksilver.testkit/virtualTest|virtualTest(kotlin.time.Duration;kotlin.coroutines.SuspendFunction1<io.kuicksilver.testkit.VirtualTestScope,kotlin.Unit>){}[0]
+final suspend fun io.kuicksilver.testkit/beforeNextLook() // io.kuicksilver.testkit/beforeNextLook|beforeNextLook(){}[0]

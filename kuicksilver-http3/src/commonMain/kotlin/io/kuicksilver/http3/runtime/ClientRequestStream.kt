@@ -793,13 +793,13 @@ internal class ResponseImpl(
         // the pump's end settles it too: at the FIN, or with the body's failure (a pump that failed the body, a reset or a
         // lost connection, returns normally: the body tells)
         pump.invokeOnCompletion { cause ->
-            val failure = cause ?: bodyChannel.closedCause
+            val failure = cause ?: bodyChannel.failure
             if (failure == null) session.settle(receivedDeferred, Unit) else session.settleFailed(receivedDeferred, failure)
             dataRecvd.cancel()
         }
         // a pump cancelled before it ran (launched after the connection ended) still ends the body: its reader never hangs
         session.onCancelled(pump) { e ->
-            bodyChannel.cancel(keptCause(e))
+            if (!bodyChannel.isClosedForWrite) bodyChannel.cancel(keptCause(e)) // the pump ended it otherwise
             session.settleFailed(trailersDeferred, e)
         }
         // the request was abandoned after the response began: the body and trailers end with the sender's failure

@@ -24,6 +24,7 @@ import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.ksl
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.EndpointLoop
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.TrustConfig
 import io.kuicksilver.tls.VerifyResult
 import kotlinx.coroutines.CancellationException
@@ -55,7 +56,7 @@ class EndpointLifecycleTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     @Test fun closeAndJoinReturnsOnceTheSocketIsClosed() =
-        runBlocking {
+        virtualTest {
             val p = ApiPair.open()
             withTimeout(30.seconds) {
                 // close() is asynchronous (CONNECTION_CLOSE and the socket close happen on the loop); closeAndJoin() waits for them (early user feedback)
@@ -72,24 +73,26 @@ class EndpointLifecycleTest {
         }
 
     @Test fun cancelledConnectClosesTheConnection() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(serverAnswers = false).use { p ->
                 withTimeout(30.seconds) {
                     // a cancelled connect leaves nothing behind; the connection closes (one closing period, 3 PTO) instead of retrying until the handshake timeout
                     val loop = p.client as EndpointLoop
                     val job = launch { p.client.connect(p.server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build()) }
-                    // until the loop has the connection (a fixed wait raced the loop's thread taking it), read on the loop
-                    withTimeout(10.seconds) { while (withContext(loop.dispatcher) { loop.core.connectionCount } < 1) delay(5) }
+                    awaitUntil("the loop has the connection", 10.seconds) { loop.core.connectionCount == 1 }
+                    val closing = 333.milliseconds * 3 * 3 // 3 x PTO, with no RTT sample (RFC 9002 section 6.2.2)
                     job.cancel()
                     job.join()
-                    withTimeoutOrNull(5.seconds) { while (loop.core.connectionCount > 0) delay(20) }
+                    pass(closing - 1.milliseconds)
+                    assertEquals(1, loop.core.connectionCount, "it stays for its closing period of $closing (RFC 9000 section 10.2)")
+                    pass(1.milliseconds)
                     assertEquals(0, loop.core.connectionCount, "the cancelled connection was retired")
                 }
             }
         }
 
     @Test fun connectCancelledRightAfterAdoptionClosesTheConnection() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(serverAnswers = false).use { p ->
                 withTimeout(30.seconds) {
                     // cancellation at the withContext exit (after the loop adopted the connection) must not lose it either
@@ -109,7 +112,7 @@ class EndpointLifecycleTest {
                         job.join()
                     }
                     assertEquals(5, withContext(loop.dispatcher) { adopted }, "each connect was cancelled with its connection adopted")
-                    withTimeoutOrNull(5.seconds) { while (loop.core.connectionCount > 0) delay(20) }
+                    awaitUntil("every connection retired", 5.seconds) { loop.core.connectionCount == 0 }
                     assertEquals(0, loop.core.connectionCount, "no cancelled connection was kept")
                 }
             }
@@ -122,7 +125,7 @@ class EndpointLifecycleTest {
      * (CONNECTION_CLOSE, RFC 9000 section 10.2), not left to the idle timeout.
      */
     @Test fun negative_connectCancelledBeforeItWaitsForItsFinishedHandshakeClosesTheConnection() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(30.seconds) {
                     val loop = p.client as EndpointLoop
@@ -176,7 +179,7 @@ class EndpointLifecycleTest {
      * for a verdict nothing would take.
      */
     @Test fun aVerifierStillRunningWhenItsConnectIsCancelledIsCancelled(): Unit =
-        runBlocking {
+        virtualTest {
             ApiPair.open(crypto = ksl).use { p ->
                 withTimeout(30.seconds) {
                     val v = HeldVerifier()
@@ -184,17 +187,19 @@ class EndpointLifecycleTest {
                     val job = launch { runCatching { p.client.connect(p.server.localAddress, config) } }
                     v.entered.await() // the handshake waits for the verdict
                     assertTrue(!v.ended.isCompleted)
+                    val from = elapsed
                     job.cancel()
                     job.join()
                     val end = withTimeoutOrNull(10.seconds) { v.ended.await() }
                     assertIs<CancellationException>(end, "the verifier of a connection that ended keeps running")
+                    assertEquals(from, elapsed, "cancelled at once, not when the closing period ends")
                 }
             }
         }
 
     /** The same when the handshake runs into its timeout while the verifier has not answered. */
     @Test fun aVerifierStillRunningAtTheHandshakeTimeoutIsCancelled(): Unit =
-        runBlocking {
+        virtualTest {
             ApiPair.open(crypto = ksl).use { p ->
                 withTimeout(30.seconds) {
                     val v = HeldVerifier()
@@ -203,18 +208,21 @@ class EndpointLifecycleTest {
                             .Builder(CoreFixtures.client(trust = v.trust))
                             .apply { quic = quicConfig { handshakeTimeout = 1.seconds } }
                             .build()
+                    val from = elapsed
                     val failure = assertFailsWith<QuicException.ConnectionLost.Timeout> { p.client.connect(p.server.localAddress, config) }
+                    assertEquals(1.seconds, elapsed - from, "at the timeout")
                     assertEquals(io.kuicksilver.quic.TimeoutKind.Handshake, failure.kind)
                     assertTrue(v.entered.isCompleted, "the handshake reached the verifier")
                     val end = withTimeoutOrNull(10.seconds) { v.ended.await() }
                     assertIs<CancellationException>(end, "the verifier of a handshake that timed out keeps running")
+                    assertEquals(1.seconds, elapsed - from, "cancelled at once, not when the closing period ends")
                 }
             }
         }
 
     /** The control: a verifier that answers is not cancelled, and its verdict is applied. */
     @Test fun aVerifierThatAnswersIsNotCancelled() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(crypto = ksl).use { p ->
                 withTimeout(30.seconds) {
                     var cancelled = false
@@ -239,7 +247,7 @@ class EndpointLifecycleTest {
         }
 
     @Test fun acceptAfterCloseThrowsEvenWithQueuedConnections() =
-        runBlocking {
+        virtualTest {
             val p = ApiPair.open()
             withTimeout(30.seconds) {
                 // close() makes accept() throw from then on, also when handshaken connections were still waiting in the queue
@@ -247,7 +255,7 @@ class EndpointLifecycleTest {
                 // until the server side is queued (never accepted): after a fixed wait the queue could still be empty, and the
                 // test then passed without a queued connection
                 val serverLoop = p.server as EndpointLoop
-                withTimeout(10.seconds) { while (withContext(serverLoop.dispatcher) { serverLoop.pendingAcceptForTest } < 1) delay(5) }
+                awaitUntil("a connection waits in the queue", 10.seconds) { serverLoop.pendingAcceptForTest == 1 }
                 p.server.close()
                 assertFailsWith<QuicException.EndpointClosing> { p.server.accept() }
                 p.client.close()
@@ -255,7 +263,7 @@ class EndpointLifecycleTest {
         }
 
     @Test fun payloadSizeAboveTheRuntimeSlotIsRefused() =
-        runBlocking {
+        virtualTest {
             // the loop's datagram slots hold 1500 bytes; advertising more would let peers send datagrams the runtime truncates
             assertFailsWith<IllegalArgumentException> { ApiPair.open(serverQuic = quicConfig { pathMtu { maxReceive = 9000 } }) }
             ApiPair.open().use { p ->
@@ -299,7 +307,7 @@ class EndpointLifecycleTest {
     }
 
     @Test fun negative_spoofedInitialsDoNotLockOutAdmission() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 // acceptQueue half-open handshakes from sources that never answer must not refuse a real client until they time out
                 val net = MemoryNetwork()
@@ -334,7 +342,7 @@ class EndpointLifecycleTest {
                     spoofed.forEach { ep ->
                         launch { runCatching { ep.connect(serverAddr, QuicClientConfig.Builder(CoreFixtures.client()).build()) } }
                     }
-                    while (loop.handshakingForTest < 2) delay(5)
+                    awaitUntil("both spoofed handshakes run", 10.seconds) { loop.handshakingForTest == 2 }
                     val c =
                         withTimeoutOrNull(5.seconds) {
                             honest.connect(serverAddr, QuicClientConfig.Builder(CoreFixtures.client()).build())
@@ -348,6 +356,7 @@ class EndpointLifecycleTest {
             }
         }
 
+    /** On real time: the thread that cancels is held from the hand-over, by the loop's thread, to the cancel. */
     @Test fun cancelledAcceptReleasesItsSlot() =
         runBlocking {
             withTimeout(30.seconds) {
@@ -415,7 +424,7 @@ class EndpointLifecycleTest {
         }
 
     @Test fun refusedClientHearsTheClosePromptly() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 // the CONNECTION_CLOSE of a refused handshake leaves in the flush that refused it, not with the next event
                 val net = MemoryNetwork()
@@ -472,7 +481,7 @@ class EndpointLifecycleTest {
         }
 
     @Test fun acceptBacklogNeverExceedsAcceptQueue() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 // nobody calls accept(): admission lets all six in (none waits yet), so this exercises the completion-time bound
                 // alone: no more than acceptQueue wait, the connections that complete above it are refused with CONNECTION_REFUSED

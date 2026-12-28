@@ -11,6 +11,7 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.CoreFixtures
+import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
 import io.kuicksilver.quic.MemoryDatagramIo
@@ -29,16 +30,19 @@ import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.sleepForTest
+import io.kuicksilver.testkit.VirtualTestScope
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -49,6 +53,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** RFC 9000 section 9: client-initiated migration through the coroutine API, over the in-memory network (all platforms). */
@@ -117,8 +122,14 @@ class MigrationApiTest {
             off == size && got.contentEquals(data)
         }
 
+    /** The move closes the original path: only the validated preferred one is left. */
+    private suspend fun VirtualTestScope.awaitMovedToPreferred(c: QuicConnection) =
+        awaitUntil("the client moved to the preferred address", 10.seconds) {
+            c.paths.singleOrNull()?.let { it.remoteAddress.port == 4433 && it.state.value == PathState.Validated } == true
+        }
+
     @Test fun clientFollowsServerPreferredAddress() =
-        runBlocking {
+        virtualTest {
             // the runtime end to end: the server endpoint listens on its preferred address, the client moves there after the handshake
             // (RFC 9000 section 9.6) and the data then flows through that socket
             val net = MemoryNetwork()
@@ -160,14 +171,7 @@ class MigrationApiTest {
                             QuicClientConfig.Builder(CoreFixtures.client()).build(),
                         )
                     val s = accepted.await()
-                    // the move closes the original path: only the validated preferred one is left
-                    withTimeout(10.seconds) {
-                        while (c.paths.singleOrNull()?.let { it.remoteAddress.port == 4433 && it.state.value == PathState.Validated } !=
-                            true
-                        ) {
-                            kotlinx.coroutines.yield()
-                        }
-                    }
+                    awaitMovedToPreferred(c)
                     val before = assertNotNull(prefIo).received
                     assertTrue(echo(c, s, 1 shl 20), "1 MiB echoed after the move")
                     assertTrue(prefIo.received - before > 500, "through the preferred socket: ${prefIo.received - before} datagrams")
@@ -185,7 +189,7 @@ class MigrationApiTest {
      * (the server's) or on a migration path's (the client's): the packet keeps the connection there as on the endpoint's own.
      */
     @Test fun aPacketReadAfterASleepKeepsTheConnectionOnEverySocket() =
-        runBlocking {
+        virtualTest {
             val net = MemoryNetwork()
             val a = net.open(InetSocketAddress("10.0.0.1", 1111))
             val b = net.open(InetSocketAddress("10.0.0.2", 2222))
@@ -211,14 +215,14 @@ class MigrationApiTest {
                     val accepted = async { server.accept() }
                     val c = client.connect(server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build())
                     val s = accepted.await()
-                    while (c.paths.singleOrNull()?.let { it.remoteAddress.port == 4433 && it.state.value == PathState.Validated } != true) {
-                        kotlinx.coroutines.yield()
-                    }
+                    awaitMovedToPreferred(c)
                     val moved = net.open(newAddr)
                     c.migrate(moved)
                     val before = prefIo.received to moved.received
                     for ((slept, peer) in listOf(s to c, c to s)) {
                         val toSlept = peer.openUni()
+                        val ends = listOf(slept as ConnectionRuntime, peer as ConnectionRuntime)
+                        awaitUntil("both ends quiet") { (ends + ends).all { it.quietForTest() } }
                         slept.sleepForTest(1.hours, peer)
                         toSlept.output.writeFully(ByteArray(1) { 7 })
                         toSlept.output.flush()
@@ -239,7 +243,7 @@ class MigrationApiTest {
         }
 
     @Test fun negative_preferredAddressThatIsTheEndpointsOwnIsRefused() =
-        runBlocking {
+        virtualTest {
             // with SO_REUSEPORT the kernel would hash part of the new clients' Initials onto a preferred socket on the endpoint's own
             // address, where no connection ever starts: refused at bind, the main socket closed again
             val pa4 = PreferredAddress(InetSocketAddress("10.0.0.2", 2222), null)
@@ -275,7 +279,7 @@ class MigrationApiTest {
         }
 
     @Test fun preferredSocketFailureDegradesTheEndpoint() =
-        runBlocking {
+        virtualTest {
             // owner decision: a failed preferred-address socket does not end the endpoint. The connections that moved there close,
             // new ones are no longer offered the address, the rest go on
             val net = MemoryNetwork()
@@ -328,16 +332,16 @@ class MigrationApiTest {
                     val accepted = async { server.accept() }
                     val c = client.connect(server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build())
                     val s = accepted.await()
-                    while (c.paths.singleOrNull()?.let { it.remoteAddress.port == 4433 && it.state.value == PathState.Validated } != true) {
-                        kotlinx.coroutines.yield()
-                    }
+                    awaitMovedToPreferred(c)
                     // the server moves its end once it validated the client there: only then is the connection on the preferred socket
-                    while ((s as ConnectionRuntime).core.path.socket != io.kuicksilver.quic.PREFERRED_SOCKET) kotlinx.coroutines.yield()
+                    awaitUntil("the server's end moved", 10.seconds) {
+                        (s as ConnectionRuntime).core.path.socket == io.kuicksilver.quic.PREFERRED_SOCKET
+                    }
                     val mainSent = b.sent
                     assertNotNull(prefIo).failWith(SocketDefunctException("gone", 9))
                     withTimeout(10.seconds) { s.closed.await() }
                     assertEquals(1L, server.stats.preferredAddressFailures)
-                    delay(300)
+                    pass(300.milliseconds)
                     // its close has no socket left on the preferred address: lost, never sent from the main one, where the client would
                     // see a stranger
                     assertEquals(mainSent, b.sent, "nothing of the moved connection leaves the main socket")
@@ -359,7 +363,7 @@ class MigrationApiTest {
         }
 
     @Test fun migrateMovesTrafficToNewIo() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, s) = p.connect()
@@ -371,15 +375,15 @@ class MigrationApiTest {
                     assertEquals(newAddr, ch.new.localAddress)
                     assertEquals(PathState.Validated, ch.new.state.value)
                     assertTrue(
-                        io2.sent > 0 && io2.received > 0,
+                        io2.sent > 1000 && io2.received > 1000, // more than the probe's few
                         "traffic moved to the new socket: sent ${io2.sent} received ${io2.received}",
                     )
                     // the server probes the client's previous address once it moves (RFC 9000 section 9.3.3); that probe and its
                     // retries are path validation, not traffic, so the count starts once the server has no path left to validate
-                    withTimeout(10.seconds) { while (s.paths.any { it.state.value == PathState.Validating }) delay(10) }
+                    awaitUntil("the server validates no path", 10.seconds) { s.paths.none { it.state.value == PathState.Validating } }
                     val oldIo = p.clientIo
                     val oldAfter = oldIo.received
-                    delay(1.seconds)
+                    pass(1.seconds)
                     assertEquals(oldAfter, oldIo.received, "the old socket receives nothing once the server moved")
                     assertEquals(2, c.paths.size)
                     c.close()
@@ -389,7 +393,7 @@ class MigrationApiTest {
         }
 
     @Test fun closeAfterMigrationReachesThePeer() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(30.seconds) {
                     // the CONNECTION_CLOSE goes out on the new path; without it the server keeps the connection until its idle timeout
@@ -406,7 +410,7 @@ class MigrationApiTest {
         }
 
     @Test fun serverPathListStaysBoundedAcrossMigrations() =
-        runBlocking {
+        virtualTest {
             // the server's budget of new paths (three at once while the old path carries traffic, a fourth after a quiet PTO, one per
             // second after) is not what this test is about: six moves may come within a few hundred milliseconds (below), faster than
             // it permits (RFC 9000 section 9.3, "If the recipient permits the migration"), so the server here permits sixteen at once
@@ -422,7 +426,7 @@ class MigrationApiTest {
                         // the server probes each previous address (RFC 9000 section 9.3.3); the next move waits until that probe ended:
                         // failed, after the validation timeout, when the close came first, or answered at once when the server's probe
                         // reached the address before the close did (then the moves follow each other within milliseconds)
-                        withTimeout(10.seconds) { while (s.paths.any { it.state.value == PathState.Validating }) delay(10) }
+                        awaitUntil("the server validates no path", 10.seconds) { s.paths.none { it.state.value == PathState.Validating } }
                     }
                     assertEquals(0L, s.stats.newPathsRefused, "no move was refused")
                     val rt = s as ConnectionRuntime
@@ -435,7 +439,7 @@ class MigrationApiTest {
         }
 
     @Test fun closingTheActivePathIsRefused() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(30.seconds) {
                     // the active path cannot be closed; the attempt neither closes its socket nor cuts the connection
@@ -448,7 +452,7 @@ class MigrationApiTest {
                     assertTrue(echo(c, s, 64 shl 10), "the connection still works on its active path")
                     change.old.close()
                     // a fallback path closes normally
-                    withTimeout(5.seconds) { while (change.old.state.value != PathState.Closed) delay(10) }
+                    awaitUntil("the path left closed", 5.seconds) { change.old.state.value == PathState.Closed }
                     assertTrue(echo(c, s, 64 shl 10))
                     c.close()
                     s.close()
@@ -457,22 +461,28 @@ class MigrationApiTest {
         }
 
     @Test fun addPathThatFailsClosesTheCallersSocket() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(30.seconds) {
                     // a socket handed to addPath is either adopted by a path or closed, never leaked
                     val (c, s) = p.connect()
-                    val cancelled = p.net.open(InetSocketAddress("10.0.0.3", 3001))
-                    val job = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { c.addPath(cancelled) }
-                    job.cancel()
-                    job.join()
-                    assertTrue(
-                        cancelled.closed ||
-                            c.paths.any {
-                                it.localAddress == cancelled.localAddress
-                            },
-                        "a cancelled addPath closed the socket or adopted it",
-                    )
+                    // cancelled before the loop took the socket, and once the path has it, on the way back to the caller
+                    for ((i, adopted) in listOf(false, true).withIndex()) {
+                        val io = p.net.open(InetSocketAddress("10.0.0.3", 3010 + i))
+                        lateinit var job: Job
+                        val cancelling =
+                            object : DatagramIo by io {
+                                override val capabilities get() = io.capabilities.also { if (adopted) job.cancel() }
+                            }
+                        // unconfined: the loop is on another dispatcher for it, as for an application
+                        job = launch(Dispatchers.Unconfined, CoroutineStart.LAZY) { c.addPath(cancelling) }
+                        job.start()
+                        if (!adopted) job.cancel()
+                        job.join()
+                        assertTrue(job.isCancelled, "adopted=$adopted: addPath was cancelled")
+                        assertTrue(io.closed, "adopted=$adopted: the socket is closed")
+                        assertEquals(1, c.paths.size, "adopted=$adopted: no path is left of it")
+                    }
                     c.close(0, "done")
                     withTimeout(5.seconds) { c.closed.await() }
                     val late = p.net.open(InetSocketAddress("10.0.0.3", 3002))
@@ -484,7 +494,7 @@ class MigrationApiTest {
         }
 
     @Test fun probeWithoutSwitchKeepsCurrentPath() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -501,7 +511,7 @@ class MigrationApiTest {
         }
 
     @Test fun probeFailsOnDeadPath() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(30.seconds) {
                     val (c, s) = p.connect()
@@ -509,7 +519,13 @@ class MigrationApiTest {
                     val events = async(start = CoroutineStart.UNDISPATCHED) { c.pathEvents.first() }
                     val dead = p.net.open(newAddr, deaf = true)
                     val path = c.addPath(dead)
-                    assertFalse(path.probe(), "a socket whose datagrams vanish never validates")
+                    val timeout = newPathValidationTimeout
+                    val probed = async { path.probe() }
+                    pass(timeout - 1.milliseconds)
+                    assertFalse(probed.isCompleted, "not before the validation timeout of $timeout (RFC 9000 section 8.2.4)")
+                    pass(1.milliseconds)
+                    assertTrue(probed.isCompleted, "at the validation timeout")
+                    assertFalse(probed.await(), "a socket whose datagrams vanish never validates")
                     assertEquals(PathState.Failed, path.state.value)
                     assertIs<PathEvent.Failed>(events.await())
                     assertTrue(echo(c, s, 64 shl 10), "traffic stays on the old path")
@@ -525,7 +541,7 @@ class MigrationApiTest {
      * path event, and `QuicPath.state` follows the core on both ends.
      */
     @Test fun theFirstPathReadsValidatedOnceTheHandshakeCompleted() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -533,7 +549,7 @@ class MigrationApiTest {
                     for ((side, conn) in listOf("client" to c, "server" to s)) {
                         val path = conn.paths.single()
                         val rt = conn as ConnectionRuntime
-                        val core = kotlinx.coroutines.withContext(rt.loopDispatcherForTest) { rt.core.pathState(path.id) }
+                        val core = withContext(rt.loopDispatcherForTest) { rt.core.pathState(path.id) }
                         assertEquals(PathState.Validated, core, "$side core")
                         assertEquals(PathState.Validated, path.state.value, "$side QuicPath.state")
                     }
@@ -585,7 +601,7 @@ class MigrationApiTest {
      * The server's `QuicPath.state` of that path goes Validated, Validating, Validated, as the core's does.
      */
     @Test fun aServersPreviousPathShowsItsRevalidationAfterAPeerMigration() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(serverQuic = noBudget).use { p ->
                 withTimeout(30.seconds) {
                     val (c, s) = p.connect()
@@ -599,7 +615,7 @@ class MigrationApiTest {
                     // started at once comes with the PathChanged handler's state, and would pass without the sync)
                     val rt = s as ConnectionRuntime
                     val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
-                    kotlinx.coroutines.withContext(rt.loopDispatcherForTest) {
+                    withContext(rt.loopDispatcherForTest) {
                         rt.core.pathChangedForTest = { _, _ ->
                             val left = rt.core.paths.byId(a.id)
                             deferred.complete(left != null && left.revalidateAt != io.kuicksilver.quic.TimeMark.NEVER)
@@ -627,7 +643,7 @@ class MigrationApiTest {
      * validation of the fifth address), it is closed already, and the runtimes number four, not five.
      */
     @Test fun aServerPathDroppedForAFifthAddressClosesItsRuntimeBeforeTheNextEvent() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(serverQuic = noBudget).use { p ->
                 withTimeout(40.seconds) {
                     val (c, s) = p.connect()
@@ -668,27 +684,31 @@ class MigrationApiTest {
      * path may send again.
      */
     @Test fun negative_aServerProbeOfAnActivePathWaitingForAnIdGivesUpAfterTheValidationTimeout() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
                     assertTrue(echo(c, s, 4 shl 10))
                     val rt = s as ConnectionRuntime
                     val path = s.paths.single()
-                    kotlinx.coroutines.withContext(rt.loopDispatcherForTest) { rt.core.paths.active.waitsForPeerCid = true }
+                    withContext(rt.loopDispatcherForTest) { rt.core.paths.active.waitsForPeerCid = true }
                     val states = ArrayList<PathState>()
                     val watch = launch(start = CoroutineStart.UNDISPATCHED) { path.state.collect { states += it } }
                     val events = async(start = CoroutineStart.UNDISPATCHED) { s.pathEvents.first() }
-                    // when it gives up (one validation timeout) is checked in virtual time by PathGapsTest's
-                    // negative_aProbeOfARevertThatGetsNoIdGivesUpAfterTheValidationTimeout
-                    assertFalse(path.probe(), "no ID came")
+                    val timeout = newPathValidationTimeout
+                    val probed = async { path.probe() }
+                    pass(timeout - 1.milliseconds)
+                    assertFalse(probed.isCompleted, "it waits for an ID for the validation timeout of $timeout")
+                    pass(1.milliseconds)
+                    assertTrue(probed.isCompleted, "and no longer")
+                    assertFalse(probed.await(), "no ID came")
                     val failed = assertIs<PathEvent.Failed>(events.await())
                     assertEquals(io.kuicksilver.quic.PathFailureReason.NoSpareConnectionId, failed.reason)
                     assertEquals(PathState.Validated, path.state.value)
                     watch.cancel()
                     assertTrue(states.none { it == PathState.Validating || it == PathState.Failed }, "the states shown: $states")
                     val core =
-                        kotlinx.coroutines.withContext(rt.loopDispatcherForTest) {
+                        withContext(rt.loopDispatcherForTest) {
                             val a = rt.core.paths.active
                             assertEquals(path.id, a.id)
                             assertEquals(PathState.Validated, a.state)
@@ -704,7 +724,7 @@ class MigrationApiTest {
         }
 
     @Test fun migrateWhenPeerDisabledMigrationThrows() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(serverQuic = quicConfig { migration { allow = false } }).use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -718,7 +738,7 @@ class MigrationApiTest {
         }
 
     @Test fun addPathBeyondFourThrows() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -732,7 +752,7 @@ class MigrationApiTest {
         }
 
     @Test fun eachPathReportsItsOwnRemoteAddress() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(30.seconds) {
                     // the client moves to another socket: on the server the old path is the client's old address and the new one its
@@ -765,7 +785,7 @@ class MigrationApiTest {
         }
 
     @Test fun pathEventsOrdered() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -782,7 +802,7 @@ class MigrationApiTest {
         }
 
     @Test fun allPathsFailedClosesNoViablePath() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(30.seconds) {
                     val (c, s) = p.connect()
@@ -798,7 +818,7 @@ class MigrationApiTest {
         }
 
     @Test fun pathChangedIsAPathEventMember() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(30.seconds) {
                     // early user feedback: migrate() returns the same event type the pathEvents flow emits, declared beside Validated and Failed
@@ -814,7 +834,7 @@ class MigrationApiTest {
         }
 
     @Test fun closedPathIoReleased() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -822,9 +842,8 @@ class MigrationApiTest {
                     val path = c.addPath(io2)
                     assertTrue(path.probe())
                     path.close()
-                    withTimeout(5.seconds) {
-                        while (!io2.closed || path.state.value != PathState.Closed) delay(10)
-                    } // the loop closes the socket and then marks the path: wait for both
+                    // the loop closes the socket and then marks the path: wait for both
+                    awaitUntil("the path closed", 5.seconds) { io2.closed && path.state.value == PathState.Closed }
                     assertTrue(io2.closed, "closing the path closes its socket")
                     assertEquals(PathState.Closed, path.state.value)
                     assertEquals(1, c.paths.size)

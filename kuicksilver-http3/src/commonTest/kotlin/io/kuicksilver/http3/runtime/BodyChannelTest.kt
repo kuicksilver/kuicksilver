@@ -149,6 +149,47 @@ class BodyChannelTest {
             assertTrue(body.isClosedForRead)
         }
 
+    /** A lost tunnel gives what it holds first, then the cause; the pump side knows of the cause at once. */
+    @Test fun aLostTunnelIsReadBeforeItsCause() =
+        h3Test {
+            val body = BodyChannel()
+            body.put(chunk, 100)
+            body.lose(IOException("gone"))
+            assertTrue(body.isClosedForWrite)
+            assertEquals("gone", body.failure?.message)
+            assertFailsWith<BodyAbandoned> { body.put(chunk, 1) }
+            assertNull(body.closedCause)
+            assertFalse(body.isClosedForRead)
+            val got = ByteArray(200)
+            assertEquals(100, body.readAvailable(got, 0, got.size))
+            assertContentEquals(chunk.copyOf(100), got.copyOf(100))
+            assertEquals("gone", body.closedCause?.message)
+            assertEquals("gone", assertFailsWith<IOException> { body.awaitContent(1) }.message)
+            assertEquals("gone", assertFailsWith<IOException> { body.readBuffer }.message)
+        }
+
+    /** More bytes than came, a reader that waits already, and a reader that wants no more: each ends with its cause. */
+    @Test fun negative_aLostTunnelNeverReadsAsComplete() =
+        h3Test {
+            val short = BodyChannel()
+            short.put(chunk, 100)
+            short.lose(IOException("gone"))
+            assertEquals("gone", assertFailsWith<IOException> { short.awaitContent(101) }.message)
+            val empty = BodyChannel()
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { runCatching { empty.awaitContent(1) } }
+            empty.lose(IOException("gone"))
+            assertEquals("gone", waiting.await().exceptionOrNull()?.message)
+            val unwanted = BodyChannel()
+            unwanted.put(chunk, 100)
+            unwanted.lose(IOException("gone"))
+            unwanted.cancel(IOException("enough"))
+            assertEquals("enough", assertFailsWith<IOException> { unwanted.awaitContent(1) }.message)
+            val cancelled = BodyChannel()
+            cancelled.cancel(IOException("enough"))
+            cancelled.lose(IOException("gone"))
+            assertEquals("enough", cancelled.failure?.message)
+        }
+
     /** Whatever the reader cancels with, the pump sees an abandoned body: not its own cancellation, nor a stream's failure. */
     @Test fun negative_theReadersReasonIsNotThePumpsOwnFailure() {
         for (reason in listOf(

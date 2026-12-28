@@ -20,6 +20,8 @@ import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.http3Settings
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.runtime.GET
+import io.kuicksilver.http3.runtime.MAX_ACK_DELAY
+import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.acceptBidi
 import io.kuicksilver.http3.runtime.h3Test
@@ -32,6 +34,7 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitSendStopped
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -240,7 +243,7 @@ class WtDraftVersionsTest {
      * streams are reset with WT_SESSION_GONE, in every draft. Before, it never ended.
      */
     @Test fun negative_aStopSendingAloneOnTheConnectStreamEndsTheSession() =
-        h3Test {
+        virtualTest {
             for (d in drafts) {
                 QuicPair.open(H3Fixtures.quic).useScoped { q ->
                     val (c, s) = q.connect(H3Fixtures.quic)
@@ -252,11 +255,13 @@ class WtDraftVersionsTest {
                     st.output.writeFully(raw.wtConnect(st, d.token, *d.fields.toTypedArray()))
                     st.output.flush()
                     assertEquals("200", readHeaders(st)[":status"], "$d")
-                    val session = withTimeout(5.seconds) { accepted.await() }
+                    val session = withTimeout(PROMPT) { accepted.await() }
                     val wt = c.wtBidi(st.id, "x".encodeToByteArray(), fin = false)
-                    val serverSide = withTimeout(5.seconds) { session.acceptBidi() }
+                    val serverSide = withTimeout(PROMPT) { session.acceptBidi() }
+                    val from = elapsed
                     st.stopSending(Http3ErrorCode.NO_ERROR)
-                    val info = withTimeout(10.seconds) { session.closed.await() }
+                    val info = session.closed.await()
+                    assertEquals(WtSessionImpl.STOP_GRACE, elapsed - from, "$d: a capsule may still follow the stop")
                     assertEquals(0L to "", info.code to info.reason, "$d")
                     val cause = assertIs<WebTransportException.SessionClosed>(info.cause, "$d: an abrupt end by the peer")
                     assertTrue("stopped the CONNECT stream with 0x100" in cause.message.orEmpty(), "$d: $cause")
@@ -265,7 +270,7 @@ class WtDraftVersionsTest {
                     // ended by the peer, not failed: our side of the CONNECT stream is already reset (the transport answered
                     // the stop), and the peer's FIN is awaited, not stopped at once as a failed session's CONNECT would be
                     st.output.flushAndClose()
-                    assertNull(withTimeout(10.seconds) { st.awaitSendStopped() }, "$d: the client's FIN was read, not stopped")
+                    assertNull(withTimeout(MAX_ACK_DELAY + PROMPT) { st.awaitSendStopped() }, "$d: the client's FIN was read, not stopped")
                 }
             }
         }

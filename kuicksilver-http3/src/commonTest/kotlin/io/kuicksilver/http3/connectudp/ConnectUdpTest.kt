@@ -34,6 +34,7 @@ import io.kuicksilver.http3.connectUdp
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.http3Settings
+import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.awaitOutputStopped
@@ -49,6 +50,7 @@ import io.kuicksilver.quic.PacketTooBigSender
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.activePath
 import io.kuicksilver.quic.ipLiteral
+import io.kuicksilver.tls.RuntimeSeams
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -61,6 +63,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -72,6 +75,7 @@ import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -79,10 +83,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 import kotlin.time.TimeSource
+import io.kuicksilver.testkit.virtualTest as inVirtualTime
 
 internal val proxySettings = http3Settings { enableConnectProtocol = true }
 
@@ -98,12 +104,17 @@ internal class ProxyRig(
     val pair: H3Pair,
     /** What the rig's coroutines run on: a test's dispatcher, whose virtual time the proxy's waits then take. */
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** The same with the clock of that time, for the proxy too (io.kuicksilver.testkit.virtualTest). */
+    seams: RuntimeSeams? = null,
     configure: (suspend (InetSocketAddress) -> io.kuicksilver.quic.DatagramIo) -> UdpProxyConfig,
 ) : AutoCloseable {
     /** What a rig coroutine threw: checked by [close], since on Kotlin/Native an uncaught exception ends the test process. */
     private val failures = Channel<Throwable>(Channel.UNLIMITED)
     private val scope =
-        CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> failures.trySend(e) })
+        CoroutineScope(
+            (seams ?: EmptyCoroutineContext) + SupervisorJob() + (seams?.dispatcher ?: dispatcher) +
+                CoroutineExceptionHandler { _, e -> failures.trySend(e) },
+        )
     private val nextPort = AtomicInt(40_000)
     val socketsOpened = AtomicInt(0)
     val socketsClosed = Channel<InetSocketAddress>(Channel.UNLIMITED)
@@ -303,7 +314,9 @@ class ConnectUdpTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     private suspend fun rig(configure: (suspend (InetSocketAddress) -> io.kuicksilver.quic.DatagramIo) -> UdpProxyConfig = ::allowAll) =
-        ProxyRig(H3Pair.open(serverSettings = proxySettings), configure = configure).also { it.serveAll() }
+        ProxyRig(H3Pair.open(serverSettings = proxySettings), seams = currentCoroutineContext()[RuntimeSeams], configure = configure).also {
+            it.serveAll()
+        }
 
     /** RFC 9298 sections 3 and 5: a 2xx opens the tunnel, UDP payloads go both ways as Context ID 0 datagrams. */
     @Test fun tunnelCarriesPayloadsBothWays() =
@@ -421,7 +434,7 @@ class ConnectUdpTest {
 
     /** Section 3.1: "If errors occur during this process, the UDP proxy MUST reject the request and SHOULD send details using an appropriate Proxy-Status". */
     @Test fun negative_dnsFailureAndTimeoutAreRefusedWithProxyStatus() =
-        h3Test {
+        inVirtualTime {
             val rig =
                 rig { f ->
                     UdpProxyConfig(
@@ -445,7 +458,9 @@ class ConnectUdpTest {
                     Triple("empty.example", 502, "dns_error"),
                     Triple("slow.example", 504, "dns_timeout"),
                 )) {
+                    val from = elapsed
                     val e = assertFailsWith<Http3Exception.ConnectRejected>(host) { p.client.connectUdp(template, host, 53) }
+                    assertEquals(if (status == 504) 200.milliseconds else Duration.ZERO, elapsed - from, host)
                     assertEquals(status, e.status, host)
                     assertEquals("proxy; error=$error", e.headers["proxy-status"], host)
                 }
@@ -1014,13 +1029,14 @@ class ConnectUdpTest {
      * only refused payloads ends at the idle timeout, both for a refusal thrown and for one the accelerated socket reports.
      */
     @Test fun negative_refusedPayloadsDoNotKeepATunnelAlive() =
-        h3Test {
+        inVirtualTime {
             for (reported in listOf(false, true)) {
                 val reporting = OpenedIos<EmsgsizeReportingIo>()
                 val rig = rig { f -> allowAll { a -> EmsgsizeReportingIo(f(a)).also { reporting.add(it) } } }
-                rig.proxy.impl.idleTimeoutForTest = 1.seconds
+                val limit = rig.proxy.config.idleTimeout
                 rig.use { r ->
                     val t = r.pair.client.connectUdp(template, "192.0.2.50", 5000)
+                    val from = elapsed
                     if (reported) {
                         reporting.list
                             .single()
@@ -1029,20 +1045,18 @@ class ConnectUdpTest {
                     } else {
                         rig.sockets.single().onSend = { throw IOException("Message too long") }
                     }
-                    // refused payloads keep coming, one after the other, until the tunnel ends; a refusal that touched the
-                    // idle timer would keep it open for good
-                    withTimeout(10.seconds) {
-                        while (rig.proxy.activeTunnels.value > 0) {
-                            val before = rig.proxy.impl.changes.value
-                            if (runCatching { t.trySend("x".encodeToByteArray()) }.isFailure) break
-                            withTimeoutOrNull(1.seconds) {
-                                rig.proxy.impl.changes
-                                    .first { it > before }
-                            }
-                        }
-                        rig.proxy.activeTunnels.first { it == 0 }
+                    // refused payloads keep coming, one a second, until the tunnel ends; a refusal that touched the idle timer
+                    // would keep it open for good
+                    val seconds = limit.inWholeSeconds.toInt()
+                    repeat(seconds - 1) {
+                        t.trySend("x".encodeToByteArray())
+                        pass(1.seconds)
                     }
-                    assertTrue(rig.proxy.stats.droppedRefusedAsTooLarge > 0, "reported=$reported")
+                    assertEquals(seconds - 1L, rig.proxy.stats.droppedRefusedAsTooLarge, "reported=$reported")
+                    pass(limit - 1.milliseconds - (elapsed - from))
+                    assertEquals(1, rig.proxy.activeTunnels.value, "just before the idle timeout, reported=$reported")
+                    pass(1.milliseconds)
+                    assertEquals(0, rig.proxy.activeTunnels.value, "at the idle timeout, reported=$reported")
                     assertEquals(0, rig.proxy.stats.toTargets)
                     t.close()
                 }
@@ -1137,7 +1151,7 @@ class ConnectUdpTest {
     @Test
     fun idleTunnelIsClosedWithItsStream() =
         virtualTest {
-            val rig = closing(ProxyRig(h3Pair(serverSettings = proxySettings), dispatcher, ::allowAll))
+            val rig = closing(ProxyRig(h3Pair(serverSettings = proxySettings), dispatcher, configure = ::allowAll))
             rig.proxy.impl.clock = scheduler.timeSource
             rig.serveAll()
             val limit = rig.proxy.config.idleTimeout
@@ -1447,7 +1461,7 @@ class ConnectUdpTest {
 
     /** A factory that suspends and never returns is cancelled at `socketOpenTimeout`, and the request is answered 502. */
     @Test fun negative_aSocketFactoryThatNeverReturnsIsCancelled() =
-        h3Test {
+        inVirtualTime {
             val cancelled = CompletableDeferred<Unit>()
             val rig =
                 rig { _ ->
@@ -1464,13 +1478,12 @@ class ConnectUdpTest {
                     )
                 }
             rig.use { r ->
-                val e =
-                    withTimeout(10.seconds) {
-                        assertFailsWith<Http3Exception.ConnectRejected> { r.pair.client.connectUdp(template, "192.0.2.50", 5000) }
-                    }
+                val from = elapsed
+                val e = assertFailsWith<Http3Exception.ConnectRejected> { r.pair.client.connectUdp(template, "192.0.2.50", 5000) }
+                assertEquals(300.milliseconds, elapsed - from, "the socketOpenTimeout")
                 assertEquals(502, e.status)
                 assertEquals("proxy; error=proxy_internal_error; details=\"socket open timed out\"", e.headers["proxy-status"])
-                withTimeout(10.seconds) { cancelled.await() }
+                withTimeout(PROMPT) { cancelled.await() }
             }
         }
 

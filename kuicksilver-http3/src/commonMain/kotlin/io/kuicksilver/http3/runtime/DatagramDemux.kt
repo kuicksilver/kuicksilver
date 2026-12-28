@@ -31,6 +31,7 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.endDatagramGroup
 import io.kuicksilver.quic.receivedAll
+import io.kuicksilver.quic.seams
 import io.kuicksilver.quic.sendDatagram
 import io.kuicksilver.quic.startDatagramGroup
 import io.kuicksilver.quic.trySendDatagram
@@ -127,7 +128,7 @@ internal class DatagramDemux(
     }
 
     /** How the hold of a kept datagram is measured; a test replaces it to move time by hand. Session dispatcher only. */
-    var clock: TimeSource = TimeSource.Monotonic
+    var clock: TimeSource = session.quic.seams?.time ?: TimeSource.Monotonic
 
     /**
      * How long a datagram for [streamId] may wait: [MAX_HOLD] for a stream that exists and whose HEADERS are on the way (a

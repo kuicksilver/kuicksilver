@@ -31,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,7 +50,10 @@ import kotlin.time.TimeSource
  * with a fixed delay does: it never reorders them.
  */
 @OptIn(ExperimentalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-internal class MemoryNet {
+internal class MemoryNet(
+    /** A test's dispatcher and its (virtual) time: the [delay] passes in it. Null: real time. */
+    private val seams: RuntimeSeams? = null,
+) {
     /**
      * The open sockets by address, copied on write: sockets are opened on several threads at once (a CONNECT-UDP proxy's
      * tunnels set up together) while the endpoints' loops deliver, and a HashMap could lose one of them; each snapshot is
@@ -86,7 +90,7 @@ internal class MemoryNet {
 
     /** Sees every datagram (from, to, bytes) before delivery: the 0-RTT tests capture a client's flight to replay it. */
     @Volatile var tap: ((InetSocketAddress, InetSocketAddress, ByteArray) -> Unit)? = null
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + (seams?.dispatcher ?: Dispatchers.Default))
 
     fun open(
         local: InetSocketAddress,
@@ -128,7 +132,7 @@ internal class MemoryNet {
                     }
                 }
             }
-            line.trySend(Delayed(TimeSource.Monotonic.markNow() + d, from, to, bytes))
+            line.trySend(Delayed((seams?.time ?: TimeSource.Monotonic).markNow() + d, from, to, bytes))
         }
     }
 }
@@ -215,7 +219,7 @@ internal class QuicPair private constructor(
     companion object {
         /**
          * [df]: the sockets set Don't Fragment, so DPLPMTUD raises the path MTU above 1200 (the network has no limit).
-         * [seams]: a test's dispatcher and its (virtual) time, for both endpoints. [preferredAddress]: the server's (RFC 9000
+         * [seams]: a test's dispatcher and its (virtual) time, for both endpoints and the network; those of the context (io.kuicksilver.testkit.virtualTest) unless given. [preferredAddress]: the server's (RFC 9000
          * section 9.6).
          */
         suspend fun open(
@@ -227,7 +231,9 @@ internal class QuicPair private constructor(
             preferredAddress: io.kuicksilver.quic.PreferredAddress? = null,
             serverLogger: io.kuicksilver.quic.KuicksilverLogger? = null,
         ): QuicPair {
-            val net = MemoryNet()
+            @Suppress("NAME_SHADOWING")
+            val seams = seams ?: currentCoroutineContext()[RuntimeSeams]
+            val net = MemoryNet(seams)
             val caps = if (df) IoCapabilities(false, false, 1, false, true, 1) else IoCapabilities.Portable
             val a = net.open(InetSocketAddress("10.0.0.1", 1111), caps)
             val b = net.open(InetSocketAddress("10.0.0.2", 443), caps)
@@ -301,7 +307,7 @@ internal class H3Pair(
             df: Boolean = false,
             serverQlog: io.kuicksilver.quic.QlogSink? = null,
             clientQlog: io.kuicksilver.quic.QlogSink? = null,
-            // as in QuicPair.open; the sessions run on H3Session.dispatcherForTest (runtime.virtualTest sets both)
+            // as in QuicPair.open; the sessions take them from their connection
             seams: RuntimeSeams? = null,
             preferredAddress: io.kuicksilver.quic.PreferredAddress? = null,
             serverLogger: io.kuicksilver.quic.KuicksilverLogger? = null,
@@ -346,7 +352,7 @@ internal suspend fun withHttp3Endpoints(
     serverConfig: QuicEndpointConfig.Builder.() -> Unit = {},
     block: suspend (server: Http3Endpoint, client: Http3Endpoint) -> Unit,
 ) {
-    val net = MemoryNet()
+    val net = MemoryNet(currentCoroutineContext()[RuntimeSeams])
 
     suspend fun endpoint(
         at: InetSocketAddress,

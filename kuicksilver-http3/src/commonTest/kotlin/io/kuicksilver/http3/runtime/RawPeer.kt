@@ -119,16 +119,42 @@ internal val GET = listOf(":method" to "GET", ":scheme" to "https", ":authority"
 internal val POST = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/")
 
 /**
- * Waits until [check] holds, looking again after each yield (no delay), and fails with "[what] did not happen within
- * [timeout]" when it does not: a test's wait names what it waited for.
+ * In virtual time: what needs no timer is done within this. Below the timers a wait could hide behind: a delayed
+ * acknowledgment (25 ms), a first probe timeout (999 ms), every deadline of HTTP/3. Not below all of them: on a path without
+ * delay the loss delay is 1 ms (RFC 9002 section 6.1.2, kGranularity) and a probe timeout with an RTT sample little more.
+ */
+internal val PROMPT = kotlin.time.Duration.parse("5ms")
+
+/**
+ * RFC 9002 section 6.2.2: the first probe timeout of a connection without an RTT sample, 3 * 333 ms. A flight the network
+ * dropped comes again then.
+ */
+internal val FIRST_PTO = kotlin.time.Duration.parse("999ms")
+
+/** RFC 9000 section 18.2: the default max_ack_delay, which the acknowledgment of a lone packet may take. */
+internal val MAX_ACK_DELAY = kotlin.time.Duration.parse("25ms")
+
+/** Over a [io.kuicksilver.http3.MemoryNet] with a delay of 50 ms each way. */
+internal val ROUND_TRIP = kotlin.time.Duration.parse("100ms")
+
+/** The bound of a wait: [PROMPT] in virtual time, where a longer one met a timer that is not meant; else [real]. */
+internal suspend fun atMost(real: kotlin.time.Duration): kotlin.time.Duration = if (inVirtualTime()) PROMPT else real
+
+private suspend fun inVirtualTime() = kotlinx.coroutines.currentCoroutineContext()[io.kuicksilver.tls.RuntimeSeams] != null
+
+/**
+ * Waits until [check] holds, looking again after each yield (no delay; in virtual time after a millisecond of it), and
+ * fails with "[what] did not happen within [timeout]" ([atMost] 5 s without one) when it does not: a test's wait names what
+ * it waited for.
  */
 internal suspend fun awaitCondition(
     what: String,
-    timeout: kotlin.time.Duration = kotlin.time.Duration.parse("5s"),
+    timeout: kotlin.time.Duration? = null,
     check: suspend () -> Boolean,
 ) {
-    kotlinx.coroutines.withTimeoutOrNull(timeout) { while (!check()) kotlinx.coroutines.yield() }
-        ?: kotlin.test.fail("$what did not happen within $timeout")
+    val bound = timeout ?: atMost(kotlin.time.Duration.parse("5s"))
+    kotlinx.coroutines.withTimeoutOrNull(bound) { while (!check()) io.kuicksilver.testkit.beforeNextLook() }
+        ?: kotlin.test.fail("$what did not happen within $bound")
 }
 
 /**
@@ -139,9 +165,10 @@ internal suspend fun awaitCondition(
  */
 @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
 internal suspend fun awaitOutputStopped(st: QuicStream): Long {
+    val bound = atMost(kotlin.time.Duration.parse("5s"))
     val code =
-        kotlinx.coroutines.withTimeoutOrNull(kotlin.time.Duration.parse("5s")) { st.awaitSendStopped() }
-            ?: throw AssertionError("no STOP_SENDING on stream ${st.id} within 5s (or the stream ended without one)")
+        kotlinx.coroutines.withTimeoutOrNull(bound) { st.awaitSendStopped() }
+            ?: throw AssertionError("no STOP_SENDING on stream ${st.id} within $bound (or the stream ended without one)")
     awaitCondition("the stop failing the output") { st.output.closedCause != null }
     return code
 }
@@ -180,4 +207,21 @@ internal suspend fun awaitNoEndedDrainer(
         }
     kotlinx.coroutines.withTimeoutOrNull(kotlin.time.Duration.parse("10s")) { while (held() != null) kotlinx.coroutines.yield() }
         ?: kotlin.test.fail("the server's drainers still hold ${held()} after its readers ended")
+}
+
+/**
+ * What [send] gives the network for [to] arrives back to back once it returned, in the order sent: a stream's last bytes and
+ * the CONNECTION_CLOSE after them, say, before the receiver's application runs.
+ */
+internal suspend fun io.kuicksilver.http3.QuicPair.inOneBatch(
+    to: io.ktor.network.sockets.InetSocketAddress,
+    send: suspend () -> Unit,
+) {
+    val held =
+        ArrayList<Triple<io.ktor.network.sockets.InetSocketAddress, io.ktor.network.sockets.InetSocketAddress, ByteArray>>()
+    net.drop = { from, dest, bytes -> dest == to && held.add(Triple(from, dest, bytes)) }
+    send()
+    net.drop = null
+    kotlin.test.assertTrue(held.size > 1, "the bytes and the close are in ${held.size} datagram(s)")
+    for ((from, dest, bytes) in held) net.deliver(from, dest, bytes)
 }
