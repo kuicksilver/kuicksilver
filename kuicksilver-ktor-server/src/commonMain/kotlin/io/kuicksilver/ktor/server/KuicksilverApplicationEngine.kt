@@ -1164,8 +1164,13 @@ public class KuicksilverApplicationEngine(
                     // their sockets are released before the start throws, so that another one can bind the ports: a connector
                     // still binding notices the cancellation only afterwards, and closes what it bound itself ([startTcp])
                     withContext(NonCancellable) {
-                        withTimeoutOrNull(RELEASE_WAIT) { servers.forEach { it.rootJob.join() } }
-                            ?: logGuarded { log.warn("a connector of the failed start was not released within $RELEASE_WAIT") }
+                        withTimeoutOrNull(RELEASE_WAIT) {
+                            servers.forEach { it.rootJob.join() }
+                            // a connector that was up already may have had connections, and their traces
+                            @OptIn(ExperimentalKuicksilverApi::class)
+                            (configuration.observability.qlog as? AsyncQlogSink)?.flush()
+                            true
+                        } ?: logGuarded { log.warn("a connector of the failed start was not released within $RELEASE_WAIT") }
                     }
                     // connectors that never started are no part of the probe's count
                     servers.forEach { tcpConnectionsForProbe -= it.connections }

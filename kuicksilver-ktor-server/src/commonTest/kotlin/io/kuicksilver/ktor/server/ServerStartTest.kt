@@ -210,6 +210,32 @@ class ServerStartTest {
             assertTrue(bound.await().wasReleased(), "the endpoint was still open when the stop returned")
         }
 
+    /** The server's job is cancelled once its last connector is up, and nothing the start does from there on suspends. */
+    @Test fun negative_aStartCancelledAfterItsLastConnectorFails() =
+        h3ServerTest {
+            val parent = Job()
+            val bound = CompletableDeferred<Http3Endpoint>()
+            val log =
+                object : Logger by CapturedLog() {
+                    override fun info(message: String) {
+                        if ("HTTP/3 advertised" in message) parent.cancel()
+                    }
+                }
+            val server =
+                embeddedServer(
+                    Kuicksilver,
+                    serverConfig(applicationEnvironment { this.log = log }) { parentCoroutineContext = parent },
+                    configure = {
+                        connector(ClientAuth.None)
+                        http3Bind = { a, c, s -> Http3Endpoint.bind(a, c, s).also { bound.complete(it) } }
+                    },
+                )
+            val e = assertFails { server.startSuspend(false) }
+            assertTrue(parent.isCancelled && e is CancellationException, "$e")
+            server.stopSuspend(0, 5_000)
+            assertTrue(bound.await().wasReleased(), "the endpoint was still open when the stop returned")
+        }
+
     /** Hands every block to the default dispatcher, after [onDispatch]. */
     private class Watched(
         private val onDispatch: () -> Unit,
