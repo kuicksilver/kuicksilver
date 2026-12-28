@@ -932,8 +932,8 @@ internal class H2Runtime(
 
     /**
      * The first [n] bytes of [buf] go to the core; false when the connection is over. A method of its own: ART 7 can
-     * deoptimize the loop of [readLoop] at a call in it whose receivers are of several classes (the clocks, the events'
-     * callbacks) and abort in the next GC (docs/spec/art7-deopt-loops.md).
+     * deoptimize the loop of [readLoop] at a call in it whose receivers are of several classes (likely the clocks) and abort
+     * in the next GC (docs/spec/art7-deopt-loops.md).
      */
     private fun received(
         buf: ByteArray,

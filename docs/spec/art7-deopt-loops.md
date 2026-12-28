@@ -9,7 +9,7 @@ Android 7.0 and 7.1 (API 24 and 25, ART 7.x) are within `minSdk 24`. On API 24 t
 GC with `Tried to mark 0xebadde09 not contained by any spaces`: in the ALTSVC frame learner
 (`KuicksilverEngine.learnAltSvcFrames`, run 45685880281) and in the loops of three tests (`ServerH2FloodTest.flood`,
 `ClientH2FloodTest.flooded`, run 44453449060; `CloseWhileWritingTest.closeRace`, run 51856921760), and under the HTTP/2
-connection's read loop (`H2Runtime.readLoop`, run 52295916060). Each was fixed where it was found; this page is the audit of the library
+connection's read loop (`H2Runtime.readLoop`, run 52295916060). Each was fixed where it was found, the last at its likeliest place, which is not proven; this page is the audit of the library
 for the same crash class before 0.3.0-rc1, the check that keeps it audited (`tools/check/art7-loops.sh`) and what it found.
 
 ## The mechanism
