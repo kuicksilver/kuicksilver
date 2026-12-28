@@ -841,7 +841,10 @@ class ConnectionPlanTest {
                     records = Records.Slow,
                     recordsTake = 500.milliseconds,
                     connectTimeout = 1500.milliseconds,
-                    before = { _, i -> if (i == 1) on.store(1) },
+                    before = { e, i ->
+                        if (i == 1) on.store(1)
+                        e.h3.orderlyCloseTimeoutForTest = 700.milliseconds // told from the wait of 1 s: it ends in real time
+                    },
                     unmarked = listOf("reject.test"),
                     engine = { _ ->
                         network { httpsRecordWait = 1.seconds }
@@ -857,7 +860,7 @@ class ConnectionPlanTest {
                                 records(500.milliseconds),
                                 quic(1500.milliseconds),
                                 // the request's own connection comes up, the repeat's does not
-                                Wait(1.seconds, timers = 2) {
+                                Wait(1.seconds) {
                                     next("quic")
                                     setUp()
                                 },
@@ -1635,6 +1638,7 @@ class ConnectionPlanTest {
                 waits =
                     listOf(
                         listOf(
+                            Wait(300.milliseconds, pass = Duration.ZERO) {}, // call 2's start
                             Wait(1500.milliseconds, pass = 300.milliseconds) { setUp() },
                             Wait(1200.milliseconds) { joined(1) },
                         ),

@@ -535,6 +535,7 @@ class ClientConnectBudgetTest {
                                     }
                                 }
                             accepts.reaches { it == 1 }
+                            if (variant != "cancel") clock.awaitTimer(300.milliseconds)
                             clock.advanceOverSeveral(100.milliseconds)
                             val second = async { runCatching { c.get(url).bodyAsText() }.exceptionOrNull() }
                             refused.await()

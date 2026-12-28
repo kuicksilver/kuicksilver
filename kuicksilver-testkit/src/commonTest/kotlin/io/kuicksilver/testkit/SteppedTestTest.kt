@@ -92,18 +92,32 @@ class SteppedTestTest {
             waits.cancel()
         }
 
-    /** A wait of unknown length: one that is too long is not it, and one an advance brings within the limit is. */
-
     /** Of two timers that end together a test names both: with one named, the clock might move before the other is armed. */
     @Test fun negative_aSecondTimerOfTheSameLengthIsNotPassedOver() =
         steppedTest {
             val waits = List(2) { launch(seams.dispatcher) { delay(10.milliseconds) } }
             clock.awaitTimer(10.milliseconds, count = 2)
+            clock.surplusWait = 100.milliseconds
             val e = assertFailsWith<AssertionError> { clock.awaitTimer(10.milliseconds) }
             assertTrue("2 timers end in 10ms, not 1" in e.message.orEmpty(), e.message)
             clock.advance(10.milliseconds)
             waits.joinAll()
         }
+
+    /** A second timer whose wait is over, and only its coroutine has not said so yet, is no reason to fail. */
+    @Test fun aSecondTimerAboutToGoIsWaitedOut() =
+        steppedTest {
+            val (stays, goes) = List(2) { launch(seams.dispatcher) { delay(10.milliseconds) } }
+            clock.awaitTimer(10.milliseconds, count = 2)
+            val seen = async(start = CoroutineStart.UNDISPATCHED) { clock.awaitTimer(10.milliseconds) }
+            assertFalse(seen.isCompleted)
+            goes.cancelAndJoin()
+            seen.await()
+            clock.advance(10.milliseconds)
+            stays.join()
+        }
+
+    /** A wait of unknown length: one that is too long is not it, and one an advance brings within the limit is. */
 
     @Test fun awaitTimerWithinSaysWhatTheNextTimerHasLeft() =
         steppedTest(timeout = 20.seconds) {

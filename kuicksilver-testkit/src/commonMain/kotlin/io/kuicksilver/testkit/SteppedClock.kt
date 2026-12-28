@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
@@ -26,6 +28,7 @@ import kotlin.time.AbstractLongTimeSource
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.DurationUnit
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -51,6 +54,9 @@ public class SteppedClock internal constructor() {
 
     /** The coroutines whose timeout fired and that nothing has resumed or disposed since, with how long it was; guarded by lock. */
     private val unanswered = ArrayList<Fired>()
+
+    /** How long [awaitTimer] lets a timer more than named stay (real time). */
+    internal var surplusWait = 5.seconds
 
     /** Set once the test is over: the time goes on by itself from then, so that what the test left behind can end. */
     private var freeSince: TimeMark? = null
@@ -101,16 +107,22 @@ public class SteppedClock internal constructor() {
 
     /**
      * Returns once [count] timers are armed that end in exactly [remaining]: the components, or an [advance], have come to that.
-     * Fails when there are more of them: a test that waits for one of two may move the clock before the one it means is armed.
+     * One more of them is waited out, as its wait may just be over; when it stays, this fails: a test that waits for one of two
+     * may move the clock before the one it means is armed.
      */
     public suspend fun awaitTimer(
         remaining: Duration,
         count: Int = 1,
     ) {
         fun there() = lock.withLock { timers.count { it.at - now == remaining.inWholeNanoseconds } }
-        changes.first { there() >= count }
-        val all = there()
-        if (all > count) throw AssertionError("$all timers end in $remaining, not $count: name them all, or the test may miss its own")
+        while (true) {
+            changes.first { there() >= count }
+            // on real time, whatever the caller's dispatcher
+            withContext(Dispatchers.Default) { withTimeoutOrNull(surplusWait) { changes.first { there() <= count } } }
+            val all = there()
+            if (all == count) return
+            if (all > count) throw AssertionError("$all timers end in $remaining, not $count: name them all, or the test may miss its own")
+        }
     }
 
     /**
@@ -178,7 +190,10 @@ public class SteppedClock internal constructor() {
                 }
             } ?: return real(millis.milliseconds, fire)
         changes.update { it + 1 }
-        return DisposableHandle { lock.withLock { timers -= timer } }
+        return DisposableHandle {
+            lock.withLock { timers -= timer }
+            changes.update { it + 1 }
+        }
     }
 
     /** From here on the clock and the timers, those armed already too, follow real time. */
