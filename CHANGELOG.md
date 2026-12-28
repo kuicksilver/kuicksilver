@@ -284,7 +284,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/3: what a tunnel's peer sent right before it closed the connection, without a FIN, is delivered. When the bytes came
   together with the CONNECTION_CLOSE they were dropped: a WebTransport session ended with code 0 instead of the peer's
   `WT_CLOSE_SESSION`, and a WebSocket over HTTP/3 lost the Close frame. A reader of a CONNECT stream (WebSocket, WebTransport,
-  CONNECT-UDP) now gets the bytes received before the connection was lost, then the connection's error. The body of any other
+  CONNECT-UDP) now gets the bytes the stream held when the connection was lost (up to about 80 KiB), then the connection's
+  error. A Ktor server's WebSocket handler is cancelled at the loss, as before, and may end before it reads them. The body of any other
   request or response still fails at once when it is cut short.
 - Testing (`kuicksilver-testing`, not published): a `MemoryNetwork` socket on `0.0.0.0` or `::` behaves as a real one. It takes
   what is sent to its port at any address, reports that address and answers from it; until now it could be reached only as

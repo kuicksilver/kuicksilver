@@ -19,7 +19,10 @@ public interface Http3Stream {
     /** The QUIC id of the CONNECT request stream; HTTP datagrams carry it divided by 4 (quarter stream ID, RFC 9297 section 2.1). */
     public val streamId: Long
 
-    /** Bytes the peer sent in DATA frames; it ends at the peer's FIN, independently of [output] (RFC 9114 section 4.4). */
+    /**
+     * Bytes the peer sent in DATA frames; it ends at the peer's FIN, independently of [output] (RFC 9114 section 4.4). When the
+     * connection is lost it gives the bytes it still holds, then fails with the connection's error.
+     */
     public val input: ByteReadChannel
 
     /**

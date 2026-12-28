@@ -306,7 +306,7 @@ internal suspend fun H3Session.pumpBody(
         ) {
             runCatching { st.stopSending(if (isServer) Http3ErrorCode.NO_ERROR else Http3ErrorCode.REQUEST_CANCELLED) }
         } else if ((tunnel || abandoned?.tunnel == true) && H3Session.transportCause(e) is QuicException.ConnectionLost) {
-            // what came before the loss is whole capsules or WebSocket frames, often the peer's reason for leaving
+            // what came before the loss is capsules or WebSocket frames, the last one perhaps cut, and often the peer's reason to leave
             // (a WT_CLOSE_SESSION, a Close frame) in the packet before its CONNECTION_CLOSE: the reader still gets it
             out.lose(mapped)
         } else {
