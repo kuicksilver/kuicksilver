@@ -61,6 +61,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -1154,6 +1155,8 @@ public class KuicksilverApplicationEngine(
                     // before the start completes: its startup checks (the OCSP response) are logged by then, and one that fails
                     // fails the start as anything else here does
                     startIdentityWatcher()
+                    // stopped meanwhile: an await that finds its result there does not look at the cancellation
+                    ensureActive()
                     h3Ready.complete()
                     resolvedConnectorsDeferred.complete(resolved)
                 } catch (cause: Throwable) {

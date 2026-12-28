@@ -322,6 +322,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   and on the JVM a process that ended on SIGTERM could leave empty qlog files. This holds for every pair of grace period and
   timeout, the same value for both included, and for a second stop. The wait is at most 1 s beyond the timeout. The stop also
   waits for what an `AsyncQlogSink` still holds.
+- Ktor server: a start that is stopped as its last connector comes up fails as any other stopped start. `startSuspend` could
+  return, and `ServerReady` be raised, while the server was already closing its ports.
 - Ktor server: an engine stopped before its start opens no port. SIGTERM while the modules load, or a stop after a module
   failed, bound the ports for a moment and closed them again. A start after such a stop returns at once, with a warning in
   the log.
