@@ -182,7 +182,6 @@ io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.sele
 io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.selects.SelectClause1.getOnCancellationConstructor | 1
 io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.selects.SelectClause1.getProcessResFunc | 1
 io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.selects.SelectClause1.getRegFunc | 1
-io.kuicksilver.http3.runtime.RequestStreamKt.pumpBody | io.kuicksilver.quic.QuicStream.getInput | 1
 io.kuicksilver.http3.webtransport.WtInput.awaitContent | kotlin.jvm.functions.Function1.invoke | 2
 io.kuicksilver.http3.webtransport.WtInput.awaitContent | kotlinx.coroutines.channels.Channel.receive | 1
 io.kuicksilver.http3.webtransport.WtInput.awaitContent | kotlinx.coroutines.channels.Channel.trySend-JP2dKIU | 1
