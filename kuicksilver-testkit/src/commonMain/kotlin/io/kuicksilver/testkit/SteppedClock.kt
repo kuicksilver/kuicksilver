@@ -113,15 +113,23 @@ public class SteppedClock internal constructor() {
     public suspend fun awaitTimer(
         remaining: Duration,
         count: Int = 1,
+    ): Unit = awaitTimer(remaining, count..count)
+
+    /** As above, where one or more of the timers may be gone again by now: [counts] says how many there are at least and at most. */
+    public suspend fun awaitTimer(
+        remaining: Duration,
+        counts: IntRange,
     ) {
         fun there() = lock.withLock { timers.count { it.at - now == remaining.inWholeNanoseconds } }
         while (true) {
-            changes.first { there() >= count }
+            changes.first { there() >= counts.first }
             // on real time, whatever the caller's dispatcher
-            withContext(Dispatchers.Default) { withTimeoutOrNull(surplusWait) { changes.first { there() <= count } } }
+            withContext(Dispatchers.Default) { withTimeoutOrNull(surplusWait) { changes.first { there() <= counts.last } } }
             val all = there()
-            if (all == count) return
-            if (all > count) throw AssertionError("$all timers end in $remaining, not $count: name them all, or the test may miss its own")
+            if (all in counts) return
+            if (all > counts.last) {
+                throw AssertionError("$all timers end in $remaining, not ${counts.last}: name them all, or the test may miss its own")
+            }
         }
     }
 

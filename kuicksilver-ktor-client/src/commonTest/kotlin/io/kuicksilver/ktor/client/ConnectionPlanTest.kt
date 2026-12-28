@@ -278,7 +278,7 @@ class ConnectionPlanTest {
     internal class Wait(
         val left: Duration,
         val pass: Duration = left,
-        val timers: Int = 1,
+        val timers: IntRange = 1..1,
         val then: suspend Steps.() -> Unit = {},
         val reached: suspend Steps.() -> Unit,
     )
@@ -517,10 +517,13 @@ class ConnectionPlanTest {
     ) = Wait(left, then = then) { setUp() }
 
     /** The head start of a QUIC setup over TCP to the same endpoint. */
-    private fun headStart(left: Duration = 10.milliseconds) = Wait(left, timers = 2) { setUp() }
+    private fun headStart(left: Duration = 10.milliseconds) = Wait(left, timers = 2..2) { setUp() }
 
-    /** A TCP connection and what goes on it, with [left] to go. */
-    private fun tcp(left: Duration) = Wait(left, timers = 2) { next("tcp") }
+    /**
+     * A TCP connection and what goes on it, with [left] to go: the timer of the QUIC setup beside it, and its own, armed before
+     * the connect. A server that refuses it or closes it at once may have ended it by now, and its timer with it.
+     */
+    private fun tcp(left: Duration) = Wait(left, timers = 1..2) { next("tcp") }
 
     /** What a running row knows: the origin's port and the endpoints' ports. */
     private class Setup(
@@ -706,7 +709,7 @@ class ConnectionPlanTest {
                 waits =
                     listOf(
                         listOf(
-                            Wait(3.seconds, timers = 4) {
+                            Wait(3.seconds, timers = 4..4) {
                                 setUp()
                                 joined(3)
                             },

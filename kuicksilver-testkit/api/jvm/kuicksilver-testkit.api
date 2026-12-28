@@ -3,6 +3,7 @@ public final class io/kuicksilver/testkit/SteppedClock {
 	public final fun advanceOverSeveral-LRDsOJo (J)V
 	public final fun armed ()Ljava/util/List;
 	public final fun awaitTimer-KLykuaI (JILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun awaitTimer-KLykuaI (JLkotlin/ranges/IntRange;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun awaitTimer-KLykuaI$default (Lio/kuicksilver/testkit/SteppedClock;JILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun awaitTimerWithin-UqaQ4Hc (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getTime ()Lkotlin/time/TimeSource$WithComparableMarks;
