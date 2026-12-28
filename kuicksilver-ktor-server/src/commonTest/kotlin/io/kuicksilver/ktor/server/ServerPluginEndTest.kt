@@ -713,7 +713,8 @@ class ServerPluginEndTest {
                             val get = listOf(":method" to "GET", ":scheme" to "https", ":authority" to "server.test", ":path" to path)
                             val st = c.quic.openBidi()
                             st.output.writeFully(rawHeadersFrame(rawFieldSection(get)))
-                            st.output.flush()
+                            // the server may have reset and stopped the stream before this returns; the read says so below
+                            runCatching { st.output.flush() }
                             val e =
                                 assertNotNull(
                                     runCatching { withTimeout(10.seconds) { st.input.readOrFail(ByteArray(1)) } }.exceptionOrNull(),
