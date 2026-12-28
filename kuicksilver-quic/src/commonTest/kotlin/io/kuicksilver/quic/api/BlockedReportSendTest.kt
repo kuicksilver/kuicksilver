@@ -50,6 +50,9 @@ class BlockedReportSendTest {
     ) {
         suspend fun <T> onLoop(block: () -> T): T = withContext((client as ConnectionRuntime).loopDispatcherForTest) { block() }
 
+        /** On the loop: no credit is left, and the server acknowledged every byte. */
+        fun spent() = client.core.run { streams.sendCredit(stream.id) == 0L && streams.sendBufferedBytes == 0L && cc.bytesInFlight == 0L }
+
         /** No old deadline (a PTO that has nothing to probe any more) sends for the writer: only its own flush sets the timer. */
         suspend fun still() =
             onLoop {
@@ -89,7 +92,9 @@ class BlockedReportSendTest {
                 val st = c.openBidi()
                 st.output.writeFully(ByteArray(WINDOW) { it.toByte() })
                 val t = Spent(p, c, s, st, reports)
-                while (!t.onLoop { c.core.state == ConnectionState.Confirmed && c.core.cc.bytesInFlight == 0L }) yield()
+                // nothing in flight is not all acknowledged: the pacer may still hold the end of the window back
+                st.output.flush()
+                while (!t.onLoop { c.core.state == ConnectionState.Confirmed && t.spent() }) yield()
                 t.still()
                 block(t)
             }
