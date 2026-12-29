@@ -1674,6 +1674,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WtAcceptLostC
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WtAcceptLostConnectionTest.negative_anAcceptCancelledAsItsSessionStartsClosesIt
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WtAcceptLostConnectionTest.negative_anAcceptCancelledBeforeTheRegistrationLeavesNoSession
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WtAcceptLostConnectionTest.negative_anAcceptCancelledOnALiveConnectionAbortsItsExchange
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WtBadPathTest.everyStreamGetsItsOwnBytes
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WtCapsulesOutTest.negative_aCancelledTakerLosesNothing
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WtCapsulesOutTest.negative_aReplacedCapsuleKeepsItsPlace
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.webtransport.WtCapsulesOutTest.negative_nothingWaitsOrGoesOnceClosed
@@ -6636,6 +6637,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.both
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.negative_localResetEndsTheWait
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.negative_peerStopEndsTheWait
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.AwaitSendCreditTest.theLastWaiterCancelledGivesTheWriterUp
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.BadPathStreamsTest.everyStreamGetsItsOwnBytes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.BlockedReportSendTest.aWaitForConnectionCreditIsReported
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.BlockedReportSendTest.aWaitForStreamCreditIsReported
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.BlockedReportSendTest.aWriteWithoutConnectionCreditIsReported
@@ -9549,6 +9551,8 @@ kuicksilver-testing/src/jvmTest	io.kuicksilver.testing.LateTimerScenarioTest.aLa
 kuicksilver-testing/src/jvmTest	io.kuicksilver.testing.LateTimerScenarioTest.aPauseLeavesNoLargerBurstThanTheInitialWindow
 kuicksilver-testing/src/jvmTest	io.kuicksilver.testing.LateTimerScenarioTest.aSteadyWriterPacedBurstByBurstDoesNotGrowTheWindow
 kuicksilver-testing/src/jvmTest	io.kuicksilver.testing.LateTimerScenarioTest.bbrDoesNotDecayWithLateTimers
+kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SeededPathTest.aSeedRepeatsItsLossesItsTimesAndItsOrder
+kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SeededPathTest.eachAddressHasItsOwn
 kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SeedsTest.negative_aFailureNamesItsSeed
 kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SourcedBytesTest.anyRunOfEnoughBytesIsRead
 kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SourcedBytesTest.negative_aBufferOfAnotherStreamNamesItAndTheOffset

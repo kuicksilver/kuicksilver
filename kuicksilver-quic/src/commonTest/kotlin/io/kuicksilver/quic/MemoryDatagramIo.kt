@@ -46,6 +46,10 @@ internal class MemoryNetwork {
     @kotlin.concurrent.Volatile
     var lose: ((from: InetSocketAddress, to: InetSocketAddress, bytes: ByteArray) -> Boolean)? = null
 
+    /** Set: it loses, doubles, delays and reorders the datagrams, by its seed (a [io.kuicksilver.testkit.virtualTest]'s, on its thread). */
+    @kotlin.concurrent.Volatile
+    var path: io.kuicksilver.testkit.SeededPath? = null
+
     /** Binds a socket at [local]; a [deaf] one never delivers what it receives (a dead path). */
     fun open(
         local: InetSocketAddress,
@@ -167,6 +171,15 @@ internal class MemoryNetwork {
             droppedCount.incrementAndFetch()
             return
         }
+        path?.let { return it.convey(to) { arrive(from, to, bytes) } }
+        arrive(from, to, bytes)
+    }
+
+    private fun arrive(
+        from: InetSocketAddress,
+        to: InetSocketAddress,
+        bytes: ByteArray,
+    ) {
         val h = holds.load()[to]
         if (h == null) {
             receive(from, to, bytes)
