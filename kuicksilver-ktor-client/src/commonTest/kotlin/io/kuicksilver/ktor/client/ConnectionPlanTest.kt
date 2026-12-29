@@ -311,6 +311,8 @@ class ConnectionPlanTest {
         val recordsTake: Duration = 1.seconds,
         /** The origin's name resolves to no address. */
         val originDead: Boolean = false,
+        /** The lookups of the origin's name answer once this is complete (null: at once). */
+        val originLookup: Job? = null,
         /** The origin's name resolves to an address nothing answers on (127.0.0.2): its connections time out. */
         val originSilent: Boolean = false,
         val connectTimeout: Duration = 3.seconds,
@@ -502,28 +504,32 @@ class ConnectionPlanTest {
 
     /** As [quic], for the setup after that of a TargetName that gives no address, which ends at once. */
     private fun quicAfterUnresolved(left: Duration) =
-        Wait(left) {
+        Wait(left, timers = ONE_AND_LOOKUP) {
             next("quic")
             setUp()
         }
 
-    /** The lookup of the origin's HTTPS records, with [left] to go. */
-    private fun records(left: Duration) = Wait(left) { next("records") }
+    /** The lookup of the origin's HTTPS records, with [left] to go: asked for inside the wait for it, whose timer is armed by then. */
+    private fun records(
+        left: Duration,
+        then: suspend Steps.() -> Unit = {},
+    ) = Wait(left, timers = ONE_AND_LOOKUP, then = then) { next("records") }
 
-    /** A QUIC setup that gets no answer within [left]; before its first packet it would be a name lookup that failed. */
+    /** A QUIC setup that gets no answer within [left]; before its first packet it would be a name lookup that failed. Its timer is armed before that packet. */
     private fun quic(
         left: Duration,
         then: suspend Steps.() -> Unit = {},
-    ) = Wait(left, then = then) { setUp() }
+    ) = Wait(left, timers = ONE_AND_LOOKUP, then = then) { setUp() }
 
     /** The head start of a QUIC setup over TCP to the same endpoint. */
     private fun headStart(left: Duration = 10.milliseconds) = Wait(left, timers = 2..2) { setUp() }
 
     /**
      * A TCP connection and what goes on it, with [left] to go: the timer of the QUIC setup beside it, and its own, armed before
-     * the connect. A server that refuses it or closes it at once may have ended it by now, and its timer with it.
+     * the connect. A server that refuses it or closes it at once may have ended it by now, and its timer with it. And that of
+     * the origin's lookup ([ONE_AND_LOOKUP]).
      */
-    private fun tcp(left: Duration) = Wait(left, timers = 1..2) { next("tcp") }
+    private fun tcp(left: Duration) = Wait(left, timers = 1..3) { next("tcp") }
 
     /** What a running row knows: the origin's port and the endpoints' ports. */
     private class Setup(
@@ -709,7 +715,9 @@ class ConnectionPlanTest {
                 waits =
                     listOf(
                         listOf(
-                            Wait(3.seconds, timers = 4..4) {
+                            // a lookup of the origin's addresses beside each (ONE_AND_LOOKUP). A joiner is counted just before its
+                            // timer is armed, which is no loss: it gets the end of the setup it joined, whose timer is there
+                            Wait(3.seconds, timers = 4..8) {
                                 setUp()
                                 joined(3)
                             },
@@ -820,7 +828,7 @@ class ConnectionPlanTest {
                             records(1.seconds),
                             quic(1500.milliseconds),
                             // the request's own connection comes up, the repeat's does not
-                            Wait(500.milliseconds) {
+                            Wait(500.milliseconds, timers = ONE_AND_LOOKUP) {
                                 next("quic")
                                 setUp()
                             },
@@ -863,7 +871,7 @@ class ConnectionPlanTest {
                                 records(500.milliseconds),
                                 quic(1500.milliseconds),
                                 // the request's own connection comes up, the repeat's does not
-                                Wait(1.seconds) {
+                                Wait(1.seconds, timers = ONE_AND_LOOKUP) {
                                     next("quic")
                                     setUp()
                                 },
@@ -2047,6 +2055,21 @@ class ConnectionPlanTest {
                 // left instead of one wait's ct, about 2 s; with the engine's 6 s, 6 s
                 waits = listOf(listOf(records(1.seconds))),
             ),
+            // the address lookup beside the records' has the same timeout: two timers for one wait (ONE_AND_LOOKUP)
+            run {
+                val answers = Job()
+                Row(
+                    "R1 H3Only, the engine's connect timeout 6 s and the call's 1 s, records that never answer and addresses that come after 1 s: the resolution waits the call's",
+                    Http3Discovery.H3Only,
+                    emptyList(),
+                    listOf(Outcome.Served(HttpProtocolVersion.HTTP_3_0, viaRecord = false)),
+                    records = Records.Stall,
+                    originLookup = answers,
+                    connectTimeout = 6.seconds,
+                    callConnectTimeout = 1.seconds,
+                    waits = listOf(listOf(records(1.seconds, then = { answers.complete() }))),
+                )
+            },
             Row(
                 "H3 H3Only, reliant, three dead endpoints, the engine's connect timeout 6 s and the call's 1 s: the call fails after 2 x the call's (rv-plat11 probe deadEndpointsUnderHttpTimeout)",
                 Http3Discovery.H3Only,
@@ -2947,6 +2970,7 @@ class ConnectionPlanTest {
                         if (h == "ep.test") nextLookedUp?.complete(Unit)
                         allLookups.incrementAndFetch()
                         val n = lookups[h]?.incrementAndFetch() ?: 0
+                        if (h == "server.test") row.originLookup?.join()
                         when {
                             h == "server.test" && row.originDead -> emptyList()
                             h == "server.test" && row.originSilent -> listOf(TcpAddress(byteArrayOf(127, 0, 0, 2), p))
@@ -3724,6 +3748,14 @@ class ConnectionPlanTest {
         }
 
     private companion object {
+        /**
+         * The timer of the wait a row means and, on a host that is slow to look up a name, that of the origin's address lookup in
+         * the background (`KuicksilverEngine.resolving`), as long as the connect timeout and started with the records' lookup: it may
+         * end with that wait or with a setup after it. Only for a wait whose own timer is armed before the event the test waits
+         * for first ([Wait.reached]): the lookup's timer never stands in for it.
+         */
+        val ONE_AND_LOOKUP = 1..2
+
         /** H3_REQUEST_REJECTED (RFC 9114 section 8.1). */
         const val REQUEST_REJECTED = 0x10BL
     }
