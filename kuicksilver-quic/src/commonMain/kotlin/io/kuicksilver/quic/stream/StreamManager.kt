@@ -292,6 +292,15 @@ internal class StreamManager(
         }
     }
 
+    /**
+     * Everything of our half of [id] went out at least once, its FIN included ("Data Sent" or "Data Recvd", RFC 9000 section
+     * 3.1): from here on only acknowledgements and retransmissions are left of it. Also true for a stream that is gone.
+     */
+    fun sentAll(id: Long): Boolean {
+        val s = (streams[id] ?: return true).send ?: return true
+        return s.state == SendState.DataSent || s.state == SendState.DataRecvd
+    }
+
     /** The receiving part of [id] holds or held every byte up to the FIN ("Data Recvd" or "Data Read", RFC 9000 section 3.2). */
     fun receivedAll(id: Long): Boolean = streams[id]?.recv?.state.let { it == RecvState.DataRecvd || it == RecvState.DataRead }
 

@@ -34,6 +34,7 @@ import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.awaitReceivedAll
 import io.kuicksilver.quic.markTunnel
 import io.kuicksilver.quic.readAhead
+import io.kuicksilver.quic.runtime.abandonUnlessSent
 import io.kuicksilver.quic.runtime.stopSendingAndReset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -698,8 +699,8 @@ private suspend fun H3Session.sendBody(
         val ofApplication = thrown is ApplicationSideFailure
         val e = if (thrown is ApplicationSideFailure) thrown.failure else thrown
         if (e is CancellationException && !currentCoroutineContext().isActive) {
-            // the sender itself was cancelled (the response was, or the connection ended): whoever did that ends the rest
-            runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
+            // the sender itself was cancelled (the response was, or the connection ended): whoever did that ends the stream,
+            // with its own code, or leaves it when the request had gone out whole (this may be the close's return)
             throw e
         }
         val q = if (ofApplication) null else H3Session.transportCause(e)
@@ -845,10 +846,12 @@ internal class ResponseImpl(
 
     override fun cancel(code: Long) {
         val sent = clientStreamCode(code)
-        // RFC 9114 section 4.1.1: both directions are abandoned, in one packet. Handed to the transport before the pump and
-        // the sender are cancelled: the sender's cancellation resets the stream on its own, and run first on another thread
-        // it would send that RESET_STREAM alone, ahead of the STOP_SENDING
-        runCatching { st.stopSendingAndReset(sent) }
+        // RFC 9114 section 4.1.1: both directions are abandoned, in one packet. An exchange that is over is not: once the
+        // response came whole and the request went out whole, the server may still be reading the request's tail, and a
+        // RESET_STREAM lets it discard that (RFC 9000 section 3.2). The end of the body its reader saw is the mark, not the
+        // pump's completion, which may come after the caller's cancel. The transport is told before the pump and the sender
+        // are cancelled: a sender cancelled first would leave the stream without its FIN until then
+        runCatching { if (bodyChannel.isComplete) st.abandonUnlessSent(sent) else st.stopSendingAndReset(sent) }
         pump.cancel()
         sender?.cancel()
         cancelSectionsAfterPump()

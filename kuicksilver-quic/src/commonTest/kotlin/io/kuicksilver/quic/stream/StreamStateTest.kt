@@ -398,6 +398,31 @@ class StreamStateTest {
         assertEquals(f1.streamLength[0], again.streamLength[0])
     }
 
+    /**
+     * What `QuicStream.abandonUnlessSent` asks: our half went out whole once its FIN left ("Data Sent", RFC 9000 section 3.1),
+     * not once it was written; a loss of any of it takes nothing back, and a reset is no such end.
+     */
+    @Test fun sentAllFromTheFirstFinOnly() {
+        val m = manager()
+        val id = m.open(bidi = true, StreamPriority.Default)
+        m.write(id, ByteArray(2000), 0, 2000, true)
+        assertFalse(m.sentAll(id), "written")
+        val f1 = sendOnce(m)!!
+        assertFalse(m.sentAll(id), "a part sent")
+        val f2 = sendOnce(m)!!
+        assertTrue(m.sentAll(id), "the FIN sent")
+        m.onFramesLost(f1)
+        m.onFramesLost(f2)
+        assertTrue(m.sentAll(id), "lost")
+        while (true) m.onFramesAcked(sendOnce(m) ?: break)
+        assertTrue(m.sentAll(id), "acknowledged")
+        val other = m.open(bidi = true, StreamPriority.Default)
+        m.write(other, ByteArray(10), 0, 10, false)
+        m.reset(other, 1)
+        assertFalse(m.sentAll(other), "reset")
+        assertTrue(m.sentAll(400), "no such stream: nothing of it is left to send")
+    }
+
     @Test fun readReturnsMinusOneAtFin() {
         val m = manager(TlsRole.Server)
         recv(m, 0, 0, byteArrayOf(1, 2, 3), fin = true)

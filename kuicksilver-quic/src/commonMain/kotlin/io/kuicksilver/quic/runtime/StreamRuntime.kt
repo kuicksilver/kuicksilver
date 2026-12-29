@@ -657,6 +657,22 @@ internal class StreamRuntime(
             it.resetStream(id, code)
         }
 
+    /**
+     * [stopSendingAndReset], unless our half went out whole, its FIN included ("Data Sent", RFC 9000 section 3.1): then
+     * nothing is sent and nothing ends, and the core goes on to deliver what is not acknowledged yet. Decided in the loop's
+     * turn that hands the frames over, by the core's own state: until that turn the channels stay as they are, and a FIN
+     * that leaves before it counts.
+     */
+    internal fun abandonUnlessSent(code: Long) {
+        loop.scope.launch {
+            if (!live() || conn.core.streamSentAll(id)) return@launch
+            end(stopped(code), wasReset(code))
+            conn.core.stopSending(id, code)
+            conn.core.resetStream(id, code)
+            loop.flush(conn.core)
+        }
+    }
+
     /** The bound on a write's wait for the peer ([io.kuicksilver.quic.boundSendStall]): how long, and the code of the reset after it. */
     internal class SendStall(
         val timeout: Duration,
@@ -707,4 +723,15 @@ public fun QuicStream.stopSendingAndReset(code: Long) {
         stopSending(code)
         reset(code)
     }
+}
+
+/**
+ * [stopSendingAndReset] for an exchange whose receiving half came whole: nothing is sent when our half went out whole too,
+ * its FIN included, whether or not the peer acknowledged it. A RESET_STREAM then would abandon a complete message, whose
+ * tail the peer may not have read yet (RFC 9000 sections 3.1 and 3.2). On a stream of another implementation, which does
+ * not tell, it is [stopSendingAndReset]. Returns at once.
+ */
+@io.kuicksilver.annotations.InternalKuicksilverApi
+public fun QuicStream.abandonUnlessSent(code: Long) {
+    if (this is StreamRuntime) abandonUnlessSent(code) else stopSendingAndReset(code)
 }

@@ -60,6 +60,12 @@ internal class BodyChannel : ByteReadChannel {
     /** The body ended: complete, or with a cause. */
     val isClosedForWrite: Boolean get() = end.isClosedForWrite || lost != null
 
+    /**
+     * The message came whole ([finish]) and nothing cut its body before: true from before its reader can see the end, and for
+     * good. One read of one state: the end and its cause are set together.
+     */
+    val isComplete: Boolean get() = end.isClosedForWrite && end.closedCause == null
+
     /** The cause the body ended with, whether or not its reader has come to it yet: see [closedCause]. */
     val failure: Throwable? get() = end.closedCause ?: lost
 

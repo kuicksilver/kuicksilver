@@ -582,8 +582,10 @@ class ClientSseTest {
      * as soon as the server read its head: a server that finished before the request's FIN reached it stops the rest of
      * the request with STOP_SENDING H3_NO_ERROR (RFC 9114 section 4.1; `ServerRequestImpl.responseComplete`), and the client
      * answers with RESET_STREAM H3_NO_ERROR on that stream (RFC 9000 section 3.5; seen on the API 24 emulator). That
-     * exchange belongs to a request that was answered in full, not to the cancelled one, and whether it happens is the
-     * same race between the FIN and the server; [warmStopped] makes it happen every time with one more such request,
+     * exchange belongs to a request that was answered in full, not to the cancelled one. The client itself abandons nothing
+     * there, also when its call ends before the stop has come and the FIN is not acknowledged (`Http3Response.cancel`,
+     * RequestFinishedTest of kuicksilver-http3); the transport answers a stop that comes later all the same. Whether the stop
+     * comes is the same race between the FIN and the server; [warmStopped] makes it happen every time with one more such request,
      * whose client is held between head and FIN until the server's STOP_SENDING has arrived.
      */
     private fun h3StopSendingCancelled(
@@ -675,8 +677,9 @@ class ClientSseTest {
             val events = frames.filter { it.split(' ')[1] == "$stream" }
             assertEquals(setOf(stop), events.toSet() - reset, "$frames, recovery: ${sent.recovery}")
             if (finUnacknowledged) assertTrue(reset in frames, "$frames, recovery: ${sent.recovery}")
-            // the requests before it were answered in full and are not abandoned: nothing is sent for their streams but
-            // the RESET_STREAM that answers a STOP_SENDING of the server, with the server's code
+            // the requests before it were answered in full and had left whole, so the end of their calls abandons nothing,
+            // acknowledged or not: nothing is sent for their streams but the RESET_STREAM that answers a STOP_SENDING of the
+            // server, with the server's code
             assertTrue(sent.othersOnlyAnswerTheServer(stream), "$frames, recovery: ${sent.recovery}")
             if (warmStopped) {
                 // the first /warm request (stream 0) runs without the hook and may be stopped the same way on a slow host

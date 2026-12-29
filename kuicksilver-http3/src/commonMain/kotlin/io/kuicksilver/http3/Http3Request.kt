@@ -181,7 +181,9 @@ public interface Http3Response {
     public suspend fun updatePriority(priority: StreamPriority)
 
     /**
-     * Abandons the response: STOP_SENDING (and RESET_STREAM if the request body is still being sent) with [code].
+     * Abandons the exchange with [code]: STOP_SENDING for a response still on its way, and RESET_STREAM for the request
+     * unless the server has acknowledged all of it. Sends nothing once the response was received whole and the request
+     * was sent whole.
      * H3_REQUEST_REJECTED, which clients MUST NOT use (RFC 9114 section 4.1.1), goes out as H3_REQUEST_CANCELLED.
      */
     public fun cancel(code: Long = Http3ErrorCode.REQUEST_CANCELLED)
