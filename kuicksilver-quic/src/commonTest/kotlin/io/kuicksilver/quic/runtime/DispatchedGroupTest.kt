@@ -23,6 +23,7 @@ import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.endpoint.LbNullCrypto
 import io.kuicksilver.quic.endpoint.QuicLbFixtures
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.KslQuicCrypto
 import io.kuicksilver.tls.QuicCrypto
 import kotlinx.coroutines.CompletableDeferred
@@ -160,29 +161,26 @@ class DispatchedGroupTest {
      * once the server removed it.
      */
     @Test fun negative_perIpSlotHeldUntilClose() =
-        runBlocking {
-            withTimeout(60.seconds) {
-                val net = MemoryNetwork()
-                val g = group(serverConfig(net, maxConnectionsPerIp = 1))
-                val cs =
-                    List(9) { i ->
-                        val io = net.open(InetSocketAddress("10.0.1.1", 1000 + i))
-                        QuicEndpoint.bind(io.localAddress, clientEndpointConfig(io))
-                    }
-                try {
-                    val first = cs[0].connect(serverAddr, clientConfig)
-                    val served = g.accept()
-                    assertEquals(0, connectedOf(cs.subList(1, 9)), "a second connection of the address while the first lives")
-                    served.close()
-                    first.closed.await()
-                    // the server removes its side after its closing period; a try before that is dropped and times out
-                    var second = false
-                    while (!second) second = connectedOf(cs.subList(1, 2)) == 1
-                    assertEquals(1L, g.stats.connectionsActive, "${g.stats}")
-                } finally {
-                    cs.forEach { it.close() }
-                    g.close()
+        virtualTest {
+            val net = MemoryNetwork()
+            val g = group(serverConfig(net, maxConnectionsPerIp = 1))
+            val cs =
+                List(9) { i ->
+                    val io = net.open(InetSocketAddress("10.0.1.1", 1000 + i))
+                    QuicEndpoint.bind(io.localAddress, clientEndpointConfig(io))
                 }
+            try {
+                val first = cs[0].connect(serverAddr, clientConfig)
+                val served = g.accept()
+                assertEquals(0, connectedOf(cs.subList(1, 9)), "a second connection of the address while the first lives")
+                served.close()
+                first.closed.await()
+                awaitUntil("the server to remove its side, after its closing period", 1.seconds) { g.stats.connectionsActive == 0L }
+                assertEquals(1, connectedOf(cs.subList(1, 2)), "a connection of the address once the first is gone")
+                assertEquals(1L, g.stats.connectionsActive, "${g.stats}")
+            } finally {
+                cs.forEach { it.close() }
+                g.close()
             }
         }
 
@@ -542,86 +540,83 @@ class DispatchedGroupTest {
      * runs). A loop the receiver does not reach creates none either, and fails the test after the last wave.
      */
     @Test fun negative_slowLoopDropsNotBlocksReceiver() =
-        runBlocking {
-            withTimeout(60.seconds) {
-                val net = MemoryNetwork()
-                val g = group(serverConfig(net))
-                val d = assertNotNull(g.dispatcherForTest())
-                val hold = CompletableDeferred<Unit>()
-                d.inboxes[1].holdForTest = hold
-                val server = d.io as MemoryDatagramIo
-                val attacker = InetSocketAddress("10.9.9.9", 9999)
-                val flood =
-                    ByteArray(100).also {
-                        it[0] = 0x40
-                        it[1] = 0x01 // our format
-                        it[2] = 0x01 // loop 1
-                    }
-                val others = listOf(0, 2, 3)
-                val cs = ArrayList(clients(net, 32))
-                try {
-                    var sent = 0
-                    while (g.stats.datagramsDispatchDropped == 0L || sent < 10_000) {
-                        if (server.inbox.trySend(flood to attacker).isSuccess) sent++ else yield()
-                    }
-                    // the receiver still runs: new clients on the other loops complete their handshakes meanwhile
-                    val outcomes = ArrayList<QuicConnection?>()
-                    var wave: List<QuicEndpoint> = cs
-                    while (true) {
-                        outcomes +=
-                            wave.map { ep -> async { withTimeoutOrNull(5.seconds) { ep.connect(serverAddr, clientConfig) } } }.awaitAll()
-                        val created = g.statsForTest().map { it.connectionsCreated }
-                        if (others.all { created[it] > 0 } || cs.size >= 128) break
-                        wave = clients(net, 32, first = cs.size) // the hash sent nobody to one of the loops: more clients
-                        cs += wave
-                    }
-                    val created = g.statsForTest().map { it.connectionsCreated }
-                    val perLoop = (0 until 4).map { g.loopForTest(it).stats.handshakesCompleted }
-                    val seen = "completed $perLoop of created $created, ${cs.size} clients"
-                    assertTrue(g.stats.datagramsDispatchDropped > 0, "the held loop's surplus was dropped")
-                    assertEquals(0L, perLoop[1], "the held loop took nothing")
-                    for (l in others) assertTrue(perLoop[l] > 0, "loop $l completed handshakes: $seen")
-                    for (l in others) {
-                        assertEquals(0L, g.loopForTest(l).stats.statelessResets, "loop $l answered loop 1's IDs with a reset")
-                    }
-                    assertTrue(outcomes.any { it != null }, "clients connected while loop 1 was held")
-                } finally {
-                    hold.complete(Unit)
-                    d.inboxes[1].holdForTest = null
-                    cs.forEach { it.close() }
-                    g.close()
+        virtualTest {
+            val net = MemoryNetwork()
+            val g = group(serverConfig(net))
+            val d = assertNotNull(g.dispatcherForTest())
+            val hold = CompletableDeferred<Unit>()
+            d.inboxes[1].holdForTest = hold
+            val server = d.io as MemoryDatagramIo
+            val attacker = InetSocketAddress("10.9.9.9", 9999)
+            val flood =
+                ByteArray(100).also {
+                    it[0] = 0x40
+                    it[1] = 0x01 // our format
+                    it[2] = 0x01 // loop 1
                 }
+            val others = listOf(0, 2, 3)
+            val cs = ArrayList(clients(net, 32))
+            try {
+                var sent = 0
+                awaitUntil("the receiver to take the flood", 5.seconds) {
+                    while (server.inbox.trySend(flood to attacker).isSuccess) sent++
+                    g.stats.datagramsDispatchDropped > 0L && sent >= 10_000
+                }
+                // the receiver still runs: new clients on the other loops complete their handshakes meanwhile
+                val outcomes = ArrayList<QuicConnection?>()
+                var wave: List<QuicEndpoint> = cs
+                while (true) {
+                    outcomes +=
+                        wave.map { ep -> async { withTimeoutOrNull(5.seconds) { ep.connect(serverAddr, clientConfig) } } }.awaitAll()
+                    val created = g.statsForTest().map { it.connectionsCreated }
+                    if (others.all { created[it] > 0 } || cs.size >= 128) break
+                    wave = clients(net, 32, first = cs.size) // the hash sent nobody to one of the loops: more clients
+                    cs += wave
+                }
+                val created = g.statsForTest().map { it.connectionsCreated }
+                val perLoop = (0 until 4).map { g.loopForTest(it).stats.handshakesCompleted }
+                val seen = "completed $perLoop of created $created, ${cs.size} clients"
+                assertTrue(g.stats.datagramsDispatchDropped > 0, "the held loop's surplus was dropped")
+                assertEquals(0L, perLoop[1], "the held loop took nothing")
+                for (l in others) assertTrue(perLoop[l] > 0, "loop $l completed handshakes: $seen")
+                for (l in others) {
+                    assertEquals(0L, g.loopForTest(l).stats.statelessResets, "loop $l answered loop 1's IDs with a reset")
+                }
+                assertTrue(outcomes.any { it != null }, "clients connected while loop 1 was held")
+            } finally {
+                hold.complete(Unit)
+                d.inboxes[1].holdForTest = null
+                cs.forEach { it.close() }
+                g.close()
             }
         }
 
     /** The accept queue bounds the group, not each loop: 8 clients, a queue of 4, nobody accepting: 4 wait, 4 are refused. */
     @Test fun sharedAcceptQueueRefusesGroupWide() =
-        runBlocking {
-            withTimeout(60.seconds) {
-                val net = MemoryNetwork()
-                val g = group(serverConfig(net, acceptQueue = 4))
-                val cs = clients(net, 8)
-                try {
-                    val outcomes =
-                        cs
-                            .map { ep ->
-                                async {
-                                    try {
-                                        val c = ep.connect(serverAddr, clientConfig)
-                                        withTimeoutOrNull(3.seconds) { c.closed.await() }
-                                    } catch (e: QuicException.ConnectionLost) {
-                                        e
-                                    }
+        virtualTest {
+            val net = MemoryNetwork()
+            val g = group(serverConfig(net, acceptQueue = 4))
+            val cs = clients(net, 8)
+            try {
+                val outcomes =
+                    cs
+                        .map { ep ->
+                            async {
+                                try {
+                                    val c = ep.connect(serverAddr, clientConfig)
+                                    withTimeoutOrNull(3.seconds) { c.closed.await() }
+                                } catch (e: QuicException.ConnectionLost) {
+                                    e
                                 }
-                            }.awaitAll()
-                    val refused = outcomes.filterIsInstance<QuicException.ConnectionLost.TransportClosed>()
-                    assertEquals(4, g.loopForTest(0).pendingAcceptForTest, "connections waiting for accept() across the loops")
-                    assertEquals(4, refused.size, "outcomes: $outcomes")
-                    assertTrue(refused.all { it.code == TransportError.CONNECTION_REFUSED }, "refusals: $refused")
-                } finally {
-                    cs.forEach { it.close() }
-                    g.close()
-                }
+                            }
+                        }.awaitAll()
+                val refused = outcomes.filterIsInstance<QuicException.ConnectionLost.TransportClosed>()
+                assertEquals(4, g.loopForTest(0).pendingAcceptForTest, "connections waiting for accept() across the loops")
+                assertEquals(4, refused.size, "outcomes: $outcomes")
+                assertTrue(refused.all { it.code == TransportError.CONNECTION_REFUSED }, "refusals: $refused")
+            } finally {
+                cs.forEach { it.close() }
+                g.close()
             }
         }
 
