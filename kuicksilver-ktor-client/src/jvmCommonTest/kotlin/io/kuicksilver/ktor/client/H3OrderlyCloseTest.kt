@@ -5,21 +5,39 @@ package io.kuicksilver.ktor.client
 import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.get
 import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.client.statement.bodyAsText
 import io.ktor.server.request.receiveChannel
+import io.ktor.server.response.respondBytesWriter
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.readByteArray
+import io.ktor.utils.io.writeStringUtf8
+import io.kuicksilver.http3.afterRequestHeadersForTest
 import io.kuicksilver.ktor.client.h3.H3Pool
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
+import io.kuicksilver.quic.runtime.finWritten
 import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
+import kotlinx.io.readByteArray
 import java.net.InetSocketAddress
 import java.net.SocketAddress
 import java.nio.ByteBuffer
@@ -56,6 +74,9 @@ class H3OrderlyCloseTest {
         /** Until this `System.nanoTime()`, the client's datagrams are dropped. */
         @Volatile var blackoutUntil = 0L
 
+        /** Until this `System.nanoTime()`, one datagram of the client in 300 ms passes and the others are dropped. */
+        @Volatile var crawlUntil = 0L
+
         @Volatile var dropped = 0
 
         val port: Int get() = (down.localAddress as InetSocketAddress).port
@@ -63,6 +84,7 @@ class H3OrderlyCloseTest {
         private val toServer =
             thread(isDaemon = true, name = "relay-up") {
                 val b = ByteBuffer.allocate(2048)
+                var passed = System.nanoTime()
                 while (true) {
                     b.clear()
                     client = runCatching { down.receive(b) }.getOrNull() ?: break
@@ -70,6 +92,12 @@ class H3OrderlyCloseTest {
                         dropped++
                         continue
                     }
+                    val now = System.nanoTime()
+                    if (now - crawlUntil < 0 && now - passed < 300_000_000L) {
+                        dropped++
+                        continue
+                    }
+                    passed = now
                     b.flip()
                     if (runCatching { up.send(b, upstream) }.isFailure) break
                 }
@@ -177,6 +205,62 @@ class H3OrderlyCloseTest {
                 val most = 1 + generateSequence(w.first()) { it * 2 }.takeWhile { it < bound }.count()
                 assertTrue(w.size <= most, "${w.size} resends, at most $most: $w")
                 assertTrue(cleanupTook < bound + H3Pool.CLOSE_REPEAT_CAP + 300.milliseconds, "the engine's cleanup took $cleanupTook")
+            } finally {
+                server.stopSuspend(0, 500)
+                relay.close()
+            }
+        }
+
+    /**
+     * The pool closes a connection of its own accord (`closeHttp3Connections()`, as for one past its lifetime or idle) while the
+     * rest of an answered upload is on its way, slowly: the close waits for it, past the second it gives a server that
+     * acknowledges nothing.
+     */
+    @Test fun negative_thePoolsOwnCloseWaitsForAnUploadThatMoves() =
+        h3Test {
+            val answer = CompletableDeferred<Unit>()
+            val uploaded = CompletableDeferred<Int>()
+            val (server, port) =
+                testServer {
+                    routing {
+                        get("/warm") { call.respondText("ok") }
+                        post("/early") {
+                            answer.await()
+                            // answers in full, and ends the response once it has the request: Ktor's server reads none of it after
+                            call.respondBytesWriter(contentLength = 2) {
+                                writeStringUtf8("ok")
+                                flush()
+                                val upload = call.receiveChannel()
+                                val read = runCatching { upload.readBuffer().readByteArray().size }
+                                read.fold(uploaded::complete, uploaded::completeExceptionally)
+                            }
+                        }
+                    }
+                }
+            val relay = Relay(InetSocketAddress("127.0.0.1", port))
+            try {
+                testClient(Http3Discovery.H3Only).use { client ->
+                    assertEquals("ok", client.get("https://127.0.0.1:${relay.port}/warm").bodyAsText())
+                    val pool = (client.engine as KuicksilverEngine).h3
+                    val conn = pool.connectionsForTest().single()
+                    conn.afterRequestHeadersForTest { st ->
+                        relay.crawlUntil = Long.MAX_VALUE
+                        CoroutineScope(Dispatchers.Default).launch {
+                            while (!st.finWritten) yield()
+                            answer.complete(Unit)
+                        }
+                    }
+                    val sent = ByteArray(60 * 1024)
+                    client.preparePost("https://127.0.0.1:${relay.port}/early") { setBody(sent) }.execute {
+                        assertEquals("ok", it.bodyAsChannel().readByteArray(2).decodeToString())
+                    }
+                    val closing = TimeSource.Monotonic.markNow()
+                    client.closeHttp3Connections()
+                    relay.crawlUntil = System.nanoTime() + 2_500_000_000L
+                    assertEquals(sent.size, withTimeout(20.seconds) { uploaded.await() })
+                    assertTrue(closing.elapsedNow() > pool.orderlyCloseTimeoutForTest, "the upload was too quick to tell")
+                    withTimeout(20.seconds) { conn.closed.await() }
+                }
             } finally {
                 server.stopSuspend(0, 500)
                 relay.close()

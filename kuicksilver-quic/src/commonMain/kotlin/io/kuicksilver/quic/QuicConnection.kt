@@ -285,6 +285,17 @@ public val QuicConnection.sniSelectedFor: String?
 public suspend fun QuicConnection.awaitSendsSettled(): Boolean =
     (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.awaitSendsSettled() ?: true
 
+/**
+ * [awaitSendsSettled] for as long as the peer takes what it is sent: returns false also once it has acknowledged no stream
+ * data for [stall], or for eight probe timeouts when that is longer (three probes and their answers, RFC 9002 section
+ * 6.2.1), and after [limit] whatever it acknowledged. For a close that nobody waits for.
+ */
+@io.kuicksilver.annotations.InternalKuicksilverApi
+public suspend fun QuicConnection.awaitSendsSettled(
+    stall: kotlin.time.Duration,
+    limit: kotlin.time.Duration,
+): Boolean = (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.awaitSendsSettled(stall, limit) ?: true
+
 /** What [awaitSendsSettled] still waits for on [this] connection, null when nothing (or not an endpoint's connection). */
 @io.kuicksilver.annotations.InternalKuicksilverApi
 public suspend fun QuicConnection.sendsUnsettled(): String? = (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.sendsUnsettled()

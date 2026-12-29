@@ -5,6 +5,7 @@ package io.kuicksilver.http3.runtime
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
+import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3ResponseWriter
 import io.kuicksilver.http3.QuicPair
@@ -35,6 +36,8 @@ class ResponseFinRaceTest {
     /** [finish] ends the response, whose content is written; [cancel] runs, with its job, as the FIN's packet leaves. */
     private fun cancelledAsTheFinLeaves(
         finish: suspend (Http3ResponseWriter) -> Unit,
+        /** The server's stream ends right after the FIN: the client's side is not looked at. */
+        ended: Boolean = false,
         cancel: CoroutineScope.(Http3ResponseWriter, Job) -> Unit,
     ) = virtualTest {
         QuicPair.open().useScoped { q ->
@@ -58,6 +61,7 @@ class ResponseFinRaceTest {
                 val fin = !lost && from == q.server.localAddress && out?.isClosedForWrite == true
                 if (fin) {
                     lost = true
+                    if (ended) r.stream.reset(Http3ErrorCode.REQUEST_CANCELLED)
                     cancel(w, finishing!!)
                 }
                 fin
@@ -65,15 +69,22 @@ class ResponseFinRaceTest {
             finishing = launch(start = CoroutineStart.LAZY) { finish(w) }
             finishing.start()
             finishing.join()
-            val got = st.input.readAllBytes() // throws at a RESET_STREAM
+            // throws at a RESET_STREAM
+            if (!ended) assertContentEquals(CONTENT, RawPeer.contentOf(st.input.readAllBytes()))
             assertTrue(lost, "the FIN's packet was not seen")
-            assertContentEquals(CONTENT, RawPeer.contentOf(got))
             assertTrue(r.respondedInFull, "a response that went out whole counts as complete")
         }
     }
 
     @Test fun negative_aFinishWithTrailersCancelledAsItsFinLeavesIsComplete() =
         cancelledAsTheFinLeaves({ it.finish(Http3Headers.of("x-end" to "1")) }) { _, finishing -> finishing.cancel() }
+
+    /**
+     * The stream ends (the client's STOP_SENDING, the connection) between the FIN and the cancelled close: the output has a cause
+     * by the time the close looks, and the response went out whole all the same.
+     */
+    @Test fun negative_aStreamEndedRightAfterTheFinWasAnsweredInFull() =
+        cancelledAsTheFinLeaves({ it.finish(Http3Headers.of("x-end" to "1")) }, ended = true) { _, finishing -> finishing.cancel() }
 
     @Test fun negative_aFinishCancelledAsTheClosedOutputsFinLeavesIsComplete() =
         cancelledAsTheFinLeaves({

@@ -676,10 +676,10 @@ internal class StreamRuntime(
     }
 
     /**
-     * [stopSendingAndReset], unless our half was handed over whole, its FIN included: then only our receiving half ends
-     * (STOP_SENDING, if the peer has not sent all of it), and what is still to leave drains. A half that then does not move
-     * for [stall] ([sendMovedAt]) before all of it left is reset with [code]. Decided in one turn of the loop, as
-     * [abandonUnlessSent] is, so both frames leave in one packet where both go.
+     * [stopSendingAndReset], unless our half was handed over whole, its FIN included: then both halves go on to their ends,
+     * what is still to leave of ours and what the peer still owes of its own. What has not come to its end once nothing of
+     * our half moved for [stall] ([sendMovedAt]; at least [DRAIN_STALL_PTOS] probe timeouts) is stopped, or reset, with
+     * [code]. Decided in one turn of the loop, as [abandonUnlessSent] is, so both frames leave in one packet where both go.
      */
     internal fun stopSendingAndDrain(
         code: Long,
@@ -687,33 +687,31 @@ internal class StreamRuntime(
     ) {
         loop.scope.launch {
             if (!live()) return@launch
-            val drains = conn.core.streamFinHandedOver(id)
-            end(stopped(code), if (drains) null else wasReset(code))
-            conn.core.stopSending(id, code)
-            if (!drains) conn.core.resetStream(id, code)
+            if (conn.core.streamFinHandedOver(id) && awaitEnds(stall)) return@launch
+            val sent = conn.core.streamSentAll(id)
+            val received = conn.core.streamReceivedAll(id)
+            end(if (received) null else stopped(code), if (sent) null else wasReset(code))
+            if (!received) conn.core.stopSending(id, code)
+            if (!sent) conn.core.resetStream(id, code)
             loop.flush(conn.core)
-            if (drains) resetOnceStalled(code, stall)
         }
     }
 
-    /** On the loop: returns once all of our half left, or resets it once it has not moved for [stall]. */
-    private suspend fun resetOnceStalled(
-        code: Long,
-        stall: Duration,
-    ) {
+    /**
+     * On the loop: true once all of our half left and all of the peer's came, or the stream is gone; false when nothing of ours
+     * has moved for [stall] before that.
+     */
+    private suspend fun awaitEnds(stall: Duration): Boolean {
         val from = loop.now()
-        while (live() && !conn.core.streamSentAll(id)) {
+        while (live() && !(conn.core.streamSentAll(id) && conn.core.streamReceivedAll(id))) {
             val moved = conn.core.streamSendMovedAt(id)
-            val left = stall - (loop.now() - (if (moved > from) moved else from))
-            if (left <= Duration.ZERO) {
-                end(input = null, output = wasReset(code))
-                conn.core.resetStream(id, code)
-                loop.flush(conn.core)
-                return
-            }
-            // woken by the stream's end, so a half that drained keeps nothing here for the rest of the bound
-            if (withTimeoutOrNull(left.coerceAtLeast(1.milliseconds)) { done.await() } != null) return
+            val left = conn.stallBound(stall) - (loop.now() - (if (moved > from) moved else from))
+            if (left <= Duration.ZERO) return false
+            // woken by the stream's end, so an exchange that ended keeps nothing here for the rest of the bound; the core has
+            // forgotten the stream then, and tells no more what came of it
+            if (withTimeoutOrNull(left.coerceAtLeast(1.milliseconds)) { done.await() } != null) return true
         }
+        return true
     }
 
     /** The bound on a write's wait for the peer ([io.kuicksilver.quic.boundSendStall]): how long, and the code of the reset after it. */
@@ -740,6 +738,9 @@ internal class StreamRuntime(
         }
         return outChannel?.closedCause ?: IOException("stream $id is closed")
     }
+
+    /** See [io.kuicksilver.quic.runtime.finWritten]. */
+    internal val finWritten: Boolean get() = outChannel?.finWritten == true
 
     internal companion object {
         const val HANDED_OUT = 0
@@ -780,12 +781,14 @@ public fun QuicStream.abandonUnlessSent(code: Long) {
 }
 
 /**
- * The orderly end of an exchange its owner is done with: [QuicStream.stopSending] with [code] (sent only when the peer has not
- * sent all of its half), while our own half, when all of it and its FIN were handed to the stream, still goes out and is
- * sent again as needed. One not handed over whole is reset, in the packet of the STOP_SENDING. Unlike
- * [abandonUnlessSent] it does not matter whether the FIN has left: what the congestion window or more urgent streams hold back
- * drains. That is bounded: the half is reset with [code] once it has not moved for [stall] before all of it left, as
- * [io.kuicksilver.quic.boundSendStall] bounds a write. On a stream of another implementation, which does not tell, it is
+ * The orderly end of an exchange whose owner has all it wants of it: when all of our half and its FIN were handed to the
+ * stream, nothing is sent for it. Our half still goes out and is sent again as needed, and the peer's goes on to its FIN: a
+ * STOP_SENDING may end the very work the peer does with our half. Unlike [abandonUnlessSent] it does not matter whether
+ * our FIN has left: what the congestion window or more urgent streams hold back drains. That is bounded: once nothing of
+ * our half has moved for [stall], or for eight probe timeouts when that is longer (three probes and their answers, RFC
+ * 9002 section 6.2.1), a half of the peer's without its FIN is stopped with [code] and one of ours that has not all left
+ * is reset with it. When our half was not handed over whole, both go at once, in one packet. The caller keeps reading the
+ * peer's half, or it does not come to its FIN. On a stream of another implementation, which does not tell, it is
  * [stopSendingAndReset]. Returns at once.
  */
 @io.kuicksilver.annotations.InternalKuicksilverApi
@@ -795,3 +798,11 @@ public fun QuicStream.stopSendingAndDrain(
 ) {
     if (this is StreamRuntime) stopSendingAndDrain(code, stall) else stopSendingAndReset(code)
 }
+
+/**
+ * [this] stream's output was closed in order, its FIN and all before it handed to the transport: true for good from then on,
+ * also when the peer stops the stream or the connection ends later. False on a stream of another implementation.
+ */
+@io.kuicksilver.annotations.InternalKuicksilverApi
+public val QuicStream.finWritten: Boolean
+    get() = (this as? StreamRuntime)?.finWritten == true

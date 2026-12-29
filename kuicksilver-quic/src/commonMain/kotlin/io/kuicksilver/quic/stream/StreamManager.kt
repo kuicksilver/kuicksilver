@@ -213,7 +213,8 @@ internal class StreamManager(
     }
 
     /** When the peer last acknowledged a packet with stream data or a datagram; 0 before the first. */
-    private var connMovedAt = TimeMark(0)
+    var connMovedAt = TimeMark(0)
+        private set
 
     /**
      * [connMovedAt] when the last of the connection's credit was used: later acknowledgments are of data sent before that. The

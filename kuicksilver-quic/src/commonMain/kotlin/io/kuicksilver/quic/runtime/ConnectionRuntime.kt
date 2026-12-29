@@ -80,7 +80,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
+import kotlin.time.Duration.Companion.milliseconds
 
 /** The runtime half of one connection: events → deferreds and channels, application calls → commands on the loop. */
 @OptIn(ExperimentalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -1589,16 +1591,26 @@ internal class ConnectionRuntime(
 
     /**
      * `QuicConnection.awaitSendsSettled`: checked on the loop after every poll, which every acknowledgment, loss and timer
-     * is followed by. True once settled, false when the connection ended first.
+     * is followed by. True once settled, false when the connection ended first, when the peer acknowledged no data for
+     * [stall] (at least [DRAIN_STALL_PTOS] probe timeouts), or after [limit].
      */
-    internal suspend fun awaitSendsSettled(): Boolean =
+    internal suspend fun awaitSendsSettled(
+        stall: kotlin.time.Duration = kotlin.time.Duration.INFINITE,
+        limit: kotlin.time.Duration = kotlin.time.Duration.INFINITE,
+    ): Boolean =
         withContext(loop.dispatcher) {
             val ticker = newTicker()
+            val from = loop.now()
             try {
                 while (!core.sendsSettled()) {
                     if (finished) return@withContext false
+                    val now = loop.now()
+                    val moved = core.streams.connMovedAt
+                    val left = minOf(stallBound(stall) - (now - (if (moved > from) moved else from)), limit - (now - from))
+                    if (left <= kotlin.time.Duration.ZERO) return@withContext false
                     try {
-                        ticker.receive()
+                        // an infinite time is no timeout
+                        withTimeoutOrNull(left.coerceAtLeast(1.milliseconds)) { ticker.receive() }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Throwable) {
@@ -1612,6 +1624,9 @@ internal class ConnectionRuntime(
                 removeTicker(ticker)
             }
         }
+
+    /** On the loop: [stall], but no less than [DRAIN_STALL_PTOS] probe timeouts (what a healthy path may take to answer). */
+    internal fun stallBound(stall: kotlin.time.Duration): kotlin.time.Duration = maxOf(stall, core.pto() * DRAIN_STALL_PTOS)
 
     /** `QuicConnection.sendsUnsettled`: [ConnectionCore.sendsUnsettled] read on the loop; "connection ended" once it did. */
     internal suspend fun sendsUnsettled(): String? =
@@ -1710,6 +1725,12 @@ internal class ConnectionRuntime(
     internal fun defaultCode(): Long = core.config.defaultStreamErrorCode
 
     private companion object {
+        /**
+         * The least bound on a peer that stands still, in probe timeouts: a third probe goes out after seven (1, 2 and 4, RFC
+         * 9002 section 6.2.1), and has one more to be answered in.
+         */
+        const val DRAIN_STALL_PTOS = 8
+
         val NO_BYTES = ByteArray(0)
 
         /** The datagram flow's "the connection is gone" from the loop (a zero-length datagram is a new array, never this one). */

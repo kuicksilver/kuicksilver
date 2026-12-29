@@ -747,8 +747,8 @@ internal class ResponseImpl(
     internal var datagramChannel: kotlinx.coroutines.channels.Channel<ByteArray>? = null
     private val bodyChannel = BodyChannel()
 
-    override val body: ByteReadChannel =
-        BodyReadChannel(bodyChannel) {
+    override val body: BodyReadChannel =
+        BodyReadChannel(bodyChannel, isRead = { bodyChannel.isReadWhole(bodyLimit) }) {
             // the application wants no more of the response: stop the server now, not at its next DATA
             if (!pump.isCompleted) runCatching { st.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }
         }
@@ -852,30 +852,24 @@ internal class ResponseImpl(
         // response came whole and the request went out whole, the server may still be reading the request's tail, and a
         // RESET_STREAM lets it discard that (RFC 9000 section 3.2). The end of the body its reader saw is the mark, not the
         // pump's completion, which may come after the caller's cancel
-        endWith(sent) { if (bodyChannel.isComplete) st.abandonUnlessSent(sent) else st.stopSendingAndReset(sent) }
-    }
-
-    /** See [io.kuicksilver.http3.runtime.release]. */
-    internal fun release(stall: Duration) {
-        val sent = Http3ErrorCode.REQUEST_CANCELLED
-        endWith(sent) { st.stopSendingAndDrain(sent, stall) }
-    }
-
-    /**
-     * The exchange is over for its owner: [onStream] ends the stream, then the pump and the sender are cancelled. In this
-     * order: a sender cancelled first would leave the stream without its FIN until then.
-     */
-    private inline fun endWith(
-        sent: Long,
-        onStream: () -> Unit,
-    ) {
-        runCatching { onStream() }
+        runCatching { if (bodyChannel.isComplete) st.abandonUnlessSent(sent) else st.stopSendingAndReset(sent) }
+        // after the stream: a sender cancelled first would leave it without its FIN until then
         pump.cancel()
         sender?.cancel()
         cancelSectionsAfterPump()
         val e = CancellationException("response cancelled with ${Http3ErrorCode.name(sent)}")
         bodyChannel.cancel(e)
         session.settleCancelled(trailersDeferred, e)
+    }
+
+    /**
+     * See [io.kuicksilver.http3.runtime.release]. The pump reads on to the FIN, and ends with the stream: it has no content to
+     * hold for a reader. What is left of the exchange counts as open until then ([whenSettled]).
+     */
+    internal fun release(stall: Duration) {
+        runCatching { st.stopSendingAndDrain(Http3ErrorCode.REQUEST_CANCELLED, stall) }
+        sender?.cancel()
+        cancelSectionsAfterPump()
     }
 
     /** [cancel], then waits for the request body's sender to end: nothing reads the request body from here on. */
@@ -898,13 +892,22 @@ public suspend fun Http3Response.cancelAndJoinSender(code: Long = Http3ErrorCode
 }
 
 /**
- * The end of a call whose caller has what it asked for: the response read to its end, or one without content. Not a
- * cancellation (that is [Http3Response.cancel]): a server may answer before it has read the request, and unless it aborts
- * reading, RFC 9114 section 4.1 has it that "clients SHOULD continue sending the content of the request and close the stream
- * normally". So a request handed to the transport whole, its FIN included, is sent to its end, whether or not all of it has
- * left, and is reset only when it stops moving for [stall] before then. A response not received whole (the FIN of a 204 still
- * on its way) is stopped (STOP_SENDING). A request whose body is still being read or written is abandoned, as
- * [Http3Response.cancel] does. A response this layer did not make is cancelled. Returns at once.
+ * The reader has all of the response's content: it read the body to its end or to its `content-length`, or there is none
+ * (HEAD, 204, 304), whether or not the server's FIN has come. False for a response this layer did not make.
+ */
+@io.kuicksilver.annotations.InternalKuicksilverApi
+public val Http3Response.contentRead: Boolean
+    get() = (this as? ResponseImpl)?.body?.readWhole == true
+
+/**
+ * The end of a call whose response is all there ([contentRead], or its [Http3Response.bodyReceived] completed and its body was
+ * cancelled). Not a cancellation (that is [Http3Response.cancel]): a server may answer before it has read the request, and
+ * unless it aborts reading, RFC 9114 section 4.1 has it that "clients SHOULD continue sending the content of the request and
+ * close the stream normally". So a request handed to the transport whole, its FIN included, is sent to its end, whether or
+ * not all of it has left, and a response whose FIN is still on its way is read to it; the stream is abandoned only when the
+ * request has stood still for [stall], or for eight probe timeouts when that is longer. A request whose body is still
+ * being read or written is abandoned, as [Http3Response.cancel] does. A response this layer did not make is cancelled.
+ * Returns at once.
  */
 @io.kuicksilver.annotations.InternalKuicksilverApi
 public fun Http3Response.release(stall: Duration) {

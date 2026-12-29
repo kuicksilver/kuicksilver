@@ -6,3 +6,7 @@ virtual kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/AddressLookup
 virtual kuicksilver-testkit/src/commonTest/kotlin/io/kuicksilver/testkit/VirtualTestTest.kt | 2 | the stray coroutines the harness is to report
 virtual kuicksilver-testkit/src/jvmTest/kotlin/io/kuicksilver/testkit/StrayThreadTest.kt | 1 | the stray coroutine the harness is to report
 poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TlsConnectionTest.kt | 1 | closeNotifySent is a plain property, set by the statement after the one whose octets the peer has just read: there is no event to wait for
+clock kuicksilver-ktor-client/src/jvmCommonTest/kotlin/io/kuicksilver/ktor/client/H3OrderlyCloseTest.kt | 4 | the relay lets a slow path's datagrams through by the clock, between real sockets
+poll kuicksilver-ktor-client/src/jvmCommonTest/kotlin/io/kuicksilver/ktor/client/H3OrderlyCloseTest.kt | 1 | the hand-over of a request's FIN is a plain property of its stream: there is no event to wait for
+clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/OrderlyEndTest.kt | 1 | the least bound on a server over a real socket, which has no other clock
+main kuicksilver-ktor-client/src/commonMain/kotlin/io/kuicksilver/ktor/client/h2/H2Exchange.kt | 1 | the wait for the server's end outlives its call and ends with the connection; it runs on the engine's dispatcher, a test's when there is one

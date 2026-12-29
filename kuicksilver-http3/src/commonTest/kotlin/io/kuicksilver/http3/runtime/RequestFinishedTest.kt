@@ -4,6 +4,7 @@ package io.kuicksilver.http3.runtime
 
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
@@ -20,7 +21,9 @@ import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitReceivedAll
 import io.kuicksilver.quic.awaitSendsSettled
+import io.kuicksilver.quic.currentPto
 import io.kuicksilver.quic.sentToConnection
+import io.kuicksilver.testkit.VirtualTestScope
 import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -37,6 +40,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -96,7 +100,7 @@ class RequestFinishedTest {
         }
     }
 
-    private fun exchange(block: suspend CoroutineScope.(Exchange) -> Unit) =
+    private fun exchange(block: suspend VirtualTestScope.(Exchange) -> Unit) =
         virtualTest {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
@@ -250,24 +254,111 @@ class RequestFinishedTest {
 
     private fun Http3Response.end() = release(STALL)
 
-    /** A 204 whose own FIN the client has not seen: its response is stopped, the upload sent whole goes on to the server. */
+    /** An answered POST whose response is [head] and, so far, no FIN; with the server's stream. */
+    private suspend fun CoroutineScope.answeredWithoutFin(
+        x: Exchange,
+        body: ByteReadChannel,
+        head: List<Pair<String, String>>,
+        content: ByteArray = ByteArray(0),
+    ): Pair<ResponseImpl, QuicStream> {
+        val call = async { x.client.request(http3Request("POST", "server.test", "/") { this.body = body }) }
+        val st = x.server.acceptBidi()
+        st.output.writeFully(x.raw.headers(st.id, head) + if (content.isEmpty()) content else x.raw.data(content))
+        st.output.flush()
+        return call.await() as ResponseImpl to st
+    }
+
+    /** The upload [body] is handed over whole while the network loses it. */
+    private suspend fun Exchange.loseTail(
+        response: ResponseImpl,
+        body: ByteChannel,
+    ) {
+        lossy = true
+        body.writeFully(TAIL)
+        body.flushAndClose()
+        awaitCondition("the FIN's hand-over") { response.stream.output.isClosedForWrite }
+    }
+
+    /**
+     * A 204 whose own FIN the client has not seen: nothing is sent for the stream (a server that is stopped may give up the work
+     * it does with the upload), the upload sent whole goes on to the server, and the response is read to its FIN.
+     */
     @Test fun negative_theTailOfAnUploadAnsweredWithoutContentReachesTheServer() =
         exchange { x ->
             val body = ByteChannel()
-            val call = async { x.client.request(http3Request("POST", "server.test", "/") { this.body = body }) }
-            val st = x.server.acceptBidi()
-            st.output.writeFully(x.raw.headers(st.id, listOf(":status" to "204")))
-            st.output.flush()
-            val response = call.await() as ResponseImpl
-            x.lossy = true
-            body.writeFully(TAIL)
-            body.flushAndClose()
-            awaitCondition("the FIN's hand-over") { response.stream.output.isClosedForWrite }
+            val (response, st) = answeredWithoutFin(x, body, listOf(":status" to "204"))
+            x.loseTail(response, body)
             response.end()
-            assertEquals(true to false, x.firstAbort())
             x.lossy = false
             assertUploaded(st, TAIL)
-            assertEquals(emptyList(), x.aborts().filter { it.second }, "RESET_STREAM")
+            st.output.flushAndClose()
+            response.awaitSettled()
+            assertLeftAlone(x)
+        }
+
+    /** That FIN is waited for within the bound: a server that never sends it is stopped, and the request, sent whole, is not reset. */
+    @Test fun aServerThatNeverEndsItsResponseIsStoppedAtTheBound() =
+        exchange { x ->
+            val body = ByteChannel()
+            val (response, st) = answeredWithoutFin(x, body, listOf(":status" to "204"))
+            body.writeFully(TAIL)
+            body.flushAndClose()
+            assertUploaded(st, TAIL)
+            assertTrue(x.quic.awaitSendsSettled())
+            response.end()
+            pass(STALL - PROMPT)
+            assertEquals(emptyList(), x.aborts(), "before the bound")
+            pass(PROMPT * 2)
+            assertEquals(listOf(true to false), x.aborts())
+            response.awaitSettled()
+        }
+
+    /**
+     * The reader took every byte of the content-length, the FIN has not come: the response is whole. Its body let go then, as
+     * Ktor does with every body at the call's end, stops nothing either.
+     */
+    @Test fun negative_aResponseReadToItsContentLengthIsWholeBeforeItsFin() {
+        for (letGo in listOf(false, true)) {
+            exchange { x ->
+                val body = ByteChannel()
+                val (response, st) = answeredWithoutFin(x, body, listOf(":status" to "413", "content-length" to "2"), OK)
+                assertFalse(response.contentRead, "nothing is read yet")
+                assertContentEquals(OK, response.body.readByteArray(2))
+                x.loseTail(response, body)
+                if (letGo) repeat(2) { response.body.cancel(null) } // by Ktor, and by the engine at the call's end
+                assertTrue(response.contentRead)
+                response.end()
+                x.lossy = false
+                assertUploaded(st, TAIL)
+                st.output.flushAndClose()
+                response.awaitSettled()
+                assertLeftAlone(x)
+            }
+        }
+    }
+
+    /** A body its reader left with content unread is not one it read whole, however much of it came. */
+    @Test fun aBodyLetGoUnreadIsNotReadWhole() =
+        exchange { x ->
+            val (response, _) = answeredWithoutFin(x, ByteReadChannel.Empty, listOf(":status" to "200", "content-length" to "2"), OK)
+            awaitCondition("the content") { response.body.awaitContent() }
+            response.body.cancel(null)
+            assertFalse(response.contentRead)
+            assertTrue(x.firstAbort().first, "STOP_SENDING")
+        }
+
+    /** The bound has a floor of a few probe timeouts: the least a healthy path may take to answer. */
+    @Test fun negative_aBoundBelowTheProbeTimeoutDoesNotResetAnUploadAtOnce() =
+        exchange { x ->
+            val (response, st, sent) = heldBackUpload(x)
+            val pto = x.quic.currentPto()!!
+            response.release(PROMPT)
+            pass(pto * 5)
+            assertEquals(emptyList(), x.aborts())
+            assertNull((response as ResponseImpl).stream.output.closedCause)
+            x.lossy = false
+            assertUploaded(st, sent)
+            assertLeftAlone(x)
         }
 
     /** Handed over whole, held back by the congestion window: it drains, and the stream closes normally. */
@@ -349,7 +440,48 @@ class RequestFinishedTest {
             withTimeout(IDLE_CLOSE_SETTLE + PROMPT) { x.client.closed.await() }
         }
 
+    /** One of the client's datagrams in [SLOW_STEP] reaches the server, the others are lost: the upload moves, slowly. */
+    private fun VirtualTestScope.crawl(x: Exchange) {
+        var last = elapsed
+        x.pair.net.drop = { _, to, _ ->
+            val lost = to == x.pair.server.localAddress && elapsed - last < SLOW_STEP
+            if (!lost && to == x.pair.server.localAddress) last = elapsed
+            lost
+        }
+    }
+
+    /** The close waits as long as the upload moves, far past the time it gives a server that stands still. */
+    @Test fun negative_theCloseAfterAGoAwayWaitsWhileTheUploadMoves() =
+        exchange { x ->
+            val (response, st, sent) = heldBackUpload(x)
+            x.goAway()
+            crawl(x)
+            response.end()
+            pass(IDLE_CLOSE_SETTLE * 4)
+            assertFalse(x.client.closed.isCompleted, "closed while the upload moves")
+            x.pair.net.drop = null
+            assertUploaded(st, sent)
+            assertEquals(Http3ErrorCode.NO_ERROR, peerSawClose(x.server))
+        }
+
+    /** The wait for the peer behind such a close: ended by standing still, and by its limit however the peer moves. */
+    @Test fun theWaitForAPeerThatOnlyCrawlsHasALimit() =
+        exchange { x ->
+            heldBackUpload(x)
+            crawl(x)
+            val from = elapsed
+            assertFalse(x.quic.awaitSendsSettled(stall = 1.seconds, limit = 3.seconds))
+            assertTrue(elapsed - from in 3.seconds..3.seconds + PROMPT, "${elapsed - from}")
+            x.pair.net.drop = { _, to, _ -> to == x.pair.server.localAddress }
+            val still = elapsed
+            assertFalse(x.quic.awaitSendsSettled(stall = 1.seconds, limit = 30.seconds))
+            assertTrue(elapsed - still < 5.seconds, "${elapsed - still}")
+        }
+
     private companion object {
+        /** Below [IDLE_CLOSE_SETTLE], with room for a probe that comes late. */
+        val SLOW_STEP = 300.milliseconds
+
         /** Far below the connection's idle timeout, which would end the stalled upload with the connection. */
         val STALL = 5.seconds
 

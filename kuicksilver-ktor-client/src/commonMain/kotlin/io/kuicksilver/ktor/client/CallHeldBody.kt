@@ -23,16 +23,20 @@ import kotlin.coroutines.CoroutineContext
  * the call's job stays completing, its stream open, until the body is done. Cancelling the call cancels [hold] with it,
  * and the stream is reset as before (RST_STREAM CANCEL, STOP_SENDING H3_REQUEST_CANCELLED).
  *
+ * [isRead] tells that the reader has all of the content though its end has not come (HTTP/3: `content-length` bytes, the FIN
+ * still on its way). Such a body reads as closed: Ktor cancels a call whose body is not, as one "abandoned" by its reader.
+ *
  * [hold] always completes normally: a body that failed fails its reader, not the call's job.
  */
 @OptIn(InternalAPI::class)
 internal class CallHeldBody private constructor(
     private val inner: ByteReadChannel,
     private val hold: CompletableJob,
+    private val isRead: () -> Boolean,
 ) : ByteReadChannel {
     override val closedCause: Throwable? get() = inner.closedCause.also { if (it != null) hold.complete() }
 
-    override val isClosedForRead: Boolean get() = inner.isClosedForRead.also { if (it) hold.complete() }
+    override val isClosedForRead: Boolean get() = (inner.isClosedForRead || isRead()).also { if (it) hold.complete() }
 
     override val readBuffer: Source get() = inner.readBuffer
 
@@ -58,10 +62,11 @@ internal class CallHeldBody private constructor(
         fun of(
             body: ByteReadChannel,
             callContext: CoroutineContext,
+            isRead: () -> Boolean = { false },
         ): ByteReadChannel {
             val call = callContext[Job] ?: return body
             if (body === ByteReadChannel.Empty) return body
-            return CallHeldBody(body, Job(call))
+            return CallHeldBody(body, Job(call), isRead)
         }
     }
 }

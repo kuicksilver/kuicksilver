@@ -424,7 +424,7 @@ class ConnectionEndTest {
                             st.output.flush()
                         }
                     }
-                awaitCondition("the client's pump waiting for room") { (r.body as BodyReadChannel).pumpWaitsForTest }
+                awaitCondition("the client's pump waiting for room") { r.body.pumpWaitsForTest }
                 s.close(Http3ErrorCode.NO_ERROR, "")
                 withTimeout(5.seconds) { client.closed.await() }
                 withTimeout(H3Session.DRAIN_GRACE + 2.seconds) { r.pump.join() }

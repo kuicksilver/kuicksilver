@@ -36,8 +36,8 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 // How a session ends: GOAWAY, idle close, fail, close and the draining of what is still being written (RFC 9114 section 5.2).
@@ -184,20 +184,28 @@ internal fun H3Session.idleAfterGoAway(): Boolean =
  * use it): close it with H3_NO_ERROR (RFC 9114 section 5.2), which is what lets the server finish its graceful stop
  * without guessing whether our responses were read. A server may have answered before it had the whole request (section
  * 4.1), and after the CONNECTION_CLOSE nothing lost is sent again: the close waits until the server has acknowledged
- * all that was sent, for at most [IDLE_CLOSE_SETTLE], as every orderly close of the Ktor client does.
+ * all that was sent, as long as it acknowledges something every [IDLE_CLOSE_SETTLE] (or eight probe timeouts, when longer),
+ * and [CLOSE_DRAIN_LIMIT] at most.
  */
 internal fun H3Session.closeIfIdleAfterGoAway() {
     if (isServer || goAwayReceived.value == null || openExchanges > 0 || closed.isCompleted || idleClosing) return
     idleClosing = true // one wait, however many GOAWAYs the server sends
     scope.launch {
         beforeIdleCloseForTest?.invoke(this@closeIfIdleAfterGoAway)
-        withTimeoutOrNull(IDLE_CLOSE_SETTLE) { quic.awaitSendsSettled() }
+        quic.awaitSendsSettled(IDLE_CLOSE_SETTLE, CLOSE_DRAIN_LIMIT)
         close(Http3ErrorCode.NO_ERROR, "")
     }
 }
 
 /** The longest [closeIfIdleAfterGoAway] waits for a server that acknowledges nothing. */
 internal val IDLE_CLOSE_SETTLE = 1.seconds
+
+/**
+ * The longest a close of this side's own accord waits for what it sent, however steadily the server takes it. What can wait
+ * is the send buffer's 4 MiB at most, 14 KB/s over this time; a server slower than that holds the connection no longer.
+ */
+@io.kuicksilver.annotations.InternalKuicksilverApi
+public val CLOSE_DRAIN_LIMIT: kotlin.time.Duration = 5.minutes
 
 /** Connection error (RFC 9114 section 8): close with [code], fail everything waiting. */
 internal suspend fun H3Session.fail(

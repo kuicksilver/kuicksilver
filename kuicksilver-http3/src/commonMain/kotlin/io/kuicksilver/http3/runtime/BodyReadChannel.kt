@@ -8,6 +8,7 @@ import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
 import io.kuicksilver.io.keptCause
 import kotlinx.io.Source
+import kotlin.concurrent.Volatile
 
 /**
  * The application's side of a body the pump writes into a [BodyChannel]. Only the message's end (FIN after its
@@ -20,15 +21,23 @@ import kotlinx.io.Source
  *
  * [onCancel] runs when the application cancels the body: the stream is stopped there and then. The pump only notices a
  * cancelled channel at its next write, which a peer that pauses never brings, so the stream and its flow-control credit
- * stayed held until the peer sent more.
+ * stayed held until the peer sent more. It does not run for a reader that had all of the content ([isRead]) and only not
+ * seen the end: nothing is left to stop.
  */
 @OptIn(InternalAPI::class)
 internal class BodyReadChannel(
     private val inner: ByteReadChannel,
     /** The reader was shown the body's failure (a server request is then over for the application). */
     private val onFailureSeen: () -> Unit = {},
+    /** The reader has all of the content already ([BodyChannel.isReadWhole]). */
+    private val isRead: () -> Boolean = { false },
     private val onCancel: () -> Unit = {},
 ) : ByteReadChannel {
+    @Volatile private var cancelledRead = false
+
+    /** The reader had all of the content, also when it cancelled the body after that. */
+    val readWhole: Boolean get() = cancelledRead || isRead()
+
     /** Tests: the body's pump waits for its reader. */
     internal val pumpWaitsForTest: Boolean get() = runCatching { !(inner as BodyChannel).hasRoom() }.getOrDefault(false)
 
@@ -54,7 +63,9 @@ internal class BodyReadChannel(
         }
 
     override fun cancel(cause: Throwable?) {
+        val read = readWhole
+        cancelledRead = read // the body has a cause from here on, and tells no more
         inner.cancel(keptCause(cause)) // a call's or a job's own cancellation too (keptCause)
-        onCancel()
+        if (!read) onCancel()
     }
 }

@@ -242,6 +242,10 @@ internal class StreamOutput(
 
     @Volatile override var closedCause: Throwable? = null
         private set
+
+    /** The FIN and all before it are the core's; for good, whatever ends the stream later. */
+    @Volatile internal var finWritten = false
+        private set
     override val writeBuffer: Sink get() {
         closedCause?.let { throw ClosedWriteChannelException(it) }
         // read again: the loop may have closed the stream (cause first, then the flag) between the two reads above, and the
@@ -347,6 +351,7 @@ internal class StreamOutput(
             isClosedForWrite = true
             closedCause?.let { throw ClosedWriteChannelException(it) }
             writeToCore(stream.loop.scratch, 0, 0, fin = true)
+            finWritten = true
             // the data and the FIN are the core's now: the send must not be lost to a cancellation. Yielding first lets the
             // closes already queued on the loop hand over theirs, so concurrent requests share packets instead of taking one
             // each (interop zerortt: one packet per request filled the initial window before the last 0-RTT requests left)

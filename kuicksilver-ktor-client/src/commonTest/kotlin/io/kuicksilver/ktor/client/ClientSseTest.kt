@@ -9,6 +9,7 @@
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.HttpClient
+import io.ktor.client.call.body
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.plugins.sse.serverSentEventsSession
@@ -17,6 +18,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.prepareGet
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpStatement
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -33,7 +35,9 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.sse.ServerSentEvent
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.http2.Http2ErrorCode
 import io.kuicksilver.http2.http2Settings
@@ -55,6 +59,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -73,6 +78,7 @@ import kotlin.concurrent.Volatile
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -545,6 +551,13 @@ class ClientSseTest {
                                 r.respond(204) // its FIN stays away
                                 awaitCancellation()
                             }
+                            if (r.path == "/exact") {
+                                r.respond(413, Http3Headers.of("content-length" to "2")).output.apply {
+                                    writeStringUtf8("no") // all of it, and its FIN stays away
+                                    flush()
+                                }
+                                awaitCancellation()
+                            }
                             val w = r.respond(200, Http3Headers.of("content-type" to "text/event-stream"))
                             var i = 0
                             while (true) {
@@ -716,16 +729,23 @@ class ClientSseTest {
         h3StopSendingCancelled(cancelCaller = true, finUnacknowledged = true, warmStopped = true)
 
     /**
-     * A call without events, whose request's FIN the server holds unacknowledged ([FinHeld]) until the client has abandoned
-     * what it abandons: [expected], of "stop" and "reset", and nothing else of it goes out, the client's close included.
+     * A [call] without events on `path`, whose request's FIN the server holds unacknowledged ([FinHeld]) until the client has
+     * abandoned what it abandons: [expected], of "stop" and "reset", and nothing else of it goes out, the client's close
+     * included. With nothing expected the server is held until the call is over.
      */
     private fun h3CallEnd(
         path: String,
         expected: List<String>,
+        call: suspend (HttpStatement) -> Unit,
     ) = h3Test {
         val sent = StopsSent()
         val frames = expected.map { if (it == "stop") "stop_sending 4 268" else "reset_stream 4 268" }.toSet()
-        val held = FinHeld(4) { sent.frames.first { it.containsAll(frames) } }
+        val over = CompletableDeferred<Unit>()
+        val held =
+            FinHeld(4) {
+                over.await()
+                sent.frames.first { it.containsAll(frames) }
+            }
         h3EventServer(maxAckDelay = 10.seconds, oneEvent = true, qlog = held) { port ->
             val c = testClient(Http3Discovery.H3Only, engine = { observability { qlog = sent } })
             try {
@@ -733,10 +753,12 @@ class ClientSseTest {
                 val conn = (c.engine as KuicksilverEngine).h3.connectionsForTest().single()
                 // the response's head is here before the FIN leaves: the server answers nothing while it holds the FIN
                 conn.afterRequestHeadersForTest { st -> withTimeout(10.seconds) { st.input.awaitContent(1) } }
-                c.prepareGet("https://127.0.0.1:$port$path").execute { it.status }
+                call(c.prepareGet("https://127.0.0.1:$port$path"))
+                over.complete(Unit)
                 withTimeout(10.seconds) { sent.frames.first { it.containsAll(frames) } }
                 assertFalse(held.unreadFin, "the server's qlog has a FIN that the test no longer reads")
             } finally {
+                over.complete(Unit)
                 c.close()
             }
             withTimeout(10.seconds) { (c.engine as KuicksilverEngine).cleanup.join() }
@@ -749,14 +771,60 @@ class ClientSseTest {
     }
 
     /**
-     * A call that ended in order is not cancelled: a 204 whose FIN has not come is stopped, and the request, sent whole, is
-     * not reset though nothing acknowledged it (RFC 9114 section 4.1: "clients SHOULD continue sending the content of the
-     * request and close the stream normally").
+     * A call that ended in order is not cancelled: neither a 204 whose FIN has not come is stopped, nor is the request reset
+     * (RFC 9114 section 4.1: "clients SHOULD continue sending the content of the request and close the stream normally").
      */
-    @Test fun h3ACallAnsweredWithoutContentDoesNotResetItsRequest() = h3CallEnd("/nothing", listOf("stop"))
+    @Test fun h3ACallAnsweredWithoutContentAbandonsNothing() = h3CallEnd("/nothing", emptyList()) { it.execute { r -> r.status } }
+
+    /** Nor one whose reader took every byte of the content-length and did not wait for the FIN. */
+    @Test fun h3ACallReadToItsContentLengthAbandonsNothing() =
+        h3CallEnd("/exact", emptyList()) { it.execute { r -> assertEquals("no", r.bodyAsChannel().readByteArray(2).decodeToString()) } }
+
+    /** Nor one that failed with its whole response in hand, as `expectSuccess` fails it for an early 413. */
+    @Test fun h3ACallThatFailsWithItsWholeResponseInHandAbandonsNothing() =
+        h3CallEnd("/exact", emptyList()) {
+            assertFailsWith<IllegalStateException> {
+                it.execute { r ->
+                    r.bodyAsChannel().readByteArray(2)
+                    error("refused: ${r.status}")
+                }
+            }
+        }
+
+    /** A caller that cancels with the whole response in hand still cancels the request (section 4.1.1). */
+    @Test fun h3ACallerThatCancelsWithItsWholeResponseInHandAbandonsBoth() =
+        h3CallEnd("/exact", listOf("stop", "reset")) {
+            coroutineScope {
+                launch {
+                    it.execute { r ->
+                        r.bodyAsChannel().readByteArray(2)
+                        this@launch.cancel()
+                        awaitCancellation()
+                    }
+                }
+            }
+        }
 
     /** A caller that leaves the response's body unread cancels the request (section 4.1.1): both directions are abandoned. */
-    @Test fun h3ACallerThatLeavesTheBodyUnreadAlsoResetsItsRequest() = h3CallEnd("/", listOf("stop", "reset"))
+    @Test fun h3ACallerThatLeavesTheBodyUnreadAlsoResetsItsRequest() =
+        h3CallEnd("/", listOf("stop", "reset")) {
+            it.execute { r -> r.status }
+        }
+
+    /**
+     * So does one that took the channel out of the call and cancels it: Ktor completes the call's job in order then, so only the
+     * unread body tells it from a call that is over.
+     */
+    @Test fun h3ACallerThatCancelsTheChannelItTookStopsTheResponse() =
+        h3Test {
+            val sent = StopsSent()
+            h3EventServer { port ->
+                testClient(Http3Discovery.H3Only, engine = { observability { qlog = sent } }).use { c ->
+                    c.prepareGet("https://127.0.0.1:$port/").body<ByteReadChannel>().cancel(null)
+                    withTimeout(10.seconds) { sent.frames.first { "stop_sending 0 268" in it } }
+                }
+            }
+        }
 
     /**
      * An alternative's 421 is dropped by the engine, which sends the request again over TCP. Its HTTP/3 stream is abandoned

@@ -48,6 +48,7 @@ import io.kuicksilver.quic.markTunnel
 import io.kuicksilver.quic.ownAddresses
 import io.kuicksilver.quic.readAhead
 import io.kuicksilver.quic.releaseStreamCredit
+import io.kuicksilver.quic.runtime.finWritten
 import io.kuicksilver.quic.runtime.stopSendingAndReset
 import io.kuicksilver.quic.sentToConnection
 import kotlinx.coroutines.CancellationException
@@ -1479,14 +1480,11 @@ internal class ResponseWriterImpl(
         withContext(NonCancellable + session.dispatcher) {
             // the response went out whole as this came: whoever closed the stream has yet to run again, and marks it
             // complete, or meets the transport's refusal and ends the exchange itself
-            if (finSent || ended || finHandedOver) return@withContext
+            if (finSent || ended || st.finWritten) return@withContext
             channel.cancel(keptCause(e)) // a pump still waiting for content ends too
             request?.abandon() ?: runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
         }
     }
-
-    /** The stream's output was closed in order: the FIN and all before it are the transport's. */
-    private val finHandedOver: Boolean get() = st.output.isClosedForWrite && st.output.closedCause == null
 
     private suspend fun finishStream(trailers: Http3Headers?) {
         channel.flushAndClose()
@@ -1529,8 +1527,9 @@ internal class ResponseWriterImpl(
                 } catch (
                     e: CancellationException,
                 ) {
-                    // cancelled as the close returned: the FIN is out, and the response as complete as without it
-                    if (finHandedOver) {
+                    // cancelled as the close returned: the FIN is out, and the response as complete as without it, also
+                    // when the client stopped the stream, or the connection ended, before this ran
+                    if (st.finWritten) {
                         finSent = true
                         request?.responseComplete()
                     }

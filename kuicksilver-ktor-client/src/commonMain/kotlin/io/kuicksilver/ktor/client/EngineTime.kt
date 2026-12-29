@@ -4,12 +4,17 @@
 
 package io.kuicksilver.ktor.client
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /** The clock of the engine's deadlines: the one its waits run on, a test's when it gave one ([KuicksilverEngineConfig.seamsForTest]). */
 internal val KuicksilverEngineConfig.time: TimeSource.WithComparableMarks get() = seamsForTest?.time ?: TimeSource.Monotonic
+
+/** Where the engine's own coroutines run: a test's dispatcher when it has one. */
+internal val KuicksilverEngineConfig.ownDispatcher: CoroutineDispatcher get() = seamsForTest?.dispatcher ?: Dispatchers.Default
 
 private val processStart = TimeSource.Monotonic.markNow()
 

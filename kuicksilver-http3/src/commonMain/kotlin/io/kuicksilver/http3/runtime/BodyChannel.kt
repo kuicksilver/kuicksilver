@@ -43,6 +43,9 @@ internal class BodyChannel : ByteReadChannel {
     /** [queue]'s size, readable without the lock. */
     @Volatile private var queued = 0L
 
+    /** The bytes put so far; grows after [queued] did, so whoever reads it first finds them in [queue], in [taken] or read. */
+    @Volatile private var arrived = 0L
+
     /** The reader's own: what it took from [queue]. */
     private val taken = Buffer()
 
@@ -80,6 +83,13 @@ internal class BodyChannel : ByteReadChannel {
         return end.isClosedForWrite && (end.closedCause != null || (queued == 0L && taken.exhausted()))
     }
 
+    /**
+     * The reader has all of the content: read to the end, or to the [length] it was announced with (0: it has none), whether or
+     * not that end has come.
+     */
+    fun isReadWhole(length: Long?): Boolean =
+        failure == null && (end.isClosedForWrite || (length != null && arrived >= length)) && queued == 0L && taken.exhausted()
+
     /** Pump: adds the first [n] bytes of [bytes]; throws [BodyAbandoned] once the body was cancelled. */
     fun put(
         bytes: ByteArray,
@@ -92,6 +102,7 @@ internal class BodyChannel : ByteReadChannel {
             chunk.transferTo(queue)
             queued = queue.size
         }
+        arrived += n
         if (end.isClosedForWrite) drop() // cancelled meanwhile: nobody takes the chunk
         filled.trySend(Unit)
     }

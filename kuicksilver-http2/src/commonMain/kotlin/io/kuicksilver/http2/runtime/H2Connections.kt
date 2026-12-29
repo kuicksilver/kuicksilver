@@ -330,6 +330,9 @@ public class H2ClientStream internal constructor(
     /** Milliseconds from [at], a [sendMovedAt], to now. */
     public fun millisSince(at: Long): Long = (rt.clock() - at) / 1_000_000
 
+    /** The request is queued to its END_STREAM, and the stream waits for the server's only; false once it failed. */
+    public val onlyServerEndLeft: Boolean get() = rt.lock.withLock { s.localEnded && !s.remoteEnded && s.failure == null }
+
     /**
      * Suspends until the server ended its side of the stream in order (its END_STREAM, after the content it sent was
      * delivered to [body]): true then; false when the stream failed instead (a reset, the connection). The caller bounds
