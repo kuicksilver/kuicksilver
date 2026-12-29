@@ -26,6 +26,7 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.inputTakenForTest
 import io.kuicksilver.quic.receiveAborted
+import io.kuicksilver.testkit.VirtualTestScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -43,8 +44,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import io.kuicksilver.testkit.virtualTest as inVirtualTime
 
 /**
  * Field sections a peer never finishes, or sends too many of at once (RFC 9114 section 10.5: "memory commitments ...
@@ -78,6 +81,10 @@ class HeaderLimitsTest {
         return h.copyOf(FrameHeaders.write(FrameType.HEADERS, length, h, 0))
     }
 
+    /** What began at [from] ended when `maxHeaderBlockTime` ([fastDeadline], [webTransportFast]) was over, neither earlier nor later. */
+    private fun VirtualTestScope.assertAtTheDeadline(from: Duration) =
+        assertEquals(fastDeadline.maxHeaderBlockTime, elapsed - from, "when it ended")
+
     private suspend fun assertNothingHeld(c: Http3Connection) = assertNoHeaderState(c.session)
 
     internal companion object {
@@ -100,7 +107,7 @@ class HeaderLimitsTest {
      * application) at `maxHeaderBlockTime`, nothing stays held, and the connection lives on and serves the next request.
      */
     @Test fun negative_requestHeadsThatNeverCompleteAreRejected() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, fastDeadline)
@@ -112,6 +119,7 @@ class HeaderLimitsTest {
                         byteArrayOf(FrameType.HEADERS.toByte()),
                         raw.frame(FrameType.grease(1), ByteArray(2)) + raw.frame(FrameType.grease(2), ByteArray(0)),
                     )
+                val opened = elapsed
                 val streams =
                     (0 until 30).map { i ->
                         c.openBidi().also {
@@ -126,6 +134,7 @@ class HeaderLimitsTest {
                         "stream ${st.id}",
                     )
                 }
+                assertAtTheDeadline(opened)
                 for (st in streams) assertEquals(Http3ErrorCode.REQUEST_REJECTED, withTimeout(5.seconds) { st.awaitSendStopped() })
                 awaitCondition("the readers to end") { withContext(server.session.dispatcher) { server.session.pendingHeaders.isEmpty() } }
                 assertEquals(30, withContext(server.session.dispatcher) { server.session.headDeadlinesPassedForTest })
@@ -157,12 +166,13 @@ class HeaderLimitsTest {
      * Before, both held their stream slot and reader forever.
      */
     @Test fun negative_webTransportHeadsThatNeverCompleteAreRejected() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, webTransportFast)
                 val raw = RawPeer(c)
                 raw.openControl()
+                val opened = elapsed
                 val halfType = c.openBidi()
                 halfType.output.writeFully(byteArrayOf(0x40))
                 halfType.output.flush()
@@ -171,6 +181,7 @@ class HeaderLimitsTest {
                 halfSessionId.output.flush()
                 assertEquals(Http3ErrorCode.REQUEST_REJECTED, withTimeout(5.seconds) { resetCode(halfType) })
                 assertEquals(Http3ErrorCode.WT_BUFFERED_STREAM_REJECTED, withTimeout(5.seconds) { resetCode(halfSessionId) })
+                assertAtTheDeadline(opened)
                 assertNothingHeld(server)
                 assertEquals(2, withContext(server.session.dispatcher) { server.session.headDeadlinesPassedForTest })
                 assertFalse(server.closed.isCompleted)
@@ -191,17 +202,19 @@ class HeaderLimitsTest {
      * held a reader and a stream slot for the connection's life.
      */
     @Test fun negative_unidirectionalStreamWithoutItsTypeIsStopped() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, fastDeadline)
                 val raw = RawPeer(c)
                 raw.openCriticalStreams()
                 awaitCondition("the critical streams to be known") { server.session.criticalStreamsSeen.value == 3 }
+                val opened = elapsed
                 val u = c.openUni()
                 u.output.writeFully(byteArrayOf(0x40))
                 u.output.flush()
                 assertEquals(Http3ErrorCode.STREAM_CREATION_ERROR, withTimeout(5.seconds) { u.awaitSendStopped() })
+                assertAtTheDeadline(opened)
                 assertNothingHeld(server)
                 assertEquals(1, withContext(server.session.dispatcher) { server.session.uniDeadlinesPassedForTest })
                 assertFalse(server.closed.isCompleted)
@@ -215,7 +228,7 @@ class HeaderLimitsTest {
      * (`0x40 0x02`, a two-byte 2) and works. Once every critical stream is known, the next stalled stream is stopped.
      */
     @Test fun negative_aStalledTypeIsNeverStoppedWhileItMayBeACriticalStream() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, fastDeadline)
@@ -226,15 +239,17 @@ class HeaderLimitsTest {
                 val encoder = c.openUni()
                 encoder.output.writeFully(byteArrayOf(0x40))
                 encoder.output.flush()
-                delay(600) // a real wait: past maxHeaderBlockTime, which must not stop a stream that may be critical
+                pass(fastDeadline.maxHeaderBlockTime * 10) // which must not stop a stream that may be critical
                 assertEquals(0, withContext(server.session.dispatcher) { server.session.uniDeadlinesPassedForTest })
                 encoder.output.writeFully(byteArrayOf(0x02))
                 encoder.output.flush()
                 awaitCondition("the encoder stream to be known") { server.session.criticalStreamsSeen.value == 3 }
+                val opened = elapsed
                 val stalled = c.openUni()
                 stalled.output.writeFully(byteArrayOf(0x40))
                 stalled.output.flush()
                 assertEquals(Http3ErrorCode.STREAM_CREATION_ERROR, withTimeout(5.seconds) { stalled.awaitSendStopped() })
+                assertAtTheDeadline(opened)
                 assertEquals(1, withContext(server.session.dispatcher) { server.session.uniDeadlinesPassedForTest })
                 assertFalse(server.closed.isCompleted, "the late critical stream is a working QPACK encoder stream")
             }
@@ -248,7 +263,7 @@ class HeaderLimitsTest {
      * encoder stream and works.
      */
     @Test fun negative_onlyAsManyStalledStreamsAsCriticalTypesAreMissingAreSpared() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, fastDeadline)
@@ -262,6 +277,7 @@ class HeaderLimitsTest {
                 awaitCondition("the candidate to be pending") {
                     withContext(server.session.dispatcher) { server.session.uniTypesPending.size == 1 }
                 }
+                val opened = elapsed
                 val others =
                     (0 until 40).map { i ->
                         c.openUni().also {
@@ -270,6 +286,7 @@ class HeaderLimitsTest {
                         }
                     }
                 for (u in others) assertEquals(Http3ErrorCode.STREAM_CREATION_ERROR, withTimeout(5.seconds) { u.awaitSendStopped() })
+                assertAtTheDeadline(opened)
                 assertEquals(40, withContext(server.session.dispatcher) { server.session.uniDeadlinesPassedForTest })
                 encoder.output.writeFully(byteArrayOf(0x02))
                 encoder.output.flush()
@@ -284,13 +301,14 @@ class HeaderLimitsTest {
      * (value at least 256), and a four-byte varint whose second byte is not zero.
      */
     @Test fun negative_aStalledTypeThatCannotBeCriticalIsStopped() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, fastDeadline)
                 val raw = RawPeer(c)
                 raw.openControl()
                 awaitCondition("the control stream to be known") { server.session.criticalStreamsSeen.value == 1 }
+                val opened = elapsed
                 val streams =
                     listOf(byteArrayOf(0x41), byteArrayOf(0x80.toByte(), 0x01)).map { b ->
                         c.openUni().also {
@@ -299,22 +317,25 @@ class HeaderLimitsTest {
                         }
                     }
                 for (u in streams) assertEquals(Http3ErrorCode.STREAM_CREATION_ERROR, withTimeout(5.seconds) { u.awaitSendStopped() })
+                assertAtTheDeadline(opened)
                 assertFalse(server.closed.isCompleted)
             }
         }
 
     /** A unidirectional WebTransport stream whose Session ID never completes is stopped with WT_BUFFERED_STREAM_REJECTED. */
     @Test fun negative_webTransportUnidirectionalStreamWithoutItsSessionIdIsStopped() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, webTransportFast)
                 val raw = RawPeer(c)
                 raw.openCriticalStreams()
+                val opened = elapsed
                 val u = c.openUni()
                 u.output.writeFully(byteArrayOf(0x40, 0x54, 0x40)) // WT_UNI, then one byte of a two-byte Session ID
                 u.output.flush()
                 assertEquals(Http3ErrorCode.WT_BUFFERED_STREAM_REJECTED, withTimeout(5.seconds) { u.awaitSendStopped() })
+                assertAtTheDeadline(opened)
                 assertNothingHeld(server)
                 assertFalse(server.closed.isCompleted)
             }
@@ -486,7 +507,7 @@ class HeaderLimitsTest {
      * is the head's, never the request's (a body may take longer).
      */
     @Test fun aHeadInTimeWithASlowBodyIsServed() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, fastDeadline)
@@ -499,7 +520,7 @@ class HeaderLimitsTest {
                 // the body's first byte only once the deadline would have passed for a head
                 val bodySent = CompletableDeferred<Unit>()
                 launch {
-                    delay(600) // a real wait: longer than maxHeaderBlockTime, to show the body is not bound by it
+                    delay(fastDeadline.maxHeaderBlockTime * 10) // the body is not bound by it
                     st.output.writeFully(raw.data(byteArrayOf(1, 2, 3)))
                     st.output.flushAndClose()
                     bodySent.complete(Unit)
@@ -638,7 +659,7 @@ class HeaderLimitsTest {
 
     /** A server that trickles a response head: the request fails with H3_REQUEST_CANCELLED at `maxHeaderBlockTime`. */
     @Test fun negative_responseHeadThatNeverCompletesCancelsTheRequest() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val client = Http3Connection.client(c, fastDeadline)
@@ -646,9 +667,11 @@ class HeaderLimitsTest {
                 raw.openControl()
                 val call = async { runCatching { client.request(http3Request("GET", "server.test", "/")) } }
                 val st = s.acceptBidi()
+                val opened = elapsed
                 st.output.writeFully(headersHeader(4000) + byteArrayOf(0, 0))
                 st.output.flush()
                 val e = call.await().exceptionOrNull()
+                assertAtTheDeadline(opened)
                 val p = assertIs<Http3Exception.Protocol>(e, "$e")
                 assertEquals(Http3ErrorCode.REQUEST_CANCELLED, p.h3Code)
                 assertEquals(Initiator.Local, p.initiator)
@@ -664,7 +687,7 @@ class HeaderLimitsTest {
      * poll) is not cut off.
      */
     @Test fun aLateButWholeResponseIsNoSlowHead() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val client = Http3Connection.client(c, fastDeadline)
@@ -672,7 +695,7 @@ class HeaderLimitsTest {
                 raw.openControl()
                 val call = async { client.request(http3Request("GET", "server.test", "/")) }
                 val st = s.acceptBidi()
-                delay(600) // a real wait: the answer comes later than maxHeaderBlockTime after the request
+                pass(fastDeadline.maxHeaderBlockTime * 10)
                 st.output.writeFully(raw.headers(st.id, listOf(":status" to "200")))
                 st.output.flushAndClose()
                 assertEquals(200, call.await().status)
@@ -726,7 +749,7 @@ class HeaderLimitsTest {
      * H3_REQUEST_CANCELLED (RFC 9114 section 4.1.1: "partially or fully processed"), and the body read fails.
      */
     @Test fun negative_trailersThatNeverCompleteCancelTheRequest() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, fastDeadline)
@@ -736,7 +759,9 @@ class HeaderLimitsTest {
                 st.output.writeFully(raw.headers(st.id, POST) + raw.data(byteArrayOf(1, 2)) + headersHeader(100) + byteArrayOf(0))
                 st.output.flush()
                 val r = withTimeout(5.seconds) { server.acceptRequest() }
+                val began = elapsed
                 val e = runCatching { r.body.readBuffer() }.exceptionOrNull()
+                assertAtTheDeadline(began)
                 val p = generateSequence(e) { it.cause }.filterIsInstance<Http3Exception.Protocol>().firstOrNull() ?: fail("$e")
                 assertEquals(Http3ErrorCode.REQUEST_CANCELLED, p.h3Code)
                 assertEquals(Http3ErrorCode.REQUEST_CANCELLED, withTimeout(5.seconds) { resetCode(st) })
@@ -752,7 +777,7 @@ class HeaderLimitsTest {
      * cancelled request leaves it open.
      */
     @Test fun trailersPastTheirDeadlineSpendNoGlitchToken() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, fastDeadline)
