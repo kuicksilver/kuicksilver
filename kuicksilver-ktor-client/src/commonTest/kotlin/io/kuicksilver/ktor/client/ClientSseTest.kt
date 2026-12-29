@@ -541,6 +541,10 @@ class ClientSseTest {
                                 }
                                 return@runCatching
                             }
+                            if (r.path == "/nothing") {
+                                r.respond(204) // its FIN stays away
+                                awaitCancellation()
+                            }
                             val w = r.respond(200, Http3Headers.of("content-type" to "text/event-stream"))
                             var i = 0
                             while (true) {
@@ -710,6 +714,49 @@ class ClientSseTest {
      */
     @Test fun h3AnsweredRequestStoppedByTheServerIsResetWithItsCode() =
         h3StopSendingCancelled(cancelCaller = true, finUnacknowledged = true, warmStopped = true)
+
+    /**
+     * A call without events, whose request's FIN the server holds unacknowledged ([FinHeld]) until the client has abandoned
+     * what it abandons: [expected], of "stop" and "reset", and nothing else of it goes out, the client's close included.
+     */
+    private fun h3CallEnd(
+        path: String,
+        expected: List<String>,
+    ) = h3Test {
+        val sent = StopsSent()
+        val frames = expected.map { if (it == "stop") "stop_sending 4 268" else "reset_stream 4 268" }.toSet()
+        val held = FinHeld(4) { sent.frames.first { it.containsAll(frames) } }
+        h3EventServer(maxAckDelay = 10.seconds, oneEvent = true, qlog = held) { port ->
+            val c = testClient(Http3Discovery.H3Only, engine = { observability { qlog = sent } })
+            try {
+                assertEquals("ok", c.get("https://127.0.0.1:$port/warm").bodyAsText())
+                val conn = (c.engine as KuicksilverEngine).h3.connectionsForTest().single()
+                // the response's head is here before the FIN leaves: the server answers nothing while it holds the FIN
+                conn.afterRequestHeadersForTest { st -> withTimeout(10.seconds) { st.input.awaitContent(1) } }
+                c.prepareGet("https://127.0.0.1:$port$path").execute { it.status }
+                withTimeout(10.seconds) { sent.frames.first { it.containsAll(frames) } }
+                assertFalse(held.unreadFin, "the server's qlog has a FIN that the test no longer reads")
+            } finally {
+                c.close()
+            }
+            withTimeout(10.seconds) { (c.engine as KuicksilverEngine).cleanup.join() }
+            val ofTheCall = sent.frames.value.filter { it.split(' ')[1] == "4" }
+            assertEquals(frames, ofTheCall.toSet(), "recovery: ${sent.recovery}")
+            // of the client's own accord: a server that is stopped may stop the request in turn, which the transport answers
+            val asked = sent.recovery.takeWhile { !it.startsWith("received stop_sending 4 ") }
+            assertTrue(frames.all { f -> asked.any { it.startsWith("sent $f ") } }, "recovery: ${sent.recovery}")
+        }
+    }
+
+    /**
+     * A call that ended in order is not cancelled: a 204 whose FIN has not come is stopped, and the request, sent whole, is
+     * not reset though nothing acknowledged it (RFC 9114 section 4.1: "clients SHOULD continue sending the content of the
+     * request and close the stream normally").
+     */
+    @Test fun h3ACallAnsweredWithoutContentDoesNotResetItsRequest() = h3CallEnd("/nothing", listOf("stop"))
+
+    /** A caller that leaves the response's body unread cancels the request (section 4.1.1): both directions are abandoned. */
+    @Test fun h3ACallerThatLeavesTheBodyUnreadAlsoResetsItsRequest() = h3CallEnd("/", listOf("stop", "reset"))
 
     /**
      * An alternative's 421 is dropped by the engine, which sends the request again over TCP. Its HTTP/3 stream is abandoned

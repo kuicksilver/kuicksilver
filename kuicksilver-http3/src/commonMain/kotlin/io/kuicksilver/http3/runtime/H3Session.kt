@@ -752,6 +752,9 @@ internal class H3Session(
     /** Client: exchanges whose request or response is still moving; idle after a GOAWAY, the client closes. Dispatcher only. */
     internal var openExchanges = 0
 
+    /** Client: the close of [closeIfIdleAfterGoAway] is under way. Session dispatcher only. */
+    internal var idleClosing = false
+
     /** Server: request streams still reading their HEADERS, with the coroutine reading them. */
     val pendingHeaders = HashMap<Long, Pair<QuicStream, Job>>()
 

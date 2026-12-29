@@ -290,10 +290,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   CONNECT-UDP) now gets the bytes the stream held when the connection was lost (up to about 80 KiB), then the connection's
   error. A Ktor server's WebSocket handler is cancelled at the loss, as before, and may end before it reads them. The body of any other
   request or response still fails at once when it is cut short.
-- HTTP/3 client: the end of a call no longer resets a request that was sent whole and answered in full. Until the server
-  acknowledged the request's last packet, the client sent RESET_STREAM with `H3_REQUEST_CANCELLED` at the end of the call, and
-  a server that answers before it has read the whole upload could lose the rest of it. `Http3Response.cancel()` sends
-  nothing for such an exchange now; an upload still going and a response still on its way are abandoned as before.
+- HTTP/3 client: the end of a call no longer cuts off an upload the server answered early. A server may answer before it has
+  read the whole request, and the client sent RESET_STREAM with `H3_REQUEST_CANCELLED` at the end of the call as long as the
+  request's last packet was not acknowledged, so the server could lose the rest. When a call ends in order (nothing failed or
+  cancelled it, and the response was read to its end or has no content, as for HEAD, 204 and 304), a request whose body was
+  read to its end and handed to the connection is now sent to its end and closed normally. It is reset only when nothing of it
+  moves for `pool { idleTimeout }`, at most 5 minutes. Still reset, as before: a request whose body is still being read or waits for the
+  server's flow control when the call ends, and one whose call failed, was cancelled, or left the response's body unread. On the raw
+  API `Http3Response.cancel()` sends nothing once the response's end was reached and all of the request has left.
+- HTTP/3 client: after the server's GOAWAY the connection is closed once the server has acknowledged the last requests, or
+  after 1 s. It was closed as soon as the last call ended, and a lost packet with the end of an upload was never sent again.
+- HTTP/3 server: a response whose end had just been handed to the connection when its handler was cancelled is complete. It was
+  reset and counted as abandoned, and a client that had not received its last packet lost the response.
 - Testing (`kuicksilver-testing`, not published): a `MemoryNetwork` socket on `0.0.0.0` or `::` behaves as a real one. It takes
   what is sent to its port at any address, reports that address and answers from it; until now it could be reached only as
   `0.0.0.0` itself, which no real client can do. New `open(local, capabilities)` (`@ExperimentalKuicksilverApi`) makes a socket

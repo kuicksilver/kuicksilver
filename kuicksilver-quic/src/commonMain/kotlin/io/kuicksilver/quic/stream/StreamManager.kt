@@ -301,6 +301,13 @@ internal class StreamManager(
         return s.state == SendState.DataSent || s.state == SendState.DataRecvd
     }
 
+    /**
+     * Everything of our half of [id] and its FIN are in the send buffer, or went out already: what is left of it needs no
+     * writer and no credit (a write takes no more than the peer's, [writeRoom]), only its turn and the peer's
+     * acknowledgements. Also true for a stream that is gone.
+     */
+    fun finHandedOver(id: Long): Boolean = streams[id]?.send?.finQueued ?: true
+
     /** The receiving part of [id] holds or held every byte up to the FIN ("Data Recvd" or "Data Read", RFC 9000 section 3.2). */
     fun receivedAll(id: Long): Boolean = streams[id]?.recv?.state.let { it == RecvState.DataRecvd || it == RecvState.DataRead }
 

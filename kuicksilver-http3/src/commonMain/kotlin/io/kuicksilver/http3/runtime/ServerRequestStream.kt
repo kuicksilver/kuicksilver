@@ -1477,10 +1477,16 @@ internal class ResponseWriterImpl(
      */
     private suspend fun abandonCancelledFinish(e: CancellationException) {
         withContext(NonCancellable + session.dispatcher) {
+            // the response went out whole as this came: whoever closed the stream has yet to run again, and marks it
+            // complete, or meets the transport's refusal and ends the exchange itself
+            if (finSent || ended || finHandedOver) return@withContext
             channel.cancel(keptCause(e)) // a pump still waiting for content ends too
             request?.abandon() ?: runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
         }
     }
+
+    /** The stream's output was closed in order: the FIN and all before it are the transport's. */
+    private val finHandedOver: Boolean get() = st.output.isClosedForWrite && st.output.closedCause == null
 
     private suspend fun finishStream(trailers: Http3Headers?) {
         channel.flushAndClose()
@@ -1523,6 +1529,11 @@ internal class ResponseWriterImpl(
                 } catch (
                     e: CancellationException,
                 ) {
+                    // cancelled as the close returned: the FIN is out, and the response as complete as without it
+                    if (finHandedOver) {
+                        finSent = true
+                        request?.responseComplete()
+                    }
                     throw e
                 } catch (e: Throwable) {
                     // the FIN did not go out (the client stopped or reset the stream, the connection is gone, the trailers

@@ -16,6 +16,7 @@ import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitSendStopped
+import kotlinx.io.readByteArray
 
 /** A hand-driven HTTP/3 peer on a raw QUIC connection, for protocol-violation tests. */
 internal class RawPeer(
@@ -56,6 +57,24 @@ internal class RawPeer(
     companion object {
         /** A DATA frame carrying [payload]. */
         fun dataFrame(payload: ByteArray): ByteArray = FrameHeaders.frame(FrameType.DATA, payload)
+
+        /** The content of a message read whole from its stream: what its DATA frames carry. */
+        fun contentOf(message: ByteArray): ByteArray {
+            val content = kotlinx.io.Buffer()
+            var at = 0
+
+            fun varInt(): Long {
+                val n = VarInt.encodedLength(message[at])
+                return VarInt.read(message, at, message.size).also { at += n }
+            }
+            while (at < message.size) {
+                val type = varInt()
+                val length = varInt().toInt()
+                if (type == FrameType.DATA) content.write(message, at, at + length)
+                at += length
+            }
+            return content.readByteArray()
+        }
     }
 
     fun frame(

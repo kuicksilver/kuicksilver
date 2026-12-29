@@ -19,11 +19,13 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * One stream of the core as two ktor-io channels. The input pulls from the core only when the application
@@ -673,6 +675,47 @@ internal class StreamRuntime(
         }
     }
 
+    /**
+     * [stopSendingAndReset], unless our half was handed over whole, its FIN included: then only our receiving half ends
+     * (STOP_SENDING, if the peer has not sent all of it), and what is still to leave drains. A half that then does not move
+     * for [stall] ([sendMovedAt]) before all of it left is reset with [code]. Decided in one turn of the loop, as
+     * [abandonUnlessSent] is, so both frames leave in one packet where both go.
+     */
+    internal fun stopSendingAndDrain(
+        code: Long,
+        stall: Duration,
+    ) {
+        loop.scope.launch {
+            if (!live()) return@launch
+            val drains = conn.core.streamFinHandedOver(id)
+            end(stopped(code), if (drains) null else wasReset(code))
+            conn.core.stopSending(id, code)
+            if (!drains) conn.core.resetStream(id, code)
+            loop.flush(conn.core)
+            if (drains) resetOnceStalled(code, stall)
+        }
+    }
+
+    /** On the loop: returns once all of our half left, or resets it once it has not moved for [stall]. */
+    private suspend fun resetOnceStalled(
+        code: Long,
+        stall: Duration,
+    ) {
+        val from = loop.now()
+        while (live() && !conn.core.streamSentAll(id)) {
+            val moved = conn.core.streamSendMovedAt(id)
+            val left = stall - (loop.now() - (if (moved > from) moved else from))
+            if (left <= Duration.ZERO) {
+                end(input = null, output = wasReset(code))
+                conn.core.resetStream(id, code)
+                loop.flush(conn.core)
+                return
+            }
+            // woken by the stream's end, so a half that drained keeps nothing here for the rest of the bound
+            if (withTimeoutOrNull(left.coerceAtLeast(1.milliseconds)) { done.await() } != null) return
+        }
+    }
+
     /** The bound on a write's wait for the peer ([io.kuicksilver.quic.boundSendStall]): how long, and the code of the reset after it. */
     internal class SendStall(
         val timeout: Duration,
@@ -734,4 +777,21 @@ public fun QuicStream.stopSendingAndReset(code: Long) {
 @io.kuicksilver.annotations.InternalKuicksilverApi
 public fun QuicStream.abandonUnlessSent(code: Long) {
     if (this is StreamRuntime) abandonUnlessSent(code) else stopSendingAndReset(code)
+}
+
+/**
+ * The orderly end of an exchange its owner is done with: [QuicStream.stopSending] with [code] (sent only when the peer has not
+ * sent all of its half), while our own half, when all of it and its FIN were handed to the stream, still goes out and is
+ * sent again as needed. One not handed over whole is reset, in the packet of the STOP_SENDING. Unlike
+ * [abandonUnlessSent] it does not matter whether the FIN has left: what the congestion window or more urgent streams hold back
+ * drains. That is bounded: the half is reset with [code] once it has not moved for [stall] before all of it left, as
+ * [io.kuicksilver.quic.boundSendStall] bounds a write. On a stream of another implementation, which does not tell, it is
+ * [stopSendingAndReset]. Returns at once.
+ */
+@io.kuicksilver.annotations.InternalKuicksilverApi
+public fun QuicStream.stopSendingAndDrain(
+    code: Long,
+    stall: Duration,
+) {
+    if (this is StreamRuntime) stopSendingAndDrain(code, stall) else stopSendingAndReset(code)
 }

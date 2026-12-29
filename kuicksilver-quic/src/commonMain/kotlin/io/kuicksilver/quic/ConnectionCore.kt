@@ -652,6 +652,9 @@ public class ConnectionCore internal constructor(
     /** [StreamManager.sentAll] of [id]. */
     internal fun streamSentAll(id: Long): Boolean = streams.sentAll(id)
 
+    /** [StreamManager.finHandedOver] of [id]. */
+    internal fun streamFinHandedOver(id: Long): Boolean = streams.finHandedOver(id)
+
     /** [StreamManager.highestReceived] of [id]. */
     internal fun streamHighestReceived(id: Long): Long = streams.highestReceived(id)
 

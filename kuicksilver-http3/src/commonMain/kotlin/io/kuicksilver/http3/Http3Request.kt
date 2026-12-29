@@ -182,8 +182,10 @@ public interface Http3Response {
 
     /**
      * Abandons the exchange with [code]: STOP_SENDING for a response still on its way, and RESET_STREAM for the request
-     * unless the server has acknowledged all of it. Sends nothing once the response was received whole and the request
-     * was sent whole.
+     * unless the server has acknowledged all of it (RFC 9114 section 4.1.1). Sends nothing when the exchange is over: the
+     * end of the response was reached and all of the request, its end included, has left at least once. A response counts
+     * so only once its trailers, if any, were read and at most 64 KiB of its content wait for a reader: one that arrived whole with more
+     * unread is abandoned, and the request with it. So is a request of which a part has not left, whoever holds it back.
      * H3_REQUEST_REJECTED, which clients MUST NOT use (RFC 9114 section 4.1.1), goes out as H3_REQUEST_CANCELLED.
      */
     public fun cancel(code: Long = Http3ErrorCode.REQUEST_CANCELLED)

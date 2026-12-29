@@ -9,6 +9,7 @@ import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.http3.Http3Response
 import io.kuicksilver.http3.QuicPair
+import io.kuicksilver.http3.frame.ControlFrames
 import io.kuicksilver.http3.frame.FrameType
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.http3Request
@@ -23,6 +24,8 @@ import io.kuicksilver.quic.sentToConnection
 import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -32,10 +35,12 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
- * The end of an exchange that is complete: the response came whole and the request went out whole, its FIN included, but the
+ * How the client ends an exchange. One that is complete: the response came whole and the request went out whole, its FIN included, but the
  * server has not acknowledged that FIN ("Data Sent", RFC 9000 section 3.1). [Http3Response.cancel], which the Ktor engine
  * calls at the end of every call, then sends neither RESET_STREAM nor STOP_SENDING: a server may answer before it has read
  * the whole request (RFC 9114 section 4.1), and a RESET_STREAM lets it discard the rest (RFC 9000 section 3.2). Whatever is
@@ -152,8 +157,7 @@ class RequestFinishedTest {
             (response as ResponseImpl).awaitSettled()
             response.cancel()
             x.lossy = false
-            val got = st.input.readAllBytes()
-            assertContentEquals(x.raw.data(TAIL), got.copyOfRange(got.size - x.raw.data(TAIL).size, got.size))
+            assertUploaded(st, TAIL)
             assertLeftAlone(x)
         }
 
@@ -178,11 +182,18 @@ class RequestFinishedTest {
                 }
             }
             body.flushAndClose()
-            val got = st.input.readAllBytes()
+            assertUploaded(st, TAIL)
             assertTrue(cancelled, "the FIN's packet was not seen")
-            assertContentEquals(x.raw.data(TAIL), got.copyOfRange(got.size - end, got.size))
             assertLeftAlone(x)
         }
+
+    /** The server reads [st] to its FIN (a RESET_STREAM throws), and the request's content is [expected]. */
+    private suspend fun assertUploaded(
+        st: QuicStream,
+        expected: ByteArray,
+    ) {
+        assertContentEquals(expected, RawPeer.contentOf(st.input.readAllBytes()))
+    }
 
     private suspend fun Exchange.firstAbort(): Pair<Boolean, Boolean> {
         awaitCondition("the abandon") { aborts().isNotEmpty() }
@@ -210,26 +221,138 @@ class RequestFinishedTest {
         }
 
     /**
-     * The sender has handed over everything and the FIN, and ended; the congestion window holds a part of it back: what has
-     * not left is not sent any more, and holds no memory.
+     * An answered POST whose sender has handed over everything and the FIN, and ended, while the congestion window holds a part
+     * of it back, as nothing of it is acknowledged ([Exchange.lossy]); with the server's stream and what was uploaded.
      */
+    private suspend fun CoroutineScope.heldBackUpload(x: Exchange): Triple<Http3Response, QuicStream, ByteArray> {
+        val body = ByteChannel()
+        val (response, st) = answeredPost(x, body)
+        x.lossy = true
+        val sent = ByteArray(200 * 1024) { it.toByte() }
+        body.writeFully(sent)
+        body.flushAndClose()
+        (response as ResponseImpl).awaitSettled()
+        assertTrue(response.stream.output.isClosedForWrite, "the FIN is the transport's")
+        assertTrue(response.stream.sentToConnection()!! > sent.size, "so is every byte")
+        assertFalse(x.quic.stats.bytesSent > sent.size, "a part of it has not left")
+        return Triple(response, st, sent)
+    }
+
+    /** The caller cancels (RFC 9114 section 4.1.1): what has not left is not sent any more, and holds no memory. */
     @Test fun anUploadWhoseFinHasNotLeftIsStillReset() =
         exchange { x ->
-            val body = ByteChannel()
-            val (response, _) = answeredPost(x, body)
-            x.lossy = true // nothing is acknowledged: the window stays full
-            val size = 200 * 1024
-            body.writeFully(ByteArray(size))
-            body.flushAndClose()
-            (response as ResponseImpl).awaitSettled()
-            assertTrue(response.stream.output.isClosedForWrite, "the FIN is the transport's")
-            assertTrue(response.stream.sentToConnection()!! > size, "so is every byte")
-            assertFalse(x.quic.stats.bytesSent > size, "a part of it has not left")
+            val (response, _) = heldBackUpload(x)
             response.cancel()
             assertEquals(false to true, x.firstAbort())
         }
 
+    // a call that ended in order: Http3Response.release
+
+    private fun Http3Response.end() = release(STALL)
+
+    /** A 204 whose own FIN the client has not seen: its response is stopped, the upload sent whole goes on to the server. */
+    @Test fun negative_theTailOfAnUploadAnsweredWithoutContentReachesTheServer() =
+        exchange { x ->
+            val body = ByteChannel()
+            val call = async { x.client.request(http3Request("POST", "server.test", "/") { this.body = body }) }
+            val st = x.server.acceptBidi()
+            st.output.writeFully(x.raw.headers(st.id, listOf(":status" to "204")))
+            st.output.flush()
+            val response = call.await() as ResponseImpl
+            x.lossy = true
+            body.writeFully(TAIL)
+            body.flushAndClose()
+            awaitCondition("the FIN's hand-over") { response.stream.output.isClosedForWrite }
+            response.end()
+            assertEquals(true to false, x.firstAbort())
+            x.lossy = false
+            assertUploaded(st, TAIL)
+            assertEquals(emptyList(), x.aborts().filter { it.second }, "RESET_STREAM")
+        }
+
+    /** Handed over whole, held back by the congestion window: it drains, and the stream closes normally. */
+    @Test fun negative_anAnsweredUploadThatHasNotAllLeftDrainsAfterTheCall() =
+        exchange { x ->
+            val (response, st, sent) = heldBackUpload(x)
+            response.end()
+            x.lossy = false
+            assertUploaded(st, sent)
+            assertLeftAlone(x)
+        }
+
+    /** What drains is bounded: a server that acknowledges nothing gets the reset once nothing has moved for the bound. */
+    @Test fun negative_anUploadThatStopsMovingAfterTheCallIsReset() =
+        exchange { x ->
+            val (response, _, _) = heldBackUpload(x)
+            response.end()
+            val output = (response as ResponseImpl).stream.output
+            val early = withTimeoutOrNull(STALL - PROMPT) { awaitCondition("the reset", STALL) { output.closedCause != null } }
+            assertNull(early, "reset before the bound: ${output.closedCause}")
+            assertEquals(emptyList(), x.aborts(), "before the bound")
+            // the acknowledgement of what came before the loss may still have counted as movement
+            awaitCondition("the reset at the bound", MAX_ACK_DELAY + PROMPT * 2) { output.closedCause != null }
+            // the window is full: the frame leaves with the next probe
+            awaitCondition("the RESET_STREAM", STALL) { x.aborts().isNotEmpty() }
+            assertEquals(false to true, x.aborts().first())
+        }
+
+    /** The upload's source has not ended when the call does: abandoned, and with a response not whole both in one packet. */
+    @Test fun anUploadStillGoingWhenTheCallEndsIsReset() {
+        for (whole in listOf(true, false)) {
+            exchange { x ->
+                val body = ByteChannel()
+                val call = async { x.client.request(http3Request("POST", "server.test", "/") { this.body = body }) }
+                x.answer(x.server.acceptBidi(), whole)
+                val response = call.await()
+                if (whole) assertContentEquals(OK, response.body.readAllBytes())
+                response.end()
+                assertEquals(!whole to true, x.firstAbort())
+                assertTrue(body.isClosedForWrite, "the upload's writer is released")
+            }
+        }
+    }
+
+    // the client's own close of a connection whose server is stopping
+
+    private suspend fun Exchange.goAway() {
+        raw.control.output.writeFully(raw.frame(FrameType.GOAWAY, ControlFrames.goAwayPayload(4)))
+        raw.control.output.flush()
+        awaitCondition("the GOAWAY") { client.goAwayReceived.value != null }
+    }
+
+    /** After a GOAWAY the client closes once its last exchange is over: not before a lost tail of it was sent again. */
+    @Test fun negative_theCloseAfterAGoAwayWaitsForTheTailOfTheLastUpload() =
+        exchange { x ->
+            val body = ByteChannel()
+            val (response, st) = answeredPost(x, body)
+            x.goAway()
+            x.lossy = true
+            body.writeFully(TAIL)
+            body.flushAndClose()
+            (response as ResponseImpl).awaitSettled()
+            response.end()
+            x.lossy = false
+            assertUploaded(st, TAIL)
+            assertEquals(Http3ErrorCode.NO_ERROR, peerSawClose(x.server))
+        }
+
+    /** That wait has a bound: a server that acknowledges nothing does not hold the connection. */
+    @Test fun negative_theCloseAfterAGoAwayDoesNotWaitForAServerThatAcknowledgesNothing() =
+        exchange { x ->
+            val body = ByteChannel()
+            val (response, _) = answeredPost(x, body)
+            x.goAway()
+            x.lossy = true
+            body.writeFully(TAIL)
+            body.flushAndClose()
+            (response as ResponseImpl).awaitSettled()
+            withTimeout(IDLE_CLOSE_SETTLE + PROMPT) { x.client.closed.await() }
+        }
+
     private companion object {
+        /** Far below the connection's idle timeout, which would end the stalled upload with the connection. */
+        val STALL = 5.seconds
+
         /** H3_REQUEST_CANCELLED (0x10c) as a two-byte variable-length integer. */
         val CANCELLED = byteArrayOf(0x41, 0x0c).also { check(Http3ErrorCode.REQUEST_CANCELLED == 0x10cL) }
         val OK = "ok".encodeToByteArray()

@@ -1,0 +1,92 @@
+// Copyright 2026 The Kuicksilver Authors
+// SPDX-License-Identifier: Apache-2.0
+package io.kuicksilver.http3.runtime
+
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.writeFully
+import io.kuicksilver.http3.Http3Connection
+import io.kuicksilver.http3.Http3Headers
+import io.kuicksilver.http3.Http3ResponseWriter
+import io.kuicksilver.http3.QuicPair
+import io.kuicksilver.http3.giveUp
+import io.kuicksilver.http3.readAllBytes
+import io.kuicksilver.http3.useScoped
+import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.virtualTest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertTrue
+
+/**
+ * A response whose handler is cancelled between the hand-over of its FIN and the return of the close that made it: the
+ * response went out whole, so it is complete (RFC 9114 section 4.1) and is not reset (section 4.1.1 has a server abort one
+ * it abandons "after partial processing"). The packet with the FIN is lost, so a RESET_STREAM would take its place, and the
+ * cancellation comes from the endpoint's loop as that packet leaves: the closing coroutine has yet to run again.
+ */
+class ResponseFinRaceTest {
+    @BeforeTest fun load() = KslLoader.ensureLoaded()
+
+    /** [finish] ends the response, whose content is written; [cancel] runs, with its job, as the FIN's packet leaves. */
+    private fun cancelledAsTheFinLeaves(
+        finish: suspend (Http3ResponseWriter) -> Unit,
+        cancel: CoroutineScope.(Http3ResponseWriter, Job) -> Unit,
+    ) = virtualTest {
+        QuicPair.open().useScoped { q ->
+            val (c, s) = q.connect()
+            val server = Http3Connection.server(s)
+            val raw = RawPeer(c)
+            raw.openControl()
+            val st = c.openBidi()
+            st.output.writeFully(raw.headers(st.id, GET))
+            st.output.flushAndClose()
+            val r = server.acceptRequest() as ServerRequestImpl
+            val w = r.respond(200)
+            w.output.writeFully(CONTENT)
+            w.output.flush()
+            var out: ByteWriteChannel? = null
+            server.session.beforeResponseFinForTest = { out = it.output }
+            server.session.atResponseContentEndForTest = { out = it.output }
+            var lost = false
+            var finishing: Job? = null
+            q.net.drop = { from, _, _ ->
+                val fin = !lost && from == q.server.localAddress && out?.isClosedForWrite == true
+                if (fin) {
+                    lost = true
+                    cancel(w, finishing!!)
+                }
+                fin
+            }
+            finishing = launch(start = CoroutineStart.LAZY) { finish(w) }
+            finishing.start()
+            finishing.join()
+            val got = st.input.readAllBytes() // throws at a RESET_STREAM
+            assertTrue(lost, "the FIN's packet was not seen")
+            assertContentEquals(CONTENT, RawPeer.contentOf(got))
+            assertTrue(r.respondedInFull, "a response that went out whole counts as complete")
+        }
+    }
+
+    @Test fun negative_aFinishWithTrailersCancelledAsItsFinLeavesIsComplete() =
+        cancelledAsTheFinLeaves({ it.finish(Http3Headers.of("x-end" to "1")) }) { _, finishing -> finishing.cancel() }
+
+    @Test fun negative_aFinishCancelledAsTheClosedOutputsFinLeavesIsComplete() =
+        cancelledAsTheFinLeaves({
+            it.output.flushAndClose()
+            it.finish()
+        }) { _, finishing -> finishing.cancel() }
+
+    @Test fun negative_aResponseGivenUpAsTheClosedOutputsFinLeavesIsComplete() =
+        cancelledAsTheFinLeaves({ it.output.flushAndClose() }) { w, _ ->
+            launch(start = CoroutineStart.UNDISPATCHED) { w.giveUp(CancellationException("the handler's write was cancelled")) }
+        }
+
+    private companion object {
+        val CONTENT = ByteArray(1000) { it.toByte() }
+    }
+}

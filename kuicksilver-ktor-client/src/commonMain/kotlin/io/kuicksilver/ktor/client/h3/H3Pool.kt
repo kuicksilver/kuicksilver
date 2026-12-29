@@ -38,6 +38,7 @@ import io.kuicksilver.http3.contentHandedToTransport
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.receivedStatus
 import io.kuicksilver.http3.runtime.cancelAndJoinSender
+import io.kuicksilver.http3.runtime.release
 import io.kuicksilver.http3.webTransport
 import io.kuicksilver.io.keptCancellation
 import io.kuicksilver.io.keptCause
@@ -169,6 +170,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.atomics.update
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -1135,6 +1137,12 @@ internal class H3Pool(
 
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private val idleTimeoutMillis = config.pool.idleTimeout.toMillisOrMax()
+
+    /**
+     * How long a request whose call ended in order may stay in the send buffer without moving ([Http3Response.release]): as
+     * long as a connection is kept without requests, at most [MAX_DRAIN_STALL].
+     */
+    private val requestDrainStall = minOf(config.pool.idleTimeout, MAX_DRAIN_STALL)
 
     @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
     private val maxLifetimeMillis = config.pool.maxConnectionLifetime?.toMillisOrMax() ?: Long.MAX_VALUE
@@ -4474,22 +4482,26 @@ internal class H3Pool(
         // the request's stall watch: the body's socket timeout stands still during a stall and names it as its cause
         watch: H3StallMonitor.Watch? = null,
     ): HttpResponseData {
+        val status = responseStatusOf(response.status, response.receivedStatus)
+        val noBody = data.method == HttpMethod.Head || status == HttpStatusCode.NoContent || status == HttpStatusCode.NotModified
         callContext[Job]?.invokeOnCompletion { cause ->
+            // the call ended in order when nothing failed or cancelled it and its reader has the whole response; a body its reader
+            // left or cancelled (Ktor completes the job of such a call in order too, an SSE session's say) is the caller's
+            // cancellation. Read before the body is cancelled below
+            val inOrder = cause == null && (noBody || response.body.isClosedForRead)
             // the call is over: an unread rest of the body is abandoned (STOP_SENDING); a reader still waiting sees why
             // (the request timeout, the caller's exception), not the stream's cancellation (found by the vendored contract)
             if (cause != null) response.body.cancel(keptCause(cause)) // as the HTTP/1.1 body: closed with the call's own cancellation
-            response.cancel()
+            if (inOrder) response.release(requestDrainStall) else response.cancel()
             // the request no longer keeps this response through the abandon it was given (set below)
             data.attributes.remove(AbandonResponseKey)
             events.emit("connectionReleased") { connectionReleased(data, HttpProtocolVersion.HTTP_3_0, kept = !conn.ended()) }
         }
-        val status = responseStatusOf(response.status, response.receivedStatus)
         val headers = HeadersBuilder().apply { for ((n, v) in response.headers.fields) append(n, v) }.build()
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         response.headers.neverIndexed.takeIf { it.isNotEmpty() }?.let {
             data.attributes.put(io.kuicksilver.ktor.client.NeverIndexedReceivedKey, it)
         }
-        val noBody = data.method == HttpMethod.Head || status == HttpStatusCode.NoContent || status == HttpStatusCode.NotModified
         // the call goes on while its body is read, also when Ktor completed the call's job before (an SSE session): the
         // stream is abandoned only then (CallHeldBody)
         val bodyChannel: ByteReadChannel =
@@ -4748,6 +4760,9 @@ internal class H3Pool(
          * capped): with [ORDERLY_CLOSE_TIMEOUT] it stays below the leak sentinel's 1.5 s slow-teardown mark.
          */
         val CLOSE_REPEAT_CAP = 250.milliseconds
+
+        /** The longest [requestDrainStall]; the default of `pool { idleTimeout }`, and the server engine's least bound on a write. */
+        val MAX_DRAIN_STALL = 5.minutes
 
         /** How long `closeHttp3Connections()` waits for each GOAWAY to be written (WT_DRAIN_SESSION has drain()'s own 5 s). */
         val GOAWAY_TIMEOUT = 5.seconds
