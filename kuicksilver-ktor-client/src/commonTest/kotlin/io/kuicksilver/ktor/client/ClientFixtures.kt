@@ -11,6 +11,7 @@ import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.applicationEnvironment
 import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
+import io.ktor.util.logging.Logger
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.ktor.server.KuicksilverApplicationEngine
 import io.kuicksilver.quic.QuicEndpoint
@@ -47,7 +48,7 @@ internal suspend fun testServer(
     host: String = "127.0.0.1",
     port: Int = 0,
     configure: KuicksilverApplicationEngine.Configuration.() -> Unit = {},
-    log: CapturedLog? = null,
+    log: Logger? = null,
     /** Applied to the TLS connector after its host and port (another identity, `clientAuth`...); unused when [plain]. */
     tls: io.kuicksilver.ktor.server.KuicksilverTlsConnector.Builder.() -> Unit = {},
     module: Application.() -> Unit,

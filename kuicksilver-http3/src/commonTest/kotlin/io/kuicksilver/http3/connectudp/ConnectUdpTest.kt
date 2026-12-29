@@ -50,6 +50,8 @@ import io.kuicksilver.quic.PacketTooBigSender
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.activePath
 import io.kuicksilver.quic.ipLiteral
+import io.kuicksilver.testkit.SteppedTestScope
+import io.kuicksilver.testkit.steppedTest
 import io.kuicksilver.tls.RuntimeSeams
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -317,6 +319,11 @@ class ConnectUdpTest {
         ProxyRig(H3Pair.open(serverSettings = proxySettings), seams = currentCoroutineContext()[RuntimeSeams], configure = configure).also {
             it.serveAll()
         }
+
+    /** [rig] whose proxy waits on the test's clock, for a factory that blocks a thread; the QUIC pair stays on real time. */
+    private suspend fun SteppedTestScope.steppedRig(
+        configure: (suspend (InetSocketAddress) -> io.kuicksilver.quic.DatagramIo) -> UdpProxyConfig,
+    ) = ProxyRig(H3Pair.open(serverSettings = proxySettings), seams = seams, configure = configure).also { it.serveAll() }
 
     /** RFC 9298 sections 3 and 5: a 2xx opens the tunnel, UDP payloads go both ways as Context ID 0 datagrams. */
     @Test fun tunnelCarriesPayloadsBothWays() =
@@ -1406,7 +1413,7 @@ class ConnectUdpTest {
      * the local matrix: a test factory blocked in a reverse DNS lookup, 274 s and 682 s).
      */
     @Test fun negative_aSocketFactoryThatBlocksIsGivenUpOn() =
-        h3Test {
+        steppedTest {
             val v4 = byteArrayOf(192.toByte(), 0, 2, 50)
             val v6 =
                 ByteArray(16).also {
@@ -1416,14 +1423,15 @@ class ConnectUdpTest {
                     it[3] = 0xb8.toByte()
                     it[15] = 0x50
                 }
+            val openTimeout = 3.seconds
             val release = CompletableDeferred<Unit>()
             val late = OpenedIos<InetSocketAddress>()
             val rig =
-                rig { f ->
+                steppedRig { f ->
                     UdpProxyConfig(
                         targetFilter = UdpTargetFilter.AllowAll,
                         resolver = UdpProxyResolver { host -> if (host == "dual.example") listOf(v4, v6) else listOf(v4) },
-                        socketOpenTimeout = 1.seconds, // the IPv6 socket opens within it, also on a loaded machine
+                        socketOpenTimeout = openTimeout, // over when the test says so: the IPv6 socket is in time
                         socketFactory = { a ->
                             if (':' in a.ipLiteral()) {
                                 f(a)
@@ -1437,14 +1445,21 @@ class ConnectUdpTest {
             try {
                 rig.use { r ->
                     val got = rig.echo(InetSocketAddress("2001:db8::50", 5000))
-                    val t = withTimeout(10.seconds) { r.pair.client.connectUdp(template, "dual.example", 5000) }
+                    val opening = async { r.pair.client.connectUdp(template, "dual.example", 5000) }
+                    clock.awaitTimer(openTimeout)
+                    clock.advance(openTimeout) // IPv4 is given up
+                    val t = withTimeout(10.seconds) { opening.await() }
                     t.send("dual".encodeToByteArray())
                     assertContentEquals("dual".encodeToByteArray(), withTimeout(5.seconds) { got.receive() })
                     t.close()
-                    val e =
-                        withTimeout(10.seconds) {
+                    withTimeout(10.seconds) { r.proxy.activeTunnels.first { it == 0 } }
+                    val refused =
+                        async {
                             assertFailsWith<Http3Exception.ConnectRejected> { r.pair.client.connectUdp(template, "v4only.example", 5000) }
                         }
+                    clock.awaitTimer(openTimeout)
+                    clock.advance(openTimeout)
+                    val e = withTimeout(10.seconds) { refused.await() }
                     assertEquals(502, e.status)
                     assertEquals("proxy; error=proxy_internal_error; details=\"socket open timed out\"", e.headers["proxy-status"])
                     // the two blocked calls return now: the sockets they open belong to no tunnel and are closed
@@ -1598,15 +1613,16 @@ class ConnectUdpTest {
      * Android and Kotlin/Native an uncaught coroutine exception ends the process), and the proxy serves on.
      */
     @Test fun negative_aLateSocketWhoseCloseThrowsDoesNotEscape() =
-        h3Test {
+        steppedTest {
+            val openTimeout = 3.seconds
             val release = CompletableDeferred<Unit>()
             val closeCalled = CompletableDeferred<Unit>()
             val calls = AtomicInt(0)
             val rig =
-                rig { f ->
+                steppedRig { f ->
                     UdpProxyConfig(
                         targetFilter = UdpTargetFilter.AllowAll,
-                        socketOpenTimeout = 300.milliseconds,
+                        socketOpenTimeout = openTimeout,
                         socketFactory = { a ->
                             if (calls.incrementAndFetch() == 1) {
                                 kotlinx.coroutines.runBlocking { release.await() } // blocks this thread until released
@@ -1619,10 +1635,13 @@ class ConnectUdpTest {
                 }
             try {
                 rig.use { r ->
-                    val e =
-                        withTimeout(10.seconds) {
+                    val refused =
+                        async {
                             assertFailsWith<Http3Exception.ConnectRejected> { r.pair.client.connectUdp(template, "192.0.2.50", 5000) }
                         }
+                    clock.awaitTimer(openTimeout)
+                    clock.advance(openTimeout)
+                    val e = withTimeout(10.seconds) { refused.await() }
                     assertEquals(502, e.status)
                     release.complete(Unit)
                     withTimeout(10.seconds) { closeCalled.await() }

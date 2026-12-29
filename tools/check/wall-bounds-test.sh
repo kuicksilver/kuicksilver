@@ -12,8 +12,10 @@
 # entry, a second site of a judged bound; malformed entries (no numbers, a bad bound, an unknown verdict, twice).
 # Timeouts: a `withTimeout` below 2 s on a real clock is an unjudged upper bound (a literal, both arms of a conditional, a
 # plain number of milliseconds, a constant of the file), also in a file that reads no clock itself; one of 2 s or more, one
-# that only makes a timeout (`awaitCancellation()`), one on virtual time (a function that calls runTest, a function of
-# TestScope) and `withTimeoutOrNull` pass; a timeout in a runTest function that names a real dispatcher is a site.
+# that only makes a timeout (`awaitCancellation()`), one on virtual time (a function that calls runTest, the block of a
+# virtualTest, also under an import alias, a function of TestScope or VirtualTestScope) and `withTimeoutOrNull` pass; a
+# timeout in a runTest function or a virtualTest block that names a real dispatcher is a site, and so are one beside the
+# virtualTest block and one in a steppedTest or a function of its scope.
 # Table rows (`Row("<id>", within = listOf(...), atLeast = ...)`) in a file that reads a real clock: an unjudged upper and
 # lower bound fail, one side of a row's two-sided window judged separated fails, a judged row passes, and a row in a file
 # that reads no clock passes.
@@ -119,6 +121,17 @@ case_ 0 "a timeout of 2 s or more bounds a wait" "0 bound(s), 0 finding(s)" "$W"
 case_ 0 "a timeout that only makes a timeout" "0 bound(s), 0 finding(s)" "$W" "$(wt 'runCatching { withTimeout(1) { awaitCancellation() } }')"
 case_ 0 "withTimeoutOrNull is not read" "0 bound(s), 0 finding(s)" "$W" "$(wt 'kotlin.test.assertNull(withTimeoutOrNull(100.milliseconds) { ch.receive() })')"
 case_ 0 "a timeout on virtual time" "0 bound(s), 0 finding(s)" "$W" "$(printf 'package x\nclass WTest {\n    @kotlin.test.Test fun g() = runTest {\n        withTimeout(1.seconds) { job.join() }\n    }\n    private suspend fun TestScope.h() = withTimeout(100.milliseconds) { job.join() }\n}\n')"
+vt() { printf 'package x\nimport io.kuicksilver.testkit.virtualTest as inVirtualTime\nclass WTest {\n%s\n}\n' "$1"; }
+case_ 0 "a timeout in a virtualTest" "0 bound(s), 0 finding(s)" "$W" "$(vt '    @kotlin.test.Test fun g() = virtualTest { p.use { withTimeout(1.seconds) { job.join() } } }')"
+case_ 0 "a timeout in a virtualTest with an argument, under an import alias" "0 bound(s), 0 finding(s)" "$W" "$(vt '    @kotlin.test.Test fun g() = inVirtualTime(timeout = 90.seconds) { withTimeout(1.seconds) { job.join() } }')"
+case_ 0 "a timeout in a function of VirtualTestScope" "0 bound(s), 0 finding(s)" "$W" "$(vt '    private suspend fun VirtualTestScope.h() = withTimeout(100.milliseconds) { job.join() }')"
+case_ 1 "a timeout in a virtualTest that names a real dispatcher" "| g <1s |" "$W" "$(vt '    @kotlin.test.Test fun g() = virtualTest { withContext(Dispatchers.Default) { withTimeout(1.seconds) { job.join() } } }')"
+case_ 1 "a timeout beside a virtualTest" "$W:6 | g <1s |" "$W" "$(vt '    @kotlin.test.Test fun g() {
+        virtualTest { withTimeout(1.seconds) { job.join() } }
+        runBlocking { withTimeout(1.seconds) { job.join() } }
+    }')"
+case_ 1 "a timeout in a steppedTest" "| g <1s |" "$W" "$(vt '    @kotlin.test.Test fun g() = steppedTest { withTimeout(1.seconds) { job.join() } }')"
+case_ 1 "a timeout in a function of SteppedTestScope" "| h <1s |" "$W" "$(vt '    private suspend fun SteppedTestScope.h() = withTimeout(1.seconds) { job.join() }')"
 case_ 0 "a timeout in a comment or a string" "0 bound(s), 0 finding(s)" "$W" "$(wt 'println("withTimeout(1.seconds) { }") // withTimeout(1.seconds) { }')"
 allow "$W | f | <1s | 1 | justified | good 10ms, bad 30s | the wake is local and takes a few milliseconds, a second is a hundred times that"
 case_ 0 "a justified timeout passes" "1 bound(s), 0 finding(s)" "$W" "$(wt 'withTimeout(1.seconds) { job.join() }')"

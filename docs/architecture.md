@@ -227,6 +227,12 @@ one time and measures by another. Two traps have a check that is a help, not a p
 - Work the test leaves behind runs to its end in virtual time. One that has none, such as a periodic timer, is cancelled after
   ten minutes of it and fails the test.
 
+It also has the bytes for tests that look for corrupted data: `SourcedBytes` computes each byte from a connection, a stream
+and an offset, and its check says of a wrong byte whose it is and from which offset, or that it is nobody's.
+`forEachSeed` and `withSeed` name the seed a failure came with; `-Pkuicksilver.test.seed=<n>` runs that one again.
+`SeededPath` is a network that loses, doubles, delays and reorders datagrams by its seed; the memory networks of the QUIC
+and HTTP/3 tests take one (`path`).
+
 ### `kuicksilver-interop`, `kuicksilver-bench`, `samples/`
 
 The QUIC Interop Runner endpoint (`kuicksilver-interop`, Docker image in `tools/interop`), the engine interop bench

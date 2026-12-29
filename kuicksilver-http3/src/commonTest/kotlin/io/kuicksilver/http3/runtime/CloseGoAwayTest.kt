@@ -8,6 +8,7 @@ import io.kuicksilver.http3.H3Fixtures
 import io.kuicksilver.http3.H3Pair
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
+import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.QuicPair
 import io.kuicksilver.http3.frame.ControlFrames
 import io.kuicksilver.http3.frame.FrameType
@@ -15,9 +16,11 @@ import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.withHttp3Endpoints
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.native.LeakRegistry
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -34,6 +37,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * RFC 9114 section 3.3: "When either endpoint chooses to close the HTTP/3 connection, the terminating endpoint SHOULD first
@@ -279,6 +284,61 @@ class CloseGoAwayTest {
                 // the GREASE frame of the start may come first; the last frame is ours: its payload is all zero to the cut
                 assertTrue(bytes.size > 100_000)
                 assertEquals(0, bytes.drop(64).count { it != 0.toByte() }, "a frame inside a frame")
+            }
+        }
+
+    /**
+     * The packet with the server's control stream is lost and the server stops: the GOAWAY in the packet of the close is the
+     * first the client sees of that stream. It is no stream the client could read, and it is over with the connection.
+     */
+    @Test fun negative_aControlStreamFirstSeenInTheCloseIsNotLeftBehind() =
+        virtualTest {
+            val mark = LeakRegistry.mark()
+            QuicPair.open().useScoped { q ->
+                val (c, s) = q.connect()
+                // the handshake is over on both sides: what is lost from here on is the start of HTTP/3
+                pass(1.seconds)
+                q.net.drop = { from, _, _ -> from == q.server.localAddress }
+                val starting = async { Http3Connection.client(c) }
+                val server = Http3Connection.server(s)
+                val client = starting.await()
+                server.awaitControlOpen()
+                q.net.drop = null
+                q.server.shutdown(Duration.ZERO, Http3ErrorCode.NO_ERROR, "stop")
+                assertNoError(c.closed.await())
+                client.close()
+            }
+            pass(1.seconds)
+            val left = LeakRegistry.openSince(mark).map { it.kind }
+            assertTrue("quic.stream" !in left, "a stream nothing ends any more: $left")
+        }
+
+    /**
+     * A STOP_SENDING on the client's control stream in front of the CONNECTION_CLOSE, in one packet: the stop came first, and RFC
+     * 9114 section 6.2.1 makes a control stream "closed at any point" an H3_CLOSED_CRITICAL_STREAM, whatever code the close has.
+     */
+    @Test fun negative_aStoppedControlStreamInThePacketOfTheCloseIsTheEnd() =
+        virtualTest {
+            QuicPair.open().useScoped { q ->
+                val (c, s) = q.connect()
+                val client = Http3Connection.client(c)
+                pass(1.seconds) // the client's streams are open and watched, and nothing of the handshake is on its way
+                val stop = byteArrayOf(0x05, 0x02, 0x43, 0xff.toByte()) // stream 2, code 0x3ff
+                val close = listOf<Byte>(0x1d, 0x41, 0x00, 0x00) // the application's, 0x100, an empty reason
+                var joined = 0
+                q.net.drop = { from, to, bytes ->
+                    // no cryptography here: the packet is its frames and a tag of zeros
+                    val at = if (from == q.server.localAddress && joined == 0) bytes.toList().windowed(4).indexOf(close) else -1
+                    if (at >= 0) {
+                        joined++
+                        q.net.deliver(from, to, bytes.copyOf(at) + stop + bytes.copyOfRange(at, bytes.size))
+                    }
+                    at >= 0
+                }
+                s.close(Http3ErrorCode.NO_ERROR, "")
+                assertNoError(c.closed.await())
+                assertEquals(1, joined)
+                assertEquals(Http3ErrorCode.CLOSED_CRITICAL_STREAM, assertIs<Http3Exception.Protocol>(client.closed.await()).h3Code)
             }
         }
 }

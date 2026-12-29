@@ -22,12 +22,13 @@ import io.kuicksilver.http3.connectUdp
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.http3Settings
 import io.kuicksilver.http3.readAllBytes
-import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.VirtualTestScope
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -51,7 +52,6 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TestTimeSource
 
 /**
  * Ending a tunnel is bounded: when the peer gives no flow-control credit for the capsules still queued, however few,
@@ -75,6 +75,7 @@ class TunnelCloseBoundTest {
             }
         }
     private val payload = ByteArray(60_000)
+    private val closeTimeout = 200.milliseconds
 
     /** One [payload] on the stream: the capsule's type and length, the Context ID, the payload. */
     private val capsuleSize = 1 + 4 + 1 + payload.size
@@ -87,19 +88,19 @@ class TunnelCloseBoundTest {
     private val backlogs = listOf(10, 20, 100)
 
     /** A tunnel with [payloads] sent by its target, whose client has read nothing, once the client or the idle timeout ended it. */
-    private suspend fun proxyTunnelEnded(
+    private suspend fun VirtualTestScope.proxyTunnelEnded(
         payloads: Int,
         idle: Boolean,
         closeTimeout: Duration,
         ended: suspend (ProxyRig, Http3Stream) -> Unit,
     ) {
         val pair = H3Pair.open(serverSettings = capsulesOnly, clientSettings = capsulesOnly, clientQuic = smallWindow)
-        ProxyRig(pair) { f -> UdpProxyConfig(targetFilter = UdpTargetFilter.AllowAll, linkMtu = 65_535, socketFactory = f) }.use { r ->
+        ProxyRig(
+            pair,
+            seams = seams,
+        ) { f -> UdpProxyConfig(targetFilter = UdpTargetFilter.AllowAll, linkMtu = 65_535, socketFactory = f) }.use { r ->
             val impl = r.proxy.impl
-            val clock = TestTimeSource()
-            impl.clock = clock // the tunnel is idle once this test says so
             impl.closeTimeout = closeTimeout
-            if (idle) impl.idleTimeoutForTest = 50.milliseconds
             r.serveAll()
             val stream =
                 pair.client.connect(
@@ -115,13 +116,7 @@ class TunnelCloseBoundTest {
                 withTimeout(10.seconds) { impl.changes.first { impl.fromTargets.load() + impl.clientBusy.load() > before } }
             }
             if (idle) {
-                // again and again: the tunnel's idle timer may start only after a first step
-                withTimeout(20.seconds) {
-                    while (r.proxy.activeTunnels.value != 0) {
-                        clock += 1.minutes
-                        delay(10.milliseconds)
-                    }
-                }
+                pass(r.proxy.config.idleTimeout) // since the last payload
             } else {
                 stream.output.flushAndClose()
             }
@@ -129,10 +124,12 @@ class TunnelCloseBoundTest {
         }
     }
 
-    private suspend fun resetOnceTheTimeoutRanOut(idle: Boolean) {
+    private suspend fun VirtualTestScope.resetOnceTheTimeoutRanOut(idle: Boolean) {
         for (n in backlogs) {
-            proxyTunnelEnded(n, idle, 200.milliseconds) { r, stream ->
+            proxyTunnelEnded(n, idle, closeTimeout) { r, stream ->
+                val from = elapsed
                 withTimeout(10.seconds) { r.proxy.activeTunnels.first { it == 0 } }
+                assertEquals(closeTimeout, elapsed - from, "$n payloads: the tunnel ended")
                 // the proxy is done with the stream, not only with the tunnel, though its client has read nothing yet
                 withTimeout(10.seconds) {
                     r.pair.server.activeRequestsForTest
@@ -144,13 +141,18 @@ class TunnelCloseBoundTest {
         }
     }
 
-    @Test fun negative_aProxyTunnelTheClientEndsIsResetWhenItsCapsulesCannotLeave() = h3Test { resetOnceTheTimeoutRanOut(idle = false) }
+    @Test fun negative_aProxyTunnelTheClientEndsIsResetWhenItsCapsulesCannotLeave() =
+        virtualTest {
+            resetOnceTheTimeoutRanOut(
+                idle = false,
+            )
+        }
 
-    @Test fun negative_anIdleProxyTunnelIsResetWhenItsCapsulesCannotLeave() = h3Test { resetOnceTheTimeoutRanOut(idle = true) }
+    @Test fun negative_anIdleProxyTunnelIsResetWhenItsCapsulesCannotLeave() = virtualTest { resetOnceTheTimeoutRanOut(idle = true) }
 
     /** Capsules that leave in time are followed by the FIN, never by a reset; the tunnel counts until then. */
     @Test fun aBacklogTheClientReadsInTimeEndsWithAFin() =
-        h3Test {
+        virtualTest {
             for (n in listOf(24, 40)) {
                 proxyTunnelEnded(n, idle = false, closeTimeout = 1.minutes) { r, stream ->
                     // a proxy slower than its target drops what its full queue cannot take
@@ -167,7 +169,7 @@ class TunnelCloseBoundTest {
 
     /** What the client's side takes in without its application reading has left the proxy, and so has the FIN behind it. */
     @Test fun aBacklogTheClientHoldsEndsWithAFin() =
-        h3Test {
+        virtualTest {
             // more than the stream's window, less than the 64 KiB of an unread body the client's HTTP/3 layer takes
             proxyTunnelEnded(1, idle = false, closeTimeout = 1.minutes) { r, stream ->
                 withTimeout(10.seconds) { r.proxy.activeTunnels.first { it == 0 } }
@@ -176,16 +178,18 @@ class TunnelCloseBoundTest {
         }
 
     @Test fun negative_aClientTunnelIsResetWhenItsCapsulesCannotLeave() =
-        h3Test {
+        virtualTest {
             for (n in backlogs) {
                 val pair = H3Pair.open(serverSettings = capsulesOnly, clientSettings = capsulesOnly, serverQuic = smallWindow)
                 pair.useScoped { p ->
                     val accepted = async { p.server.acceptRequest().acceptConnect(Http3Headers(listOf(CapsuleProtocol.Enabled))) }
-                    val tunnel: UdpTunnel = p.client.connectUdp(template, "192.0.2.50", 5000, closeTimeout = 200.milliseconds)
+                    val tunnel: UdpTunnel = p.client.connectUdp(template, "192.0.2.50", 5000, closeTimeout = closeTimeout)
                     val stream = accepted.await()
                     // more than the queue holds: the rest of the sends fail with the close
                     val sends = launch(start = CoroutineStart.UNDISPATCHED) { runCatching { repeat(n) { tunnel.send(payload) } } }
+                    val from = elapsed
                     withTimeout(10.seconds) { tunnel.close() }
+                    assertEquals(closeTimeout, elapsed - from, "$n payloads: close() returned")
                     withTimeout(10.seconds) { p.client.activeRequestsForTest.first { it == 0 } }
                     val e = assertFailsWith<Throwable>("$n payloads") { withTimeout(10.seconds) { stream.input.readAllBytes() } }
                     assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "$n payloads: $e")

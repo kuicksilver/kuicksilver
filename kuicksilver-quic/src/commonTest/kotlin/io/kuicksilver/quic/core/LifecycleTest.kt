@@ -8,6 +8,7 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
 import io.kuicksilver.native.toByteArray
+import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.ConnectionState
 import io.kuicksilver.quic.CoreFixtures
@@ -28,6 +29,7 @@ import io.kuicksilver.quic.wire.PacketType
 import io.kuicksilver.quic.wire.WireWriter
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
@@ -418,6 +420,133 @@ class LifecycleTest {
             assertTrue(p.serverEvents.last() is ConnectionEvent.Closed)
         }
     }
+
+    /**
+     * What a packet brought before the frame that ends the connection is reported before the end, whatever ends it: a loop
+     * stops reading events at the Closed one. [events] are those of [c] since the peer's stream [id] came, and its bytes are
+     * read after them.
+     */
+    private fun assertTheStreamCameBeforeTheEnd(
+        c: ConnectionCore,
+        id: Long,
+        events: List<ConnectionEvent>,
+    ) {
+        val told = events.map { it::class }
+        val both = listOf(ConnectionEvent.StreamOpened::class, ConnectionEvent.StreamReadable::class, ConnectionEvent.Closed::class)
+        assertEquals(both, told.filter { it in both })
+        assertEquals(ConnectionEvent.Closed::class, told.last())
+        val got = ByteArray(8)
+        assertEquals(3, c.takeStreamBytes(id, got, 0, 8), "what the stream brought is read after the end")
+        assertContentEquals(byteArrayOf(1, 2, 3), got.copyOf(3))
+    }
+
+    private fun confirmed(block: (CorePair) -> Unit) {
+        val p = CorePair()
+        p.use { _ ->
+            assertTrue(p.handshake())
+            assertTrue(p.runUntil { p.client.state == ConnectionState.Confirmed && p.server!!.state == ConnectionState.Confirmed })
+            block(p)
+        }
+    }
+
+    /** One packet of the client's: a STREAM frame that opens its stream 2, with three bytes and the FIN, then [end]. */
+    private fun streamAndEndInOnePacket(end: (WireWriter) -> Unit) =
+        confirmed { p ->
+            val b = PacketBuffer.allocate(128)
+            try {
+                val w = WireWriter(b, 0, 128)
+                w.u8(0x0b)
+                w.varint(2)
+                w.varint(3)
+                w.bytes(byteArrayOf(1, 2, 3), 0, 3)
+                end(w)
+                p.client.testInjectFrames += 3 to b.toByteArray(w.pos)
+            } finally {
+                b.close()
+            }
+            val before = p.serverEvents.size
+            assertTrue(p.runUntil(limit = 200.milliseconds) { p.closedReason(p.serverEvents) != null })
+            assertTheStreamCameBeforeTheEnd(p.server!!, 2, p.serverEvents.drop(before))
+        }
+
+    @Test fun negative_aStreamInThePacketOfTheCloseIsReportedBeforeIt() =
+        streamAndEndInOnePacket {
+            FrameEncoder.connectionClose(it, application = true, code = 7, frameType = 0, reason = ByteArray(0))
+        }
+
+    /** HANDSHAKE_DONE from a client is a PROTOCOL_VIOLATION: this side closes. */
+    @Test fun negative_aStreamInThePacketOfAnErrorIsReportedBeforeTheEnd() = streamAndEndInOnePacket { it.u8(0x1e) }
+
+    /** The server's stream 3 came, and [end] ends the client's connection before its events were collected. */
+    private fun streamThenEnd(end: (ConnectionCore, CorePair) -> Unit) =
+        confirmed { p ->
+            val before = p.clientEvents.size
+            val b = PacketBuffer.of(byteArrayOf(1, 2, 3))
+            try {
+                p.client.streams.onStream(3, 0, b, 0, 3, true)
+            } finally {
+                b.close()
+            }
+            end(p.client, p)
+            p.drainEvents(p.client, p.clientEvents)
+            assertTheStreamCameBeforeTheEnd(p.client, 3, p.clientEvents.drop(before))
+        }
+
+    @Test fun negative_aStreamNotCollectedYetIsReportedBeforeASilentEnd() =
+        streamThenEnd { c, _ -> c.silentClose(QuicException.ConnectionLost.NoViablePath()) }
+
+    /** A Stateless Reset with the server's token reaches the client's connection [c]. */
+    private fun statelessReset(
+        c: ConnectionCore,
+        p: CorePair,
+    ) {
+        val token = assertNotNull(c.peerResetTokenForTest(0), "the server's reset token")
+        val reset = ByteArray(40) { 0x41 }
+        token.copyInto(reset, reset.size - token.size)
+        val b = PacketBuffer.of(reset)
+        try {
+            assertTrue(c.checkStatelessReset(b, reset.size, c.remoteAddress, p.now), "a Stateless Reset with the server's token")
+        } finally {
+            b.close()
+        }
+    }
+
+    /** The client closed with code 7, then [again] ends it a second way: the first end is the one that is told, once. */
+    private fun assertTheFirstEndStands(again: (ConnectionCore, CorePair) -> Unit) =
+        confirmed { p ->
+            val c = p.client
+            val before = p.clientEvents.size
+            c.close(7, "bye", p.now)
+            p.drainEvents(c, p.clientEvents)
+            again(c, p)
+            p.drainEvents(c, p.clientEvents)
+            val told = p.clientEvents.drop(before)
+            val ends = told.filterIsInstance<ConnectionEvent.Closed>().map { it.reason }
+            assertEquals(1, ends.size, "Closed is raised once: $ends")
+            assertEquals(7L, assertIs<QuicException.ConnectionLost.ApplicationClosed>(ends.single()).code)
+            assertEquals(ends.single(), c.closedReason)
+        }
+
+    /** RFC 9000 section 10.3.1: the reset still ends the closing state at once, and nothing more is sent. */
+    @Test fun negative_aStatelessResetWhileClosingTellsNoSecondEnd() =
+        assertTheFirstEndStands { c, p ->
+            val end = c.timers.closeDeadline
+            statelessReset(c, p)
+            assertEquals(ConnectionState.Draining, c.state)
+            assertEquals(end, c.timers.closeDeadline)
+            assertEquals(0, c.poll(p.batch, p.now), "the CONNECTION_CLOSE that waited is not sent any more")
+        }
+
+    @Test fun negative_aFailureWhileClosingTellsNoSecondEnd() =
+        assertTheFirstEndStands { c, p ->
+            c.failInternal(IllegalStateException("late"), p.now)
+            assertEquals(ConnectionState.Closed, c.state)
+        }
+
+    @Test fun negative_aStreamNotCollectedYetIsReportedBeforeAStatelessReset() =
+        streamThenEnd { c, p ->
+            statelessReset(c, p)
+        }
 
     /**
      * The same for the packets coalesced behind the one that carried the CONNECTION_CLOSE (a server's Handshake packet

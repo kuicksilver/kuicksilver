@@ -1043,6 +1043,9 @@ internal class ConnectionRuntime(
                 }
 
                 is ConnectionEvent.StreamOpened -> {
+                    // seen only after the end (a flush that waited in its send while the endpoint failed): nobody can accept
+                    // it any more, and nothing would end a wrapper made now
+                    if (finished) continue
                     accepted.trySend(
                         stream(e.id).also {
                             it.noteEarly()

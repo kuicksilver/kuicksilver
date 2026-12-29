@@ -110,6 +110,12 @@ internal class MemoryNet(
     /** Datagrams it returns true for are lost (after [tap] saw them): an attacker who keeps the client's flight. */
     @Volatile var drop: ((InetSocketAddress, InetSocketAddress, ByteArray) -> Boolean)? = null
 
+    /**
+     * Set: it loses, doubles, delays and reorders the datagrams, by its seed, in place of [delay] (a
+     * [io.kuicksilver.testkit.virtualTest]'s, on its thread).
+     */
+    @Volatile var path: io.kuicksilver.testkit.SeededPath? = null
+
     fun deliver(
         from: InetSocketAddress,
         to: InetSocketAddress,
@@ -117,6 +123,7 @@ internal class MemoryNet(
     ) {
         tap?.invoke(from, to, bytes)
         if (drop?.invoke(from, to, bytes) == true) return
+        path?.let { return it.convey(to) { sockets.load()[to]?.inbox?.trySend(bytes to from) } }
         val d = delay
         // once a datagram was delayed, the line takes every later one, so none overtakes it when the delay drops to zero
         if (d == Duration.ZERO && lineStarted.load() == 0) {

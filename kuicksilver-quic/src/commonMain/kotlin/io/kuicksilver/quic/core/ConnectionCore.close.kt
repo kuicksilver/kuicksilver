@@ -111,19 +111,34 @@ private fun ConnectionCore.startClosePeriod() {
     timers.closeDeadline = now + p * 3
 }
 
+/**
+ * The connection ended for [reason]: the one [ConnectionEvent.Closed]. The stream events not collected yet go before it. They
+ * are of the packet that ended the connection, or of the application's own last calls: a stream which that packet opened is
+ * there to be accepted, and its bytes to be read, as one of the packet before. RFC 9000 section 10.2 lets open streams "be
+ * assumed to be implicitly reset" and leaves to the receiver what it does with the bytes it has.
+ *
+ * The first reason stays: a connection that ends a second way while it closes (a Stateless Reset for its CONNECTION_CLOSE, a
+ * failure while that is made) was reported already, and only its state goes on.
+ */
+private fun ConnectionCore.reportEnd(reason: QuicException.ConnectionLost) {
+    if (closedReason != null) return
+    closedReason = reason
+    streams.settleHeldUntilAnswer(false) // an answer that never comes stands for no acceptance
+    drainStreamEvents()
+    events += ConnectionEvent.Closed(reason)
+    qlog?.connectionClosed(reason, now)
+}
+
 internal fun ConnectionCore.enterClosing(reason: QuicException.ConnectionLost) {
     state = ConnectionState.Closing
-    closedReason = reason
     closeSent =
         false
     startClosePeriod()
     paths.dropAllResponses()
-    streams.settleHeldUntilAnswer(false) // an answer that never comes stands for no acceptance
-    events += ConnectionEvent.Closed(reason)
     // `now` must be the moment the closing state begins (a fresh `loop.now()`, see ConnectionRuntime.close), never a cached
     // time: tools/interop/closing-challenge.py takes this connection_closed time as proof that our client was closing before a
     // PATH_CHALLENGE arrived
-    qlog?.connectionClosed(reason, now)
+    reportEnd(reason)
 }
 
 /**
@@ -165,10 +180,7 @@ private fun ConnectionCore.canSendClose(): Boolean =
 
 /** Idle and handshake timeouts close without a CONNECTION_CLOSE (RFC 9000 section 10.1). */
 internal fun ConnectionCore.silentClose(reason: QuicException.ConnectionLost) {
-    closedReason = reason
-    streams.settleHeldUntilAnswer(false)
-    events += ConnectionEvent.Closed(reason)
-    qlog?.connectionClosed(reason, now)
+    reportEnd(reason)
     markClosed()
 }
 
@@ -266,7 +278,6 @@ internal fun ConnectionCore.peerClosed(
     // a period now
     if (!closing) startClosePeriod()
     paths.dropAllResponses()
-    streams.settleHeldUntilAnswer(false) // an answer that never comes stands for no acceptance
     // RFC 9000 section 10.2.2: a closing endpoint that receives CONNECTION_CLOSE may drain; the connection already ended with our
     // own reason, reported once
     if (closing) return
@@ -285,7 +296,7 @@ internal fun ConnectionCore.peerClosed(
         } else {
             null
         }
-    closedReason =
+    val end =
         if (application) {
             QuicException.ConnectionLost.ApplicationClosed(
                 code,
@@ -295,14 +306,13 @@ internal fun ConnectionCore.peerClosed(
         } else {
             QuicException.ConnectionLost.TransportClosed(code, frameType, reason, reasonBytes, Initiator.Peer, cause)
         }
-    events += ConnectionEvent.Closed(closedReason!!)
-    qlog?.connectionClosed(closedReason!!, now)
+    reportEnd(end)
 }
 
 /**
  * RFC 9000 section 10.3.1: a datagram from [from] that could not be processed and ends with the reset token of a peer ID we used
- * towards [from] is a Stateless Reset — the connection enters Draining with [QuicException.ConnectionLost.StatelessReset] and sends
- * nothing more. Anything else is ignored and, with [countInvalid], counted in `ConnectionStats.invalidResets`: a datagram
+ * towards [from] is a Stateless Reset — the connection enters Draining with [QuicException.ConnectionLost.StatelessReset] (one that
+ * was closing keeps the reason it had) and sends nothing more. Anything else is ignored and, with [countInvalid], counted in `ConnectionStats.invalidResets`: a datagram
  * whose first packet was not ours or did not authenticate. One led by a packet of a space whose keys we discarded is
  * checked but not counted.
  */
@@ -329,11 +339,7 @@ internal fun ConnectionCore.checkStatelessReset(
     if (state != ConnectionState.Closing) startClosePeriod()
     state = ConnectionState.Draining
     paths.dropAllResponses()
-    streams.settleHeldUntilAnswer(false) // an answer that never comes stands for no acceptance
-    val reason = QuicException.ConnectionLost.StatelessReset()
-    closedReason = reason
-    events += ConnectionEvent.Closed(reason)
-    qlog?.connectionClosed(reason, now)
+    reportEnd(QuicException.ConnectionLost.StatelessReset())
     return true
 }
 

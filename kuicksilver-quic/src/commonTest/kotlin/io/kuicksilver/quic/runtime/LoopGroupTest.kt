@@ -32,12 +32,14 @@ import io.kuicksilver.quic.QuicLbConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.api.awaitSettled
+import io.kuicksilver.quic.api.newPathValidationTimeout
 import io.kuicksilver.quic.api.quietQuic
 import io.kuicksilver.quic.api.twoLoopsWithAnAddressEach
 import io.kuicksilver.quic.endpoint.LbNullCrypto
 import io.kuicksilver.quic.endpoint.QuicLbFixtures
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.sleepForTest
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.KslQuicCrypto
 import io.kuicksilver.tls.KslUdpSocket
@@ -203,39 +205,37 @@ class LoopGroupTest {
      * so each loop drops IPv4 Initials before any state, as a single loop does.
      */
     @Test fun loopsAboveOneForwardTheFamilyWithoutDf() =
-        runBlocking {
-            withTimeout(30.seconds) {
-                val net = MemoryNetwork()
-                val server =
-                    QuicEndpoint.bind(
+        virtualTest {
+            val net = MemoryNetwork()
+            val server =
+                QuicEndpoint.bind(
+                    serverAddr,
+                    QuicEndpointConfig
+                        .Builder()
+                        .apply {
+                            server = QuicServerConfig.Builder(CoreFixtures.server()).build()
+                            runtime { crypto = NullCryptoProvider }
+                            loops = 2
+                            runtime { io = { at -> NoDfV4(net.open(at)) } }
+                        }.build(),
+                )
+            val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
+            try {
+                assertEquals(io.kuicksilver.quic.IpFamily.V4, server.noDontFragmentFamily)
+                kotlin.test.assertFails {
+                    client.connect(
                         serverAddr,
-                        QuicEndpointConfig
-                            .Builder()
-                            .apply {
-                                server = QuicServerConfig.Builder(CoreFixtures.server()).build()
-                                runtime { crypto = NullCryptoProvider }
-                                loops = 2
-                                runtime { io = { at -> NoDfV4(net.open(at)) } }
-                            }.build(),
+                        QuicClientConfig
+                            .Builder(CoreFixtures.client())
+                            .apply { quic = io.kuicksilver.quic.quicConfig { handshakeTimeout = 1.seconds } }
+                            .build(),
                     )
-                val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
-                try {
-                    assertEquals(io.kuicksilver.quic.IpFamily.V4, server.noDontFragmentFamily)
-                    kotlin.test.assertFails {
-                        client.connect(
-                            serverAddr,
-                            QuicClientConfig
-                                .Builder(CoreFixtures.client())
-                                .apply { quic = io.kuicksilver.quic.quicConfig { handshakeTimeout = 1.seconds } }
-                                .build(),
-                        )
-                    }
-                    assertEquals(0, server.stats.connectionsCreated, "no state for an IPv4 Initial")
-                    assertTrue(server.stats.datagramsDroppedStateless > 0)
-                } finally {
-                    client.close()
-                    server.close()
                 }
+                assertEquals(0, server.stats.connectionsCreated, "no state for an IPv4 Initial")
+                assertTrue(server.stats.datagramsDroppedStateless > 0)
+            } finally {
+                client.close()
+                server.close()
             }
         }
 
@@ -368,32 +368,28 @@ class LoopGroupTest {
         }
 
     @Test fun aDatagramForAnotherLoopBeforeStartupDoesNotKillTheGroup() =
-        runBlocking {
-            withTimeout(30.seconds) {
-                val net = MemoryNetwork()
-                val io0 = net.open(serverAddr)
-                val io1 = net.open(otherAddr)
-                // a short-header datagram whose connection ID names loop 1 is already waiting on loop 0's socket
-                val dgram = ByteArray(100)
-                dgram[0] = 0x40
-                dgram[1] = 0x01
-                dgram[2] = 0x01
-                io0.inbox.trySend(dgram to InetSocketAddress("10.0.0.9", 9999))
-                val group =
-                    LoopGroup.create(config, listOf(io0, io1)) {
-                        withTimeoutOrNull(500.milliseconds) { while (!io0.inbox.isEmpty) delay(5) }
-                        delay(100)
-                    } // give a loop that runs too early the time to take it
-                val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
-                try {
-                    val accepted = async { group.accept() }
-                    client.connect(serverAddr, clientConfig)
-                    withTimeout(5.seconds) { accepted.await() }
-                    Unit
-                } finally {
-                    client.close()
-                    group.close()
+        virtualTest {
+            val net = MemoryNetwork()
+            val io0 = net.open(serverAddr)
+            val io1 = net.open(otherAddr)
+            // a short-header datagram whose connection ID names loop 1 is already waiting on loop 0's socket
+            val dgram = ByteArray(100)
+            dgram[0] = 0x40
+            dgram[1] = 0x01
+            dgram[2] = 0x01
+            io0.inbox.trySend(dgram to InetSocketAddress("10.0.0.9", 9999))
+            val group =
+                LoopGroup.create(config, listOf(io0, io1)) {
+                    delay(100) // a loop that runs too early takes it now
                 }
+            val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
+            try {
+                val accepted = async { group.accept() }
+                client.connect(serverAddr, clientConfig)
+                withTimeout(5.seconds) { accepted.await() }
+            } finally {
+                client.close()
+                group.close()
             }
         }
 
@@ -440,67 +436,67 @@ class LoopGroupTest {
     }
 
     @Test fun preferredFailureOnOneLoopTakesThePreferredAddressDownGroupWide() =
-        runBlocking {
-            withTimeout(30.seconds) {
-                // the connection is loop 0's; its client's probe toward the preferred address is held back. Loop 0's preferred socket fails:
-                // the whole group stops serving the address, so loop 1's preferred socket (where the kernel hashes the probes) no longer
-                // forwards them for loop 0 to answer from its main socket (a validation the client could never use, RFC 9000 section 9.6.1).
-                // The probe fails and the connection stays on the original address
-                val net = MemoryNetwork()
-                val pref = InetSocketAddress("10.0.0.4", 4433)
-                val real = net.open(pref)
-                val twin = SharedPortTwin(real)
-                val log = CapturingLogger()
-                val group = groupWithPreferred(net, pref, real, twin, owner = 1, log = log)
+        virtualTest {
+            // the connection is loop 0's; its client's probe toward the preferred address is held back. Loop 0's preferred socket fails:
+            // the whole group stops serving the address, so loop 1's preferred socket (where the kernel hashes the probes) no longer
+            // forwards them for loop 0 to answer from its main socket (a validation the client could never use, RFC 9000 section 9.6.1).
+            // The probe fails and the connection stays on the original address
+            val net = MemoryNetwork()
+            val pref = InetSocketAddress("10.0.0.4", 4433)
+            val real = net.open(pref)
+            val twin = SharedPortTwin(real)
+            val log = CapturingLogger()
+            val group = groupWithPreferred(net, pref, real, twin, owner = 1, log = log)
 
-                val released = kotlinx.coroutines.CompletableDeferred<Unit>()
-                val probed = kotlinx.coroutines.CompletableDeferred<Unit>()
-                net.lose = { _, to, _ ->
-                    val held = !released.isCompleted && to == pref
-                    if (held) probed.complete(Unit)
-                    held
-                }
-                val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
-                try {
-                    val accepted = async { group.accept() }
-                    val c = client.connect(serverAddr, clientConfig) // loop 0's socket: the connection is loop 0's
-                    val events =
-                        kotlinx.coroutines.channels.Channel<io.kuicksilver.quic.PathEvent>(
-                            kotlinx.coroutines.channels.Channel.UNLIMITED,
-                        )
-                    val collector =
-                        launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { c.pathEvents.collect { events.send(it) } }
-                    val s = accepted.await()
-                    probed.await() // the client probes the preferred address; held back
-                    twin.failWith(io.kuicksilver.quic.SocketDefunctException("gone", 9))
-                    while (group.stats.preferredAddressFailures < 1 || !real.closed) delay(5)
-                    assertEquals(1L, group.stats.preferredAddressFailures, "one failure for the group")
-                    log.assertLogged(LogLevel.Warn, "the preferred-address socket", "no longer offering the preferred address")
-                    released.complete(Unit)
-                    val failed =
-                        withTimeout(20.seconds) {
-                            var e: io.kuicksilver.quic.PathEvent
-                            do e = events.receive() while (e !is io.kuicksilver.quic.PathEvent.Failed)
-                            e
-                        }
-                    assertEquals(pref, failed.path.remoteAddress, "the preferred probe failed, not the original path")
-                    val st = c.openBidi()
-                    st.output.writeFully(ByteArray(20_000) { 7 })
-                    st.output.flushAndClose()
-                    val got =
-                        s
-                            .acceptStream()
-                            .input
-                            .readBuffer()
-                            .readByteArray()
-                    assertEquals(20_000, got.size, "data over the original path")
-                    assertEquals(serverAddr, (c as ConnectionRuntime).core.path.remote, "still on the original address")
-                    collector.cancel()
-                    c.close()
-                } finally {
-                    client.close()
-                    group.close()
-                }
+            val released = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val probed = kotlinx.coroutines.CompletableDeferred<Unit>()
+            net.lose = { _, to, _ ->
+                val held = !released.isCompleted && to == pref
+                if (held) probed.complete(Unit)
+                held
+            }
+            val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
+            try {
+                val accepted = async { group.accept() }
+                val c = client.connect(serverAddr, clientConfig) // loop 0's socket: the connection is loop 0's
+                val events =
+                    kotlinx.coroutines.channels.Channel<io.kuicksilver.quic.PathEvent>(
+                        kotlinx.coroutines.channels.Channel.UNLIMITED,
+                    )
+                val collector =
+                    launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { c.pathEvents.collect { events.send(it) } }
+                val s = accepted.await()
+                probed.await() // the client probes the preferred address; held back
+                val probing = elapsed
+                twin.failWith(io.kuicksilver.quic.SocketDefunctException("gone", 9))
+                awaitUntil("the group to give the address up", 5.seconds) { group.stats.preferredAddressFailures >= 1 && real.closed }
+                assertEquals(1L, group.stats.preferredAddressFailures, "one failure for the group")
+                log.assertLogged(LogLevel.Warn, "the preferred-address socket", "no longer offering the preferred address")
+                released.complete(Unit)
+                val failed =
+                    withTimeout(20.seconds) {
+                        var e: io.kuicksilver.quic.PathEvent
+                        do e = events.receive() while (e !is io.kuicksilver.quic.PathEvent.Failed)
+                        e
+                    }
+                assertEquals(pref, failed.path.remoteAddress, "the preferred probe failed, not the original path")
+                assertEquals(newPathValidationTimeout, elapsed - probing, "when the probe failed")
+                val st = c.openBidi()
+                st.output.writeFully(ByteArray(20_000) { 7 })
+                st.output.flushAndClose()
+                val got =
+                    s
+                        .acceptStream()
+                        .input
+                        .readBuffer()
+                        .readByteArray()
+                assertEquals(20_000, got.size, "data over the original path")
+                assertEquals(serverAddr, (c as ConnectionRuntime).core.path.remote, "still on the original address")
+                collector.cancel()
+                c.close()
+            } finally {
+                client.close()
+                group.close()
             }
         }
 
@@ -541,79 +537,75 @@ class LoopGroupTest {
         }
 
     @Test fun movedConnectionOnAnotherLoopsPreferredSocketIsForwardedAsPreferred() =
-        runBlocking {
-            withTimeout(30.seconds) {
-                // the connection lives on loop 1; its client moves to the preferred address, which the kernel hashes onto loop 0's
-                // preferred socket: loop 0 forwards the datagrams with their socket kind, loop 1 handles them as the preferred path
-                val net = MemoryNetwork()
-                val pref = InetSocketAddress("10.0.0.4", 4433)
-                val pref0 = net.open(pref)
-                val withPreferred =
-                    QuicEndpointConfig
-                        .Builder()
-                        .apply {
-                            server =
-                                QuicServerConfig
-                                    .Builder(CoreFixtures.server())
-                                    .apply { preferredAddress = io.kuicksilver.quic.PreferredAddress(pref, null) }
-                                    .build()
-                            runtime { crypto = NullCryptoProvider }
-                            twoLoopsWithAnAddressEach()
-                        }.build()
-                val group =
-                    LoopGroup.create(
-                        withPreferred,
-                        listOf(net.open(serverAddr), net.open(otherAddr)),
-                        preferred = listOf(listOf(pref0), listOf(SharedPortTwin(pref0))),
-                    )
-                val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
-                try {
-                    val accepted = async { group.accept() }
-                    val c = client.connect(otherAddr, clientConfig) // loop 1's socket: the connection is loop 1's
-                    val s = accepted.await()
-                    while (c.paths.singleOrNull()?.let {
-                            it.remoteAddress == pref &&
-                                it.state.value == io.kuicksilver.quic.PathState.Validated
-                        } !=
-                        true
-                    ) {
-                        kotlinx.coroutines.yield()
-                    }
-                    val st = c.openBidi()
-                    st.output.writeFully(ByteArray(20_000) { 7 })
-                    st.output.flushAndClose()
-                    val got =
-                        s
-                            .acceptStream()
-                            .input
-                            .readBuffer()
-                            .readByteArray()
-                    assertEquals(20_000, got.size, "data over the forwarded preferred path")
-                    assertTrue(group.forwardedForTest(1) > 0, "loop 0 forwarded the preferred-socket datagrams to loop 1")
-                    // the server's device sleeps past the idle timeout, and the first thing loop 1 does then is to take a
-                    // forwarded packet the client sent meanwhile: it keeps the connection
-                    val after = c.openUni()
-                    s.sleepForTest(1.hours, c)
-                    after.output.writeFully(ByteArray(1) { 7 })
-                    after.output.flush()
-                    assertEquals(7, s.acceptStream().input.readByte())
-                    s.openUni()
-                    assertEquals(1, group.connectionsPerLoopForTest()[1])
-                    assertEquals(
-                        io.kuicksilver.quic.PREFERRED_SOCKET,
-                        group
-                            .loopForTest(1)
-                            .core
-                            .connections()
-                            .single()
-                            .path.socket,
-                        "handled as the preferred path",
-                    )
-                    c.close()
-                } finally {
-                    client.close()
-                    group.close()
+        virtualTest {
+            // the connection lives on loop 1; its client moves to the preferred address, which the kernel hashes onto loop 0's
+            // preferred socket: loop 0 forwards the datagrams with their socket kind, loop 1 handles them as the preferred path
+            val net = MemoryNetwork()
+            val pref = InetSocketAddress("10.0.0.4", 4433)
+            val pref0 = net.open(pref)
+            val withPreferred =
+                QuicEndpointConfig
+                    .Builder()
+                    .apply {
+                        server =
+                            QuicServerConfig
+                                .Builder(CoreFixtures.server())
+                                .apply { preferredAddress = io.kuicksilver.quic.PreferredAddress(pref, null) }
+                                .build()
+                        runtime { crypto = NullCryptoProvider }
+                        twoLoopsWithAnAddressEach()
+                    }.build()
+            val group =
+                LoopGroup.create(
+                    withPreferred,
+                    listOf(net.open(serverAddr), net.open(otherAddr)),
+                    preferred = listOf(listOf(pref0), listOf(SharedPortTwin(pref0))),
+                )
+            val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
+            try {
+                val accepted = async { group.accept() }
+                val c = client.connect(otherAddr, clientConfig) // loop 1's socket: the connection is loop 1's
+                val s = accepted.await()
+                awaitUntil("the client to be on the preferred address", 5.seconds) {
+                    val path = c.paths.singleOrNull()
+                    path?.remoteAddress == pref && path.state.value == io.kuicksilver.quic.PathState.Validated
                 }
+                val st = c.openBidi()
+                st.output.writeFully(ByteArray(20_000) { 7 })
+                st.output.flushAndClose()
+                val got =
+                    s
+                        .acceptStream()
+                        .input
+                        .readBuffer()
+                        .readByteArray()
+                assertEquals(20_000, got.size, "data over the forwarded preferred path")
+                assertTrue(group.forwardedForTest(1) > 0, "loop 0 forwarded the preferred-socket datagrams to loop 1")
+                // the server's device sleeps past the idle timeout, and the first thing loop 1 does then is to take a
+                // forwarded packet the client sent meanwhile: it keeps the connection
+                val after = c.openUni()
+                val ends = listOf(s as ConnectionRuntime, c as ConnectionRuntime)
+                awaitUntil("both ends quiet", 10.seconds) { (ends + ends).all { it.quietForTest() } }
+                s.sleepForTest(1.hours, c)
+                after.output.writeFully(ByteArray(1) { 7 })
+                after.output.flush()
+                assertEquals(7, s.acceptStream().input.readByte())
+                s.openUni()
+                assertEquals(1, group.connectionsPerLoopForTest()[1])
+                assertEquals(
+                    io.kuicksilver.quic.PREFERRED_SOCKET,
+                    group
+                        .loopForTest(1)
+                        .core
+                        .connections()
+                        .single()
+                        .path.socket,
+                    "handled as the preferred path",
+                )
+                c.close()
+            } finally {
+                client.close()
+                group.close()
             }
         }
 
@@ -1040,20 +1032,18 @@ class LoopGroupTest {
      * is refused at completion, the path in question, never only statelessly at the Initial.
      */
     @Test fun burstWithLateReadingClientsCountsEveryRefusal() =
-        runBlocking {
-            withTimeout(30.seconds) {
-                var overflows = -1L
-                val (outcomes, waiting) =
-                    burst(acceptQueue = 4, perLoop = 4, clientReceiveDelay = 100.milliseconds, releaseTogether = true) { g, _ ->
-                        overflows = (0..1).sumOf { i -> g.loopForTest(i).let { l -> withContext(l.dispatcher) { l.acceptOverflows } } }
-                    }
-                val refused = outcomes.filterIsInstance<QuicException.ConnectionLost.TransportClosed>()
-                assertEquals(4, waiting, "connections waiting for accept() across both loops")
-                assertEquals(4, refused.size, "outcomes: $outcomes")
-                assertTrue(refused.all { it.code == TransportError.CONNECTION_REFUSED }, "refusals: $refused")
-                // the path this test is about: refusals at the handshake's completion, not only stateless ones at the Initial
-                assertTrue(overflows > 0, "refusals at completion, both loops: $overflows")
-            }
+        virtualTest {
+            var overflows = -1L
+            val (outcomes, waiting) =
+                burst(acceptQueue = 4, perLoop = 4, clientReceiveDelay = 100.milliseconds, releaseTogether = true) { g, _ ->
+                    overflows = (0..1).sumOf { i -> g.loopForTest(i).let { l -> withContext(l.dispatcher) { l.acceptOverflows } } }
+                }
+            val refused = outcomes.filterIsInstance<QuicException.ConnectionLost.TransportClosed>()
+            assertEquals(4, waiting, "connections waiting for accept() across both loops")
+            assertEquals(4, refused.size, "outcomes: $outcomes")
+            assertTrue(refused.all { it.code == TransportError.CONNECTION_REFUSED }, "refusals: $refused")
+            // the path this test is about: refusals at the handshake's completion, not only stateless ones at the Initial
+            assertTrue(overflows > 0, "refusals at completion, both loops: $overflows")
         }
 
     @Test fun initialWhileTheSharedAcceptQueueIsFullIsRefusedStatelessly() =
