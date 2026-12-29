@@ -19,6 +19,8 @@ import io.kuicksilver.quic.TestCerts
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.quic.sniSelectedFor
+import io.kuicksilver.testkit.beforeNextLook
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.ClientHelloInfo
 import io.kuicksilver.tls.EarlyDataState
@@ -275,8 +277,8 @@ class QuicSniApiTest {
      * cancellation and answers later has its selection closed, so the context built for its identity is freed (and no
      * handshake goes on with it).
      */
-    @Test fun negative_aHandshakeThatEndsWhileItsSelectorRunsLeavesNothing(): Unit =
-        runBlocking {
+    @Test fun negative_aHandshakeThatEndsWhileItsSelectorRunsLeavesNothing() =
+        virtualTest {
             val cancelled = CompletableDeferred<Unit>()
             val stubbornAsked = CompletableDeferred<Unit>()
             val stubborn = CompletableDeferred<Unit>()
@@ -302,29 +304,27 @@ class QuicSniApiTest {
             val crypto = SelectionsSeen()
             val shortHandshake = quicConfig { handshakeTimeout = 1.seconds }
             ApiPair.open(crypto = crypto, serverTls = tls, serverQuic = shortHandshake).use { p ->
-                withTimeout(30.seconds) {
-                    assertFailsWith<QuicException.ConnectionLost> {
-                        p.client.connect(p.server.localAddress, clientConfig("server.test", handshake = 2.seconds))
-                    }
-                    cancelled.await()
-                    val late =
-                        async {
-                            runCatching {
-                                p.client.connect(
-                                    p.server.localAddress,
-                                    clientConfig("proxy.internal", handshake = 2.seconds),
-                                )
-                            }
-                        }
-                    stubbornAsked.await()
-                    assertTrue(late.await().isFailure, "the handshake ended before its selector answered")
-                    stubborn.complete(Unit)
-                    val selection = crypto.made.receive() // built after the end of its connection
-                    assertTrue(selection.serverName == "proxy.internal")
-                    // the runtime closes it on the loop: wait for that, never sleep (a leak never gets there: the timeout fails)
-                    while (!selection.isConsumed) yield()
-                    assertTrue(crypto.made.tryReceive().isFailure, "no other selection was made")
+                assertFailsWith<QuicException.ConnectionLost> {
+                    p.client.connect(p.server.localAddress, clientConfig("server.test", handshake = 2.seconds))
                 }
+                withTimeout(2.seconds) { cancelled.await() }
+                val late =
+                    async {
+                        runCatching {
+                            p.client.connect(
+                                p.server.localAddress,
+                                clientConfig("proxy.internal", handshake = 2.seconds),
+                            )
+                        }
+                    }
+                stubbornAsked.await()
+                assertTrue(late.await().isFailure, "the handshake ended before its selector answered")
+                stubborn.complete(Unit)
+                val selection = withTimeout(2.seconds) { crypto.made.receive() } // built after the end of its connection
+                assertTrue(selection.serverName == "proxy.internal")
+                // the runtime closes it on the loop: wait for that, never sleep (a leak never gets there)
+                awaitUntil("the selection to be closed", 1.seconds) { selection.isConsumed }
+                assertTrue(crypto.made.tryReceive().isFailure, "no other selection was made")
             }
         }
 
@@ -360,7 +360,7 @@ class QuicSniApiTest {
             val first = p.client.connect(p.server.localAddress, clientConfig(name, EarlyDataState.Allowed))
             assertEquals("one!", first.echo("one"))
             val sessions = (p.client as EndpointLoop).sessions
-            while (sessions.size() == 0) yield() // the ticket arrives after the handshake
+            while (sessions.size() == 0) beforeNextLook() // the ticket arrives after the handshake
             first.close()
             served.await()
         }
@@ -425,8 +425,8 @@ class QuicSniApiTest {
      * handshake times out first. The early stream fails with the connection, the selection made afterwards is closed, and the
      * endpoint serves the next client.
      */
-    @Test fun negative_zeroRttConnectionLostWhileTheSelectorRuns(): Unit =
-        runBlocking {
+    @Test fun negative_zeroRttConnectionLostWhileTheSelectorRuns() =
+        virtualTest {
             val calls = AtomicInt(0)
             val gate = CompletableDeferred<Unit>()
             val tls =
@@ -443,27 +443,25 @@ class QuicSniApiTest {
                     serverEarlyData = true,
                     serverQuic = quicConfig { handshakeTimeout = 1.seconds },
                 ).use { p ->
-                    withTimeout(30.seconds) {
-                        ticketFrom(p, "server.test")
-                        crypto.made.receive()
-                        val second =
-                            p.client.connectEarly(
-                                p.server.localAddress,
-                                clientConfig("server.test", EarlyDataState.Allowed, 2.seconds),
-                            )
-                        val s = second.openBidi()
-                        s.output.writeFully("early".encodeToByteArray())
-                        s.output.flushAndClose()
-                        assertFailsWith<QuicException.ConnectionLost> { second.awaitHandshake() }
-                        gate.complete(Unit)
-                        val late = crypto.made.receive()
-                        while (!late.isConsumed) yield() // closed on the loop: wait for it, never sleep
-                        val served = async { p.server.accept().serveEcho() }
-                        val third = p.client.connect(p.server.localAddress, clientConfig("server.test"))
-                        assertEquals("three!", third.echo("three"))
-                        served.await()
-                        third.close()
-                    }
+                    ticketFrom(p, "server.test")
+                    crypto.made.receive()
+                    val second =
+                        p.client.connectEarly(
+                            p.server.localAddress,
+                            clientConfig("server.test", EarlyDataState.Allowed, 2.seconds),
+                        )
+                    val s = second.openBidi()
+                    s.output.writeFully("early".encodeToByteArray())
+                    s.output.flushAndClose()
+                    assertFailsWith<QuicException.ConnectionLost> { second.awaitHandshake() }
+                    gate.complete(Unit)
+                    val late = withTimeout(2.seconds) { crypto.made.receive() }
+                    awaitUntil("the selection to be closed", 1.seconds) { late.isConsumed } // on the loop
+                    val served = async { p.server.accept().serveEcho() }
+                    val third = p.client.connect(p.server.localAddress, clientConfig("server.test"))
+                    assertEquals("three!", third.echo("three"))
+                    served.await()
+                    third.close()
                 }
         }
 

@@ -184,7 +184,6 @@ poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NetworkMigra
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PathInfoTest.kt	4
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PathMtuRefusedTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PreferredSocketRefusalTest.kt	3
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicSniApiTest.kt	3
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ResumptionDeadlineTest.kt	2
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/SocketLostDuringMigrationTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/SocketLostTest.kt	3
