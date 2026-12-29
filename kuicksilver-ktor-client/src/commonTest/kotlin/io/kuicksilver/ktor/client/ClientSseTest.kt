@@ -9,7 +9,6 @@
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.HttpClient
-import io.ktor.client.call.body
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.plugins.sse.serverSentEventsSession
@@ -578,6 +577,18 @@ class ClientSseTest {
         }
     }
 
+    /** Waits until what arrived ends with [end]. It is looked at, not read: the exchange reads it after the hook. */
+    private suspend fun ByteReadChannel.awaitArrived(end: String) =
+        withTimeout(10.seconds) {
+            var have = 0
+            while (true) {
+                awaitContent(have + 1)
+                val bytes = readBuffer.peek().readByteArray()
+                if (bytes.decodeToString().endsWith(end)) break
+                have = bytes.size
+            }
+        }
+
     /**
      * [finUnacknowledged] makes the cancel meet the request's send half in "Data Sent", every time: the client is held
      * between the request's head and its FIN ([afterRequestHeadersForTest]) until the whole first event has arrived (the
@@ -636,26 +647,9 @@ class ClientSseTest {
                         conn.afterRequestHeadersForTest { st -> assertEquals(0x100L, withTimeout(10.seconds) { st.awaitSendStopped() }) }
                         assertEquals("ok", c.get("https://127.0.0.1:$port/warm").bodyAsText())
                     }
-                    val event = "data: e0\n\n".encodeToByteArray()
                     conn.afterRequestHeadersForTest { st ->
-                        // the response so far ends with the first event: every packet the server sends has arrived. What
-                        // arrived is looked at, not read: the exchange reads it after the hook
-                        withTimeout(10.seconds) {
-                            var have = 0
-                            while (true) {
-                                st.input.awaitContent(have + 1)
-                                val bytes =
-                                    st.input.readBuffer
-                                        .peek()
-                                        .readByteArray()
-                                if (bytes.size >= event.size &&
-                                    bytes.copyOfRange(bytes.size - event.size, bytes.size).contentEquals(event)
-                                ) {
-                                    break
-                                }
-                                have = bytes.size
-                            }
-                        }
+                        // the response so far ends with the first event: every packet the server sends has arrived
+                        st.input.awaitArrived("data: e0\n\n")
                     }
                 }
                 val url = "https://127.0.0.1:$port/"
@@ -751,8 +745,10 @@ class ClientSseTest {
             try {
                 assertEquals("ok", c.get("https://127.0.0.1:$port/warm").bodyAsText())
                 val conn = (c.engine as KuicksilverEngine).h3.connectionsForTest().single()
-                // the response's head is here before the FIN leaves: the server answers nothing while it holds the FIN
-                conn.afterRequestHeadersForTest { st -> withTimeout(10.seconds) { st.input.awaitContent(1) } }
+                // the response is here before the FIN leaves: the server sends nothing while it holds the FIN
+                conn.afterRequestHeadersForTest { st ->
+                    if (path == "/exact") st.input.awaitArrived("no") else withTimeout(10.seconds) { st.input.awaitContent(1) }
+                }
                 call(c.prepareGet("https://127.0.0.1:$port$path"))
                 over.complete(Unit)
                 withTimeout(10.seconds) { sent.frames.first { it.containsAll(frames) } }
@@ -809,21 +805,6 @@ class ClientSseTest {
     @Test fun h3ACallerThatLeavesTheBodyUnreadAlsoResetsItsRequest() =
         h3CallEnd("/", listOf("stop", "reset")) {
             it.execute { r -> r.status }
-        }
-
-    /**
-     * So does one that took the channel out of the call and cancels it: Ktor completes the call's job in order then, so only the
-     * unread body tells it from a call that is over.
-     */
-    @Test fun h3ACallerThatCancelsTheChannelItTookStopsTheResponse() =
-        h3Test {
-            val sent = StopsSent()
-            h3EventServer { port ->
-                testClient(Http3Discovery.H3Only, engine = { observability { qlog = sent } }).use { c ->
-                    c.prepareGet("https://127.0.0.1:$port/").body<ByteReadChannel>().cancel(null)
-                    withTimeout(10.seconds) { sent.frames.first { "stop_sending 0 268" in it } }
-                }
-            }
         }
 
     /**

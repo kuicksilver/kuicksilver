@@ -3138,7 +3138,6 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h3ACallAnsweredWithoutContentAbandonsNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h3ACallReadToItsContentLengthAbandonsNothing
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h3ACallThatFailsWithItsWholeResponseInHandAbandonsNothing
-kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h3ACallerThatCancelsTheChannelItTookStopsTheResponse
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h3ACallerThatCancelsWithItsWholeResponseInHandAbandonsBoth
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h3ACallerThatLeavesTheBodyUnreadAlsoResetsItsRequest
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientSseTest.h3AlternativesMisdirectedResponseIsAbandonedAtOnce

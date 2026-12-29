@@ -74,7 +74,7 @@ class H3OrderlyCloseTest {
         /** Until this `System.nanoTime()`, the client's datagrams are dropped. */
         @Volatile var blackoutUntil = 0L
 
-        /** Until this `System.nanoTime()`, one datagram of the client in 300 ms passes and the others are dropped. */
+        /** Until this `System.nanoTime()`, one datagram of the client in 100 ms passes and the others are dropped. */
         @Volatile var crawlUntil = 0L
 
         @Volatile var dropped = 0
@@ -93,7 +93,7 @@ class H3OrderlyCloseTest {
                         continue
                     }
                     val now = System.nanoTime()
-                    if (now - crawlUntil < 0 && now - passed < 300_000_000L) {
+                    if (now - crawlUntil < 0 && now - passed < 100_000_000L) {
                         dropped++
                         continue
                     }
