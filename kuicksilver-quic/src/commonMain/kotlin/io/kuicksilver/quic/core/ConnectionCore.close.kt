@@ -116,8 +116,13 @@ private fun ConnectionCore.startClosePeriod() {
  * are of the packet that ended the connection, or of the application's own last calls: a stream which that packet opened is
  * there to be accepted, and its bytes to be read, as one of the packet before. RFC 9000 section 10.2 lets open streams "be
  * assumed to be implicitly reset" and leaves to the receiver what it does with the bytes it has.
+ *
+ * The first reason stays: a connection that ends a second way while it closes (a Stateless Reset for its CONNECTION_CLOSE, a
+ * failure while that is made) was reported already, and only its state goes on.
  */
 private fun ConnectionCore.reportEnd(reason: QuicException.ConnectionLost) {
+    if (closedReason != null) return
+    closedReason = reason
     streams.settleHeldUntilAnswer(false) // an answer that never comes stands for no acceptance
     drainStreamEvents()
     events += ConnectionEvent.Closed(reason)
@@ -126,7 +131,6 @@ private fun ConnectionCore.reportEnd(reason: QuicException.ConnectionLost) {
 
 internal fun ConnectionCore.enterClosing(reason: QuicException.ConnectionLost) {
     state = ConnectionState.Closing
-    closedReason = reason
     closeSent =
         false
     startClosePeriod()
@@ -176,7 +180,6 @@ private fun ConnectionCore.canSendClose(): Boolean =
 
 /** Idle and handshake timeouts close without a CONNECTION_CLOSE (RFC 9000 section 10.1). */
 internal fun ConnectionCore.silentClose(reason: QuicException.ConnectionLost) {
-    closedReason = reason
     reportEnd(reason)
     markClosed()
 }
@@ -303,14 +306,13 @@ internal fun ConnectionCore.peerClosed(
         } else {
             QuicException.ConnectionLost.TransportClosed(code, frameType, reason, reasonBytes, Initiator.Peer, cause)
         }
-    closedReason = end
     reportEnd(end)
 }
 
 /**
  * RFC 9000 section 10.3.1: a datagram from [from] that could not be processed and ends with the reset token of a peer ID we used
- * towards [from] is a Stateless Reset — the connection enters Draining with [QuicException.ConnectionLost.StatelessReset] and sends
- * nothing more. Anything else is ignored and, with [countInvalid], counted in `ConnectionStats.invalidResets`: a datagram
+ * towards [from] is a Stateless Reset — the connection enters Draining with [QuicException.ConnectionLost.StatelessReset] (one that
+ * was closing keeps the reason it had) and sends nothing more. Anything else is ignored and, with [countInvalid], counted in `ConnectionStats.invalidResets`: a datagram
  * whose first packet was not ours or did not authenticate. One led by a packet of a space whose keys we discarded is
  * checked but not counted.
  */
@@ -337,9 +339,7 @@ internal fun ConnectionCore.checkStatelessReset(
     if (state != ConnectionState.Closing) startClosePeriod()
     state = ConnectionState.Draining
     paths.dropAllResponses()
-    val reason = QuicException.ConnectionLost.StatelessReset()
-    closedReason = reason
-    reportEnd(reason)
+    reportEnd(QuicException.ConnectionLost.StatelessReset())
     return true
 }
 

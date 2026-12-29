@@ -1,11 +1,11 @@
 diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.close.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.close.kt
-index 60145b79d..7c9c89f41 100644
+index 2718172f9..121282a5d 100644
 --- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.close.kt
 +++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.close.kt
-@@ -118,7 +118,6 @@ private fun ConnectionCore.startClosePeriod() {
-  * assumed to be implicitly reset" and leaves to the receiver what it does with the bytes it has.
-  */
+@@ -123,7 +123,6 @@ private fun ConnectionCore.startClosePeriod() {
  private fun ConnectionCore.reportEnd(reason: QuicException.ConnectionLost) {
+     if (closedReason != null) return
+     closedReason = reason
 -    streams.settleHeldUntilAnswer(false) // an answer that never comes stands for no acceptance
      drainStreamEvents()
      events += ConnectionEvent.Closed(reason)

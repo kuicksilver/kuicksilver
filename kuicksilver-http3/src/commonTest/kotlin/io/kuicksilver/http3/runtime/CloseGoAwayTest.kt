@@ -8,6 +8,7 @@ import io.kuicksilver.http3.H3Fixtures
 import io.kuicksilver.http3.H3Pair
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
+import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.QuicPair
 import io.kuicksilver.http3.frame.ControlFrames
 import io.kuicksilver.http3.frame.FrameType
@@ -310,5 +311,34 @@ class CloseGoAwayTest {
             pass(1.seconds)
             val left = LeakRegistry.openSince(mark).map { it.kind }
             assertTrue("quic.stream" !in left, "a stream nothing ends any more: $left")
+        }
+
+    /**
+     * A STOP_SENDING on the client's control stream in front of the CONNECTION_CLOSE, in one packet: the stop came first, and RFC
+     * 9114 section 6.2.1 makes a control stream "closed at any point" an H3_CLOSED_CRITICAL_STREAM, whatever code the close has.
+     */
+    @Test fun negative_aStoppedControlStreamInThePacketOfTheCloseIsTheEnd() =
+        virtualTest {
+            QuicPair.open().useScoped { q ->
+                val (c, s) = q.connect()
+                val client = Http3Connection.client(c)
+                pass(1.seconds) // the client's streams are open and watched, and nothing of the handshake is on its way
+                val stop = byteArrayOf(0x05, 0x02, 0x43, 0xff.toByte()) // stream 2, code 0x3ff
+                val close = listOf<Byte>(0x1d, 0x41, 0x00, 0x00) // the application's, 0x100, an empty reason
+                var joined = 0
+                q.net.drop = { from, to, bytes ->
+                    // no cryptography here: the packet is its frames and a tag of zeros
+                    val at = if (from == q.server.localAddress && joined == 0) bytes.toList().windowed(4).indexOf(close) else -1
+                    if (at >= 0) {
+                        joined++
+                        q.net.deliver(from, to, bytes.copyOf(at) + stop + bytes.copyOfRange(at, bytes.size))
+                    }
+                    at >= 0
+                }
+                s.close(Http3ErrorCode.NO_ERROR, "")
+                assertNoError(c.closed.await())
+                assertEquals(1, joined)
+                assertEquals(Http3ErrorCode.CLOSED_CRITICAL_STREAM, assertIs<Http3Exception.Protocol>(client.closed.await()).h3Code)
+            }
         }
 }

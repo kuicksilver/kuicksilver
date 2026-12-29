@@ -989,6 +989,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.ne
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aControlStreamFirstSeenInTheCloseIsNotLeftBehind
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aServersCloseTellsWhichRequestsItTook
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aServersCloseWithoutWaitingTellsItToo
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aStoppedControlStreamInThePacketOfTheCloseIsTheEnd
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_anEndpointsCloseTellsEveryConnection
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_theClientLearnsWhatTheServerTook
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.ConnectGapTest.negative_connectAnswered300IsRejected
@@ -7432,6 +7433,8 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.keepAlive
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.keepAliveWithoutLocalIdleTimeoutKeepsPeerAlive
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.memoryCeilingIsSumOfCeilings
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.memoryCeilingSaturatesAtTheCeilings
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.negative_aFailureWhileClosingTellsNoSecondEnd
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.negative_aStatelessResetWhileClosingTellsNoSecondEnd
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.negative_aStreamInThePacketOfAnErrorIsReportedBeforeTheEnd
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.negative_aStreamInThePacketOfTheCloseIsReportedBeforeIt
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.negative_aStreamNotCollectedYetIsReportedBeforeASilentEnd

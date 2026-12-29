@@ -495,17 +495,57 @@ class LifecycleTest {
     @Test fun negative_aStreamNotCollectedYetIsReportedBeforeASilentEnd() =
         streamThenEnd { c, _ -> c.silentClose(QuicException.ConnectionLost.NoViablePath()) }
 
+    /** A Stateless Reset with the server's token reaches the client's connection [c]. */
+    private fun statelessReset(
+        c: ConnectionCore,
+        p: CorePair,
+    ) {
+        val token = assertNotNull(c.peerResetTokenForTest(0), "the server's reset token")
+        val reset = ByteArray(40) { 0x41 }
+        token.copyInto(reset, reset.size - token.size)
+        val b = PacketBuffer.of(reset)
+        try {
+            assertTrue(c.checkStatelessReset(b, reset.size, c.remoteAddress, p.now), "a Stateless Reset with the server's token")
+        } finally {
+            b.close()
+        }
+    }
+
+    /** The client closed with code 7, then [again] ends it a second way: the first end is the one that is told, once. */
+    private fun assertTheFirstEndStands(again: (ConnectionCore, CorePair) -> Unit) =
+        confirmed { p ->
+            val c = p.client
+            val before = p.clientEvents.size
+            c.close(7, "bye", p.now)
+            p.drainEvents(c, p.clientEvents)
+            again(c, p)
+            p.drainEvents(c, p.clientEvents)
+            val told = p.clientEvents.drop(before)
+            val ends = told.filterIsInstance<ConnectionEvent.Closed>().map { it.reason }
+            assertEquals(1, ends.size, "Closed is raised once: $ends")
+            assertEquals(7L, assertIs<QuicException.ConnectionLost.ApplicationClosed>(ends.single()).code)
+            assertEquals(ends.single(), c.closedReason)
+        }
+
+    /** RFC 9000 section 10.3.1: the reset still ends the closing state at once, and nothing more is sent. */
+    @Test fun negative_aStatelessResetWhileClosingTellsNoSecondEnd() =
+        assertTheFirstEndStands { c, p ->
+            val end = c.timers.closeDeadline
+            statelessReset(c, p)
+            assertEquals(ConnectionState.Draining, c.state)
+            assertEquals(end, c.timers.closeDeadline)
+            assertEquals(0, c.poll(p.batch, p.now), "the CONNECTION_CLOSE that waited is not sent any more")
+        }
+
+    @Test fun negative_aFailureWhileClosingTellsNoSecondEnd() =
+        assertTheFirstEndStands { c, p ->
+            c.failInternal(IllegalStateException("late"), p.now)
+            assertEquals(ConnectionState.Closed, c.state)
+        }
+
     @Test fun negative_aStreamNotCollectedYetIsReportedBeforeAStatelessReset() =
         streamThenEnd { c, p ->
-            val token = assertNotNull(c.peerResetTokenForTest(0), "the server's reset token")
-            val reset = ByteArray(40) { 0x41 }
-            token.copyInto(reset, reset.size - token.size)
-            val b = PacketBuffer.of(reset)
-            try {
-                assertTrue(c.checkStatelessReset(b, reset.size, c.remoteAddress, p.now), "a Stateless Reset with the server's token")
-            } finally {
-                b.close()
-            }
+            statelessReset(c, p)
         }
 
     /**

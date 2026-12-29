@@ -4568,6 +4568,18 @@
        ]
       },
       {
+       "name": "LifecycleTest.negative_aStatelessResetWhileClosingTellsNoSecondEnd",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"
+       ]
+      },
+      {
+       "name": "LifecycleTest.negative_aFailureWhileClosingTellsNoSecondEnd",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"
+       ]
+      },
+      {
        "name": "LifecycleTest.drainingAfterClosingKeepsTheClosingEndTime",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"

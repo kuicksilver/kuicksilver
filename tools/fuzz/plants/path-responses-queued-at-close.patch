@@ -1,8 +1,8 @@
 diff --git a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.close.kt b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.close.kt
-index 60145b79d..b0cbeeeb3 100644
+index 2718172f9..a6ce352a8 100644
 --- a/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.close.kt
 +++ b/kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ConnectionCore.close.kt
-@@ -130,7 +130,6 @@ internal fun ConnectionCore.enterClosing(reason: QuicException.ConnectionLost) {
+@@ -134,7 +134,6 @@ internal fun ConnectionCore.enterClosing(reason: QuicException.ConnectionLost) {
      closeSent =
          false
      startClosePeriod()
@@ -10,7 +10,7 @@ index 60145b79d..b0cbeeeb3 100644
      // `now` must be the moment the closing state begins (a fresh `loop.now()`, see ConnectionRuntime.close), never a cached
      // time: tools/interop/closing-challenge.py takes this connection_closed time as proof that our client was closing before a
      // PATH_CHALLENGE arrived
-@@ -274,7 +273,6 @@ internal fun ConnectionCore.peerClosed(
+@@ -277,7 +276,6 @@ internal fun ConnectionCore.peerClosed(
      // case, the draining state ends when the closing state would have ended"; only a connection that was not closing starts
      // a period now
      if (!closing) startClosePeriod()
@@ -18,11 +18,11 @@ index 60145b79d..b0cbeeeb3 100644
      // RFC 9000 section 10.2.2: a closing endpoint that receives CONNECTION_CLOSE may drain; the connection already ended with our
      // own reason, reported once
      if (closing) return
-@@ -336,7 +334,6 @@ internal fun ConnectionCore.checkStatelessReset(
+@@ -338,7 +336,6 @@ internal fun ConnectionCore.checkStatelessReset(
      // analogy with section 10.2.2's draining after closing
      if (state != ConnectionState.Closing) startClosePeriod()
      state = ConnectionState.Draining
 -    paths.dropAllResponses()
-     val reason = QuicException.ConnectionLost.StatelessReset()
-     closedReason = reason
-     reportEnd(reason)
+     reportEnd(QuicException.ConnectionLost.StatelessReset())
+     return true
+ }

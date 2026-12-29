@@ -284,9 +284,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Android 7.0 and 7.1, a debug build: a GC abort ("Tried to mark 0xebadde09") under the read loop of an HTTP/2 connection. It
   is a fault of that Android version's runtime, seen once in the device tests; its likely cause, calls in that loop, is
   out of it. By the audit in `docs/spec/art7-deopt-loops.md` a release build has no such place there.
-- QUIC: a stream that the peer opens in the very packet of its CONNECTION_CLOSE is accepted, and its bytes are read, like a
-  stream of the packet before. Until now `acceptStream` failed with the connection's error, and an event loop of your own on
-  `ConnectionCore` got the stream's events after `ConnectionEvent.Closed`, where it may have stopped reading them.
+- QUIC: a stream that the peer opens in the datagram that ends the connection is accepted, and its bytes are read, like a stream of
+  the datagram before: in the packet of the CONNECTION_CLOSE, in one that ends in an error, or in a packet handled together with
+  such a one. Until now `acceptStream` failed with the connection's error, and an event loop of your own on `ConnectionCore` got
+  the stream's events after `ConnectionEvent.Closed`, where it may have stopped reading them.
+- QUIC, sans-IO core: `ConnectionEvent.Closed` is raised once, as documented. A connection that was closing raised a second one, with
+  another reason, when a Stateless Reset came or an internal failure met it.
 - HTTP/3: what a tunnel's peer sent right before it closed the connection, without a FIN, is delivered. When the bytes came
   together with the CONNECTION_CLOSE they were dropped: a WebTransport session ended with code 0 instead of the peer's
   `WT_CLOSE_SESSION`, and a WebSocket over HTTP/3 lost the Close frame. A reader of a CONNECT stream (WebSocket, WebTransport,
