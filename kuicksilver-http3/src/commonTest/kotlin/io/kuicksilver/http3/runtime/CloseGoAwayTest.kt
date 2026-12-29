@@ -15,9 +15,11 @@ import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.withHttp3Endpoints
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.native.LeakRegistry
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -34,6 +36,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * RFC 9114 section 3.3: "When either endpoint chooses to close the HTTP/3 connection, the terminating endpoint SHOULD first
@@ -280,5 +284,31 @@ class CloseGoAwayTest {
                 assertTrue(bytes.size > 100_000)
                 assertEquals(0, bytes.drop(64).count { it != 0.toByte() }, "a frame inside a frame")
             }
+        }
+
+    /**
+     * The packet with the server's control stream is lost and the server stops: the GOAWAY in the packet of the close is the
+     * first the client sees of that stream. It is no stream the client could read, and it is over with the connection.
+     */
+    @Test fun negative_aControlStreamFirstSeenInTheCloseIsNotLeftBehind() =
+        virtualTest {
+            val mark = LeakRegistry.mark()
+            QuicPair.open().useScoped { q ->
+                val (c, s) = q.connect()
+                // the handshake is over on both sides: what is lost from here on is the start of HTTP/3
+                pass(1.seconds)
+                q.net.drop = { from, _, _ -> from == q.server.localAddress }
+                val starting = async { Http3Connection.client(c) }
+                val server = Http3Connection.server(s)
+                val client = starting.await()
+                server.awaitControlOpen()
+                q.net.drop = null
+                q.server.shutdown(Duration.ZERO, Http3ErrorCode.NO_ERROR, "stop")
+                assertNoError(c.closed.await())
+                client.close()
+            }
+            pass(1.seconds)
+            val left = LeakRegistry.openSince(mark).map { it.kind }
+            assertTrue("quic.stream" !in left, "a stream nothing ends any more: $left")
         }
 }

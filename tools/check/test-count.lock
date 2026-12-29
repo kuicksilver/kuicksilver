@@ -986,6 +986,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.ne
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aCloseNeverWaitsForCreditNorCutsAFrame
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aCloseTwiceTellsItOnce
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aCloseWhoseCallerIsCancelledStillTellsIt
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aControlStreamFirstSeenInTheCloseIsNotLeftBehind
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aServersCloseTellsWhichRequestsItTook
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_aServersCloseWithoutWaitingTellsItToo
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.CloseGoAwayTest.negative_anEndpointsCloseTellsEveryConnection
@@ -6948,6 +6949,9 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StalledStreamTest.aTinyS
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StalledStreamTest.aWakeUpBeforeTheWriterWaitsIsKept
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StalledStreamTest.negative_manyStalledStreamsDoNotStallTheOthers
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StalledStreamTest.negative_oneStalledStreamDoesNotStallTheOthers
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamAtCloseTest.aStreamOpenedBeforeTheCloseIsStillAcceptedAndRead
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamAtCloseTest.negative_aStreamOpenedInThePacketOfTheCloseIsAcceptedAndReadToo
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamAtCloseTest.negative_aStreamSeenOnlyAfterTheEndIsNotTaken
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamBridgeTest.cancelledFlushLosesNoBytes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamBridgeTest.cancelledReaderSendsStopSendingConnectionSurvives
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.api.StreamBridgeTest.concurrentClosesShareAPacket
@@ -7428,6 +7432,10 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.keepAlive
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.keepAliveWithoutLocalIdleTimeoutKeepsPeerAlive
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.memoryCeilingIsSumOfCeilings
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.memoryCeilingSaturatesAtTheCeilings
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.negative_aStreamInThePacketOfAnErrorIsReportedBeforeTheEnd
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.negative_aStreamInThePacketOfTheCloseIsReportedBeforeIt
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.negative_aStreamNotCollectedYetIsReportedBeforeASilentEnd
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.negative_aStreamNotCollectedYetIsReportedBeforeAStatelessReset
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.negative_closingConnectionProcessesOnlyConnectionClose
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.negative_framesBehindTheClosingFrameAreNotApplied
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.LifecycleTest.negative_noPingBeforeTheHandshakeCompleted
