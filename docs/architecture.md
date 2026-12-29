@@ -229,6 +229,7 @@ one time and measures by another. Two traps have a check that is a help, not a p
 
 It also has the bytes for tests that look for corrupted data: `SourcedBytes` computes each byte from a connection, a stream
 and an offset, and its check says of a wrong byte whose it is and from which offset, or that it is nobody's.
+`forEachSeed` and `withSeed` name the seed a failure came with; `-Pkuicksilver.test.seed=<n>` runs that one again.
 
 ### `kuicksilver-interop`, `kuicksilver-bench`, `samples/`
 

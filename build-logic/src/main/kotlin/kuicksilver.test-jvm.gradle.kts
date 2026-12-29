@@ -38,3 +38,13 @@ tasks.withType<AbstractTestTask>().configureEach {
         showStackTraces = true
     }
 }
+
+// -Pkuicksilver.test.seed=<n>: the seeded tests (forEachSeed, withSeed in kuicksilver-testkit) run that seed only, the one a
+// failure named
+providers.gradleProperty("kuicksilver.test.seed").orNull?.let { seed ->
+    tasks.withType<Test>().configureEach { systemProperty("kuicksilver.test.seed", seed) }
+    tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest>().configureEach {
+        environment("KSL_TEST_SEED", seed)
+        inputs.property("seed", seed)
+    }
+}

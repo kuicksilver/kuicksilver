@@ -6,3 +6,4 @@ virtual kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/AddressLookup
 virtual kuicksilver-testkit/src/commonTest/kotlin/io/kuicksilver/testkit/VirtualTestTest.kt | 2 | the stray coroutines the harness is to report
 virtual kuicksilver-testkit/src/jvmTest/kotlin/io/kuicksilver/testkit/StrayThreadTest.kt | 1 | the stray coroutine the harness is to report
 poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TlsConnectionTest.kt | 1 | closeNotifySent is a plain property, set by the statement after the one whose octets the peer has just read: there is no event to wait for
+clock kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/data/MixedDataTest.kt | 1 | how long the long form runs, which only a run by hand asks for

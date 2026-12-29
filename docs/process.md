@@ -620,6 +620,9 @@ These run by hand on the maintainer's machine; each has a computed verdict, not 
   warm-up, every countable resource returns to its idle baseline after the load stops, every native object is gone
   once the servers stopped and their identities closed, and unexpected failures stay under 0.5% ([CONTRIBUTING.md, Tests](../CONTRIBUTING.md#tests), "Soak and churn"). Before a release: 24 to 72 hours.
   For 0.2.1 these were a 24-hour Kotlin/Native soak and a 37-hour JVM soak ([roadmap.md](roadmap.md)).
+- **Whose bytes.** `MixedDataTest` (`kuicksilver-ktor-client`, JVM) sends bytes that say whose they are over HTTP/1.1, HTTP/2,
+  HTTP/3 and WebTransport at once, with resets, cancels and closes in the middle of writes, and looks at every byte that
+  arrives. Its short form is an ordinary test; `-Pkuicksilver.mixedData.minutes=<m>` runs the long one.
 - **Fuzzing campaigns.** [`tools/fuzz/campaign.sh`](../tools/fuzz/campaign.sh) fuzzes every Jazzer target (TLS, QUIC,
   HTTP/3, QPACK, HTTP/2, HPACK, HTTP/1.1, WebSocket, HTTPS records, and stateful fuzzers of QUIC and HTTP/2 connections; `campaign.sh list`) and the libFuzzer harness of the `ksl` C parsing
   code, resumably and in slices, locally and in the weekly hosted run (stage 6); the grown corpora are minimized into

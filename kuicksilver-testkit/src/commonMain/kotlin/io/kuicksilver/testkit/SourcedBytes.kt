@@ -148,13 +148,10 @@ public class SourcedCheck(
         if (received != size) throw CorruptDataError("$expected: it ended after $received bytes, and $size were written")
     }
 
-    private fun fail(): Nothing =
-        throw CorruptDataError(
-            "$expected offset $received: ${verdict()} Got ${hex(
-                seen,
-                seenCount,
-            )}, not ${hex(expected.bytes(received, seenCount), seenCount)}",
-        )
+    private fun fail(): Nothing {
+        val right = expected.bytes(received, seenCount)
+        throw CorruptDataError("$expected offset $received: ${verdict()} Got ${hex(seen, seenCount)}, not ${hex(right, seenCount)}")
+    }
 
     private fun verdict(): String {
         // the first whole cell of anyone's but the stream's own in its place
@@ -172,22 +169,12 @@ public class SourcedCheck(
             val from = begins + first - (at - before)
             val lead = if (first == 0) "" else "$first bytes ${ofNobody(first)}, then "
             val run = "${end - first}${if (end == seenCount) " or more" else ""} bytes"
-            return if (cell.own()) {
-                "$lead$run of its own from offset $from, ${shift(
-                    from - received - first,
-                )}."
-            } else {
-                "$lead$run of $source from offset $from."
-            }
+            val whose = if (cell.own()) "its own" else "$source"
+            return "$lead$run of $whose from offset $from" + (if (cell.own()) ", ${shift(from - received - first)}." else ".")
         }
         shiftOfAFew()?.let { return it }
-        return if (seenCount <
-            SourcedBytes.ENOUGH
-        ) {
-            "$seenCount bytes at its end, too few to say whose."
-        } else {
-            "$seenCount or more bytes ${ofNobody(seenCount)}."
-        }
+        if (seenCount < SourcedBytes.ENOUGH) return "$seenCount bytes at its end, too few to say whose."
+        return "$seenCount or more bytes ${ofNobody(seenCount)}."
     }
 
     private fun ByteSource.own() = connection == expected.connection && stream == expected.stream
@@ -283,7 +270,7 @@ private class Cell(
 }
 
 /** The finalizer of MurmurHash3: every bit of the result depends on every bit of [x]. */
-internal fun mix(x: Long): Long {
+public fun mix(x: Long): Long {
     var h = x
     h = (h xor (h ushr 33)) * -0xae502812aa7333L
     h = (h xor (h ushr 33)) * -0x3b314601e57a13adL

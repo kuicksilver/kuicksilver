@@ -4253,6 +4253,8 @@ kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTes
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.selectorGetsAWebSocketsResourceName
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.SystemProxyJvmTest.systemResolverFollowsDefaultProxySelector
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.ZeroRttGuideSamplesTest.clientCheckSeesZeroRtt
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.data.MixedDataTest.everyByteThatArrivesIsItsStreams
+kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.data.MixedDataTest.everyByteThatArrivesIsItsStreamsForLong
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.CampaignTableTest.aCorpusInputNamedByTheSha1OfItsBytesPasses
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.CampaignTableTest.aWellFormedTablePasses
 kuicksilver-ktor-client/src/jvmTest	io.kuicksilver.ktor.client.fuzz.CampaignTableTest.negative_aCorpusInputWhoseBytesChangedUnderItsNameFails
@@ -9547,6 +9549,7 @@ kuicksilver-testing/src/jvmTest	io.kuicksilver.testing.LateTimerScenarioTest.aLa
 kuicksilver-testing/src/jvmTest	io.kuicksilver.testing.LateTimerScenarioTest.aPauseLeavesNoLargerBurstThanTheInitialWindow
 kuicksilver-testing/src/jvmTest	io.kuicksilver.testing.LateTimerScenarioTest.aSteadyWriterPacedBurstByBurstDoesNotGrowTheWindow
 kuicksilver-testing/src/jvmTest	io.kuicksilver.testing.LateTimerScenarioTest.bbrDoesNotDecayWithLateTimers
+kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SeedsTest.negative_aFailureNamesItsSeed
 kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SourcedBytesTest.anyRunOfEnoughBytesIsRead
 kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SourcedBytesTest.negative_aBufferOfAnotherStreamNamesItAndTheOffset
 kuicksilver-testkit/src/commonTest	io.kuicksilver.testkit.SourcedBytesTest.negative_aChunkDoubledOrDroppedIsCaught

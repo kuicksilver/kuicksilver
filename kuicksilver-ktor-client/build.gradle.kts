@@ -224,6 +224,11 @@ tasks.withType<Test>().configureEach {
     providers.gradleProperty("kuicksilver.liveEch").orNull?.let { systemProperty("kuicksilver.liveEch", it) }
 }
 
+// MixedDataTest (jvmTest): -Pkuicksilver.mixedData.minutes=<m> runs its long form for m minutes
+tasks.withType<Test>().configureEach {
+    providers.gradleProperty("kuicksilver.mixedData.minutes").orNull?.let { systemProperty("kuicksilver.mixedData.minutes", it) }
+}
+
 // The public HTTP/3 check (.github/workflows/public-h3.yml, weekly; docs/how-we-verify.md, "Public HTTP/3 servers"): PublicH3Main
 // (jvmTest) against public deployments over the network, never part of `check` or `jvmTest` (its verdict logic is unit-tested
 // there, PublicH3VerdictsTest). Writes summary.md, results.json and the qlog traces of failed checks to build/public-h3 (or
