@@ -24,7 +24,9 @@ milliseconds) is an upper bound `<` on what it waits for, a latency the test ass
 fails it, or, where the test expects the timeout (`assertFailsWith<TimeoutCancellationException>`), passes it without the
 event having had its time. From 2 s on it bounds a wait and is no measurement. Not a site: a timeout that only makes a
 timeout (`withTimeout(1) { awaitCancellation() }`), and one on virtual time, which is one in a function that calls
-`runTest` and names no `Dispatchers.`, or in a function of `TestScope` (a receiver or a parameter).
+`runTest` and names no `Dispatchers.`, in the block of a call of `virtualTest` (or of what an import alias calls it) that
+names none, or in a function of `TestScope` or `VirtualTestScope` (a receiver or a parameter). A `steppedTest` is on real
+time itself.
 A table row is a site too, in a file that reads a real clock: a call `Row("<id>", ...)` whose named argument `within`
 holds duration literals (`within = listOf(null, 1500.milliseconds)`: each an upper bound `<` on a call's time) or
 `atLeast` one (a lower bound `>=`); its function is `row <id>`, the row's first argument, and a row with both is a
@@ -41,8 +43,8 @@ out. Not seen: a comparison written as `compareTo` (`took.compareTo(x) < 0`), a 
 bound checked otherwise than by an assertion or `withTimeout` (`if (took > x) fail()`; `withTimeoutOrNull`, whose
 result the test looks at in its own way: an expected null is no latency; a request timeout of a client followed by a look
 at what completed), a timeout whose time is a parameter or a constant of another file, a timeout on virtual time in a
-helper that neither calls `runTest` nor names `TestScope` (it is taken for a real one: justify it), a clock read through
-a helper of another file.
+helper that neither calls `runTest` or `virtualTest` nor names their scopes, a block handed on to `virtualTest` included
+(it is taken for a real one: justify it), a clock read through a helper of another file.
 Usage: wall-bounds.py [root]   (exit 1 on any finding)
 """
 import os
@@ -71,6 +73,8 @@ TIMEOUT = re.compile(r"(?<![\w$])withTimeout\s*\(")
 ONLY_TIMES_OUT = re.compile(r"\s*\{\s*(?:kotlinx\.coroutines\.)?awaitCancellation\s*\(\s*\)\s*\}")
 MILLIS = re.compile(r"\s*(?:\w+\s*=\s*)?([0-9][0-9_]*)L?\s*$")
 CONSTANT = re.compile(r"(?<![\w$.])([A-Z][A-Z0-9_]*)\b(?!\s*[.(])")
+DISPATCHERS = re.compile(r"\bDispatchers\s*\.")
+VIRTUAL_ALIAS = re.compile(r"^[ \t]*import[ \t]+[\w.]+\.virtualTest[ \t]+as[ \t]+(\w+)", re.M)
 WAIT_FROM_MS = 2000  # a timeout from here on bounds a wait; below it, it asserts a latency
 BOUND = re.compile(r"^(<=|>=|<|>)\s*([0-9]+(?:\.[0-9]+)?)(ms|s|min)$")
 DURATION = re.compile(r"^([0-9]+(?:\.[0-9]+)?)(ms|s|min)$")
@@ -111,8 +115,16 @@ def first_argument(code, start, end):
     return code[start:end]
 
 
-def on_virtual_time(code, bodies, pos):
-    """Whether the function around pos runs its timeouts on a test scheduler (see the module's text)."""
+def virtual_blocks(code):
+    """[(start, end)] of the blocks of virtualTest that name no real dispatcher."""
+    names = {"virtualTest"} | {m.group(1) for m in VIRTUAL_ALIAS.finditer(code)}
+    return [(a, b) for a, b in ks.call_blocks(code, names) if not DISPATCHERS.search(code, a, b)]
+
+
+def on_virtual_time(code, bodies, virtual, pos):
+    """Whether the code at pos runs its timeouts on a test scheduler (see the module's text). virtual: virtual_blocks()."""
+    if any(a < pos < b for a, b in virtual):
+        return True
     inner = None
     for name, start, end in bodies:
         if start <= pos < end and (inner is None or start >= inner[1]):
@@ -121,15 +133,15 @@ def on_virtual_time(code, bodies, pos):
         return False
     _, start, end = inner
     signature = code[code.rfind("fun", 0, start):start]
-    if re.search(r"\bTestScope\b", signature):
+    if re.search(r"\b(?:Virtual)?TestScope\b", signature):
         return True
     body = code[start:end]
-    return bool(re.search(r"\brunTest\b", body)) and not re.search(r"\bDispatchers\s*\.", body)
+    return bool(re.search(r"\brunTest\b", body)) and not DISPATCHERS.search(body)
 
 
 def timeout_sites(code, bodies, consts):
     """[(line, function, "<", bound ms, False)] of the timeouts below WAIT_FROM_MS on a real clock."""
-    out = []
+    out, virtual = [], virtual_blocks(code)
     for m in TIMEOUT.finditer(code):
         end = ks._skip_group(code, m.end() - 1)
         arg = first_argument(code, m.end(), end - 1)
@@ -138,7 +150,7 @@ def timeout_sites(code, bodies, consts):
         if plain:
             bounds.append(float(plain.group(1).replace("_", "")))
         bounds += [consts[c.group(1)] for c in CONSTANT.finditer(arg) if c.group(1) in consts]
-        if not any(ms < WAIT_FROM_MS for ms in bounds) or on_virtual_time(code, bodies, m.start()):
+        if not any(ms < WAIT_FROM_MS for ms in bounds) or on_virtual_time(code, bodies, virtual, m.start()):
             continue
         if ONLY_TIMES_OUT.match(code, end):
             continue

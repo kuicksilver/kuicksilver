@@ -447,6 +447,22 @@ def _last_call(code, i):
         i += d.end()
 
 
+def call_blocks(code, names):
+    """(start, end) of the last lambda of every call of one of names."""
+    out = []
+    for m in re.finditer(r"(?<![\w.])(" + "|".join(map(re.escape, sorted(names))) + r")\b\s*(?=[({])", code):
+        if re.search(r"\bfun\s+(?:<[^>]*>\s*)?$", code[max(0, m.start() - 80):m.start()]):
+            continue
+        i = m.end()
+        if code[i] == "(":
+            i = _skip_group(code, i)
+            while i < len(code) and code[i] in " \t":
+                i += 1
+        if i < len(code) and code[i] == "{":
+            out.append((i, _skip_group(code, i)))
+    return out
+
+
 def function_bodies(code):
     """(name, start, end) of the body of every function declaration in code: the block, or the expression of an
     expression body (to the end of its line, or of the brackets opened on it, and of the chain lines that follow)."""

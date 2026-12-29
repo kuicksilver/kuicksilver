@@ -307,7 +307,7 @@ class QuicSniApiTest {
                 assertFailsWith<QuicException.ConnectionLost> {
                     p.client.connect(p.server.localAddress, clientConfig("server.test", handshake = 2.seconds))
                 }
-                withTimeout(2.seconds) { cancelled.await() }
+                withTimeout(1.seconds) { cancelled.await() }
                 val late =
                     async {
                         runCatching {
@@ -320,7 +320,7 @@ class QuicSniApiTest {
                 stubbornAsked.await()
                 assertTrue(late.await().isFailure, "the handshake ended before its selector answered")
                 stubborn.complete(Unit)
-                val selection = withTimeout(2.seconds) { crypto.made.receive() } // built after the end of its connection
+                val selection = withTimeout(1.seconds) { crypto.made.receive() } // built after the end of its connection
                 assertTrue(selection.serverName == "proxy.internal")
                 // the runtime closes it on the loop: wait for that, never sleep (a leak never gets there)
                 awaitUntil("the selection to be closed", 1.seconds) { selection.isConsumed }
@@ -455,7 +455,7 @@ class QuicSniApiTest {
                     s.output.flushAndClose()
                     assertFailsWith<QuicException.ConnectionLost> { second.awaitHandshake() }
                     gate.complete(Unit)
-                    val late = withTimeout(2.seconds) { crypto.made.receive() }
+                    val late = withTimeout(1.seconds) { crypto.made.receive() }
                     awaitUntil("the selection to be closed", 1.seconds) { late.isConsumed } // on the loop
                     val served = async { p.server.accept().serveEcho() }
                     val third = p.client.connect(p.server.localAddress, clientConfig("server.test"))

@@ -100,22 +100,6 @@ def polls(code):
     return out + [m.start() for m in re.finditer(rf"\bdo\s*(?:{YIELD}|\{{\s*{YIELD}\s*\}})\s*while\b", code)]
 
 
-def blocks(code, names):
-    """(start, end) of the last lambda of every call of one of names."""
-    out = []
-    for m in re.finditer(r"(?<![\w.])(" + "|".join(map(re.escape, sorted(names))) + r")\b\s*(?=[({])", code):
-        if re.search(r"\bfun\s+(?:<[^>]*>\s*)?$", code[max(0, m.start() - 80):m.start()]):
-            continue
-        i = m.end()
-        if code[i] == "(":
-            i = ks._skip_group(code, i)
-            while i < len(code) and code[i] in " \t":
-                i += 1
-        if i < len(code) and code[i] == "{":
-            out.append((i, ks._skip_group(code, i)))
-    return out
-
-
 def virtual(files):
     """{path: positions} of what may not be inside a virtual test. files: {path: code} of the test sources."""
     sets = {}
@@ -135,14 +119,14 @@ def virtual(files):
                     head = code[code.rfind("\n", 0, head_at) + 1:start]
                     if name in names or "->" not in head or name in ts.NOT_HELPERS:
                         continue
-                    if any(start <= a < end for a, _ in blocks(code, names)):
+                    if any(start <= a < end for a, _ in ks.call_blocks(code, names)):
                         (own[f] if re.search(r"\bprivate\b", head) else shared).add(name)
                         grown = True
             if not grown:
                 break
         for f in members:
             code = files[f]
-            inside = blocks(code, shared | own[f])
+            inside = ks.call_blocks(code, shared | own[f])
             inside += [(s, e) for _, s, e in bodies[f] if re.search(r"\bVirtualTestScope\s*\.\s*\w+\s*\($", code[:code.find("(", code.rfind("fun", 0, s)) + 1][-120:])]
             hits = {m.start() for m in IN_VIRTUAL.finditer(code) if any(a < m.start() < b for a, b in inside)}
             hits |= set(half_given(code))
