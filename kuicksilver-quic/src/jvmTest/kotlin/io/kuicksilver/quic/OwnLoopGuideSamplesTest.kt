@@ -93,6 +93,9 @@ class OwnLoopGuideSamplesTest {
         /** A client loop runs it for each datagram, before the core sees it. */
         var onReceive: () -> Unit = {}
 
+        /** A server loop runs it for each connection whose handshake completed. */
+        var onConnected: () -> Unit = {}
+
         /** A server loop runs it for each request that was read to its end. */
         var onRequest: () -> Unit = {}
 
@@ -359,6 +362,10 @@ class OwnLoopGuideSamplesTest {
                                     finished.clear()
                                 }
 
+                                is ConnectionEvent.HandshakeCompleted -> {
+                                    onConnected()
+                                }
+
                                 else -> {}
                             }
                         }
@@ -445,6 +452,9 @@ class OwnLoopGuideSamplesTest {
 
     @Test fun aServerThatStopsEndsItsConnections() {
         Loop().use { s ->
+            // until then the client is told no reason of the application's (RFC 9000 section 10.2.3)
+            val connected = CountDownLatch(1)
+            s.onConnected = connected::countDown
             val serving = threads.submit<Int> { s.server(CoreFixtures.server()) }
             Loop().use { c ->
                 // a store that never answers keeps this client connected: the server's stop is what ends it
@@ -465,6 +475,7 @@ class OwnLoopGuideSamplesTest {
                 val client = threads.submit<Outcome> { c.client(s.address, CoreFixtures.client(trust = TrustConfig.Tofu(store))) }
                 try {
                     assertTrue(entered.await(30, TimeUnit.SECONDS))
+                    assertTrue(connected.await(30, TimeUnit.SECONDS))
                     s.stop()
                     assertEquals(0, serving.within())
                     val o = client.within()
