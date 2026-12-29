@@ -681,7 +681,7 @@ class ClientH3StallTest {
                     val engine = engineOf(c)
                     val conn = engine.h3.connectionsForTest().single()
                     val arrived = CompletableDeferred<Unit>()
-                    engine.h3.receivedForTest = { arrived.complete(Unit) }
+                    engine.h3.receivedForTest = { if (it == "/full") arrived.complete(Unit) }
                     c.prepareGet("${url}full").execute { r ->
                         assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
                         val ch = r.bodyAsChannel()
@@ -1070,7 +1070,7 @@ class ClientH3StallTest {
                     val engine = engineOf(c)
                     val conn = engine.h3.connectionsForTest().single()
                     val arrived = CompletableDeferred<Unit>()
-                    engine.h3.receivedForTest = { arrived.complete(Unit) }
+                    engine.h3.receivedForTest = { if (it == "/big") arrived.complete(Unit) }
                     c.prepareGet("${url}big").execute { r ->
                         assertEquals(HttpProtocolVersion.HTTP_3_0, r.version)
                         val ch = r.bodyAsChannel()

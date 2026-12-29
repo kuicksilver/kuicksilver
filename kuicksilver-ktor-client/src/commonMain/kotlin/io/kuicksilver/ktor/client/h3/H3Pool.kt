@@ -1013,7 +1013,7 @@ internal class H3Pool(
     internal var stalledForTest: ((Http3Connection) -> Unit)? = null
 
     /** A watched exchange's whole response arrived (tests). */
-    internal var receivedForTest: (() -> Unit)? = null
+    internal var receivedForTest: ((path: String) -> Unit)? = null
 
     /** Test hook: an exchange's socket timeout expired, before its request is cancelled (and its stream reset). */
     internal var socketTimeoutForTest: (() -> Unit)? = null
@@ -4338,7 +4338,7 @@ internal class H3Pool(
         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
         response.bodyReceived?.invokeOnCompletion { cause ->
             watch?.end(completed = cause == null)
-            if (watch != null) receivedForTest?.invoke()
+            if (watch != null) receivedForTest?.invoke(data.url.encodedPath)
         }
         return finish(conn, data, callContext, response, requestTime, watch)
     }
@@ -4502,6 +4502,8 @@ internal class H3Pool(
             // the call is over: an unread rest of the body is abandoned (STOP_SENDING); a reader still waiting sees why
             // (the request timeout, the caller's exception), not the stream's cancellation (found by the vendored contract)
             if (cause != null) response.body.cancel(keptCause(cause)) // as the HTTP/1.1 body: closed with the call's own cancellation
+            // a whole exchange also when its FIN is still on its way: the call's end, next, ends the watch as one that is not
+            if (inOrder) watch?.end(completed = true)
             if (inOrder) response.release(requestDrainStall) else response.cancel()
             // the request no longer keeps this response through the abandon it was given (set below)
             data.attributes.remove(AbandonResponseKey)
