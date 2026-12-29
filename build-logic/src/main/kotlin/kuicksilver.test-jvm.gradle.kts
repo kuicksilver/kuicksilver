@@ -45,6 +45,8 @@ providers.gradleProperty("kuicksilver.test.seed").orNull?.let { seed ->
     tasks.withType<Test>().configureEach { systemProperty("kuicksilver.test.seed", seed) }
     tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest>().configureEach {
         environment("KSL_TEST_SEED", seed)
+        // the variables an executable on a simulator gets, without the prefix
+        if (this is org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest) environment("SIMCTL_CHILD_KSL_TEST_SEED", seed)
         inputs.property("seed", seed)
     }
 }
