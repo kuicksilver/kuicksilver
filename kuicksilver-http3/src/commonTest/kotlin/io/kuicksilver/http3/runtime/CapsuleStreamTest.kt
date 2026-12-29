@@ -66,6 +66,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import io.kuicksilver.testkit.virtualTest as inVirtualTime
 
 private const val WT_TYPE = 0x2843L
 
@@ -582,10 +583,10 @@ class CapsuleStreamTest {
      * capsule longer than its window, close() waits, and the caller's bound and reset end the stream.
      */
     @Test fun negative_closeWaitsForTheFinToLeave() =
-        h3Test {
+        inVirtualTime {
             withRawClient { _, st, s ->
                 s.send(Capsule(WT_TYPE, ByteArray(5000)))
-                assertNull(withTimeoutOrNull(100.milliseconds) { s.close() }, "close() returned with its capsule unsent")
+                assertNull(withTimeoutOrNull(10.seconds) { s.close() }, "close() returned with its capsule unsent")
                 val closing = async(start = CoroutineStart.UNDISPATCHED) { runCatching { s.close() } }
                 s.stream.reset(Http3ErrorCode.CONNECT_ERROR)
                 assertTrue(withTimeout(5.seconds) { closing.await() }.isFailure, "the capsule was not written")
@@ -730,7 +731,7 @@ class CapsuleStreamTest {
      * stream took its last byte, and whatever the writer asks of the stream next fails.
      */
     @Test fun closeSucceedsWhenTheStopFollowsTheLastByteAtOnce() =
-        h3Test {
+        inVirtualTime {
             H3Pair.open(serverSettings = connectOn).useScoped { p ->
                 val capsule = Capsule(WT_TYPE, ByteArray(5))
                 closedWhenStoppedAfter(p, writes = 2, capsule).getOrThrow()
@@ -740,7 +741,7 @@ class CapsuleStreamTest {
 
     /** A stop in the middle of a frame, or between two, leaves capsules unwritten: `close()` fails with the peer's code. */
     @Test fun negative_closeFailsWhenTheStopCameInTheMiddleOfAPiece() =
-        h3Test {
+        inVirtualTime {
             H3Pair.open(serverSettings = connectOn).useScoped { p ->
                 val capsule = Capsule(WT_TYPE, ByteArray(5))
                 for ((writes, count) in listOf(0 to 1, 1 to 1, 2 to 2, 3 to 2)) {
@@ -787,7 +788,7 @@ class CapsuleStreamTest {
 
     /** A connection lost with the queue unwritten: `close()` ends with the connection's error, it does not wait. */
     @Test fun negative_closeFailsWhenTheConnectionIsLostWithTheQueueUnwritten() =
-        h3Test {
+        inVirtualTime {
             val little = quicConfig { flowControl { maxSendBuffer = 64 * 1024 } }
             H3Pair.open(serverSettings = connectOn, clientQuic = little).useScoped { p ->
                 launch { p.server.acceptRequest().acceptConnect() } // reads nothing

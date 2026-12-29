@@ -1208,6 +1208,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.HeaderLimitsTest.a
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.HeaderLimitsTest.aLateButWholeResponseIsNoSlowHead
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.HeaderLimitsTest.aRejectedHeadIsCancelledBeforeTheAbortRuns
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.HeaderLimitsTest.aWebTransportStreamWithItsHeaderInTimeOutlivesTheDeadline
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.HeaderLimitsTest.halfReadHeadsAboveTheBudgetNeverWaitOnEachOther
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.HeaderLimitsTest.headsAboveTheBudgetTogetherAllComplete
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.HeaderLimitsTest.nearLimitHeadsInParallelAllComplete
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.HeaderLimitsTest.negative_aStalledTypeIsNeverStoppedWhileItMayBeACriticalStream

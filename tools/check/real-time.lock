@@ -184,7 +184,6 @@ poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NetworkMigra
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PathInfoTest.kt	4
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PathMtuRefusedTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/PreferredSocketRefusalTest.kt	3
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicSniApiTest.kt	3
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ResumptionDeadlineTest.kt	2
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/SocketLostDuringMigrationTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/SocketLostTest.kt	3
@@ -194,7 +193,7 @@ poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamsBlock
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ZeroRttApiTest.kt	11
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/DispatchedGroupTest.kt	2
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/FailingSocketCloseTest.kt	5
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt	8
+poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt	7
 poll kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/GuideSamplesTest.kt	1
 poll kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/KslDatagramIoTest.kt	1
 poll kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/MultiLoopTest.kt	1

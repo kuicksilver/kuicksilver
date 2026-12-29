@@ -22,6 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.DatagramChannel
 import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
@@ -78,14 +79,22 @@ class OwnLoopGuideSamplesTest {
         /** Moves this loop's clock ahead of the real one. */
         @Volatile private var ahead = 0L
 
-        /** Set: the loop takes no datagram on until it opened, and then all that arrived meanwhile in one round. */
-        @Volatile var gate: CountDownLatch? = null
+        /** Set: the round goes on until the loop took as many datagrams, since its start, as this says once it is known. */
+        @Volatile var roundEndsAt: CompletableFuture<Int>? = null
+
+        /** The datagrams this loop sent and took: a socket hands them over some time after the send returned. */
+        private var taken = 0
+        var sent = 0
+            private set
 
         /** A client loop runs it before its request. */
         var first: (ConnectionCore) -> Unit = {}
 
         /** A client loop runs it for each datagram, before the core sees it. */
         var onReceive: () -> Unit = {}
+
+        /** A server loop runs it for each connection whose handshake completed. */
+        var onConnected: () -> Unit = {}
 
         /** A server loop runs it for each request that was read to its end. */
         var onRequest: () -> Unit = {}
@@ -123,6 +132,7 @@ class OwnLoopGuideSamplesTest {
             to: InetSocketAddress,
         ) {
             channel.send(ByteBuffer.wrap(buffer.toByteArray(length)), java.net.InetSocketAddress("127.0.0.1", to.port))
+            sent++
         }
 
         fun receiveOrWaitUntil(deadline: TimeMark): Received? {
@@ -142,18 +152,24 @@ class OwnLoopGuideSamplesTest {
             return received(from)
         }
 
-        /** With a [gate]: the next of the datagrams that came until it opened. */
+        /** With [roundEndsAt]: the next datagram of the round. */
         fun receiveMore(): Received? {
-            val g = gate ?: return null
-            assertTrue(g.await(30, TimeUnit.SECONDS))
+            val all = roundEndsAt?.get(30, TimeUnit.SECONDS) ?: return null
+            if (taken == all) {
+                roundEndsAt = null
+                return null
+            }
             last?.close()
             last = null
-            receive()?.let { return received(it) }
-            gate = null
-            return null
+            while (true) {
+                receive()?.let { return received(it) }
+                check(selector.select(30_000) > 0) { "took $taken of the round's $all datagrams" }
+                selector.selectedKeys().clear()
+            }
         }
 
         private fun received(from: java.net.InetSocketAddress): Received {
+            taken++
             bytes.flip()
             val copy = ByteArray(bytes.remaining()).also { bytes.get(it) }
             return Received(PacketBuffer.of(copy).also { last = it }, copy.size, InetSocketAddress(from.hostString, from.port))
@@ -346,6 +362,10 @@ class OwnLoopGuideSamplesTest {
                                     finished.clear()
                                 }
 
+                                is ConnectionEvent.HandshakeCompleted -> {
+                                    onConnected()
+                                }
+
                                 else -> {}
                             }
                         }
@@ -432,6 +452,9 @@ class OwnLoopGuideSamplesTest {
 
     @Test fun aServerThatStopsEndsItsConnections() {
         Loop().use { s ->
+            // until then the client is told no reason of the application's (RFC 9000 section 10.2.3)
+            val connected = CountDownLatch(1)
+            s.onConnected = connected::countDown
             val serving = threads.submit<Int> { s.server(CoreFixtures.server()) }
             Loop().use { c ->
                 // a store that never answers keeps this client connected: the server's stop is what ends it
@@ -452,6 +475,7 @@ class OwnLoopGuideSamplesTest {
                 val client = threads.submit<Outcome> { c.client(s.address, CoreFixtures.client(trust = TrustConfig.Tofu(store))) }
                 try {
                     assertTrue(entered.await(30, TimeUnit.SECONDS))
+                    assertTrue(connected.await(30, TimeUnit.SECONDS))
                     s.stop()
                     assertEquals(0, serving.within())
                     val o = client.within()
@@ -505,18 +529,22 @@ class OwnLoopGuideSamplesTest {
             }
         }
 
-    /** The request and what takes it back reach the server in one round: its first event is there, and the stream cannot be answered. */
+    /**
+     * The request and what takes it back reach the server in one round: its first event is there, and the stream cannot be answered.
+     * The round is over when the server took all the client sent it: a datagram comes some time after its send returned, and one
+     * that takes back a request already answered comes too late, rightly.
+     */
     @Test fun negative_aRequestTakenBackInTheSameRoundIsNotAnswered() {
         for (stop in listOf(true, false)) {
             negativeOneClientThenAnother { server, client, core ->
-                val gate = CountDownLatch(1)
-                server.gate = gate
+                val all = CompletableFuture<Int>()
+                server.roundEndsAt = all
                 val id = core.openStream(bidi = true)
                 core.writeStream(id, one, 0, 1, fin = stop)
                 client.flush(core)
                 if (stop) core.stopSending(id, 7) else core.resetStream(id, 7)
                 client.flush(core)
-                gate.countDown()
+                all.complete(client.sent)
             }
         }
     }

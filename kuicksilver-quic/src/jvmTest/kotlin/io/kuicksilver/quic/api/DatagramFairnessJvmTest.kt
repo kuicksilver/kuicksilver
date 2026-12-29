@@ -9,8 +9,12 @@ import io.kuicksilver.quic.DatagramPolicy
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.trySendDatagram
+import io.kuicksilver.testkit.virtualTest
+import io.kuicksilver.tls.RuntimeSeams
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -23,10 +27,11 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * One group's datagram flood, from another thread as fast as `trySendDatagram` returns, does not take another group's
+ * One group's datagram flood, as fast as `trySendDatagram` returns, does not take another group's
  * datagrams (draft-ietf-webtrans-http3-16 sections 3.4 and 8, unchanged in -17 per the project's notes): group 2 sends 50
  * datagrams 20 ms apart while group 1 floods, and nearly all of them leave the client. Before, the bounded DROP_OLDEST
  * command channel in front of the fair queue let the flood push group 2's commands out: 3 of 50 arrived (review 4 of
@@ -40,10 +45,13 @@ import kotlin.time.Duration.Companion.seconds
  * 2's last send (group 2's queued datagrams compete with it for that long, a queue and an admission's worth three times
  * over), then the client sends until nothing is buffered. A blackout leaves the client's congestion window full of lost
  * packets, so after it nothing leaves before the next PTO probe, and the probe timeout doubles with every probe lost (RFC
- * 9002 section 6.2.1): after a blackout of a few seconds on a slow machine the next probe can come seconds after the path
- * returned. A fixed wait after the blackout ended before that probe and counted group 2 as starved (CI run 10, apple:
- * "group 2 kept 0 of the 3 it keeps alone"); [negative_aBlackoutEndingJustAfterAProbeLeavesTheOtherGroupItsShare] forces
- * that order.
+ * 9002 section 6.2.1). A fixed wait after the blackout ended before that probe and counted group 2 as starved (CI run 10,
+ * apple: "group 2 kept 0 of the 3 it keeps alone"); [negative_aBlackoutEndingJustAfterAProbeLeavesTheOtherGroupItsShare]
+ * forces that order.
+ *
+ * One run floods from another thread, on the real clock: the hand-over from any thread to the loop is what it tests. The runs with
+ * a blackout are about the queue while nothing can leave, and wait for probes: they run in virtual time, where the flood
+ * offers [BURST] datagrams, more than queue and admission hold, every millisecond.
  */
 class DatagramFairnessJvmTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -80,12 +88,13 @@ class DatagramFairnessJvmTest {
      * sends after that (a PTO probe: its congestion window is full of lost packets), so the next probe is a doubled probe
      * timeout away when the path returns.
      */
-    private fun run(
+    private suspend fun run(
         flood: Boolean,
         blackout: Boolean,
         relightAfterAProbe: Boolean = false,
     ): Outcome =
-        runBlocking {
+        coroutineScope {
+            val virtual = currentCoroutineContext()[RuntimeSeams] != null
             ApiPair.open().use { p ->
                 val (c, s) = p.connect()
                 val rt = c as ConnectionRuntime
@@ -117,19 +126,35 @@ class DatagramFairnessJvmTest {
                     }
                 }
                 val stop = AtomicBoolean(false)
+
+                fun offer(
+                    run: ByteArray,
+                    group: Long,
+                ) = c.trySendDatagram(run, DatagramPolicy.DropOldest, StreamPriority.Default, group)
                 val floodJob =
-                    if (flood) {
-                        launch(Dispatchers.Default) {
-                            while (!stop.get()) c.trySendDatagram(runA, DatagramPolicy.DropOldest, StreamPriority.Default, 1L)
+                    when {
+                        !flood -> {
+                            null
                         }
-                    } else {
-                        null
+
+                        virtual -> {
+                            launch {
+                                while (!stop.get()) {
+                                    repeat(BURST) { offer(runA, 1L) }
+                                    delay(1.milliseconds)
+                                }
+                            }
+                        }
+
+                        else -> {
+                            launch(Dispatchers.Default) { while (!stop.get()) offer(runA, 1L) }
+                        }
                     }
                 repeat(50) {
-                    c.trySendDatagram(runB, DatagramPolicy.DropOldest, StreamPriority.Default, 2L)
-                    delay(20) // a paced sender against a flood: the real loop and the real clock are what is tested
+                    offer(runB, 2L)
+                    delay(20) // a paced sender against a flood; on the real clock where the flood is another thread's
                 }
-                // the flood never suspends: a timeout must stop it too, or runBlocking waits for it past the guard
+                // a flood on another thread never suspends: a timeout must stop it too, or the test waits for it past the guard
                 try {
                     withTimeout(WITHIN) {
                         if (relightAfterAProbe) {
@@ -157,38 +182,44 @@ class DatagramFairnessJvmTest {
             }
         }
 
-    @Test fun pacedSenderAlone() = assertEquals(50, run(flood = false, blackout = false).sentB)
+    @Test fun pacedSenderAlone() = virtualTest { assertEquals(50, run(flood = false, blackout = false).sentB) }
 
     @Test fun negative_aFloodDoesNotTakeAPacedSendersDatagrams() {
-        val got = run(flood = true, blackout = false).sentB
+        val got = runBlocking { run(flood = true, blackout = false) }.sentB
         assertTrue(got >= 48, "group 2 put $got of 50 on the wire against the flood")
     }
 
-    @Test fun negative_aFloodDuringABlackoutLeavesTheOtherGroupItsShare() = assertShare(relightAfterAProbe = false)
+    @Test fun negative_aFloodDuringABlackoutLeavesTheOtherGroupItsShare() = virtualTest { assertShare(relightAfterAProbe = false) }
 
     /**
      * The order of CI run 10: the path returns just after a PTO probe went into the blackout, so the client sends nothing
      * for a doubled probe timeout. Group 2's queued datagrams wait for it with the flood's and then leave.
      */
-    @Test fun negative_aBlackoutEndingJustAfterAProbeLeavesTheOtherGroupItsShare() = assertShare(relightAfterAProbe = true)
+    @Test fun negative_aBlackoutEndingJustAfterAProbeLeavesTheOtherGroupItsShare() = virtualTest { assertShare(relightAfterAProbe = true) }
 
-    private fun assertShare(relightAfterAProbe: Boolean) {
-        val alone = run(flood = false, blackout = true, relightAfterAProbe = relightAfterAProbe)
-        val shared = run(flood = true, blackout = true, relightAfterAProbe = relightAfterAProbe)
-        val what =
-            "group 2 kept ${shared.sentB} (${shared.darkB} sent into the blackout) of the ${alone.sentB} it keeps alone " +
-                "(${alone.darkB} sent into the blackout)"
+    /**
+     * The queue is full when the path returns. Its two groups send equally large datagrams at the same urgency, so half of it is
+     * each one's share; the probes sent meanwhile may have taken some of group 2's.
+     */
+    private suspend fun assertShare(relightAfterAProbe: Boolean) {
+        val got = run(flood = true, blackout = true, relightAfterAProbe = relightAfterAProbe)
+        val what = "group 2 kept ${got.sentB} (${got.darkB} sent into the blackout) of a queue of $QUEUE"
         println(what) // in the report's stdout, for a run that passes too
-        // the queue is full of the flood's datagrams when the path returns: group 2 keeps some of its own among them
-        assertTrue(shared.sentB >= maxOf(1, alone.sentB / 3), what)
+        assertTrue(got.sentB >= QUEUE / 4, what)
     }
 
     private companion object {
         const val PAYLOAD = 200
         const val SERVER_PORT = 2222
 
-        /** The flood's datagrams on the wire after group 2's last send: three times a full queue and admission (32 + 32). */
-        const val FLOOD_AFTER = 3 * 64
+        /** Datagrams a connection's queue holds by default, and as many each group's admission. */
+        const val QUEUE = 32
+
+        /** The flood's datagrams on the wire after group 2's last send: three times a full queue and admission. */
+        const val FLOOD_AFTER = 3 * (QUEUE + QUEUE)
+
+        /** Datagrams the flood of a virtual run offers at once: twice a full queue and admission. */
+        const val BURST = 2 * (QUEUE + QUEUE)
 
         /** A bound on a hang only: a probe after a blackout of a few seconds comes within a few seconds more. */
         val WITHIN = 60.seconds
