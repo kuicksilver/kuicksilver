@@ -601,9 +601,53 @@ class HeaderLimitsTest {
         }
 
     /**
+     * A section is read only with its whole length reserved, so half-read sections never wait on each other: ten heads of
+     * 60 000 bytes, eight of which fit the budget, send all but their last 5000 bytes, together more than the budget. Reserved
+     * piece by piece, these would take all of it, and none would get what its end needs before its deadline. The eight are served
+     * once their ends come, then the two that waited, all before the deadline.
+     */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    @Test
+    fun halfReadHeadsAboveTheBudgetNeverWaitOnEachOther() =
+        inVirtualTime {
+            QuicPair.open().useScoped { q ->
+                val (c, s) = q.connect()
+                val server = Http3Connection.server(s)
+                val session = server.session
+                val raw = RawPeer(c)
+                raw.openControl()
+                val n = 10
+                val tail = 5000
+                val streams = (0 until n).map { c.openBidi() }
+                val heads = streams.map { raw.headers(it.id, GET + ("x-big" to "~".repeat(60_000))) } // no shorter in Huffman code
+                val budget = session.headerBudget
+                assertTrue(heads.sumOf { it.size - tail } > budget.capacity, "the first parts alone are more than the budget")
+                for ((st, head) in streams.zip(heads)) {
+                    st.output.writeFully(head, 0, head.size - tail)
+                    st.output.flush()
+                }
+                val arrived = heads.sumOf { it.size - tail }.toLong()
+                awaitCondition("the first parts to arrive, and a head to wait", 1.seconds) {
+                    withContext(session.dispatcher) {
+                        budget.waiting > 0 && session.pendingHeaders.values.sumOf { it.first.receivedOffset!!.value } == arrived
+                    }
+                }
+                launch { repeat(n) { server.acceptRequest().respond(204).finish() } }
+                val from = elapsed
+                for ((st, head) in streams.zip(heads)) {
+                    st.output.writeFully(head, head.size - tail, head.size)
+                    st.output.flushAndClose()
+                }
+                for (st in streams) assertTrue(st.input.readAllBytes().isNotEmpty(), "stream ${st.id} was not answered")
+                assertTrue(elapsed - from < server.settings.maxHeaderBlockTime, "answered after ${elapsed - from}")
+                assertEquals(0, withContext(session.dispatcher) { session.headDeadlinesPassedForTest })
+                assertNothingHeld(server)
+            }
+        }
+
+    /**
      * Control for the budget: 24 concurrent requests whose heads (about 35 KiB each, 840 KiB together) exceed the budget
-     * and the initial connection window all get their answers: a section is read only with its whole length reserved, so
-     * two half-read sections never wait on each other.
+     * and the initial connection window all get their answers, whose heads are as large.
      */
     @Test fun headsAboveTheBudgetTogetherAllComplete() =
         h3Test {
