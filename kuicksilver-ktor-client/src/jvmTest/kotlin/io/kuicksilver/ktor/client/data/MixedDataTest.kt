@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -85,7 +86,13 @@ class MixedDataTest {
                                 for (protocol in Protocol.entries) {
                                     repeat(CLIENTS) { n -> launch { lane(data, protocol, n + 1, port, rounds) } }
                                 }
-                                launch { repeat(rounds) { for (p in Protocol.entries) closedClient(data, p, port) } }
+                                launch {
+                                    repeat(rounds) {
+                                        for (p in Protocol.entries) {
+                                            cancelledClient(data, p, port)
+                                        }
+                                    }
+                                }
                                 launch { repeat(rounds) { stoppedServer(data) } }
                             }
                         select {
@@ -106,6 +113,10 @@ class MixedDataTest {
         println("MixedDataTest seed=$seed: ${data.bytes.get()} bytes, whole ${data.whole}, cut ${data.cut}")
         assertEquals(emptyList(), data.findings.toList(), "wrong bytes, or failures nobody asked for")
         for (p in Protocol.entries) {
+            assertTrue(
+                (data.cut["${p.name} torn"]?.get() ?: 0) >= 1,
+                "$p: transfers cut by a cancelled client or a stopped server: ${data.cut}",
+            )
             for (n in 1..CLIENTS) {
                 val lane = "${p.name} $n"
                 assertTrue((data.whole[lane]?.get() ?: 0) >= KINDS, "$lane: whole transfers: ${data.whole}")
@@ -118,7 +129,7 @@ class MixedDataTest {
         testServer(configure = {
             http2 { enabled = true }
             http3 { webTransport { enabled = true } }
-        }, log = null) { data.module(this) }
+        }, log = Unheard) { data.module(this) }
 
     private enum class Protocol(
         val version: HttpProtocolVersion,
@@ -129,8 +140,8 @@ class MixedDataTest {
         WebTransport(HttpProtocolVersion.HTTP_3_0),
         ;
 
-        /** [patience]: how long a request waits on a server that says nothing, and for a new connection to it. */
-        fun client(patience: Duration = 10.seconds): HttpClient =
+        /** [patience]: how long a request waits on a server that says nothing, and for a new connection to it; long, for a slow host. */
+        fun client(patience: Duration = 60.seconds): HttpClient =
             when (this) {
                 H1 -> {
                     testClient(engine = {
@@ -310,15 +321,18 @@ class MixedDataTest {
         }
     }
 
-    /** A client closed while its connections carry data both ways; the ones of the other clients go on. */
-    private suspend fun closedClient(
+    /**
+     * A client cancelled while its connections carry data both ways; the ones of the other clients go on. Not closed: a client's
+     * `close` lets the requests under way come to their end.
+     */
+    private suspend fun cancelledClient(
         data: MixedData,
         protocol: Protocol,
         port: Int,
     ) {
         val client = protocol.client()
         try {
-            torn(data, protocol, client, protocol.connection(50), port) { client.close() }
+            torn(data, protocol, client, protocol.connection(50), port, tear = { client.cancel() })
         } finally {
             client.close()
         }
@@ -331,17 +345,21 @@ class MixedDataTest {
      */
     private suspend fun stoppedServer(data: MixedData) {
         val (server, port) = server(data)
-        val clients = Protocol.entries.associateWith { it.client(patience = 3.seconds) }
+        val clients =
+            Protocol.entries.associateWith {
+                // a session is opened once, while the server is up, and ends with its connection
+                if (it == Protocol.WebTransport) it.client() else it.client(patience = 3.seconds)
+            }
         val once = AtomicInteger()
         val all = CompletableDeferred<Unit>()
         try {
             coroutineScope {
                 for ((p, c) in clients) {
                     launch {
-                        torn(data, p, c, p.connection(60), port) {
+                        torn(data, p, c, p.connection(60), port, together = {
                             if (once.incrementAndGet() == clients.size) all.complete(Unit)
                             all.await()
-                        }
+                        })
                     }
                 }
                 all.await()
@@ -353,14 +371,15 @@ class MixedDataTest {
         }
     }
 
-    /** Runs [TORN] exchanges with data both ways, and [tear] once each has some of it on its way. */
+    /** Runs [TORN] exchanges with data both ways; once each has some of it on its way and [together] is over, the writers go on and [tear] runs. */
     private suspend fun torn(
         data: MixedData,
         protocol: Protocol,
         client: HttpClient,
         connection: Int,
         port: Int,
-        tear: suspend () -> Unit,
+        together: suspend () -> Unit = {},
+        tear: () -> Unit = {},
     ) = coroutineScope {
         val url = "https://127.0.0.1:$port"
         val lane =
@@ -381,6 +400,8 @@ class MixedDataTest {
                 }
             }
         }
+        together()
+        for (e in exchanges) for (t in listOfNotNull(e.up, e.down)) t.tearing.complete(Unit)
         tear()
         jobs.joinAll()
     }

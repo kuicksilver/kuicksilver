@@ -63,7 +63,7 @@ internal enum class Cut {
     /** The writer's side is cancelled inside a write, once it is past the cut. */
     WriterCancelled,
 
-    /** The client or the server is closed under it. */
+    /** The client is cancelled, or the server stopped, under it. */
     Torn,
 }
 
@@ -77,6 +77,9 @@ internal class Transfer(
 ) {
     /** As far as [at]: whoever is to cut it does so now. */
     val reached = CompletableDeferred<Unit>()
+
+    /** Its writer waits at [at] for this where both directions are [Cut.Torn]: a quick connection is not done before the others got as far. */
+    val tearing = CompletableDeferred<Unit>()
 
     /** Its reader has said what it found. */
     val judged = CompletableDeferred<Unit>()
@@ -209,7 +212,10 @@ internal class MixedData(
             if (up) transfer(0, if (cutUp) cut else other) else null,
             if (down) transfer(1, if (cutUp) other else cut) else null,
             declared = r.nextBoolean(),
-        ).also { open[id] = it }
+        ).also { e ->
+            if (cut != Cut.Torn) for (t in listOfNotNull(e.up, e.down)) t.tearing.complete(Unit)
+            open[id] = e
+        }
     }
 
     private fun find(id: Long): Exchange? =
@@ -244,6 +250,7 @@ internal class MixedData(
             if (at >= t.at && !t.reached.isCompleted) {
                 out.flush()
                 t.reached.complete(Unit)
+                t.tearing.await()
             }
         }
         out.flush()
