@@ -6,6 +6,74 @@
 // - Show declarations: true
 
 // Library unique name: <io.kuicksilver:kuicksilver-testkit>
+final class io.kuicksilver.testkit/ByteSource { // io.kuicksilver.testkit/ByteSource|null[0]
+    constructor <init>(kotlin/Int, kotlin/Long, kotlin/Long) // io.kuicksilver.testkit/ByteSource.<init>|<init>(kotlin.Int;kotlin.Long;kotlin.Long){}[0]
+
+    final val connection // io.kuicksilver.testkit/ByteSource.connection|{}connection[0]
+        final fun <get-connection>(): kotlin/Int // io.kuicksilver.testkit/ByteSource.connection.<get-connection>|<get-connection>(){}[0]
+    final val offset // io.kuicksilver.testkit/ByteSource.offset|{}offset[0]
+        final fun <get-offset>(): kotlin/Long // io.kuicksilver.testkit/ByteSource.offset.<get-offset>|<get-offset>(){}[0]
+    final val stream // io.kuicksilver.testkit/ByteSource.stream|{}stream[0]
+        final fun <get-stream>(): kotlin/Long // io.kuicksilver.testkit/ByteSource.stream.<get-stream>|<get-stream>(){}[0]
+
+    final fun component1(): kotlin/Int // io.kuicksilver.testkit/ByteSource.component1|component1(){}[0]
+    final fun component2(): kotlin/Long // io.kuicksilver.testkit/ByteSource.component2|component2(){}[0]
+    final fun component3(): kotlin/Long // io.kuicksilver.testkit/ByteSource.component3|component3(){}[0]
+    final fun copy(kotlin/Int = ..., kotlin/Long = ..., kotlin/Long = ...): io.kuicksilver.testkit/ByteSource // io.kuicksilver.testkit/ByteSource.copy|copy(kotlin.Int;kotlin.Long;kotlin.Long){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // io.kuicksilver.testkit/ByteSource.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // io.kuicksilver.testkit/ByteSource.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // io.kuicksilver.testkit/ByteSource.toString|toString(){}[0]
+}
+
+final class io.kuicksilver.testkit/CorruptDataError : kotlin/AssertionError { // io.kuicksilver.testkit/CorruptDataError|null[0]
+    constructor <init>(kotlin/String) // io.kuicksilver.testkit/CorruptDataError.<init>|<init>(kotlin.String){}[0]
+}
+
+final class io.kuicksilver.testkit/SeededPath { // io.kuicksilver.testkit/SeededPath|null[0]
+    constructor <init>(kotlinx.coroutines/CoroutineScope, kotlin/Long, kotlin/Double = ..., kotlin/Double = ..., kotlin.time/Duration = ..., kotlin.time/Duration = ...) // io.kuicksilver.testkit/SeededPath.<init>|<init>(kotlinx.coroutines.CoroutineScope;kotlin.Long;kotlin.Double;kotlin.Double;kotlin.time.Duration;kotlin.time.Duration){}[0]
+
+    final var doubled // io.kuicksilver.testkit/SeededPath.doubled|{}doubled[0]
+        final fun <get-doubled>(): kotlin/Int // io.kuicksilver.testkit/SeededPath.doubled.<get-doubled>|<get-doubled>(){}[0]
+    final var lost // io.kuicksilver.testkit/SeededPath.lost|{}lost[0]
+        final fun <get-lost>(): kotlin/Int // io.kuicksilver.testkit/SeededPath.lost.<get-lost>|<get-lost>(){}[0]
+    final var overtaken // io.kuicksilver.testkit/SeededPath.overtaken|{}overtaken[0]
+        final fun <get-overtaken>(): kotlin/Int // io.kuicksilver.testkit/SeededPath.overtaken.<get-overtaken>|<get-overtaken>(){}[0]
+
+    final fun convey(kotlin/Any, kotlin/Function0<kotlin/Unit>) // io.kuicksilver.testkit/SeededPath.convey|convey(kotlin.Any;kotlin.Function0<kotlin.Unit>){}[0]
+}
+
+final class io.kuicksilver.testkit/SourcedBytes { // io.kuicksilver.testkit/SourcedBytes|null[0]
+    constructor <init>(kotlin/Int, kotlin/Long) // io.kuicksilver.testkit/SourcedBytes.<init>|<init>(kotlin.Int;kotlin.Long){}[0]
+
+    final val connection // io.kuicksilver.testkit/SourcedBytes.connection|{}connection[0]
+        final fun <get-connection>(): kotlin/Int // io.kuicksilver.testkit/SourcedBytes.connection.<get-connection>|<get-connection>(){}[0]
+    final val stream // io.kuicksilver.testkit/SourcedBytes.stream|{}stream[0]
+        final fun <get-stream>(): kotlin/Long // io.kuicksilver.testkit/SourcedBytes.stream.<get-stream>|<get-stream>(){}[0]
+
+    final fun bytes(kotlin/Long, kotlin/Int): kotlin/ByteArray // io.kuicksilver.testkit/SourcedBytes.bytes|bytes(kotlin.Long;kotlin.Int){}[0]
+    final fun check(): io.kuicksilver.testkit/SourcedCheck // io.kuicksilver.testkit/SourcedBytes.check|check(){}[0]
+    final fun fill(kotlin/ByteArray, kotlin/Long, kotlin/Int = ..., kotlin/Int = ...) // io.kuicksilver.testkit/SourcedBytes.fill|fill(kotlin.ByteArray;kotlin.Long;kotlin.Int;kotlin.Int){}[0]
+    final fun toString(): kotlin/String // io.kuicksilver.testkit/SourcedBytes.toString|toString(){}[0]
+
+    final object Companion { // io.kuicksilver.testkit/SourcedBytes.Companion|null[0]
+        final const val CELL // io.kuicksilver.testkit/SourcedBytes.Companion.CELL|{}CELL[0]
+            final fun <get-CELL>(): kotlin/Int // io.kuicksilver.testkit/SourcedBytes.Companion.CELL.<get-CELL>|<get-CELL>(){}[0]
+        final const val ENOUGH // io.kuicksilver.testkit/SourcedBytes.Companion.ENOUGH|{}ENOUGH[0]
+            final fun <get-ENOUGH>(): kotlin/Int // io.kuicksilver.testkit/SourcedBytes.Companion.ENOUGH.<get-ENOUGH>|<get-ENOUGH>(){}[0]
+    }
+}
+
+final class io.kuicksilver.testkit/SourcedCheck { // io.kuicksilver.testkit/SourcedCheck|null[0]
+    constructor <init>(io.kuicksilver.testkit/SourcedBytes) // io.kuicksilver.testkit/SourcedCheck.<init>|<init>(io.kuicksilver.testkit.SourcedBytes){}[0]
+
+    final var received // io.kuicksilver.testkit/SourcedCheck.received|{}received[0]
+        final fun <get-received>(): kotlin/Long // io.kuicksilver.testkit/SourcedCheck.received.<get-received>|<get-received>(){}[0]
+
+    final fun accept(kotlin/ByteArray, kotlin/Int = ..., kotlin/Int = ...) // io.kuicksilver.testkit/SourcedCheck.accept|accept(kotlin.ByteArray;kotlin.Int;kotlin.Int){}[0]
+    final fun prefix(): kotlin/Long // io.kuicksilver.testkit/SourcedCheck.prefix|prefix(){}[0]
+    final fun whole(kotlin/Long) // io.kuicksilver.testkit/SourcedCheck.whole|whole(kotlin.Long){}[0]
+}
+
 final class io.kuicksilver.testkit/SteppedClock { // io.kuicksilver.testkit/SteppedClock|null[0]
     final val time // io.kuicksilver.testkit/SteppedClock.time|{}time[0]
         final fun <get-time>(): kotlin.time/TimeSource.WithComparableMarks // io.kuicksilver.testkit/SteppedClock.time.<get-time>|<get-time>(){}[0]
@@ -41,6 +109,13 @@ final class io.kuicksilver.testkit/VirtualTestScope : kotlinx.coroutines/Corouti
     final suspend fun pass(kotlin.time/Duration) // io.kuicksilver.testkit/VirtualTestScope.pass|pass(kotlin.time.Duration){}[0]
 }
 
+final fun io.kuicksilver.testkit/givenSeed(): kotlin/Long? // io.kuicksilver.testkit/givenSeed|givenSeed(){}[0]
+final fun io.kuicksilver.testkit/mix(kotlin/Long): kotlin/Long // io.kuicksilver.testkit/mix|mix(kotlin.Long){}[0]
+final fun io.kuicksilver.testkit/sourceOf(kotlin/ByteArray, kotlin/Int = ..., kotlin/Int = ...): io.kuicksilver.testkit/ByteSource? // io.kuicksilver.testkit/sourceOf|sourceOf(kotlin.ByteArray;kotlin.Int;kotlin.Int){}[0]
 final fun io.kuicksilver.testkit/steppedTest(kotlin.time/Duration = ..., kotlin.coroutines/SuspendFunction1<io.kuicksilver.testkit/SteppedTestScope, kotlin/Unit>) // io.kuicksilver.testkit/steppedTest|steppedTest(kotlin.time.Duration;kotlin.coroutines.SuspendFunction1<io.kuicksilver.testkit.SteppedTestScope,kotlin.Unit>){}[0]
 final fun io.kuicksilver.testkit/virtualTest(kotlin.time/Duration = ..., kotlin.coroutines/SuspendFunction1<io.kuicksilver.testkit/VirtualTestScope, kotlin/Unit>) // io.kuicksilver.testkit/virtualTest|virtualTest(kotlin.time.Duration;kotlin.coroutines.SuspendFunction1<io.kuicksilver.testkit.VirtualTestScope,kotlin.Unit>){}[0]
+final inline fun <#A: kotlin/Any?> io.kuicksilver.testkit/withSeed(kotlin/Long, kotlin/Function0<#A>): #A // io.kuicksilver.testkit/withSeed|withSeed(kotlin.Long;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
+final inline fun io.kuicksilver.testkit/forEachSeed(kotlin/Int, kotlin/Function1<kotlin/Long, kotlin/Unit>) // io.kuicksilver.testkit/forEachSeed|forEachSeed(kotlin.Int;kotlin.Function1<kotlin.Long,kotlin.Unit>){}[0]
+final suspend fun (io.kuicksilver.testkit/SourcedBytes).io.kuicksilver.testkit/writeTo(io.ktor.utils.io/ByteWriteChannel, kotlin/Long, kotlin.random/Random) // io.kuicksilver.testkit/writeTo|writeTo@io.kuicksilver.testkit.SourcedBytes(io.ktor.utils.io.ByteWriteChannel;kotlin.Long;kotlin.random.Random){}[0]
+final suspend fun (io.kuicksilver.testkit/SourcedCheck).io.kuicksilver.testkit/readFrom(io.ktor.utils.io/ByteReadChannel): kotlin/Throwable? // io.kuicksilver.testkit/readFrom|readFrom@io.kuicksilver.testkit.SourcedCheck(io.ktor.utils.io.ByteReadChannel){}[0]
 final suspend fun io.kuicksilver.testkit/beforeNextLook() // io.kuicksilver.testkit/beforeNextLook|beforeNextLook(){}[0]

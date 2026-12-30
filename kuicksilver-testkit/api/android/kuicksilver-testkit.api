@@ -1,3 +1,77 @@
+public final class io/kuicksilver/testkit/ByteSource {
+	public fun <init> (IJJ)V
+	public final fun component1 ()I
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun copy (IJJ)Lio/kuicksilver/testkit/ByteSource;
+	public static synthetic fun copy$default (Lio/kuicksilver/testkit/ByteSource;IJJILjava/lang/Object;)Lio/kuicksilver/testkit/ByteSource;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConnection ()I
+	public final fun getOffset ()J
+	public final fun getStream ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/kuicksilver/testkit/CorruptDataError : java/lang/AssertionError {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class io/kuicksilver/testkit/SeededPath {
+	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;JDDJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;JDDJJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun convey (Ljava/lang/Object;Lkotlin/jvm/functions/Function0;)V
+	public final fun getDoubled ()I
+	public final fun getLost ()I
+	public final fun getOvertaken ()I
+}
+
+public final class io/kuicksilver/testkit/SeededPathKt {
+	public static final fun readFrom (Lio/kuicksilver/testkit/SourcedCheck;Lio/ktor/utils/io/ByteReadChannel;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun writeTo (Lio/kuicksilver/testkit/SourcedBytes;Lio/ktor/utils/io/ByteWriteChannel;JLkotlin/random/Random;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/kuicksilver/testkit/SeedsKt {
+	public static final fun forEachSeed (ILkotlin/jvm/functions/Function1;)V
+	public static final fun withSeed (JLkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+}
+
+public final class io/kuicksilver/testkit/Seeds_jvmKt {
+	public static final fun givenSeed ()Ljava/lang/Long;
+}
+
+public final class io/kuicksilver/testkit/SourcedBytes {
+	public static final field CELL I
+	public static final field Companion Lio/kuicksilver/testkit/SourcedBytes$Companion;
+	public static final field ENOUGH I
+	public fun <init> (IJ)V
+	public final fun bytes (JI)[B
+	public final fun check ()Lio/kuicksilver/testkit/SourcedCheck;
+	public final fun fill ([BJII)V
+	public static synthetic fun fill$default (Lio/kuicksilver/testkit/SourcedBytes;[BJIIILjava/lang/Object;)V
+	public final fun getConnection ()I
+	public final fun getStream ()J
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/kuicksilver/testkit/SourcedBytes$Companion {
+}
+
+public final class io/kuicksilver/testkit/SourcedBytesKt {
+	public static final fun mix (J)J
+	public static final fun sourceOf ([BII)Lio/kuicksilver/testkit/ByteSource;
+	public static synthetic fun sourceOf$default ([BIIILjava/lang/Object;)Lio/kuicksilver/testkit/ByteSource;
+}
+
+public final class io/kuicksilver/testkit/SourcedCheck {
+	public fun <init> (Lio/kuicksilver/testkit/SourcedBytes;)V
+	public final fun accept ([BII)V
+	public static synthetic fun accept$default (Lio/kuicksilver/testkit/SourcedCheck;[BIIILjava/lang/Object;)V
+	public final fun getReceived ()J
+	public final fun prefix ()J
+	public final fun whole (J)V
+}
+
 public final class io/kuicksilver/testkit/SteppedClock {
 	public final fun advance-LRDsOJo (J)V
 	public final fun advanceOverSeveral-LRDsOJo (J)V
