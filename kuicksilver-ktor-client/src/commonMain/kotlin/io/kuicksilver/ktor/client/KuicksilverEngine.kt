@@ -55,6 +55,7 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.activePath
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
@@ -624,14 +625,29 @@ internal class KuicksilverEngine(
         // Ktor's call job is not a child of the requests' job: a child of that job lives as long as the call (its response
         // body included), so the cleanup after close() waits for the call (as CIO's) instead of closing its socket under it
         val inFlight = Job(requests)
-        callContext[Job]!!.invokeOnCompletion { inFlight.complete() }
+        return try {
+            executeInFlight(data, callContext, inFlight)
+        } finally {
+            // last: the handlers of a job run in the order they came, and those the pools gave the call's job let its connection
+            // go. The cleanup would otherwise find a connection the call still held, and close it as one nothing waits for. The
+            // call's job cannot end before: Ktor runs this in a child of it
+            callContext[Job]!!.invokeOnCompletion { inFlight.complete() }
+        }
+    }
+
+    /** Tests: [close] was called and every call is over, so the cleanup goes on to the pools. */
+    internal val callsOverForTest: Boolean get() = requests.isCompleted
+
+    /** [execute], once [inFlight] holds back the cleanup after close() for this call. */
+    private suspend fun executeInFlight(
+        data: HttpRequestData,
+        callContext: CoroutineContext,
+        inFlight: CompletableJob,
+    ): HttpResponseData {
         // a close() since the check above may have completed the requests' job before the attach: the cleanup then does not
         // wait for this call and closes the pools under it (the HTTP/3 pool failed it with IllegalStateException, a TCP
         // connect on the closed selector with an IOException). close() sets the flag first, so it is seen here
-        if (closed) {
-            inFlight.complete()
-            throw ClientEngineClosedException()
-        }
+        if (closed) throw ClientEngineClosedException()
         // a WebSocket session may outlive its call while it writes its own Close: it holds this call in flight until it
         // ended (WebSocketLifetime), so the cleanup after close() waits for it too
         data.attributes.put(WebSocketCallTrackKey, WebSocketCallTrack(inFlight, events, webSockets))

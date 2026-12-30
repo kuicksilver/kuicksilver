@@ -390,9 +390,10 @@ public interface Http3ResponseWriter {
 
 /**
  * Suspends until every request let go with [io.kuicksilver.http3.runtime.release] before this call came to its end: the
- * server has all of it and ended its response, or did not within the bound of `release`, or the connection is gone. For a
- * close: what the server has acknowledged its handler need not have read, and the close would end the handler. No other
- * exchange is waited for, a tunnel or a session neither.
+ * server ended its response, or did not within the bound of `release`, or the connection is gone. For a close: what the
+ * server has acknowledged its handler need not have read, and the close would end the handler. That the server has all of the
+ * request then holds only for a caller that let what was sent settle first (`QuicConnection.awaitSendsSettled`): a request that
+ * stopped moving is given up as well. No other exchange is waited for, a tunnel or a session neither.
  */
 @InternalKuicksilverApi
 public suspend fun Http3Connection.awaitReleased(): Unit = session.awaitReleased()

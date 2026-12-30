@@ -313,8 +313,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   data or datagram. After a GOAWAY it was closed as soon as the last call ended, else 1 s after the close began, and a lost
   packet with the end of an upload was never sent again. `HttpClient.close()` waits 1 s in all, as before, now also for the
   connections it was already closing, which it cut off at once. Within these bounds the client also waits for the server to
-  end the stream of such an upload, for 1 s once it has acknowledged all of it: a server's handler that had not read all of
-  what its transport had acknowledged was cancelled by the close, and lost the rest.
+  end the stream of such an upload, for 1 s (or eight probe timeouts, when longer) once it has acknowledged all of it: a
+  server's handler that had not read all of what its transport had acknowledged was cancelled by the close, and lost the rest.
 - HTTP/2 client: a call whose response is complete but for an END_STREAM that the server sends in a frame of its own (a body
   read to its `Content-Length`, or no content, as for HEAD, 204 and 304) no longer ends with RST_STREAM when its request was
   handed over whole: that dropped the request's DATA still queued. The stream ends with the server's END_STREAM, or is reset

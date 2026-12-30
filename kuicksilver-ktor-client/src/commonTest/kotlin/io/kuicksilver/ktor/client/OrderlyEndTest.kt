@@ -23,7 +23,9 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicConfig
+import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.peerEndWaitForTest
 import kotlinx.coroutines.CompletableDeferred
@@ -38,6 +40,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -304,7 +307,14 @@ class OrderlyEndTest {
                     } else {
                         c.closeHttp3Connections()
                     }
-                    withTimeout(SOON) { conn.closed.await() }
+                    if (clients) {
+                        withTimeout(SOON) { conn.closed.await() }
+                    } else {
+                        // eight probe timeouts of a slow host may take long: who closed it tells, not when. The transport's own idle
+                        // timeout is what would end it otherwise
+                        val end = withTimeout(60.seconds) { conn.quic.closed.await() }
+                        assertEquals(Initiator.Local, assertIs<QuicException.ConnectionLost.ApplicationClosed>(end).initiator)
+                    }
                 }
             }
         }

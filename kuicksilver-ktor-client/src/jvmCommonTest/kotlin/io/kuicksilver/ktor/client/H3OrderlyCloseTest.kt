@@ -6,12 +6,15 @@ import io.ktor.client.HttpClient
 import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.get
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpProtocolVersion
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
@@ -50,6 +53,7 @@ import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -268,18 +272,54 @@ class H3OrderlyCloseTest {
     /** The client's own close waits for it too, within its bound. */
     @Test fun negative_theClientsCloseWaitsForAServerThatHasNotReadTheUpload() =
         closesBehindAnUnreadUpload {
-            pool.orderlyCloseTimeoutForTest = 10.seconds
             client.close()
         }
 
     private fun closesBehindAnUnreadUpload(close: suspend EarlyAnswer.() -> Unit) =
         uploadBehindTheClose {
             relay.crawlUntil = 0
+            pool.orderlyCloseTimeoutForTest = 1.minutes // a host that stands still for a second is no server that is silent
             close()
             conn.quic.awaitSendsSettled()
             assertNull(withTimeoutOrNull(200.milliseconds) { conn.closed.await() }, "closed under the server's handler")
             mayRead.complete(Unit)
             assertUploaded()
+        }
+
+    /**
+     * `HttpClient.close()` under the last call, which ends after it: the call counts as over only once it has let its connection
+     * go. Closed in between, the connection had no request the close would wait for.
+     */
+    @Test fun negative_aCallLetsItsConnectionGoBeforeTheClientsCloseGoesOn() =
+        h3Test {
+            val overAtRelease = CompletableDeferred<Boolean>()
+            lateinit var engine: KuicksilverEngine
+            val events =
+                object : KuicksilverEventListener() {
+                    // emitted right after the release, in the call's own completion
+                    override fun connectionReleased(
+                        request: HttpRequestData,
+                        protocol: HttpProtocolVersion,
+                        kept: Boolean,
+                    ) {
+                        overAtRelease.complete(engine.callsOverForTest)
+                    }
+                }
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                testClient(Http3Discovery.H3Only, { observability { eventListener = events } }).use { client ->
+                    engine = client.engine as KuicksilverEngine
+                    client.prepareGet("https://127.0.0.1:$port/").execute {
+                        client.close()
+                        assertEquals("ok", it.bodyAsText())
+                    }
+                    assertFalse(withTimeout(10.seconds) { overAtRelease.await() }, "the close went on while the call held its connection")
+                    withTimeout(10.seconds) { engine.cleanup.join() }
+                    assertTrue(engine.callsOverForTest)
+                }
+            } finally {
+                server.stopSuspend(0, 500)
+            }
         }
 
     /** An upload answered in full before the server read it, whose call is over. */
