@@ -214,7 +214,7 @@ class OrderlyEndTest {
                     flush()
                 }
                 while (true) {
-                    val st = quic.acceptStream()
+                    val st = runCatching { quic.acceptStream() }.getOrNull() ?: break // the client closed the connection
                     if (st.id % 4 != 0L) continue // the client's own unidirectional ones
                     launch { runCatching { answer(st) } }
                 }
