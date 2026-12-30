@@ -154,17 +154,27 @@ class ServerConnectUdpTest {
                         }
                     }
                 }
+            val target = DatagramIo.open(loopback)
             try {
-                h3(port) { c ->
-                    val e = assertFailsWith<Http3Exception.ConnectRejected> { c.connectUdp(template, "127.0.0.1", 9) }
-                    assertEquals(407, e.status)
-                    val ok = c.connectUdp(template, "127.0.0.1", 9, Http3Headers(listOf("proxy-authorization" to "Bearer ok")))
-                    ok.close()
+                coroutineScope {
+                    val echoing = echo(target)
+                    h3(port) { c ->
+                        val to = target.localAddress.port
+                        val e = assertFailsWith<Http3Exception.ConnectRejected> { c.connectUdp(template, "127.0.0.1", to) }
+                        assertEquals(407, e.status)
+                        val ok = c.connectUdp(template, "127.0.0.1", to, Http3Headers(listOf("proxy-authorization" to "Bearer ok")))
+                        // the tunnel is counted after its 2xx went out, before it relays: a client that leaves in between
+                        // ends the call, and the tunnel is never counted
+                        ok.send("up".encodeToByteArray())
+                        assertContentEquals("echo:up".encodeToByteArray(), withTimeout(10.seconds) { ok.payloads.first() })
+                        ok.close()
+                    }
+                    echoing.cancel()
                 }
-                // counted once the tunnel is set up, after its 2xx went out (the client can be done with it first), and before it ends
                 withTimeout(5.seconds) { proxy.activeTunnels.first { it == 0 } }
                 assertEquals(1, proxy.stats.tunnelsOpened)
             } finally {
+                target.close()
                 server.stopSuspend(100, 1000)
             }
         }
