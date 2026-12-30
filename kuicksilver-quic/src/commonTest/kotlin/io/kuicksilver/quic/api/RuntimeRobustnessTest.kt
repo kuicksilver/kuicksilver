@@ -29,6 +29,7 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.quic.runtime.flush
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +44,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** The endpoint runtime under a misbehaving socket or application. */
@@ -127,15 +129,17 @@ class RuntimeRobustnessTest {
     private val b = InetSocketAddress("10.0.0.2", 2222)
 
     @Test fun closeWaitsForTheReceiverBeforeFreeingItsBatch() =
-        runBlocking {
+        virtualTest {
             withTimeout(20.seconds) {
                 // the receive coroutine may still be inside the socket call with the batch's buffers when close() runs; those buffers must not be freed under it
                 val net = MemoryNetwork()
                 val io = ShapedIo(net.open(b))
                 var touchedFreed = false
+                var batch: PacketBatch? = null
                 var returned = false
                 io.onReceive =
                     { into ->
+                        batch = into
                         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { delay(300) }
                         try {
                             into.buffer(0)[0]
@@ -151,9 +155,11 @@ class RuntimeRobustnessTest {
                 val ep = QuicEndpoint.bind(b, serverConfig(io))
                 delay(50)
                 ep.close()
-                withTimeout(5.seconds) { while (!returned) delay(10) }
-                delay(100)
+                assertFalse(returned, "the endpoint closes while the socket call runs")
+                pass(5.seconds)
+                assertTrue(returned)
                 assertFalse(touchedFreed, "the receive buffer was freed while the socket call was still running")
+                assertFailsWith<IllegalStateException>("freed once it returned") { batch!!.buffer(0)[0] }
             }
         }
 
@@ -174,7 +180,7 @@ class RuntimeRobustnessTest {
         }
 
     @Test fun oneFailedSendDoesNotKillTheEndpoint() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 // a transient send error (EPERM from a filter, an unreachable route) costs the datagrams of that batch, not the connection or the endpoint
                 val net = MemoryNetwork()
@@ -184,9 +190,12 @@ class RuntimeRobustnessTest {
                 val server = QuicEndpoint.bind(b, serverConfig(sio))
                 val client = QuicEndpoint.bind(a, clientConfig(cio))
                 try {
+                    val began = elapsed
                     val accepted = async { server.accept() }
                     val c = client.connect(b, QuicClientConfig.Builder(CoreFixtures.client()).build())
                     val s = accepted.await()
+                    assertEquals(0, sio.failSendsLeft, "the server's first flight was not sent")
+                    assertEquals(999.milliseconds, elapsed - began, "sent again at the first PTO, 3 x kInitialRtt")
                     val st = c.openBidi()
                     st.output.writeFully(ByteArray(10) { 1 }, 0, 10)
                     st.output.flushAndClose()
@@ -286,7 +295,7 @@ class RuntimeRobustnessTest {
         }
 
     @Test fun writeAfterPeerStopSendingIsAStreamError() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     // the peer's STOP_SENDING surfaces as StreamError.Stopped on the writer, never as an IllegalStateException from the core
@@ -296,7 +305,7 @@ class RuntimeRobustnessTest {
                     st.output.flush()
                     val ss = s.acceptStream()
                     ss.input.cancel(null) // STOP_SENDING
-                    withTimeout(5.seconds) { while (st.output.closedCause == null) delay(10) }
+                    awaitUntil("the writer to hear of it", 100.milliseconds) { st.output.closedCause != null }
                     val e = assertFailsWith<ClosedWriteChannelException> { st.output.flushAndClose() }
                     assertIs<QuicException.StreamError.Stopped>(e.cause, "cause: ${e.cause}")
                     assertFailsWith<ClosedWriteChannelException> {

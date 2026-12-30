@@ -25,6 +25,7 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -188,7 +189,7 @@ class PathMtuRefusedTest {
      * Negotiation or Retry; the client sees nothing (and times out).
      */
     @Test fun negative_aServerDropsInitialsFromAFamilyWithoutDf() =
-        runBlocking<Unit> {
+        virtualTest {
             ApiPair
                 .open(serverConfigure = {
                     val inner = runtime.io!!
@@ -196,7 +197,8 @@ class PathMtuRefusedTest {
                 })
                 .use { p ->
                     withTimeout(30.seconds) {
-                        assertFails {
+                        val began = elapsed
+                        assertFailsWith<QuicException.ConnectionLost.Timeout> {
                             p.client.connect(
                                 p.server.localAddress,
                                 QuicClientConfig
@@ -205,6 +207,7 @@ class PathMtuRefusedTest {
                                     .build(),
                             )
                         }
+                        assertEquals(1.seconds, elapsed - began, "at the handshake timeout")
                         val st = p.server.stats
                         assertEquals(0, st.connectionsCreated, "no state for the Initial")
                         assertEquals(0, st.versionNegotiations)

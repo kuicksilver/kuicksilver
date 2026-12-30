@@ -22,6 +22,7 @@ import io.kuicksilver.quic.activeSocketLost
 import io.kuicksilver.quic.core.releasePathCid
 import io.kuicksilver.quic.core.switchPath
 import io.kuicksilver.quic.endIfSocketLost
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -250,7 +251,7 @@ class SocketLostTest {
         }
 
     @Test fun aLostPathSocketIsForgottenWhenItsConnectionEnds() =
-        runBlocking<Unit> {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, _) = p.connect()
@@ -266,8 +267,8 @@ class SocketLostTest {
                     // period (the runtime keeps them until then), and the loop must not keep remembering the lost one
                     c.close()
                     c.closed.await()
-                    withTimeout(10.seconds) {
-                        while (kotlinx.coroutines.withContext(loop.dispatcher) { loop.runtimes.isNotEmpty() }) kotlinx.coroutines.yield()
+                    awaitUntil("the closing period to end", 10.seconds) {
+                        kotlinx.coroutines.withContext(loop.dispatcher) { loop.runtimes.isEmpty() }
                     }
                     assertEquals(0, loop.defunctCountForTest(), "the lost socket of an ended connection is still remembered")
                     collector.cancel()

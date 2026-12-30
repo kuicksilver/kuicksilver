@@ -9,9 +9,8 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -26,7 +25,7 @@ class ConnectionLossWaitersTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     @Test fun waitersSeeTheConnectionsReason() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(serverQuic = quicConfig { maxBidiStreams = 1 }).use { p ->
                 withTimeout(30.seconds) {
                     val (c, s) = p.connect()
@@ -39,7 +38,7 @@ class ConnectionLossWaitersTest {
                             }.exceptionOrNull()
                         } // the server never reads: the writer ends up waiting for ACKs
                     val opener = async { runCatching { c.openBidi() }.exceptionOrNull() } // waits for MAX_STREAMS
-                    delay(500)
+                    pass(5.seconds)
                     assertFalse(writer.isCompleted, "the writer is blocked")
                     assertFalse(opener.isCompleted, "openBidi is blocked")
                     c.close(5, "bye")
