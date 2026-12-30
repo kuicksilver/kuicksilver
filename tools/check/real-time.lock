@@ -87,13 +87,11 @@ clock kuicksilver-native/src/jvmTest/kotlin/io/kuicksilver/native/KslLoaderTest.
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/AddressLookupTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NetworkMigratorTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/ClosingPeriodRecordTest.kt	1
-clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/StuckDeadlineNetTest.kt	1
 clock kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/OwnLoopGuideSamplesTest.kt	1
 clock kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/api/DatagramDrainerLatencyJvmTest.kt	4
 clock kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionReachReport.kt	2
 clock kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/ConnectionSeededTest.kt	2
 clock kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/fuzz/FuzzCase.kt	2
-clock kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/runtime/IdleAfterStallTest.kt	2
 clock kuicksilver-quic/src/nativeTest/kotlin/io/kuicksilver/quic/KtorDatagramIoTest.kt	1
 clock kuicksilver-soak/src/commonTest/kotlin/io/kuicksilver/soak/FlatnessTest.kt	1
 clock kuicksilver-soak/src/commonTest/kotlin/io/kuicksilver/soak/SoakResultTest.kt	1

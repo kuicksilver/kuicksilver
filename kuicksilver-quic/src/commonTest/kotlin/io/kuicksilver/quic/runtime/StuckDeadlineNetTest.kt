@@ -15,9 +15,9 @@ import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -27,7 +27,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /**
  * The net under the core's timers in the endpoint loop: a connection whose deadline stays due after rounds of its timers
@@ -37,7 +36,7 @@ import kotlin.time.TimeSource
  */
 class StuckDeadlineNetTest {
     @Test fun aDeadlineNothingServesIsDelayedNotSpunOn() =
-        runBlocking {
+        virtualTest {
             withTimeout(60.seconds) {
                 val net = MemoryNetwork()
                 val serverAddr = InetSocketAddress("10.0.0.2", 2222)
@@ -86,7 +85,7 @@ class StuckDeadlineNetTest {
                             client.flush(c.core) // the heap takes the connection with its deadline in the past
                             client.timerRoundsForTest
                         }
-                    val started = TimeSource.Monotonic.markNow()
+                    val started = elapsed
                     val delays = 20
                     repeat(delays) {
                         assertNotNull(
@@ -94,13 +93,12 @@ class StuckDeadlineNetTest {
                             "delay ${it + 1} of a deadline that no timer serves never came",
                         )
                     }
-                    val elapsed = started.elapsedNow()
+                    val took = elapsed - started
                     val (rounds, stuck) =
                         withContext(c.loopDispatcherForTest) { client.timerRoundsForTest - roundsBefore to client.stuckDeadlinesForTest }
-                    // 16 rounds at once (one timer may uncover another), then one round per delay; the handful more are the
-                    // connection's own traffic waking the timer coroutine
-                    assertTrue(rounds <= 16 + stuck + 50, "$rounds passes of the timer coroutine for $stuck delays")
-                    assertTrue(elapsed >= (delays - 1).milliseconds, "$delays delays of a millisecond took $elapsed")
+                    // 16 rounds at once (one timer may uncover another), then one round per delay
+                    assertEquals(16 + stuck, rounds, "passes of the timer coroutine for $stuck delays")
+                    assertEquals((delays - 1).milliseconds, took, "the first comes at once, then a millisecond each")
                     // the connection still works while its deadline is stuck, and the rest of the loop with it
                     val st = c.openBidi()
                     st.output.writeByte(42)

@@ -34,7 +34,10 @@ import kotlin.test.assertFailsWith
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-/** The receive loop shares its dispatcher with the timers and the application's commands: a socket that never runs dry must not starve them. */
+/**
+ * The receive loop shares its dispatcher with the timers and the application's commands: a socket that never runs dry must not
+ * starve them. On real time: a virtual clock moves only when nothing is left to run, which the flood never allows.
+ */
 class ReceiveFairnessTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 

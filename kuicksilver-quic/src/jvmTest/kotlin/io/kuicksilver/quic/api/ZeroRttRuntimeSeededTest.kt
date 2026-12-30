@@ -60,6 +60,8 @@ import kotlin.time.Duration.Companion.seconds
  * the connection ended: its handshake and `closed` are complete, every stream the application saw is done, and no job of
  * the application waits on anything of the connection any more; each stream's Deferreds (every getter of [QuicStream] typed
  * Deferred) are awaited by such jobs. `KUICKSILVER_ZRTT_SEEDS` sets the seeds per outcome.
+ *
+ * On real threads and time: the jobs run on several threads, whose interleavings with the loops are a part of the subject.
  */
 @OptIn(ExperimentalKuicksilverApi::class, InternalKuicksilverApi::class)
 class ZeroRttRuntimeSeededTest {

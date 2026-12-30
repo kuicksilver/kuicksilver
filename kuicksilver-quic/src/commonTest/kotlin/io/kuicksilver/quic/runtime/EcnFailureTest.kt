@@ -20,18 +20,17 @@ import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.api.readExactly
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** A failed ECN validation turns marking off only on the socket of the failed path. */
@@ -54,7 +53,7 @@ class EcnFailureTest {
     }
 
     @Test fun failureOnAnExtraPathDisablesThatSocketOnly() =
-        runBlocking {
+        virtualTest {
             withTimeout(60.seconds) {
                 val net = MemoryNetwork()
                 val serverAddr = InetSocketAddress("10.0.0.2", 2222)
@@ -94,7 +93,7 @@ class EcnFailureTest {
                     st.output.writeFully(data, 0, data.size)
                     st.output.flushAndClose()
                     sink.await()
-                    withTimeoutOrNull(10.seconds) { while (second.disabled == 0) delay(20) }
+                    pass(5.seconds)
                     assertEquals(1, second.disabled, "the failed path's socket stops marking")
                     assertEquals(0, first.disabled, "the endpoint's socket is left alone")
                     assertTrue(c.stats.ecnState == EcnState.Failed, "ecn ${c.stats.ecnState}")
@@ -117,7 +116,7 @@ class EcnFailureTest {
     }
 
     @Test fun capabilityLossReachesExistingConnections() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 // a socket that stops marking (or loses DF) after connections started on it: they must stop relying on it too
                 val net = MemoryNetwork()
@@ -153,13 +152,13 @@ class EcnFailureTest {
                     val core = (c as ConnectionRuntime).core
                     assertEquals(true, core.pathCapabilitiesForTest(PathId.Initial)?.ecnSend)
                     first.caps.value = IoCapabilities.Portable
-                    withTimeout(5.seconds) { while (core.pathCapabilitiesForTest(PathId.Initial)?.ecnSend != false) delay(10) }
+                    awaitUntil("the path to lose ECN", 10.milliseconds) { core.pathCapabilitiesForTest(PathId.Initial)?.ecnSend == false }
                     assertEquals(false, core.pathCapabilitiesForTest(PathId.Initial)?.df, "DF went with the socket's capabilities")
                     // the same for a migrating client's extra socket
                     val extra = c.addPath(second).id
                     assertEquals(true, core.pathCapabilitiesForTest(extra)?.ecnSend)
                     second.caps.value = IoCapabilities.Portable
-                    withTimeout(5.seconds) { while (core.pathCapabilitiesForTest(extra)?.ecnSend != false) delay(10) }
+                    awaitUntil("the extra path to lose ECN", 10.milliseconds) { core.pathCapabilitiesForTest(extra)?.ecnSend == false }
                     c.close()
                     s.close()
                 } finally {
