@@ -88,7 +88,6 @@ clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/AddressLookupTe
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/EndpointLifecycleTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NetworkMigratorTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ShutdownTest.kt	4
-clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/TofuRuntimeTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/ClosingPeriodRecordTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/StuckDeadlineNetTest.kt	1
 clock kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/OwnLoopGuideSamplesTest.kt	1

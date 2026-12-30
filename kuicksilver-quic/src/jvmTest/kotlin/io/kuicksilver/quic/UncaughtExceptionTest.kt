@@ -9,6 +9,7 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.api.ApiPair
 import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.runtime.EndpointLoop
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.CertificateVerifier
 import io.kuicksilver.tls.KslQuicCrypto
 import io.kuicksilver.tls.QuicCrypto
@@ -143,7 +144,7 @@ class UncaughtExceptionTest {
      * nobody (the TLS session is freed by then), and the failure of the connection stays the timeout.
      */
     @Test fun lateVerifierAfterTheHandshakeTimeout() =
-        runBlocking {
+        virtualTest {
             val crypto = VerdictCounting()
             val gate = CompletableDeferred<Unit>()
             var answered = false

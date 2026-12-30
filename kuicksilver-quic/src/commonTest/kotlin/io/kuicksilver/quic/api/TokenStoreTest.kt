@@ -26,6 +26,7 @@ import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.quic.core.takeReceivedTokens
 import io.kuicksilver.quic.endpoint.EndpointPair
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.quic.runtime.LoopGroup
 import io.kuicksilver.quic.tokenStoreKey
 import io.kuicksilver.quic.wire.FrameEncoder
@@ -33,6 +34,7 @@ import io.kuicksilver.quic.wire.PacketHeaderCodec
 import io.kuicksilver.quic.wire.PacketHeaderView
 import io.kuicksilver.quic.wire.PacketType
 import io.kuicksilver.quic.wire.WireWriter
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -437,7 +439,7 @@ class TokenStoreTest {
         }
 
     @Test fun negative_hangingStoreDoesNotHoldConnect(): Unit =
-        runBlocking {
+        virtualTest {
             // a store whose calls never return: connect goes on without a token after the bound, and says so once
             setup(admission = ConnectionAdmission.default()).use { s ->
                 withTimeout(20.seconds) {
@@ -457,7 +459,9 @@ class TokenStoreTest {
 
                             override suspend fun take(key: String): ByteArray? = kotlinx.coroutines.awaitCancellation()
                         }
+                    val began = elapsed
                     connectOnce(s, store)
+                    assertEquals(EndpointLoop.STORE_CALL_TIMEOUT, elapsed - began, "connect waits for the store no longer than its bound")
                     puts.receive()
                     connectOnce(s, store)
                     val warned = generateSequence { s.warnings.tryReceive().getOrNull() }.toList()
