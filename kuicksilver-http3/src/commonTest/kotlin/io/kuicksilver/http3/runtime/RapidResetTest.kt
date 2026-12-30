@@ -4,17 +4,23 @@
 
 package io.kuicksilver.http3.runtime
 
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
+import io.kuicksilver.http3.Http3Exception
+import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3ServerRequest
 import io.kuicksilver.http3.QuicPair
 import io.kuicksilver.http3.awaitAbandoned
+import io.kuicksilver.http3.cancelOnAbandonment
 import io.kuicksilver.http3.handlerEnded
 import io.kuicksilver.http3.holdStreamUntilHandled
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.QuicStreamLimits
@@ -31,6 +37,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -323,7 +330,7 @@ class RapidResetTest {
                 val response = async { p.client.request(io.kuicksilver.http3.http3Request("GET", "server.test", "/")) }
                 val early = p.server.acceptRequest() as ServerRequestImpl
                 val earlyWait = launch { early.awaitAbandoned() }
-                early.peerAbandoned.complete(Unit)
+                early.peerAbandoned.complete(Http3Exception.Protocol(Http3ErrorCode.REQUEST_CANCELLED, Initiator.Peer, 0))
                 withTimeout(5.seconds) { earlyWait.join() } // before the response: the abandonment ends the wait
                 early.respond(200).finish()
                 assertEquals(200, response.await().status)
@@ -332,11 +339,171 @@ class RapidResetTest {
                 r.respond(200).finish()
                 assertEquals(200, second.await().status)
                 val wait = launch { r.awaitAbandoned() }
-                r.peerAbandoned.complete(Unit)
+                r.peerAbandoned.complete(Http3Exception.Protocol(Http3ErrorCode.REQUEST_CANCELLED, Initiator.Peer, 0))
                 repeat(3) { kotlinx.coroutines.withContext(p.server.session.dispatcher) { kotlinx.coroutines.yield() } }
                 kotlinx.coroutines.yield()
                 assertTrue(wait.isActive, "the wait ended after a response sent in full")
                 wait.cancel()
+            }
+        }
+
+    /** A request whose body goes on: one that came whole cannot fail any more. */
+    private fun openPost() = io.kuicksilver.http3.http3Request("POST", "server.test", "/") { body = ByteChannel() }
+
+    /**
+     * A connection error the client caused fails the request's body before the session counts as closed: a reader that learns of
+     * it in between has its engine's handler cancelled for it all the same, with that error, and ends with the cancellation.
+     */
+    @Test fun negative_aBodyThatFailsWithAConnectionErrorCancelsTheHandler() =
+        readerMeets(Http3ErrorCode.FRAME_UNEXPECTED, byteArrayOf(0x04, 0x00)) // SETTINGS
+
+    @Test fun negative_aBodyCutInsideAFrameCancelsTheHandler() =
+        readerMeets(Http3ErrorCode.FRAME_ERROR, byteArrayOf(0x00, 0x05), ends = true) // DATA of five bytes, none sent
+
+    /** A static table entry there is not, index 99 (RFC 9204 section 3.1). */
+    @Test fun negative_trailersThatDoNotDecodeCancelTheHandler() =
+        readerMeets(Http3ErrorCode.QPACK_DECOMPRESSION_FAILED, byteArrayOf(0x01, 0x04, 0x00, 0x00, 0xFF.toByte(), 0x24))
+
+    private fun readerMeets(
+        code: Long,
+        wrong: ByteArray,
+        ends: Boolean = false,
+    ) = h3Test {
+        io.kuicksilver.http3.H3Pair.open().useScoped { p ->
+            val stream = CompletableDeferred<io.kuicksilver.quic.QuicStream>()
+            val request = launch { runCatching { p.client.request(openPost()) { stream.complete(it) } } }
+            val r = p.server.acceptRequest() as ServerRequestImpl
+            val left = CompletableDeferred<Pair<Throwable, Boolean>>()
+            val got = CompletableDeferred<Throwable?>()
+            // unconfined: it goes on inside the pump's cancellation of the body, ahead of the session's end
+            val reader =
+                launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+                    got.complete(runCatching { r.body.readAvailable(ByteArray(1)) }.exceptionOrNull())
+                }
+            r.cancelOnAbandonment {
+                left.complete(it to p.server.closed.isCompleted)
+                reader.cancel()
+            }
+            val st = stream.await()
+            st.output.writeFully(wrong)
+            if (ends) st.output.flushAndClose() else st.output.flush()
+            val e = withTimeout(5.seconds) { got.await() }
+            assertTrue(left.isCompleted, "the reader got $e, and the handler counts as active")
+            val (how, ended) = left.await()
+            assertFalse(ended, "the session ended first")
+            assertIs<Http3Exception.Protocol>(how)
+            assertEquals(code to Initiator.Local, how.h3Code to how.initiator)
+            assertIs<kotlinx.coroutines.CancellationException>(e)
+            request.cancel()
+        }
+    }
+
+    /** What the application gave the body as its end, here a failure of a connection of its own, says nothing of the client. */
+    @Test fun negative_aBodyTheApplicationEndedWithAConnectionsErrorDoesNotCancelTheHandler() =
+        h3Test {
+            io.kuicksilver.http3.H3Pair.open().useScoped { p ->
+                val request = async { p.client.request(openPost()) }
+                val r = p.server.acceptRequest() as ServerRequestImpl
+                val left = CompletableDeferred<Throwable>()
+                r.cancelOnAbandonment { left.complete(it) }
+                r.body.cancel(Http3Exception.Protocol(Http3ErrorCode.INTERNAL_ERROR, Initiator.Peer, null))
+                runCatching { r.body.readAvailable(ByteArray(1)) }
+                r.body.closedCause
+                assertFalse(left.isCompleted, "cancelled for a client that is there")
+                r.respond(502).finish()
+                assertEquals(502, withTimeout(5.seconds) { request.await() }.status)
+            }
+        }
+
+    /**
+     * A client that has the whole response and closes the connection leaves nothing: a reader that meets the close looks at
+     * the response after it, so one whose final flush began in between counts.
+     */
+    @Test fun negative_aCloseThatFollowsTheFinalFlushDoesNotCancelTheHandler() =
+        h3Test {
+            io.kuicksilver.http3.H3Pair.open().useScoped { p ->
+                val request = launch { runCatching { p.client.request(openPost()) } }
+                val r = p.server.acceptRequest() as ServerRequestImpl
+                val left = CompletableDeferred<Throwable>()
+                r.cancelOnAbandonment { left.complete(it) }
+                p.client.close()
+                withTimeout(5.seconds) { p.server.closed.await() }
+                val met = CompletableDeferred<Unit>()
+                p.server.session.clientLeftSeenForTest = {
+                    r.finalFlushStarting()
+                    met.complete(Unit)
+                }
+                runCatching { r.body.readAvailable(ByteArray(1)) }
+                p.server.session.clientLeftSeenForTest = null
+                assertTrue(met.isCompleted, "the reader did not meet the close")
+                assertFalse(left.isCompleted, "cancelled after a whole response")
+                r.finalFlushSettled()
+                request.cancel()
+            }
+        }
+
+    /** The transport tells its streams of its end before the session has ended for it: that is the client's leaving already. */
+    @Test fun negative_aBodyThatEndsAheadOfTheSessionCancelsTheHandler() =
+        h3Test {
+            io.kuicksilver.http3.H3Pair.open().useScoped { p ->
+                val request = launch { runCatching { p.client.request(openPost()) } }
+                val r = p.server.acceptRequest() as ServerRequestImpl
+                val left = CompletableDeferred<Throwable>()
+                r.cancelOnAbandonment { left.complete(it) }
+                val read = CompletableDeferred<Unit>()
+                p.server.session.beforeTransportClosedForTest = { read.await() }
+                p.client.close()
+                runCatching { withTimeout(5.seconds) { r.body.readAvailable(ByteArray(1)) } }
+                val seen = left.isCompleted
+                val ended = p.server.closed.isCompleted
+                read.complete(Unit)
+                assertFalse(ended, "the session ended first")
+                assertTrue(seen, "the reader got the connection's end into a handler that counts as active")
+                request.cancel()
+            }
+        }
+
+    /** An interim response asks as the final one does. */
+    @Test fun negative_anInterimResponseToAClientThatLeftEndsWithTheCancellation() =
+        h3Test {
+            io.kuicksilver.http3.H3Pair.open().useScoped { p ->
+                val request = launch { runCatching { p.client.request(openPost()) } }
+                val r = p.server.acceptRequest() as ServerRequestImpl
+                p.client.close()
+                withTimeout(5.seconds) { p.server.closed.await() }
+                val told = CompletableDeferred<Throwable?>()
+                val handler =
+                    launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                        told.complete(runCatching { r.sendInformational(103) }.exceptionOrNull())
+                    }
+                r.cancelOnAbandonment { handler.cancel() }
+                handler.start()
+                assertIs<kotlinx.coroutines.CancellationException>(withTimeout(5.seconds) { told.await() })
+                request.cancel()
+            }
+        }
+
+    /** Content that does not match its length stays the response's failure, also when the client is gone by the time it is told. */
+    @Test fun negative_aResponseThatFailedByItselfStaysSoOnceTheClientLeft() =
+        h3Test {
+            io.kuicksilver.http3.H3Pair.open().useScoped { p ->
+                val request = launch { runCatching { p.client.request(io.kuicksilver.http3.http3Request("GET", "server.test", "/")) } }
+                val r = p.server.acceptRequest() as ServerRequestImpl
+                val w = r.respond(200, Http3Headers(listOf("content-length" to "10"))) as ResponseWriterImpl
+                w.output.writeFully(ByteArray(3))
+                w.output.flushAndClose()
+                withTimeout(5.seconds) { w.pump.join() }
+                p.client.close()
+                withTimeout(5.seconds) { p.server.closed.await() }
+                val told = CompletableDeferred<Throwable?>()
+                val handler =
+                    launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                        told.complete(runCatching { w.finish() }.exceptionOrNull())
+                    }
+                r.cancelOnAbandonment { handler.cancel() }
+                handler.start()
+                assertIs<ContentLengthMismatch>(withTimeout(5.seconds) { told.await() })
+                request.cancel()
             }
         }
 

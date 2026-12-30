@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -72,6 +73,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.update
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
 import kotlin.time.Duration
@@ -395,6 +397,13 @@ internal class H3Session(
         get() = testHooks?.abandonmentMeetsFinalFlushForTest
         set(v) {
             testHooksFor(v)?.abandonmentMeetsFinalFlushForTest = v
+        }
+
+    /** Test hook: a request's failure was put down to its client, the response not yet looked at ([ServerRequestImpl.cancelledForClient]). */
+    internal var clientLeftSeenForTest: (() -> Unit)?
+        get() = testHooks?.clientLeftSeenForTest
+        set(v) {
+            testHooksFor(v)?.clientLeftSeenForTest = v
         }
 
     /** Test hook: a request's STOP_SENDING watch was started, before it is stored in [ServerRequestImpl.stopWatch]. */
@@ -751,6 +760,17 @@ internal class H3Session(
 
     /** Client: exchanges whose request or response is still moving; idle after a GOAWAY, the client closes. Dispatcher only. */
     internal var openExchanges = 0
+
+    /** Client: the requests [release] left to their ends, each until it came to it or was given up ([awaitReleased]). */
+    private val released = kotlin.concurrent.atomics.AtomicReference(emptySet<Job>())
+
+    fun draining(request: Job) {
+        released.update { it + request }
+        request.invokeOnCompletion { released.update { it - request } }
+    }
+
+    /** See [io.kuicksilver.http3.awaitReleased]. */
+    suspend fun awaitReleased() = released.load().joinAll()
 
     /** Client: the close of [closeIfIdleAfterGoAway] is under way. Session dispatcher only. */
     internal var idleClosing = false
@@ -1513,6 +1533,7 @@ internal class H3TestHooks {
     var beforeResponseFinForTest: (suspend (QuicStream) -> Unit)? = null
     var afterResponseFinForTest: (suspend (QuicStream) -> Unit)? = null
     var abandonmentMeetsFinalFlushForTest: (() -> Unit)? = null
+    var clientLeftSeenForTest: (() -> Unit)? = null
     var stopWatchStartedForTest: ((ServerRequestImpl, kotlinx.coroutines.Job) -> Unit)? = null
     var beforeFailTransportCloseForTest: (suspend () -> Unit)? = null
     var beforeCloseTransportCloseForTest: (suspend () -> Unit)? = null

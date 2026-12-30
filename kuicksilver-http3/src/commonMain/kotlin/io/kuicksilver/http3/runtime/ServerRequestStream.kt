@@ -59,6 +59,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -527,7 +528,10 @@ internal class ServerRequestImpl(
                 // the application wants no more of the request: stop the client now (RFC 9114 section 4.1), not at its next DATA
                 if (!receiveEnded) runCatching { st.stopSending(Http3ErrorCode.NO_ERROR) }
             },
-            onFailureSeen = { applicationDone() }, // the application read that the request failed (a reset, an error)
+            onFailureSeen = {
+                applicationDone() // the application read that the request failed (a reset, an error)
+                cancelledForClient()
+            },
         )
     val trailersDeferred = CompletableDeferred<Http3Headers?>()
     override val trailers: Deferred<Http3Headers?> get() = trailersDeferred
@@ -628,13 +632,81 @@ internal class ServerRequestImpl(
         if (!engineManaged) st.releaseStreamCredit()
     }
 
-    /** Completed when the client abandoned the request: it reset the request, or stopped our response (see [awaitAbandoned]). */
-    val peerAbandoned = CompletableDeferred<Unit>()
+    /**
+     * Completed when the client abandoned the request: it reset the request, or stopped our response (see [awaitAbandoned]),
+     * with what it did.
+     */
+    val peerAbandoned = CompletableDeferred<Throwable>()
+
+    /** What cancels the engine's handler of this request once its client abandoned it ([cancelledForClient]); null without one. */
+    @Volatile var cancelHandler: ((Throwable) -> Unit)? = null
+
+    /**
+     * Cancels the engine's handler when the client has abandoned the request, and says whether it did: whoever finds the
+     * request's failure asks here before the application can learn of it. The engine's own watch ([awaitAbandoned]) takes
+     * several dispatches to cancel the handler, which in the meantime would get the failure into a call that still counts as
+     * active. No wait: the finder cancels, and the watch finds it done. Any thread, under no lock.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // completed right before
+    fun cancelledForClient(): Boolean {
+        val cancel = cancelHandler ?: return false
+        peerAbandoned.complete(clientLeft() ?: return false)
+        cancel(peerAbandoned.getCompleted())
+        return true
+    }
+
+    /**
+     * What [failure] of the exchange ends the application's own coroutine with: its cancellation when it was cancelled for the
+     * client ([cancelledForClient]), else [failure].
+     */
+    private suspend fun found(failure: Throwable): Throwable {
+        // an argument the application gave, or a field section above the client's limit, is the application's failure
+        if (failure is kotlinx.io.IOException && !(failure is Http3Exception.FieldSectionTooLarge && failure.sending)) {
+            if (cancelledForClient()) currentCoroutineContext().ensureActive()
+        }
+        return failure
+    }
+
+    /**
+     * How the client abandoned the request, as [awaitAbandoned] understands it, read from the stream and the connection at
+     * once; null when it did not, or when that cannot be said yet: a final flush under way decides for itself, and the watch
+     * waits for it. A WebTransport CONNECT is left to the watch, its session's end being told by the session.
+     */
+    private fun clientLeft(): Throwable? {
+        if (isWebTransport) return null
+        val left =
+            when {
+                session.closed.isCompleted -> session.connectionError()
+                else -> brokenConnection ?: st.output.closedCause?.let { clientsStop(it) } ?: st.input.closedCause?.let { clientsReset(it) }
+            } ?: st.input.closedCause?.let { lost(it) } ?: st.output.closedCause?.let { lost(it) } ?: return null
+        session.clientLeftSeenForTest?.invoke()
+        // read after what the client did: one that left because it has the whole response did so after the final flush began
+        return left.takeUnless { finalFlush?.isCompleted == false || respondedInFull }
+    }
+
+    /**
+     * The client's error the body's pump found and closes the connection for next, set before the body fails with it. Not read
+     * from the body: that one may have ended with a cause of the application's, another connection's error among them.
+     */
+    @Volatile var brokenConnection: Http3Exception? = null
+
+    /** The transport is gone, which its streams tell before the session has ended for it. */
+    private fun lost(cause: Throwable): Throwable? =
+        cause.takeIf { H3Session.transportCause(it) is QuicException.ConnectionLost }?.let { session.map(it) }
+
+    private fun clientsStop(cause: Throwable): Throwable? =
+        (H3Session.transportCause(cause) as? QuicException.StreamError.Stopped)
+            ?.takeIf { it.initiator == Initiator.Peer }
+            ?.let { Http3Exception.fromQuic(it) }
+
+    private fun clientsReset(cause: Throwable): Throwable? =
+        (H3Session.transportCause(cause) as? QuicException.StreamError.Reset)
+            ?.takeIf { it.initiator == Initiator.Peer && it.code != Http3ErrorCode.NO_ERROR }
+            ?.let { Http3Exception.fromQuic(it) }
 
     /** The request's stream failed with [cause]: when that is the client's reset of it, the request is abandoned ([awaitAbandoned]). */
     fun clientReset(cause: Throwable) {
-        val reset = H3Session.transportCause(cause) as? QuicException.StreamError.Reset ?: return
-        if (reset.initiator == Initiator.Peer && reset.code != Http3ErrorCode.NO_ERROR) peerAbandoned.complete(Unit)
+        clientsReset(cause)?.let { peerAbandoned.complete(it) }
     }
 
     /**
@@ -645,16 +717,17 @@ internal class ServerRequestImpl(
      * returns for a request kept on a live connection, nor once the response was sent in full (a handler that answered
      * and goes on with other work is not cancelled by a late STOP_SENDING or the connection's end). A request accepted as
      * a WebTransport session is abandoned only by the connection's end: a STOP_SENDING on its CONNECT stream belongs to
-     * the session's close (draft-ietf-webtrans-http3-17 section 6), which `closed` reports.
+     * the session's close (draft-ietf-webtrans-http3-17 section 6), which `closed` reports. Returns what the client did.
      */
-    suspend fun awaitAbandoned() {
-        abandonedBeforeTheFullResponse()
+    suspend fun awaitAbandoned(): Throwable {
+        val left = abandonedBeforeTheFullResponse()
         // abandoned while the response's final flush was under way: that flush decides. Its FIN may be the transport's
         // already, and the client, which then has the whole response, may close the connection before the flush returns
         // here; the response is complete then (RFC 9114 section 4.1), and its handler is not cancelled for the close
         awaitFinalFlushSettled()
         // a response already sent in full: the handler has nothing left the client could abandon
         if (respondedInFull) kotlinx.coroutines.awaitCancellation()
+        return left
     }
 
     /**
@@ -683,9 +756,9 @@ internal class ServerRequestImpl(
         flush.await()
     }
 
-    private suspend fun abandonedBeforeTheFullResponse() {
+    private suspend fun abandonedBeforeTheFullResponse(): Throwable {
         if (respondedInFull) kotlinx.coroutines.awaitCancellation()
-        kotlinx.coroutines.coroutineScope {
+        return kotlinx.coroutines.coroutineScope {
             // a STOP_SENDING abandons the request; a stream that ended both ways without one (null) does not, and the end of the
             // connection (which awaitSendStopped throws) is the watch below
             val stopped =
@@ -700,17 +773,20 @@ internal class ServerRequestImpl(
                     // WT_CLOSE_SESSION, FIN and STOP_SENDING together), which the session's own end reports (section 6); an
                     // engine that cancelled the handler here made its route close the session with code 0 ahead of the
                     // client's capsule. Only the connection's end abandons it
-                    if (code != null && wtSession == null) peerAbandoned.complete(Unit)
+                    if (code != null && wtSession == null) {
+                        peerAbandoned.complete(Http3Exception.fromQuic(QuicException.StreamError.Stopped(st.id, code, Initiator.Peer)))
+                    }
                 }
             val lost =
                 launch {
                     session.quic.closed
                         .await()
-                        .also { peerAbandoned.complete(Unit) }
+                        .also { peerAbandoned.complete(session.map(it)) }
                 }
-            peerAbandoned.await()
+            val left = peerAbandoned.await()
             stopped.cancel()
             lost.cancel()
+            left
         }
     }
 
@@ -999,6 +1075,17 @@ internal class ServerRequestImpl(
         headers: Http3Headers,
     ) {
         require(status in 100..199 && status != 101) { "interim status must be 1xx other than 101" }
+        try {
+            sendInterim(status, headers)
+        } catch (e: Throwable) {
+            throw found(e)
+        }
+    }
+
+    private suspend fun sendInterim(
+        status: Int,
+        headers: Http3Headers,
+    ) {
         // a step of the session's: the caller can be cancelled while the write waits for the client's credit, and a frame cut
         // after its header would take the start of the next one as its payload
         session.step {
@@ -1026,8 +1113,14 @@ internal class ServerRequestImpl(
             respondInternal(status, headers, priority)
         } catch (e: Throwable) {
             applicationDone() // the application was told: the request is over for it
-            throw e
+            throw found(e)
         }
+
+    /** [found] for a failure of [writer]'s: one of its content is the application's own. */
+    suspend fun found(
+        writer: ResponseWriterImpl,
+        failure: Throwable,
+    ): Throwable = if (writer.failedByItsContent(failure)) failure else found(failure)
 
     private suspend fun respondInternal(
         status: Int,
@@ -1322,6 +1415,17 @@ internal class ResponseWriterImpl(
     /** Why the pump abandoned the response (set before it ends): [finish] reports it, also once the channel was closed. */
     @Volatile private var abandoned: Throwable? = null
 
+    /**
+     * What failed [output] when that was the client's leaving, for which the engine's handler was cancelled first
+     * ([ServerRequestImpl.cancelledForClient]); null otherwise.
+     */
+    @Volatile
+    internal var clientLeft: Throwable? = null
+        private set
+
+    /** [failure] is what the pump abandoned the response for, and it came of the content: its source, its length. */
+    internal fun failedByItsContent(failure: Throwable): Boolean = failure === abandoned && clientLeft == null
+
     /** The content did not match [declaredLength]: set before the response is abandoned for it (`contentLengthFailure`). */
     @Volatile
     internal var mismatch: ContentLengthMismatch? = null
@@ -1400,6 +1504,8 @@ internal class ResponseWriterImpl(
                 // response is abandoned after partial processing, "it SHOULD abort its response stream with the error code
                 // H3_REQUEST_CANCELLED" (RFC 9114 section 4.1.1); never left without a FIN or a reset
                 val contentFailed = ofApplication || H3Session.transportCause(e) == null
+                // before the application can meet the failure, and before the abandon below ends the stream with a cause of ours
+                val left = !contentFailed && request?.cancelledForClient() == true
                 when {
                     // the stream's owner reset the sending half with a code of its own, and ends the other half itself
                     channel.closedCause is SendSideReset -> {}
@@ -1414,8 +1520,10 @@ internal class ResponseWriterImpl(
                         runCatching { st.reset(Http3ErrorCode.REQUEST_CANCELLED) }
                     }
                 }
-                abandoned = if (ofApplication) ownFailure(e, "the content's source") else session.map(e)
-                channel.cancel(keptCause(abandoned))
+                val failure = if (ofApplication) ownFailure(e, "the content's source") else session.map(e)
+                if (left) clientLeft = failure
+                abandoned = failure
+                channel.cancel(keptCause(failure))
                 request?.done()
                 request?.applicationDone()
             }
@@ -1423,7 +1531,10 @@ internal class ResponseWriterImpl(
 
     init {
         // cancelled with the connection, before it ran or while it waited: the application's writes fail, never hang
-        session.onCancelled(pump) { e -> channel.cancel(keptCause(e)) }
+        session.onCancelled(pump) { e ->
+            if (request?.cancelledForClient() == true) clientLeft = e
+            channel.cancel(keptCause(e))
+        }
         // and the request ends with it: a handler whose write then failed may never call finish, and nothing else would
         // take it out of the session's maps. done() runs on the session's dispatcher; its scope is gone, afterEnd is not
         if (request != null) {
@@ -1443,6 +1554,8 @@ internal class ResponseWriterImpl(
         require(trailers == null || !tunnel) { "trailers on a CONNECT tunnel: only DATA follows its 2xx (RFC 9114 section 4.4)" }
         try {
             finishInternal(trailers)
+        } catch (e: Throwable) {
+            throw request?.found(this, e) ?: e
         } finally {
             request?.applicationDone() // finished, or failed and told the application so
         }

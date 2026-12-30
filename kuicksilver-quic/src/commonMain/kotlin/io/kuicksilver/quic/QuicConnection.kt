@@ -296,6 +296,12 @@ public suspend fun QuicConnection.awaitSendsSettled(
     limit: kotlin.time.Duration,
 ): Boolean = (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.awaitSendsSettled(stall, limit) ?: true
 
+/** Test hook: stretches the second a draining stream waits for the peer's end, so that a late one does not race the clock. */
+@io.kuicksilver.annotations.InternalKuicksilverApi
+public fun QuicConnection.peerEndWaitForTest(wait: kotlin.time.Duration) {
+    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.peerEndWait = wait
+}
+
 /** What [awaitSendsSettled] still waits for on [this] connection, null when nothing (or not an endpoint's connection). */
 @io.kuicksilver.annotations.InternalKuicksilverApi
 public suspend fun QuicConnection.sendsUnsettled(): String? = (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.sendsUnsettled()

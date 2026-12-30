@@ -389,6 +389,16 @@ public interface Http3ResponseWriter {
 }
 
 /**
+ * Suspends until every request let go with [io.kuicksilver.http3.runtime.release] before this call came to its end: the
+ * server ended its response, or did not within the bound of `release`, or the connection is gone. For a close: what the
+ * server has acknowledged its handler need not have read, and the close would end the handler. That the server has all of the
+ * request then holds only for a caller that let what was sent settle first (`QuicConnection.awaitSendsSettled`): a request that
+ * stopped moving is given up as well. No other exchange is waited for, a tunnel or a session neither.
+ */
+@InternalKuicksilverApi
+public suspend fun Http3Connection.awaitReleased(): Unit = session.awaitReleased()
+
+/**
  * Test hook: [hook] runs in each request this connection sends, with the request's stream, between the request's head
  * (its HEADERS frame) and what follows it, the FIN of a request without a body or the body (see
  * `H3Session.afterRequestHeadersForTest`); null removes it. The head is not held back: writing it sent it (the stream's
@@ -485,6 +495,14 @@ public val Http3ResponseWriter.contentLengthFailure: kotlinx.io.IOException?
     get() = (this as? io.kuicksilver.http3.runtime.ResponseWriterImpl)?.mismatch
 
 /**
+ * What [Http3ResponseWriter.output] failed with because the client abandoned the request, for which the engine's handler was
+ * cancelled first ([cancelOnAbandonment]); null otherwise, and for writers of other implementations.
+ */
+@InternalKuicksilverApi
+public val Http3ResponseWriter.clientLeftFailure: Throwable?
+    get() = (this as? io.kuicksilver.http3.runtime.ResponseWriterImpl)?.clientLeft
+
+/**
  * Abandons [this] response, whose content the application's cancellation [e] ended: reset with H3_REQUEST_CANCELLED (RFC 9114
  * section 4.1.1) at once, not when the client next takes some of it, as [Http3ResponseWriter.finish] does when cancelled.
  * Without effect on a response that went out whole, and on writers of other implementations.
@@ -532,11 +550,25 @@ public fun Http3ServerRequest.holdStreamUntilHandled() {
  * holds ([holdStreamUntilHandled]) goes back to the client at once (as Go's CVE-2023-44487 fix cancels the handler's
  * context). Never returns for a request the client keeps, once the response was sent in full, nor for requests of other
  * implementations. A request accepted as a WebTransport session is abandoned only by the connection's end: the client's
- * STOP_SENDING on its CONNECT stream belongs to the session's close, which the session's `closed` reports.
+ * STOP_SENDING on its CONNECT stream belongs to the session's close, which the session's `closed` reports. Returns what the
+ * client did, with its code. The handler can meet the failure before the engine that waits here cancels it: [cancelOnAbandonment].
  */
 @InternalKuicksilverApi
-public suspend fun Http3ServerRequest.awaitAbandoned() {
+public suspend fun Http3ServerRequest.awaitAbandoned(): Throwable =
     (this as? io.kuicksilver.http3.runtime.ServerRequestImpl)?.awaitAbandoned() ?: kotlinx.coroutines.awaitCancellation()
+
+/**
+ * Has [cancel] cancel the engine's handler of [this] request before a call of the handler's fails for its client's leaving (see
+ * [awaitAbandoned], which stays the way to learn of it for a handler that calls nothing): the response's sends and the reads of
+ * the request's body then end with the handler's own cancellation, or, from a read of the body's buffer and a write to the
+ * response's output, with the failure, the handler being cancelled by then. The request's `trailers` do not ask here: they are a
+ * Deferred that fails by itself. [cancel] gets what the client did, or this side's own error when it closed the connection, may
+ * run more than once and on any thread, and must not wait. To call before the handler uses the request. Without effect on
+ * requests of other implementations.
+ */
+@InternalKuicksilverApi
+public fun Http3ServerRequest.cancelOnAbandonment(cancel: (Throwable) -> Unit) {
+    (this as? io.kuicksilver.http3.runtime.ServerRequestImpl)?.cancelHandler = cancel
 }
 
 /** The engine's handler of [this] request ended (see [holdStreamUntilHandled]). Idempotent. */

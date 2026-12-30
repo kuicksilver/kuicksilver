@@ -6,12 +6,15 @@ import io.ktor.client.HttpClient
 import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.get
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpProtocolVersion
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
@@ -22,10 +25,13 @@ import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readBuffer
 import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeStringUtf8
+import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.afterRequestHeadersForTest
 import io.kuicksilver.ktor.client.h3.H3Pool
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
+import io.kuicksilver.quic.awaitSendsSettled
+import io.kuicksilver.quic.peerEndWaitForTest
 import io.kuicksilver.quic.runtime.finWritten
 import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.CompletableDeferred
@@ -47,11 +53,14 @@ import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -219,46 +228,120 @@ class H3OrderlyCloseTest {
      * acknowledges nothing.
      */
     @Test fun negative_thePoolsOwnCloseWaitsForAnUploadThatMoves() =
-        uploadBehindThePoolsClose { client, relay, uploaded, sent ->
-            val pool = (client.engine as KuicksilverEngine).h3
+        uploadBehindTheClose {
+            mayRead.complete(Unit)
             val closing = TimeSource.Monotonic.markNow()
             client.closeHttp3Connections()
             relay.crawlUntil = System.nanoTime() + 2_500_000_000L
-            assertEquals(sent, withTimeout(20.seconds) { uploaded.await() })
+            assertUploaded()
             assertTrue(closing.elapsedNow() > pool.orderlyCloseTimeoutForTest, "the upload was too quick to tell")
         }
 
     /** The client is closed while the pool is closing that connection: it gets the close's own bound, not an end at once. */
-    @Test fun negative_theClientsCloseWaitsForAConnectionThePoolIsClosing() =
-        clientClosesBehindThePool { client ->
-            client.closeHttp3Connections()
-        }
+    @Test fun negative_theClientsCloseWaitsForAConnectionThePoolIsClosing() = clientClosesBehindThePool { client.closeHttp3Connections() }
 
     /** The same for one idle past `idleTimeout`, which the pool forgets as it begins to close it. */
     @Test fun negative_theClientsCloseWaitsForAnIdleConnectionThePoolIsClosing() =
-        clientClosesBehindThePool { client ->
-            val pool = (client.engine as KuicksilverEngine).h3
+        clientClosesBehindThePool {
             pool.clock.aheadForTest = 1.hours.inWholeMilliseconds
             // a client closed between the two steps would find the connection nowhere, and cut it
             pool.beforeCloseForTest = { assertTrue(pool.isClosingForTest(it), "forgotten before it is known as closing") }
             pool.evictExpired()
         }
 
-    private fun clientClosesBehindThePool(poolCloses: suspend (HttpClient) -> Unit) =
-        uploadBehindThePoolsClose { client, relay, uploaded, sent ->
-            val pool = (client.engine as KuicksilverEngine).h3
+    private fun clientClosesBehindThePool(poolCloses: suspend EarlyAnswer.() -> Unit) =
+        uploadBehindTheClose {
+            mayRead.complete(Unit)
             pool.orderlyCloseTimeoutForTest = 10.seconds // the upload's end decides, not how fast it crawls
-            poolCloses(client)
+            poolCloses()
             assertTrue(pool.connectionsForTest().isEmpty(), "the pool has let go of it")
             client.close()
             relay.crawlUntil = System.nanoTime() + 300_000_000L
-            assertEquals(sent, withTimeout(20.seconds) { uploaded.await() })
+            assertUploaded()
         }
 
-    /** An upload answered early whose call is over while the path lets little of it through; [block] closes, and it ends. */
-    private fun uploadBehindThePoolsClose(block: suspend (HttpClient, Relay, CompletableDeferred<Int>, sent: Int) -> Unit) =
+    /**
+     * An acknowledgement tells what the server's transport has, not what its handler has read: the connection's close ends a
+     * handler still reading, and the rest is lost to it. So the pool's close also waits for the server to end the stream.
+     */
+    @Test fun negative_thePoolsOwnCloseWaitsForAServerThatHasNotReadTheUpload() =
+        closesBehindAnUnreadUpload {
+            client.closeHttp3Connections()
+        }
+
+    /** The client's own close waits for it too, within its bound. */
+    @Test fun negative_theClientsCloseWaitsForAServerThatHasNotReadTheUpload() =
+        closesBehindAnUnreadUpload {
+            client.close()
+        }
+
+    private fun closesBehindAnUnreadUpload(close: suspend EarlyAnswer.() -> Unit) =
+        uploadBehindTheClose {
+            relay.crawlUntil = 0
+            pool.orderlyCloseTimeoutForTest = 1.minutes // a host that stands still for a second is no server that is silent
+            close()
+            conn.quic.awaitSendsSettled()
+            assertNull(withTimeoutOrNull(200.milliseconds) { conn.closed.await() }, "closed under the server's handler")
+            mayRead.complete(Unit)
+            assertUploaded()
+        }
+
+    /**
+     * `HttpClient.close()` under the last call, which ends after it: the call counts as over only once it has let its connection
+     * go. Closed in between, the connection had no request the close would wait for.
+     */
+    @Test fun negative_aCallLetsItsConnectionGoBeforeTheClientsCloseGoesOn() =
+        h3Test {
+            val overAtRelease = CompletableDeferred<Boolean>()
+            lateinit var engine: KuicksilverEngine
+            val events =
+                object : KuicksilverEventListener() {
+                    // emitted right after the release, in the call's own completion
+                    override fun connectionReleased(
+                        request: HttpRequestData,
+                        protocol: HttpProtocolVersion,
+                        kept: Boolean,
+                    ) {
+                        overAtRelease.complete(engine.callsOverForTest)
+                    }
+                }
+            val (server, port) = testServer { routing { get("/") { call.respondText("ok") } } }
+            try {
+                testClient(Http3Discovery.H3Only, { observability { eventListener = events } }).use { client ->
+                    engine = client.engine as KuicksilverEngine
+                    client.prepareGet("https://127.0.0.1:$port/").execute {
+                        client.close()
+                        assertEquals("ok", it.bodyAsText())
+                    }
+                    assertFalse(withTimeout(10.seconds) { overAtRelease.await() }, "the close went on while the call held its connection")
+                    withTimeout(10.seconds) { engine.cleanup.join() }
+                    assertTrue(engine.callsOverForTest)
+                }
+            } finally {
+                server.stopSuspend(0, 500)
+            }
+        }
+
+    /** An upload answered in full before the server read it, whose call is over. */
+    private class EarlyAnswer(
+        val client: HttpClient,
+        val relay: Relay,
+        val conn: Http3Connection,
+        /** The server's handler reads the upload once this completes. */
+        val mayRead: CompletableDeferred<Unit>,
+        private val uploaded: CompletableDeferred<Int>,
+        private val sent: Int,
+    ) {
+        val pool = (client.engine as KuicksilverEngine).h3
+
+        suspend fun assertUploaded() = assertEquals(sent, withTimeout(20.seconds) { uploaded.await() })
+    }
+
+    /** [block] closes behind such an upload while the path lets little of it through, and the connection ends. */
+    private fun uploadBehindTheClose(block: suspend EarlyAnswer.() -> Unit) =
         h3Test {
             val answer = CompletableDeferred<Unit>()
+            val mayRead = CompletableDeferred<Unit>()
             val uploaded = CompletableDeferred<Int>()
             val (server, port) =
                 testServer {
@@ -270,8 +353,12 @@ class H3OrderlyCloseTest {
                             call.respondBytesWriter(contentLength = 2) {
                                 writeStringUtf8("ok")
                                 flush()
-                                val upload = call.receiveChannel()
-                                val read = runCatching { upload.readBuffer().readByteArray().size }
+                                val read =
+                                    runCatching {
+                                        mayRead.await()
+                                        val upload = call.receiveChannel()
+                                        upload.readBuffer().readByteArray().size
+                                    }
                                 read.fold(uploaded::complete, uploaded::completeExceptionally)
                             }
                         }
@@ -281,8 +368,8 @@ class H3OrderlyCloseTest {
             try {
                 testClient(Http3Discovery.H3Only).use { client ->
                     assertEquals("ok", client.get("https://127.0.0.1:${relay.port}/warm").bodyAsText())
-                    val pool = (client.engine as KuicksilverEngine).h3
-                    val conn = pool.connectionsForTest().single()
+                    val conn = (client.engine as KuicksilverEngine).h3.connectionsForTest().single()
+                    conn.quic.peerEndWaitForTest(1.minutes) // the server ends the stream, however slow its host
                     conn.afterRequestHeadersForTest { st ->
                         relay.crawlUntil = Long.MAX_VALUE
                         CoroutineScope(Dispatchers.Default).launch {
@@ -294,7 +381,7 @@ class H3OrderlyCloseTest {
                     client.preparePost("https://127.0.0.1:${relay.port}/early") { setBody(sent) }.execute {
                         assertEquals("ok", it.bodyAsChannel().readByteArray(2).decodeToString())
                     }
-                    block(client, relay, uploaded, sent.size)
+                    EarlyAnswer(client, relay, conn, mayRead, uploaded, sent.size).block()
                     withTimeout(20.seconds) { conn.closed.await() }
                 }
             } finally {

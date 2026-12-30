@@ -389,7 +389,7 @@ internal fun H3Session.launchDrainer(
  * the job's body this also runs for a job cancelled before it started: a launch into the scope of a connection that
  * already ended runs none of its body, and a channel only it would have closed left its reader or writer waiting
  * forever (a response body whose pump was launched just after the connection closed). [cleanup] runs on whatever
- * thread cancels the job: it may only close channels and complete deferreds.
+ * thread cancels the job: it may only close channels, complete deferreds and cancel an engine's handler.
  */
 internal fun H3Session.onCancelled(
     job: Job,

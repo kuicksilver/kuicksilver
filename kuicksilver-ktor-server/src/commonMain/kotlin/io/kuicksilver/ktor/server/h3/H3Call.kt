@@ -33,6 +33,7 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3ResponseWriter
 import io.kuicksilver.http3.Http3ServerRequest
+import io.kuicksilver.http3.clientLeftFailure
 import io.kuicksilver.http3.contentLengthFailure
 import io.kuicksilver.http3.giveUp
 import io.kuicksilver.ktor.network.DEFAULT_WEBSOCKET_MAX_MESSAGE_SIZE
@@ -363,6 +364,9 @@ internal open class H3Response(
             val mismatch = writer?.contentLengthFailure
             if (mismatch == null) {
                 if (e is CancellationException) writer?.giveUp(e)
+                // a write that met the client's leaving: the call was cancelled for it, and ends as cancelled
+                val left = writer?.clientLeftFailure
+                if (left != null && generateSequence(e) { it.cause }.any { it === left }) currentCoroutineContext().ensureActive()
                 throw e
             }
             if (!mismatchLogged) {

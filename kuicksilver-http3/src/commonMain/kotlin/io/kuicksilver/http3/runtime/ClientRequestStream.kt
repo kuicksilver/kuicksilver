@@ -867,7 +867,7 @@ internal class ResponseImpl(
      * hold for a reader. What is left of the exchange counts as open until then ([whenSettled]).
      */
     internal fun release(stall: Duration) {
-        runCatching { st.stopSendingAndDrain(Http3ErrorCode.REQUEST_CANCELLED, stall) }
+        runCatching { st.stopSendingAndDrain(Http3ErrorCode.REQUEST_CANCELLED, stall) }.getOrNull()?.let(session::draining)
         sender?.cancel()
         cancelSectionsAfterPump()
     }

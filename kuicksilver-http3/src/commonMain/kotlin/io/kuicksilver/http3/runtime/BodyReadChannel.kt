@@ -7,6 +7,8 @@ package io.kuicksilver.http3.runtime
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
 import io.kuicksilver.io.keptCause
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.io.Source
 import kotlin.concurrent.Volatile
 
@@ -27,8 +29,13 @@ import kotlin.concurrent.Volatile
 @OptIn(InternalAPI::class)
 internal class BodyReadChannel(
     private val inner: ByteReadChannel,
-    /** The reader was shown the body's failure (a server request is then over for the application). */
-    private val onFailureSeen: () -> Unit = {},
+    /**
+     * The reader is about to be shown the body's failure (a server request is then over for the application). True when its
+     * coroutine may have been cancelled for that: [awaitContent] then ends with the cancellation, not with the failure.
+     * [readBuffer], which cannot tell whose coroutine reads, always throws the failure: a CancellationException would pass for the
+     * reader's own where the reader was not cancelled, and an empty buffer for the end of the body.
+     */
+    private val onFailureSeen: () -> Boolean = { false },
     /** The reader has all of the content already ([BodyChannel.isReadWhole]). */
     private val isRead: () -> Boolean = { false },
     private val onCancel: () -> Unit = {},
@@ -51,14 +58,19 @@ internal class BodyReadChannel(
             onFailureSeen()
             throw it
         }
-        return inner.readBuffer
+        return try {
+            inner.readBuffer
+        } catch (e: Throwable) {
+            onFailureSeen() // failed since the look above
+            throw e
+        }
     }
 
     override suspend fun awaitContent(min: Int): Boolean =
         try {
             inner.awaitContent(min)
         } catch (e: Throwable) {
-            if (inner.closedCause != null) onFailureSeen()
+            if (inner.closedCause != null && onFailureSeen()) currentCoroutineContext().ensureActive()
             throw e
         }
 
