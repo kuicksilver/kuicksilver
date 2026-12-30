@@ -1948,6 +1948,7 @@ kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.clientClose
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.clientDownloadsAllRequestsOnOneConnection
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.clientExits1WhenTheConnectionIsLost
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.clientExits1WhenTheConnectionIsLostBeforeTheRequestIsWritten
+kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.connectionMigrationCaseMovesTheTransferToThePreferredAddress
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.everySupportedTestcaseConfigures
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.http3CaseDownloadsOverH3
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.http3ClientClosesEveryQlogTraceBeforeItReturns
@@ -1959,6 +1960,7 @@ kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.lostConnect
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.multiconnectUsesOneConnectionPerRequest
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.negative_aStuckCloseDoesNotHoldTheStop
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.onlyResumptionAndZeroRttPlansEnableEarlyData
+kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.onlyTheConnectionMigrationServerOffersAPreferredAddress
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.resumptionCaseResumesTheFirstConnectionsTicket
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.retryCaseServerSendsRetry
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.serverForgetsEndedConnections

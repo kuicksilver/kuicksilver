@@ -41,8 +41,7 @@ KSL_INTEROP_NATIVE_CASES="handshake,transfer,resumption,zerortt,retry,keyupdate,
 KSL_INTEROP_PEERS="quic-go ngtcp2 quiche picoquic quinn msquic"
 # The wide scope (run-local.sh --wide; interop_scope of build.yml): the runner's other implementations, pinned in
 # tools/interop/wide-peers.json, which tools/interop/wide-peers.py check holds to this list; the usual cases and
-# connectionmigration (our client follows a server's preferred address; our server does not offer one yet and answers
-# "unsupported"); how often a red cell is run again.
+# connectionmigration (a server offers a preferred address and the client moves there); how often a red cell is run again.
 KSL_INTEROP_WIDE_PEERS="aioquic neqo kwik lsquic mvfst s2n-quic xquic go-x-net rama nginx haproxy chrome"
 KSL_INTEROP_WIDE_CASES="$KSL_INTEROP_CASES,connectionmigration"
 KSL_INTEROP_WIDE_NATIVE_CASES="$KSL_INTEROP_NATIVE_CASES,connectionmigration"
