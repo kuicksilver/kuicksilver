@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -72,6 +73,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.update
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
 import kotlin.time.Duration
@@ -751,6 +753,17 @@ internal class H3Session(
 
     /** Client: exchanges whose request or response is still moving; idle after a GOAWAY, the client closes. Dispatcher only. */
     internal var openExchanges = 0
+
+    /** Client: the requests [release] left to their ends, each until it came to it or was given up ([awaitReleased]). */
+    private val released = kotlin.concurrent.atomics.AtomicReference(emptySet<Job>())
+
+    fun draining(request: Job) {
+        released.update { it + request }
+        request.invokeOnCompletion { released.update { it - request } }
+    }
+
+    /** See [io.kuicksilver.http3.awaitReleased]. */
+    suspend fun awaitReleased() = released.load().joinAll()
 
     /** Client: the close of [closeIfIdleAfterGoAway] is under way. Session dispatcher only. */
     internal var idleClosing = false

@@ -15,6 +15,7 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.core.blockedReportOwed
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -26,7 +27,6 @@ import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * One stream of the core as two ktor-io channels. The input pulls from the core only when the application
@@ -680,12 +680,12 @@ internal class StreamRuntime(
      * [stopSendingAndReset], unless our half was handed over whole, its FIN included: then both halves go on to their ends,
      * what is still to leave of ours and what the peer still owes of its own. What has not come to its end in time
      * ([awaitEnds]) is stopped, or reset, with [code]. Decided in one turn of the loop, as [abandonUnlessSent] is, so both
-     * frames leave in one packet where both go.
+     * frames leave in one packet where both go. The job ends with that decision, or with the connection.
      */
     internal fun stopSendingAndDrain(
         code: Long,
         stall: Duration,
-    ) {
+    ): Job =
         loop.scope.launch {
             if (!live()) return@launch
             if (conn.core.streamFinHandedOver(id) && awaitEnds(stall)) return@launch
@@ -696,19 +696,18 @@ internal class StreamRuntime(
             if (!sent) conn.core.resetStream(id, code)
             loop.flush(conn.core)
         }
-    }
 
     /**
      * On the loop: true once all of our half left and all of the peer's came, or the stream is gone. False when that takes too
      * long: nothing of our half has moved for [stall] ([sendMovedAt]), or, once the peer has acknowledged all of it and only its
-     * own end is awaited, for [PEER_END_WAIT]; at least `DRAIN_STALL_PTOS` probe timeouts either way.
+     * own end is awaited, for [ConnectionRuntime.peerEndWait]; at least `DRAIN_STALL_PTOS` probe timeouts either way.
      */
     private suspend fun awaitEnds(stall: Duration): Boolean {
         val from = loop.now()
         while (live() && !(conn.core.streamSentAll(id) && conn.core.streamReceivedAll(id))) {
             val moved = conn.core.streamSendMovedAt(id)
             val still = loop.now() - (if (moved > from) moved else from)
-            val end = conn.stallBound(minOf(stall, PEER_END_WAIT))
+            val end = conn.stallBound(minOf(stall, conn.peerEndWait))
             val left = (if (conn.core.streamSendAcknowledged(id)) end else conn.stallBound(stall)) - still
             if (left <= Duration.ZERO) return false
             // woken by the stream's end, so an exchange that ended keeps nothing here for the rest of the bound; the core has
@@ -748,8 +747,6 @@ internal class StreamRuntime(
     internal val finWritten: Boolean get() = outChannel?.finWritten == true
 
     internal companion object {
-        /** How long the peer's end is awaited once nothing of ours is outstanding: a stream of its limit is held meanwhile. */
-        val PEER_END_WAIT = 1.seconds
         const val HANDED_OUT = 0
         const val QUEUED = 1
         const val RESET_UNREAD = 2
@@ -796,14 +793,17 @@ public fun QuicStream.abandonUnlessSent(code: Long) {
  * probe timeouts when that is longer (three probes and their answers, RFC 9002 section 6.2.1), a half of the peer's
  * without its FIN is stopped with [code] and one of ours that has not all left is reset with it. When our half was not
  * handed over whole, both go at once, in one packet. The caller keeps reading the peer's half, or it does not come to its
- * FIN. On a stream of another implementation, which does not tell, it is [stopSendingAndReset]. Returns at once.
+ * FIN. On a stream of another implementation, which does not tell, it is [stopSendingAndReset]. Returns at once, with the
+ * job that ends once both halves came to their ends or were given up (null when that is now).
  */
 @io.kuicksilver.annotations.InternalKuicksilverApi
 public fun QuicStream.stopSendingAndDrain(
     code: Long,
     stall: Duration,
-) {
-    if (this is StreamRuntime) stopSendingAndDrain(code, stall) else stopSendingAndReset(code)
+): Job? {
+    if (this is StreamRuntime) return stopSendingAndDrain(code, stall)
+    stopSendingAndReset(code)
+    return null
 }
 
 /**

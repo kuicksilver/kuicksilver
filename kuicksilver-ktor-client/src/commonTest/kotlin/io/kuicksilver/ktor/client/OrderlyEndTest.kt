@@ -25,6 +25,7 @@ import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.quic.peerEndWaitForTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -168,7 +169,12 @@ class OrderlyEndTest {
      * A connection the pool has let go of, past its lifetime, still finishes a stream when the client is closed: the close
      * gives it the time it gives the others, and a server that reads late has the whole request.
      */
-    @Test fun negative_h2TheClientsCloseWaitsForAConnectionThePoolLetGo() =
+    @Test fun negative_h2TheClientsCloseWaitsForAConnectionThePoolLetGo() = h2ClosesBehindALateEnd { it.close() }
+
+    /** The pool's own close of it, with the client open, waits for the server's end of the stream too. */
+    @Test fun negative_h2ThePoolsOwnCloseWaitsForAServerThatEndsTheStreamLate() = h2ClosesBehindALateEnd {}
+
+    private fun h2ClosesBehindALateEnd(close: (HttpClient) -> Unit) =
         h3Test {
             val closing = CompletableDeferred<Unit>()
             answeredWithoutEnd(
@@ -180,7 +186,7 @@ class OrderlyEndTest {
                 next = { c, _ ->
                     val h1 = (c.engine as KuicksilverEngine).h1
                     while (h1.h2.connectionsForTest().isNotEmpty()) h1.evictExpired()
-                    c.close()
+                    close(c)
                     closing.complete(Unit)
                 },
             ) { input, output ->
@@ -272,6 +278,33 @@ class OrderlyEndTest {
                     repeat(QuicConfig.Default.maxBidiStreams.toInt() + 1) {
                         assertEquals(HttpStatusCode.NoContent, c.get("https://127.0.0.1:$port/").status)
                     }
+                }
+            }
+        }
+
+    /**
+     * A close waits for a server to end a stream whose request is over: the client's own within its second, the pool's until
+     * the wait for that end is given up.
+     */
+    @Test fun negative_h3AStreamTheServerNeverEndsDoesNotHoldACloseLong() =
+        h3Test {
+            for (clients in listOf(true, false)) {
+                rawH3(answer = {
+                    it.input.discard()
+                    it.send(*H3_204)
+                    awaitCancellation()
+                }) { c, port ->
+                    val engine = c.engine as KuicksilverEngine
+                    c.get("https://127.0.0.1:$port/")
+                    val conn = engine.h3.connectionsForTest().single()
+                    if (clients) {
+                        // the stream's own wait is of no help here
+                        conn.quic.peerEndWaitForTest(STRETCHED)
+                        c.close()
+                    } else {
+                        c.closeHttp3Connections()
+                    }
+                    withTimeout(SOON) { conn.closed.await() }
                 }
             }
         }

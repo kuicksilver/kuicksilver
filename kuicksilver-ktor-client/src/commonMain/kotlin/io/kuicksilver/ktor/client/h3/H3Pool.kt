@@ -32,6 +32,7 @@ import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3Response
 import io.kuicksilver.http3.Http3Stream
 import io.kuicksilver.http3.awaitContentAcknowledged
+import io.kuicksilver.http3.awaitReleased
 import io.kuicksilver.http3.awaitWebTransportExchangeEnd
 import io.kuicksilver.http3.connectUdp
 import io.kuicksilver.http3.contentHandedToTransport
@@ -1859,7 +1860,8 @@ internal class H3Pool(
      * bound and the close's repeat, about 1.25 s of every engine close there, for acknowledgments that could not come.
      *
      * The bound is a flat one, unlike [goAwayAndClose]'s, however steadily a server takes the rest of an upload whose call is
-     * over: the application waits for this close. It covers the connections the pool was closing already, too, in the same
+     * over: the application waits for this close. Within it the server's end of such a request's stream is awaited, too
+     * ([awaitReleased]). It covers the connections the pool was closing already, too, in the same
      * second.
      */
     suspend fun closeOrderly() {
@@ -1919,6 +1921,8 @@ internal class H3Pool(
                 false -> SettleOutcome.Ended
                 null -> SettleOutcome.TimedOut
             }
+        // what the server's transport acknowledged its handler may still be reading: the close would end it
+        if (settled == true) withTimeoutOrNull(bound - started.elapsedNow()) { c.awaitReleased() }
         settledForTest?.invoke(c, outcome, if (outcome == SettleOutcome.TimedOut) q.sendsUnsettled() else null, started.elapsedNow())
         if (outcome == SettleOutcome.Ended || c.ended()) return
         runCatching { c.close(io.kuicksilver.http3.Http3ErrorCode.NO_ERROR, "") }
@@ -1933,8 +1937,10 @@ internal class H3Pool(
      * SHOULD first send a GOAWAY frame (Section 5.2) so that both endpoints can reliably determine whether previously sent
      * frames have been processed". The one way this pool closes a connection while the client is open; [closeOrderly] does
      * the same for the client's own close. The close waits until the server acknowledged the GOAWAY and what a request whose
-     * call is over still had to send ([Http3Response.release]), in a coroutine of its own that closes [c] also when it is
-     * cancelled. Nobody waits for it, so unlike [closeOrderly] it is bounded by standing still: as long as the server
+     * call is over still had to send ([Http3Response.release]), and then until it ended that request's stream or the bound of
+     * `release` for that passed ([awaitReleased]: acknowledged is not read, and a close ends the handler that reads). It
+     * waits in a coroutine of its own that closes [c] also when it is cancelled. Nobody waits for it, so unlike
+     * [closeOrderly] it is bounded by standing still: as long as the server
      * acknowledges stream data or datagrams every [ORDERLY_CLOSE_TIMEOUT] (or eight probe timeouts, when longer; a path that
      * is gone answers nothing), and [CLOSE_DRAIN_LIMIT] at most, or until the client is closed. A connection that ended, whose
      * handshake has not completed (nothing on it was processed yet) or whose socket is gone is closed at once.
@@ -1957,7 +1963,7 @@ internal class H3Pool(
             try {
                 closingForTest?.invoke(c)
                 withTimeoutOrNull(orderlyCloseTimeoutForTest) { runCatching { c.goAway() } }
-                c.quic.awaitSendsSettled(orderlyCloseTimeoutForTest, CLOSE_DRAIN_LIMIT)
+                if (c.quic.awaitSendsSettled(orderlyCloseTimeoutForTest, CLOSE_DRAIN_LIMIT)) c.awaitReleased()
             } finally {
                 try {
                     c.close()

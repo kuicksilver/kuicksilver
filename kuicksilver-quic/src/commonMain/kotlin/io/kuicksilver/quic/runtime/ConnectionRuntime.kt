@@ -83,6 +83,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /** The runtime half of one connection: events → deferreds and channels, application calls → commands on the loop. */
 @OptIn(ExperimentalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -91,6 +92,13 @@ internal class ConnectionRuntime(
     override val core: ConnectionCore,
 ) : QuicConnection {
     internal val handshake = CompletableDeferred<Unit>()
+
+    /**
+     * How long a stream that drains ([StreamRuntime.stopSendingAndDrain]) waits for the peer's end once nothing of ours is
+     * outstanding: a stream of the peer's limit is held meanwhile. Longer in a test whose peer does end it.
+     */
+    @kotlin.concurrent.Volatile
+    internal var peerEndWait: kotlin.time.Duration = 1.seconds
 
     /** The leak sentinel's record of this connection (0 in production): closed once the loop forgot it ([forgotten]). */
     private val leakId = LeakRegistry.open("quic.connection")

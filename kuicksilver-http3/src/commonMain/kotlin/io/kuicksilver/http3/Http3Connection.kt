@@ -389,6 +389,15 @@ public interface Http3ResponseWriter {
 }
 
 /**
+ * Suspends until every request let go with [io.kuicksilver.http3.runtime.release] before this call came to its end: the
+ * server has all of it and ended its response, or did not within the bound of `release`, or the connection is gone. For a
+ * close: what the server has acknowledged its handler need not have read, and the close would end the handler. No other
+ * exchange is waited for, a tunnel or a session neither.
+ */
+@InternalKuicksilverApi
+public suspend fun Http3Connection.awaitReleased(): Unit = session.awaitReleased()
+
+/**
  * Test hook: [hook] runs in each request this connection sends, with the request's stream, between the request's head
  * (its HEADERS frame) and what follows it, the FIN of a request without a body or the body (see
  * `H3Session.afterRequestHeadersForTest`); null removes it. The head is not held back: writing it sent it (the stream's
