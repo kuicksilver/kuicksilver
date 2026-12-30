@@ -4,10 +4,9 @@ package io.kuicksilver.tls
 
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.native.KslLoader
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -21,6 +20,13 @@ import kotlin.time.Duration.Companion.seconds
  * there when the [SessionTicketConfig] is built and the caller's arrays are zeroed; generated keys never reach Kotlin.
  */
 class TicketKeysTest {
+    private val caches = TestCaches()
+
+    /** The tickets of this test alone: another test's connection may still store one in [SessionCache.Default]. */
+    private val cache = caches.new()
+
+    @AfterTest fun closeCaches() = caches.close()
+
     @BeforeTest fun load() {
         KslLoader.ensureLoaded()
         runBlocking { SessionCache.Default.clear() }
@@ -95,7 +101,7 @@ class TicketKeysTest {
             issuer: TlsConfig,
             other: TlsConfig,
         ): Boolean {
-            runBlocking { SessionCache.Default.clear() }
+            runBlocking { cache.clear() }
             val client = TcpFixtures.client()
             once(client, issuer)
             return once(client, other)
@@ -151,13 +157,13 @@ class TicketKeysTest {
         assertTrue(once(client, TcpFixtures.server()), "each connection has its own context; the process keys are shared")
     }
 
-    /** One connection; true when it resumed. Waits for the fresh ticket so the next call can resume. */
+    /** One connection; true when it resumed. It leaves a fresh ticket behind, so the next call can resume. */
     private fun once(
         client: TlsConfig,
         server: TlsConfig,
     ): Boolean =
         runBlocking {
-            val (cd, sd) = connect(client, server)
+            val (cd, sd) = connect(client, server, clientCache = cache)
             val c = withTimeout(20.seconds) { cd.await() }
             val s = withTimeout(20.seconds) { sd.await() }
             c.output.writeFully(byteArrayOf(1), 0, 1)
@@ -168,7 +174,8 @@ class TicketKeysTest {
             c.input.readExactly(1)
             val reused = c.sessionReused && s.sessionReused
             val key = SessionCache.key(client.serverName, "server.test", client.trust, client.identity)
-            withTimeoutOrNull(5.seconds) { while (!SessionCache.Default.peek(key)) delay(10) }
+            // the tickets travel before the byte just read, and each is stored before what follows it is handed on
+            assertTrue(cache.peek(key), "a ticket is cached")
             c.close()
             s.close()
             reused

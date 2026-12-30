@@ -9,6 +9,7 @@ import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -140,8 +141,15 @@ class VerificationBoundaryTest {
     private suspend fun fullHandshake(
         client: TlsConfig,
         cache: SessionCache,
+    ) = fullHandshake(client, cache, connect(client, TcpFixtures.server(), clientCache = cache))
+
+    /** As above, over the handshakes a test has started. */
+    private suspend fun fullHandshake(
+        client: TlsConfig,
+        cache: SessionCache,
+        started: Pair<Deferred<TlsConnection>, Deferred<TlsConnection>>,
     ) {
-        val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = cache)
+        val (cd, sd) = started
         val c = withTimeout(10.seconds) { cd.await() }
         val s = withTimeout(10.seconds) { sd.await() }
         assertFalse(c.sessionReused)
@@ -241,7 +249,7 @@ class VerificationBoundaryTest {
 
     /** One that waits (a responder that never answers) ends at the handshake's deadline. */
     @Test fun negative_aVerifierThatHangsOnAResumptionEndsAtTheHandshakeDeadline(): Unit =
-        runBlocking {
+        virtualTest {
             var hang = false
             val client =
                 TcpFixtures.client {
@@ -249,16 +257,18 @@ class VerificationBoundaryTest {
                     trust = verifier { if (hang) awaitCancellation() else VerifyResult.Accepted(it) }
                 }
             val cache = caches.new()
-            fullHandshake(client, cache)
+            fullHandshake(client, cache, connectInVirtualTime(client, TcpFixtures.server(), cache))
             hang = true
             val session = assertNotNull(cache.take(cache.keyOf(client)))
             cache.put(cache.keyOf(client), session)
-            val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = cache)
-            val e = assertFailsWith<TlsException.Protocol> { withTimeout(20.seconds) { cd.await() } }
+            val from = elapsed
+            val (cd, sd) = connectInVirtualTime(client, TcpFixtures.server(), cache)
+            val e = assertFailsWith<TlsException.Protocol> { cd.await() }
             assertTrue(e.isHandshakeTimeout, "$e")
+            assertEquals(2.seconds, elapsed - from, "the handshake ends as its deadline is over")
             assertTrue(e.isSilentPeerTimeout, "the server was asked nothing: nothing of it is on its way")
             assertTrue(session.closed, "the session that was not offered is released")
-            assertIs<TlsException>(runCatching { withTimeout(10.seconds) { sd.await() } }.exceptionOrNull())
+            assertIs<TlsException>(runCatching { sd.await() }.exceptionOrNull())
         }
 
     /** A caller cancelled while its verifier looks at a cached chain is cancelled, and the session is released. */
@@ -347,15 +357,16 @@ class VerificationBoundaryTest {
     }
 
     @Test fun negative_aStoreThatHangsEndsAtTheHandshakeDeadline() =
-        runBlocking {
+        virtualTest {
             val client =
                 TcpFixtures.client {
                     handshakeTimeout = 2.seconds
                     trust = TrustConfig.Tofu(Store { awaitCancellation() })
                 }
-            val (cd, sd) = connect(client, TcpFixtures.server(), clientCache = caches.new())
-            val e = assertFailsWith<TlsException.Protocol> { withTimeout(20.seconds) { cd.await() } }
+            val (cd, sd) = connectInVirtualTime(client, TcpFixtures.server(), caches.new())
+            val e = assertFailsWith<TlsException.Protocol> { cd.await() }
             assertTrue(e.isHandshakeTimeout, "$e")
+            assertEquals(2.seconds, elapsed, "the handshake ends as its deadline is over")
             sd.closeIfMade()
         }
 

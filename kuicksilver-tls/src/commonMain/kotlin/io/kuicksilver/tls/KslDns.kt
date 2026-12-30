@@ -13,8 +13,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
@@ -88,7 +90,8 @@ public object KslDns {
         // the wait for a slot is part of [timeout]: with every slot held by a lookup that hangs, a caller would otherwise wait
         // for as long as the resolver takes, whatever it asked for. A permit taken as the timeout fires, or as the caller is
         // cancelled, is kept (completedWithin) or given back here: never lost
-        val started = TimeSource.Monotonic.markNow()
+        val seams = currentCoroutineContext()[RuntimeSeams] // a test's; null in production
+        val started = (seams?.time ?: TimeSource.Monotonic).markNow()
         var held = false
         try {
             completedWithin(timeout) {
@@ -103,7 +106,7 @@ public object KslDns {
         if (!held) return null
         // no suspension between here and async: the permit always goes back when the lookup ends
         val lookup =
-            scope.async {
+            scope.async(seams?.dispatcher ?: EmptyCoroutineContext) {
                 try {
                     call(name, type, server, ms)
                 } catch (e: Throwable) {

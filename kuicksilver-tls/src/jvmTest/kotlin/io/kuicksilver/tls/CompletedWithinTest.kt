@@ -4,13 +4,17 @@ package io.kuicksilver.tls
 
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
 /** [completedWithin]: a block that returned is never reported as timed out. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class CompletedWithinTest {
     /**
      * The block returns after the deadline fired but before the timeout's scope completed (it does not suspend, so the
@@ -18,34 +22,25 @@ class CompletedWithinTest {
      * streams were opened and typed was closed for not having opened them.
      */
     @Test fun negative_aResultThatRacesTheDeadlineIsKept() =
-        runBlocking {
-            // the yield before the race must end within the deadline (a loaded host may hold it longer): a run that did not
-            // reach the race does not count, and the next one gets the deadline doubled
-            var d = 50.milliseconds
-            repeat(8) {
-                var reached = false
-                val got =
-                    completedWithin(d) {
-                        // suspended once, so the block completes through a resumption, as the critical streams' attempt
-                        // does (a block that never suspends is returned as is)
-                        kotlinx.coroutines.yield()
-                        reached = true
-                        val job = currentCoroutineContext().job
-                        while (!job.isCancelled) Thread.onSpinWait() // the deadline fires meanwhile, on another thread
-                        42
-                    }
-                if (reached) {
-                    assertEquals(42, got)
-                    return@runBlocking
+        runTest {
+            val got =
+                completedWithin(50.milliseconds) {
+                    // suspended once, so the block completes through a resumption, as the critical streams' attempt
+                    // does (a block that never suspends is returned as is)
+                    kotlinx.coroutines.yield()
+                    assertFalse(currentCoroutineContext().job.isCancelled, "the deadline is still to come")
+                    testScheduler.advanceTimeBy(50.milliseconds) // it fires here, inside the block
+                    testScheduler.runCurrent()
+                    assertTrue(currentCoroutineContext().job.isCancelled, "the deadline fired")
+                    42
                 }
-                d *= 2
-            }
-            kotlin.test.fail("the yield never ended within ${d / 2}")
+            assertEquals(42, got)
         }
 
     /** A block that is still waiting when the deadline fires gives null. */
     @Test fun aBlockStillWaitingGivesNull() =
-        runBlocking {
+        runTest {
             assertNull(completedWithin(20.milliseconds) { kotlinx.coroutines.awaitCancellation() })
+            assertEquals(20, currentTime, "at the deadline")
         }
 }

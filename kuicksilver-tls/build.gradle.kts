@@ -17,6 +17,9 @@ kotlin {
             api(libs.kotlinx.io.core)
             api(libs.ktor.io)
         }
+        commonTest.dependencies {
+            implementation(project(":kuicksilver-testkit"))
+        }
         jvmTest.dependencies {
             implementation(kotlin("test-junit5"))
             implementation(libs.jazzer.junit)

@@ -61,5 +61,5 @@ kuicksilver-testkit/src/commonMain/kotlin/io/kuicksilver/testkit/SteppedClock.kt
 kuicksilver-testkit/src/commonMain/kotlin/io/kuicksilver/testkit/SteppedTest.kt	1
 kuicksilver-testkit/src/commonMain/kotlin/io/kuicksilver/testkit/VirtualTest.kt	1
 kuicksilver-tls/src/commonMain/kotlin/io/kuicksilver/tls/Detached.kt	2
-kuicksilver-tls/src/commonMain/kotlin/io/kuicksilver/tls/KslDns.kt	2
-kuicksilver-tls/src/commonMain/kotlin/io/kuicksilver/tls/TlsConnection.kt	4
+kuicksilver-tls/src/commonMain/kotlin/io/kuicksilver/tls/KslDns.kt	1
+kuicksilver-tls/src/commonMain/kotlin/io/kuicksilver/tls/TlsConnection.kt	1

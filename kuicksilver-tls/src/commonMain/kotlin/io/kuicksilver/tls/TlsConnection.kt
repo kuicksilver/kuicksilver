@@ -82,7 +82,10 @@ public class TlsConnection private constructor(
     public suspend fun <T> withSslForTest(block: (Long) -> T): T = lock.withLock { block(s()) }
 
     private val callerJob: Job? = context[Job]
-    private val scope = CoroutineScope(context + SupervisorJob(callerJob) + Dispatchers.Default)
+
+    /** A test's dispatcher and clock, from the context the connection was given: its pumps and its end run there. Null in production. */
+    private val seams = context[RuntimeSeams]
+    private val scope = CoroutineScope(context + SupervisorJob(callerJob) + (seams?.dispatcher ?: Dispatchers.Default))
 
     /** The record framing of everything fed to ksl, the handshake included (the reader pump counts records with it). */
     private val framing = RecordFraming()
@@ -1659,7 +1662,7 @@ public class TlsConnection private constructor(
 
     private fun launchFree() {
         @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-        kotlinx.coroutines.GlobalScope.launch(Dispatchers.Default) { lock.withLock { freeNative() } }
+        kotlinx.coroutines.GlobalScope.launch(seams?.dispatcher ?: Dispatchers.Default) { lock.withLock { freeNative() } }
     }
 
     /**
@@ -1846,7 +1849,7 @@ public class TlsConnection private constructor(
             context: CoroutineContext,
             sessionCache: SessionCache,
         ): TlsConnection {
-            val started = TimeSource.Monotonic.markNow()
+            val started = (context[RuntimeSeams]?.time ?: TimeSource.Monotonic).markNow()
             var made: TlsConnection? = null
             val failure =
                 failureUnder(context) {

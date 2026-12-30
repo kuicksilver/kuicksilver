@@ -21,10 +21,13 @@ import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslException
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.VirtualTestScope
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
@@ -52,6 +55,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** Two crossed in-memory channels: what the client writes, the server reads, and the other way round. */
@@ -110,6 +114,21 @@ internal fun connect(
     return c to s
 }
 
+/** [connect] in virtual time: both handshakes, the pumps and the release of the native sessions run on the test's dispatcher. */
+internal fun VirtualTestScope.connectInVirtualTime(
+    client: TlsConfig,
+    server: TlsConfig,
+    clientCache: SessionCache,
+    pair: ChannelPair = ChannelPair(),
+    clientJob: Job = Job(),
+    serverJob: Job = Job(),
+): Pair<Deferred<TlsConnection>, Deferred<TlsConnection>> {
+    val scope = CoroutineScope(SupervisorJob() + seams.dispatcher + seams)
+    val c = scope.async { TlsConnection.client(pair.clientIn, pair.clientOut, client, seams + clientJob, clientCache) }
+    val s = scope.async { TlsConnection.server(pair.serverIn, pair.serverOut, server, seams + serverJob) }
+    return c to s
+}
+
 /**
  * The side of a handshake a test expects to fail on the other side: closed if it was made (a TLS 1.3 client finishes before
  * the server refuses its certificate), so its native session goes; whatever it ended with is ignored.
@@ -163,16 +182,15 @@ class TlsConnectionTest {
      * [SessionCache.Default] after the next test's [load] cleared it; that ticket made the next full handshake a resumption,
      * which reports the earlier server's chain (a 61-certificate one, echoOneMegabyteTls13 on macosArm64, 2026-11-19).
      */
-    private val cache = SessionCache()
+    private val caches = TestCaches()
+    private val cache = caches.new()
 
     @BeforeTest fun load() {
         KslLoader.ensureLoaded()
         runBlocking { SessionCache.Default.clear() }
     }
 
-    @AfterTest fun closeCache() {
-        runBlocking { cache.close() }
-    }
+    @AfterTest fun closeCaches() = caches.close()
 
     /**
      * A server flight larger than ksl's BIO pair holds (about 17 KiB: a long chain, a large stapled OCSP response) goes out
@@ -356,11 +374,19 @@ class TlsConnectionTest {
         }
 
     @Test fun shutdownDeliversEofToPeer(): Unit =
-        runBlocking {
-            val (c, s) = both()
+        virtualTest {
+            val (cd, sd) = connectInVirtualTime(TcpFixtures.client(), TcpFixtures.server(), cache)
+            val c = cd.await()
+            val s = sd.await()
             try {
                 c.output.writeFully("bye".encodeToByteArray(), 0, 3)
+                val from = elapsed
                 c.shutdown()
+                assertEquals(
+                    TlsConnection.SHUTDOWN_TIMEOUT,
+                    elapsed - from,
+                    "the server ends nothing: the wait for it is over at its bound",
+                )
                 assertContentEquals("bye".encodeToByteArray(), s.input.readExactly(3))
                 val tail = ByteArray(8)
                 assertEquals(-1, withTimeout(5.seconds) { s.input.readAvailable(tail, 0, 8) }, "clean EOF after close_notify")
@@ -677,25 +703,16 @@ class TlsConnectionTest {
         }
     }
 
-    @Test fun handshakeTimeout() {
-        val pair = ChannelPair()
-        val e =
-            runBlocking {
+    @Test fun handshakeTimeout() =
+        virtualTest {
+            val pair = ChannelPair()
+            val e =
                 assertFailsWith<TlsException.Protocol> {
-                    withTimeout(10.seconds) {
-                        TlsConnection.client(
-                            pair.clientIn,
-                            pair.clientOut,
-                            TcpFixtures.client {
-                                handshakeTimeout =
-                                    1.seconds
-                            },
-                        )
-                    }
+                    TlsConnection.client(pair.clientIn, pair.clientOut, TcpFixtures.client { handshakeTimeout = 1.seconds }, seams, cache)
                 }
-            }
-        assertTrue(e.message!!.contains("timed out"), e.message)
-    }
+            assertTrue(e.message!!.contains("timed out"), e.message)
+            assertEquals(1.seconds, elapsed, "the handshake ends as its timeout is over")
+        }
 
     /** A connection that fails while it is built (here: no reference identifier) frees its SSL* and its context. */
     @Test fun aConnectionThatCannotStartLeaksNoNativeObject() {
@@ -720,24 +737,18 @@ class TlsConnectionTest {
      * the connection through its job (or never got it: a handshake result dropped by a timeout) leaked the SSL object.
      */
     @Test fun cancellingTheCallersJobFreesTheNativeSession(): Unit =
-        runBlocking {
-            val pair = ChannelPair()
-            val clientJob = kotlinx.coroutines.Job()
-            val serverJob = kotlinx.coroutines.Job()
-            val (c, s) =
-                withTimeout(20.seconds) {
-                    val c =
-                        async(Dispatchers.Default) { TlsConnection.client(pair.clientIn, pair.clientOut, TcpFixtures.client(), clientJob) }
-                    val s =
-                        async(Dispatchers.Default) { TlsConnection.server(pair.serverIn, pair.serverOut, TcpFixtures.server(), serverJob) }
-                    c.await() to s.await()
-                }
+        virtualTest {
+            val clientJob = Job()
+            val serverJob = Job()
+            val (cd, sd) =
+                connectInVirtualTime(TcpFixtures.client(), TcpFixtures.server(), cache, clientJob = clientJob, serverJob = serverJob)
+            val c = cd.await()
+            val s = sd.await()
             assertTrue(!c.nativeFreedForTest && !s.nativeFreedForTest)
             clientJob.cancel()
             serverJob.cancel()
-            withTimeout(5.seconds) {
-                while (!c.nativeFreedForTest || !s.nativeFreedForTest) delay(10)
-            }
+            pass(Duration.ZERO) // whatever can run has run
+            assertTrue(c.nativeFreedForTest && s.nativeFreedForTest, "both native sessions are freed, and no time passed for it")
             assertFailsWith<Exception> { withTimeout(5.seconds) { c.input.readExactly(1) } }
         }
 
@@ -837,37 +848,66 @@ class TlsConnectionTest {
      * handshake fails as a closed connection, not with ksl's "connection closed" state error.
      */
     @Test fun aJobCancelledAsTheHandshakeCompletesDoesNotFreeTheSessionUnderIt(): Unit =
-        runBlocking {
-            val pair = ChannelPair()
-            val clientJob = kotlinx.coroutines.Job()
+        virtualTest {
+            val clientJob = Job()
             var client: TlsConnection? = null
             var freedUnderTheHandshake: Boolean? = null
             TlsConnection.handshakeCompletedForTest = { c ->
                 if (c.contextForTest.config.role == TlsRole.Client) {
                     client = c
                     clientJob.cancel()
-                    // the free, had it been launched, has run by now; the end of the job ends every other wait of the handshake
-                    withContext(NonCancellable) { delay(300) }
+                    // time passes once nothing else can run: the free, had it been launched, has run by now; the end of the
+                    // job ends every other wait of the handshake
+                    withContext(NonCancellable) { delay(1.seconds) }
                     freedUnderTheHandshake = c.nativeFreedForTest
                 }
             }
             try {
-                val s = testScope.async { TlsConnection.server(pair.serverIn, pair.serverOut, TcpFixtures.server()) }
-                val e =
-                    assertFailsWith<TlsException.Protocol> {
-                        withTimeout(20.seconds) { TlsConnection.client(pair.clientIn, pair.clientOut, TcpFixtures.client(), clientJob) }
-                    }
+                val (cd, s) = connectInVirtualTime(TcpFixtures.client(), TcpFixtures.server(), cache, clientJob = clientJob)
+                val e = assertFailsWith<TlsException.Protocol> { cd.await() }
                 assertTrue(e.message!!.contains("connection closed"), e.message)
                 assertEquals(false, freedUnderTheHandshake, "the native session was freed while the handshake used it")
                 val c = assertNotNull(client)
-                withTimeout(5.seconds) { while (!c.nativeFreedForTest) delay(10) } // and freed once the handshake was over
-                runCatching { withTimeout(5.seconds) { s.await() } }.getOrNull()?.close()
+                pass(Duration.ZERO)
+                assertTrue(c.nativeFreedForTest, "and freed once the handshake was over")
+                runCatching { s.await() }.getOrNull()?.close()
             } finally {
                 TlsConnection.handshakeCompletedForTest = null
             }
         }
 
-    /** Contexts cancelled at any moment of the handshake: never ksl's state error, never a crash (Native would abort). */
+    /**
+     * A context cancelled at each turn of the handshake, one after the other, until one comes as the handshake completed: every
+     * earlier one ends it with a [TlsException], and that last one ends a connection, whose native session is freed.
+     */
+    @Test fun aContextCancelledAtAnyTurnOfTheHandshakeEndsItCleanly(): Unit =
+        virtualTest {
+            var turns = 0
+            while (true) {
+                val pair = ChannelPair()
+                val clientJob = Job()
+                val (cd, sd) = connectInVirtualTime(TcpFixtures.client(), TcpFixtures.server(), caches.new(), pair, clientJob)
+                repeat(turns) { yield() }
+                clientJob.cancel()
+                val outcome = runCatching { cd.await() }
+                pair.killServerToClient()
+                runCatching { sd.await() }.getOrNull()?.close()
+                val made = outcome.getOrNull()
+                if (made != null) {
+                    pass(Duration.ZERO)
+                    assertTrue(made.nativeFreedForTest, "the cancellation ended the connection made after $turns turns")
+                    break
+                }
+                assertIs<TlsException>(outcome.exceptionOrNull(), "cancelled after $turns turns: $outcome")
+                turns++
+            }
+            assertTrue(turns >= 2, "the handshake was over after $turns turns") // before it starts, and between its flights
+        }
+
+    /**
+     * Contexts cancelled at any moment of the handshake: never ksl's state error, never a crash (Native would abort). On real
+     * threads and in real time, as it is about a cancellation that comes while another thread is inside the handshake.
+     */
     @Test fun contextsCancelledDuringTheHandshakeEndItCleanly(): Unit =
         runBlocking {
             repeat(40) { i ->
@@ -942,30 +982,27 @@ class TlsConnectionTest {
             }
         }
 
-    @Test fun cancellationNotWrapped() {
-        val pair = ChannelPair()
-        runBlocking {
+    @Test fun cancellationNotWrapped() =
+        virtualTest {
+            val pair = ChannelPair()
             assertFailsWith<TimeoutCancellationException> {
                 withTimeout(1.seconds) {
-                    TlsConnection.client(
-                        pair.clientIn,
-                        pair.clientOut,
-                        TcpFixtures.client {
-                            handshakeTimeout =
-                                30.seconds
-                        },
-                    )
+                    TlsConnection.client(pair.clientIn, pair.clientOut, TcpFixtures.client { handshakeTimeout = 30.seconds }, seams, cache)
                 }
             }
+            assertEquals(1.seconds, elapsed, "the caller's timeout ends the handshake at once")
         }
-    }
 }
 
 class TlsServerTest {
+    private val caches = TestCaches()
+
     @BeforeTest fun load() {
         KslLoader.ensureLoaded()
         runBlocking { SessionCache.Default.clear() }
     }
+
+    @AfterTest fun closeCaches() = caches.close()
 
     private val proxyIdentity get() = TlsIdentity.fromDer(listOf(TestCerts.proxy), TestCerts.proxyKey.copyOf())
     private val serverIdentity get() = TlsIdentity.fromDer(listOf(TestCerts.server), TestCerts.serverKey.copyOf())
@@ -1324,12 +1361,14 @@ class TlsServerTest {
                     clientAuth = ClientAuth.Required
                     trust = pinned
                 }
+            val cache = caches.new() // of this test alone: a late ticket of another test's connection is no ticket of this server
             val (cd, sd) =
                 connect(
                     TcpFixtures.client {
                         identity = TlsIdentity.fromDer(listOf(TestCerts.client), TestCerts.clientKey.copyOf())
                     },
                     server,
+                    clientCache = cache,
                 )
             assertIs<VerifyReason.PinMismatch>(assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { sd.await() } }.reason)
             // the client reads to the end of what the server sent (its alert): a ticket sent before the verdict would have
@@ -1344,7 +1383,7 @@ class TlsServerTest {
                     }
                 }
             }
-            assertEquals(0, SessionCache.Default.size(), "TLS 1.3: no ticket reached the rejected client")
+            assertEquals(0, cache.size(), "TLS 1.3: no ticket reached the rejected client")
 
             val pair = ChannelPair()
             val sd2 = testScope.async { TlsConnection.server(pair.serverIn, pair.serverOut, server) }
@@ -1389,8 +1428,9 @@ class TlsServerTest {
                     sniSelector = { ServerTlsOverride(serverIdentity, clientAuth = ClientAuth.Required, trust = pinned) }
                 }
             val client = TcpFixtures.client { identity = TlsIdentity.fromDer(listOf(TestCerts.client), TestCerts.clientKey.copyOf()) }
+            val cache = caches.new()
             repeat(2) { attempt ->
-                val (cd, sd) = connect(client, server)
+                val (cd, sd) = connect(client, server, clientCache = cache)
                 val e = assertFailsWith<TlsException.Verify>("attempt $attempt") { withTimeout(10.seconds) { sd.await() } }
                 assertIs<VerifyReason.PinMismatch>(e.reason, "attempt $attempt: the pin is checked")
                 // the server's alert follows anything it sent: reading to the end has processed a ticket, if one came
@@ -1404,7 +1444,7 @@ class TlsServerTest {
                         }
                     }
                 }
-                assertEquals(0, SessionCache.Default.size(), "attempt $attempt: no ticket reached the rejected client")
+                assertEquals(0, cache.size(), "attempt $attempt: no ticket reached the rejected client")
             }
         }
 
@@ -1470,10 +1510,17 @@ class TlsServerTest {
 }
 
 class SessionResumptionTest {
+    private val caches = TestCaches()
+
+    /** The tickets of this test alone: another test's connection may still store one in [SessionCache.Default]. */
+    private val cache = caches.new()
+
     @BeforeTest fun load() {
         KslLoader.ensureLoaded()
         runBlocking { SessionCache.Default.clear() }
     }
+
+    @AfterTest fun closeCaches() = caches.close()
 
     private fun once(
         client: TlsConfig,
@@ -1481,7 +1528,7 @@ class SessionResumptionTest {
         exchange: Boolean = true,
     ): Pair<TlsConnection, Boolean> =
         runBlocking {
-            val (cd, sd) = connect(client, server)
+            val (cd, sd) = connect(client, server, clientCache = cache)
             val c = withTimeout(20.seconds) { cd.await() }
             val s = withTimeout(20.seconds) { sd.await() }
             if (exchange) {
@@ -1491,9 +1538,10 @@ class SessionResumptionTest {
                 s.output.writeFully(byteArrayOf(2), 0, 1)
                 s.output.flush()
                 c.input.readExactly(1)
-            } // lets the ticket arrive
+                // the tickets travel before that byte, and each is stored before what follows it is handed on
+                assertTrue(cache.peek(keyOf(client)), "a ticket is cached")
+            }
             val reused = c.sessionReused && s.sessionReused
-            if (exchange) awaitTicket(keyOf(client)) // the ticket lands asynchronously; keep the connection open until it does
             c.close()
             s.close()
             c to reused
@@ -1501,13 +1549,7 @@ class SessionResumptionTest {
 
     private fun keyOf(client: TlsConfig) = SessionCache.key(client.serverName, "server.test", client.trust, client.identity)
 
-    private suspend fun awaitTicket(key: String): Boolean =
-        withTimeoutOrNull(5.seconds) {
-            while (!SessionCache.Default.peek(key)) delay(10)
-            true
-        } ?: false
-
-    private fun stored(key: String): Boolean = runBlocking { awaitTicket(key) }
+    private fun stored(key: String): Boolean = runBlocking { cache.peek(key) }
 
     /**
      * ADR-0011 (review T4): on the OpenSSL verifier's path (AnchoredCa here, Platform on Linux) a resumption verifies the cached
@@ -1539,6 +1581,7 @@ class SessionResumptionTest {
         assertTrue(r2, "second connection resumes")
         assertEquals(1, c2.peerCertificates.size, "chain comes from the cache on a resumed handshake")
         assertTrue(stored(key), "the resumed connection stored the fresh ticket")
+        assertEquals(6, runBlocking { cache.size() }, "in place of the one it consumed of the six")
     }
 
     /**
@@ -1547,7 +1590,9 @@ class SessionResumptionTest {
      * The ticket goes into the connection's own cache (an engine's), not into [SessionCache.Default].
      */
     @Test fun ticketCachedBeforeTheDataThatFollowsIt() {
-        val client = TcpFixtures.client()
+        // pins of this test alone make its key in the process-wide cache its own
+        val pins = setOf(Certificate(TestCerts.server).spkiSha256, Certificate(TestCerts.proxy).spkiSha256)
+        val client = TcpFixtures.client { trust = TrustConfig.Pinned(pins, base = TrustConfig.AnchoredCa(listOf(Fixtures.testCa))) }
         val key = keyOf(client)
         repeat(100) { round ->
             runBlocking {
@@ -1563,7 +1608,7 @@ class SessionResumptionTest {
                 s.close()
                 own.clear()
                 assertTrue(cached, "round $round: the ticket that preceded the data is cached")
-                assertEquals(0, SessionCache.Default.size(), "round $round: the ticket stays in the connection's own cache")
+                assertTrue(!SessionCache.Default.peek(key), "round $round: the ticket stays in the connection's own cache")
             }
         }
     }
@@ -1578,7 +1623,7 @@ class SessionResumptionTest {
         val server = TcpFixtures.server()
         val (_, r1) = once(client, server)
         assertTrue(!r1, "first connection is a full handshake")
-        assertEquals(6, runBlocking { SessionCache.Default.size() }, "the full handshake left six tickets")
+        assertEquals(6, runBlocking { cache.size() }, "the full handshake left six tickets")
         val resumed = List(6) { once(client, server, exchange = false).second }
         assertTrue(resumed.all { it }, "all six connections resumed: $resumed")
     }
@@ -1592,9 +1637,10 @@ class SessionResumptionTest {
         val (_, r2) = once(client, server)
         assertTrue(r2)
         assertTrue(stored(key))
+        assertEquals(6, runBlocking { cache.size() }, "one of the six was consumed, and a fresh one stored")
         val (_, r3) = once(client, server)
         assertTrue(r3, "every resumed connection leaves a fresh ticket behind")
-        runBlocking { SessionCache.Default.clear() }
+        runBlocking { cache.clear() }
         val (_, r4) = once(client, server)
         assertTrue(!r4, "a consumed ticket is never replayed")
     }
@@ -1610,6 +1656,7 @@ class SessionResumptionTest {
                     ClientAuth.Optional
                 ; trust = ca
             }
+        assertTrue(keyOf(plain) != keyOf(withId), "their tickets are kept apart")
         once(plain, server)
         val (_, r) = once(withId, server)
         assertTrue(!r, "a client with another identity never resumes the anonymous session")
@@ -1629,6 +1676,7 @@ class SessionResumptionTest {
         assertTrue(!r1)
         val (_, r2) = once(client, server)
         assertTrue(r2, "pinned client certificate re-checked from the session, handshake resumes")
+        assertEquals(6, runBlocking { cache.size() }, "one of the six was consumed, and the resumed connection brought a fresh one")
     }
 
     /** A resumed handshake carries only the client's leaf, so a CA pin (AnyInValidatedChain) cannot be re-checked; the verdict of the full handshake travels with the ticket. */
@@ -1666,6 +1714,15 @@ class SessionResumptionTest {
             }
         val (_, r) = once(client, pinnedServer)
         assertTrue(!r, "full handshake (and pin check) under the other configuration")
+        // both pin their clients, so both mark their tickets as judged: the configuration alone keeps them apart
+        val otherPins =
+            TcpFixtures.server {
+                clientAuth = ClientAuth.Required
+                trust =
+                    TrustConfig.Pinned(setOf(Certificate(TestCerts.client).spkiSha256, Certificate(TestCerts.proxy).spkiSha256), base = ca)
+            }
+        assertTrue(once(client, pinnedServer).second, "control: its own ticket resumes")
+        assertTrue(!once(client, otherPins).second, "a full handshake under other pins")
     }
 
     @Test fun negative_resumedSessionRechecksPin() {
@@ -1681,9 +1738,10 @@ class SessionResumptionTest {
         val client = TcpFixtures.client { trust = TrustConfig.Custom(verifier) }
         val server = TcpFixtures.server()
         once(client, server)
+        assertTrue(once(client, server).second, "control: with an accepting verifier the ticket resumes")
         accept = false
         runBlocking {
-            val (cd, sd) = connect(client, server)
+            val (cd, sd) = connect(client, server, clientCache = cache)
             val e = assertFailsWith<TlsException.Verify> { withTimeout(10.seconds) { cd.await() } }
             assertIs<VerifyReason.PinMismatch>(e.reason)
             sd.closeIfMade()
