@@ -99,7 +99,12 @@ class SteppedTestTest {
             clock.awaitTimer(10.milliseconds, count = 2)
             clock.surplusWait = 100.milliseconds
             val e = assertFailsWith<AssertionError> { clock.awaitTimer(10.milliseconds) }
-            assertTrue("2 timers end in 10ms, not 1" in e.message.orEmpty(), e.message)
+            val message = e.message.orEmpty()
+            assertTrue("2 timers end in 10ms, not 1" in message, message)
+            // each with its age and the code that waits, which tells whose wait the test did not count on
+            val armed = message.lines().filter { it.startsWith("  10ms, armed 0s ago (") }
+            assertEquals(2, armed.size, message)
+            assertTrue(armed.all { "SteppedTestTest" in it }, message)
             clock.advance(10.milliseconds)
             waits.joinAll()
         }
@@ -245,6 +250,8 @@ class SteppedTestTest {
                     }
                 }
             }
-        assertTrue("timers armed: [7s]" in e.message.orEmpty(), e.message)
+        val message = e.message.orEmpty()
+        assertTrue("timers armed: [7s]" in message, message)
+        assertTrue(message.lines().any { it.startsWith("  7s, armed 0s ago (") && "SteppedTestTest" in it }, message)
     }
 }

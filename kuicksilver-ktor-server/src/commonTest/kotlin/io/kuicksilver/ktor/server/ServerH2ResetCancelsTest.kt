@@ -37,6 +37,7 @@ import kotlinx.io.Source
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -53,6 +54,9 @@ class ServerH2ResetCancelsTest {
 
     private val ended = EndedCalls()
     private val log = CapturedLog()
+
+    /** The handler runs: a client that resets its stream before that ends a request whose call never began. */
+    private val started = CompletableDeferred<Unit>()
 
     /** Completed once the client's reset has failed the stream, while the call is not cancelled for it yet. */
     private val failed = CompletableDeferred<Unit>()
@@ -83,6 +87,7 @@ class ServerH2ResetCancelsTest {
 
     private fun Application.handles(handle: suspend (ApplicationCall) -> Unit) {
         val told: suspend (ApplicationCall) -> Unit = { call ->
+            started.complete(Unit)
             val e = runCatching { handle(call) }.exceptionOrNull()
             thrown.complete(e to call.coroutineContext.isActive)
             handedOver.open()
@@ -95,7 +100,7 @@ class ServerH2ResetCancelsTest {
     }
 
     /**
-     * The client resets the stream of its request once [ready] says so; [handle] goes on after [awaitFailed], and the
+     * The client resets the stream of its request once the handler runs and [ready] says so; [handle] goes on after [awaitFailed], and the
      * connection's thread stands before the call's cancellation until the handler got something or waits for it
      * ([holdsTheCancellation]); not with [hold] false. [orReset]: the handler may get the reset itself in place of the
      * cancellation, once the call is cancelled.
@@ -120,6 +125,7 @@ class ServerH2ResetCancelsTest {
                 raw.preface()
                 val head = RawH2Client.get()
                 raw.headers(1, if (post) head.map { if (it.first == ":method") ":method" to "POST" else it } else head, endStream = !post)
+                withTimeout(HAND_OVER_BOUND) { started.await() }
                 ready(raw)
                 raw.rstStream(1, 0x8)
                 val (e, active) = withTimeout(HAND_OVER_BOUND * 2) { thrown.await() }
@@ -141,7 +147,7 @@ class ServerH2ResetCancelsTest {
 
     /** A response of bytes in hand that begins as the client leaves: its head meets the failed stream. */
     @Test fun negative_bytesSentAsTheClientResetsEndTheCallAsCancelled() =
-        resetUnder(post = true, ready = { it.awaitSettingsAck() }) { call ->
+        resetUnder(post = true, ready = {}) { call ->
             awaitFailed()
             call.respondBytes(ByteArray(40_000))
         }
@@ -198,9 +204,54 @@ class ServerH2ResetCancelsTest {
             }
         }
 
+    /**
+     * The reset comes before the engine watches the stream: no call begins, nothing waits, and the stream is given back as
+     * cancelled for the reset. The connection serves the next request.
+     */
+    @Test fun negative_aRequestResetBeforeItsHandlingBeganNeverReachesTheHandler() =
+        serverTest {
+            val release = CompletableDeferred<CancellationException?>()
+            val (server, port) =
+                tlsServer(
+                    configure = {
+                        observability { eventListener = ended.listener }
+                        h2BeforeRequestForTest = { r ->
+                            if (r.id == 1) {
+                                r.invokeOnFailure { failed.complete(Unit) }
+                                failed.await()
+                            }
+                        }
+                        h2ReleaseForTest = { r, cancelled ->
+                            r.release()
+                            release.complete(cancelled)
+                        }
+                    },
+                    log = log,
+                ) { handles { it.respondText("ok") } }
+            try {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    raw.headers(1, RawH2Client.get())
+                    raw.rstStream(1, 0x8)
+                    val cancelled = withTimeout(HAND_OVER_BOUND) { release.await() }
+                    assertTrue(
+                        "reset with CANCEL by the peer" in generateSequence<Throwable>(cancelled) { it.cause }.joinToString(),
+                        "$cancelled",
+                    )
+                    assertFalse(started.isCompleted, "the handler ran")
+                    raw.headers(3, RawH2Client.get())
+                    assertNotNull(raw.await { it.stream == 3 && it.type == RawFrame.DATA })
+                    assertEquals(listOf(null), ended.await(1))
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+            assertEquals(emptyList(), log.callLines)
+        }
+
     /** The request's content ends with the reset for a handler that begins to read just then. */
     @Test fun negative_aBodyReadAsTheClientResetsEndsTheCallAsCancelled() =
-        resetUnder(post = true, ready = { it.awaitSettingsAck() }) { call ->
+        resetUnder(post = true, ready = {}) { call ->
             awaitFailed()
             call.receiveChannel().readAvailable(ByteArray(16))
             call.respondText("not reached")
@@ -229,8 +280,6 @@ class ServerH2ResetCancelsTest {
     @Test fun negative_aSourceTheResetCancelledBeforeItsReadEndsTheCallAsCancelled() = sourceEndedByTheCall(null)
 
     @Test fun negative_aSourceOfAKnownLengthTheResetCancelledEndsTheCallAsCancelled() = sourceEndedByTheCall(6)
-
-    private suspend fun RawH2Client.awaitSettingsAck() = assertNotNull(await { it.type == RawFrame.SETTINGS && it.flags and 0x1 != 0 })
 
     private fun content(
         source: ByteReadChannel,

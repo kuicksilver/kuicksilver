@@ -31,8 +31,8 @@ implements: QUIC (RFC 9000, 9001, 9002, 9369, 9221, 8899), TLS, HTTP/3 and QPACK
 the HTTP semantics the Ktor engines need. Each row has a status (✅ met, 🔶 subset or accepted deviation, ⬜ planned,
 ❌ not planned), the release it holds from, and a link to its section in one of the 57 details files under
 [spec/rfc/](spec/rfc/): the requirement, the files that implement it, the tests that pin it, its history, what other
-stacks do, and what is open. At this commit the summary has 265 rows: 253 met, 5 subset or deviation, 2 planned and
-5 not planned. A 🔶 row says what is missing; nothing is called "partial" without saying what part.
+stacks do, and what is open. At this commit the summary has 273 rows: 259 met, 6 subset or deviation, 2 planned and
+6 not planned. A 🔶 row says what is missing; nothing is called "partial" without saying what part.
 
 Behaviour is checked against the RFC text, section by section, quoted rather than remembered; where the RFC leaves a
 choice, the choice is compared with the sources of quic-go, quiche, ngtcp2, msquic, picoquic and quinn (QUIC), nghttp2

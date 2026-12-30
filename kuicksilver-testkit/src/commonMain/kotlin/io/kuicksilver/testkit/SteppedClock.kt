@@ -38,8 +38,16 @@ import kotlin.time.TimeSource
  * threads at its own pace, however slow the host: no deadline of it passes meanwhile.
  */
 public class SteppedClock internal constructor() {
+    /** Who armed a timer and when, in real time: for the failure that names it ([describe]). */
+    private class Origin {
+        val since = TimeSource.Monotonic.markNow()
+        val stack = Throwable()
+    }
+
     private class Timer(
         val at: Long,
+        val armedAt: Long,
+        val origin: Origin,
         val fire: () -> Unit,
     )
 
@@ -128,7 +136,9 @@ public class SteppedClock internal constructor() {
             val all = there()
             if (all in counts) return
             if (all > counts.last) {
-                throw AssertionError("$all timers end in $remaining, not ${counts.last}: name them all, or the test may miss its own")
+                throw AssertionError(
+                    "$all timers end in $remaining, not ${counts.last}: name them all, or the test may miss its own; armed: ${describe()}",
+                )
             }
         }
     }
@@ -147,6 +157,29 @@ public class SteppedClock internal constructor() {
 
     /** What each armed timer has left, the next one first. */
     public fun armed(): List<Duration> = lock.withLock { timers.map { (it.at - now).nanoseconds } }.sorted()
+
+    /** Each armed timer, the next one first: what it has left, since when (on this clock, and in real time) and who armed it. */
+    internal fun describe(): String {
+        val (now, all) = lock.withLock { now to timers.sortedBy { it.at } }
+        return all.joinToString("") {
+            val real =
+                it.origin.since
+                    .elapsedNow()
+                    .inWholeMilliseconds.milliseconds
+            "\n  ${(it.at - now).nanoseconds}, armed ${(now - it.armedAt).nanoseconds} ago ($real of real time) ${armedBy(it.origin.stack)}"
+        }
+    }
+
+    /** The first frames of [stack] in this project's code, without this clock's. */
+    private fun armedBy(stack: Throwable): String =
+        stack
+            .stackTraceToString()
+            .lineSequence()
+            .map { it.trim() }
+            .filter { "io.kuicksilver" in it && "SteppedClock" !in it && "SteppedDispatcher" !in it }
+            .take(ARMED_BY_FRAMES)
+            .joinToString(" ")
+            .ifEmpty { "by an unknown caller" }
 
     /**
      * [arm] for the timeout of the coroutine of [context]. A `select` still adding its clauses when its `onTimeout` fires (the test
@@ -188,11 +221,12 @@ public class SteppedClock internal constructor() {
         millis: Long,
         fire: () -> Unit,
     ): DisposableHandle {
+        val origin = Origin() // a stack takes its time: not under the lock
         val timer =
             lock.withLock {
                 if (freeSince == null) {
                     val wait = millis.milliseconds.inWholeNanoseconds
-                    Timer(if (now > Long.MAX_VALUE - wait) Long.MAX_VALUE else now + wait, fire).also { timers += it }
+                    Timer(if (now > Long.MAX_VALUE - wait) Long.MAX_VALUE else now + wait, now, origin, fire).also { timers += it }
                 } else {
                     null
                 }
@@ -225,6 +259,10 @@ public class SteppedClock internal constructor() {
                 fire()
             }
         return DisposableHandle { job.cancel() }
+    }
+
+    private companion object {
+        const val ARMED_BY_FRAMES = 3
     }
 }
 

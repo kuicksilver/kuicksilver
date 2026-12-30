@@ -2,4 +2,3 @@
 # <class>.<method> | <owner>.<name> | <verdict> | <reason>. tools/check/art7-loops.py says what a site is and what each
 # verdict means; docs/spec/art7-deopt-loops.md says why such a site can abort ART 7.x and how the triage was made. A site
 # "inlined from" a callee is cached in that callee's profile: it is judged against every caller of the callee in the process.
-io.kuicksilver.http2.runtime.H2Runtime.sendBody | java.lang.Number.longValue | one-class java.lang.Long | the result of awaitPeer, a suspend function declared to return a Long: the compiler boxes it with Long.valueOf, on resumption too

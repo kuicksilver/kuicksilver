@@ -1,7 +1,7 @@
 # Places of tools/check/real-time.py (what it counts is in its header) beyond its locks:
 # <main|poll|clock|virtual> <path> | <how many> | <why real time is meant there>
 main kuicksilver-testkit/src/commonMain/kotlin/io/kuicksilver/testkit/RealLimit.kt | 1 | the test itself runs there, on a thread its real limit can leave behind
-main kuicksilver-testkit/src/commonMain/kotlin/io/kuicksilver/testkit/SteppedClock.kt | 1 | how long a timer more than the test names may stay: its component runs in real time, and the clock stands still
+main kuicksilver-testkit/src/commonMain/kotlin/io/kuicksilver/testkit/SteppedClock.kt | 2 | how long a timer more than the test names may stay: its component runs in real time, and the clock stands still; since when a timer is armed in real time, which a failure's message tells
 virtual kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/AddressLookupTest.kt | 1 | a lookup that takes real time: the test is that no virtual time passes meanwhile
 virtual kuicksilver-testkit/src/commonTest/kotlin/io/kuicksilver/testkit/VirtualTestTest.kt | 2 | the stray coroutines the harness is to report
 virtual kuicksilver-testkit/src/jvmTest/kotlin/io/kuicksilver/testkit/StrayThreadTest.kt | 1 | the stray coroutine the harness is to report

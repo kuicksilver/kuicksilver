@@ -29,6 +29,7 @@ io.kuicksilver.http2.runtime.H2Runtime.runTimers | kotlinx.coroutines.flow.Mutab
 io.kuicksilver.http2.runtime.H2Runtime.sendBody | io.ktor.utils.io.ByteReadChannel.getClosedCause | 1
 io.kuicksilver.http2.runtime.H2Runtime.sendBody | io.ktor.utils.io.ByteReadChannel.isClosedForRead | 1
 io.kuicksilver.http2.runtime.H2Runtime.sendBody | java.lang.Number.intValue | 1
+io.kuicksilver.http2.runtime.H2Runtime.sendBody | java.lang.Number.longValue | 2
 io.kuicksilver.http2.runtime.H2Runtime.sendBody | kotlin.jvm.functions.Function0.invoke | 1
 io.kuicksilver.http2.runtime.H2Runtime.sendStep | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 2
 io.kuicksilver.http2.runtime.H2Runtime.sendStep | kotlinx.coroutines.CompletableDeferred.getOnAwait | 1

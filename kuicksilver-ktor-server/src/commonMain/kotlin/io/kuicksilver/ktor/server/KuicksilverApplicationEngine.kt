@@ -286,6 +286,10 @@ public class KuicksilverApplicationEngine(
         @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
         internal var h2BeforeFailureCancelsForTest: ((io.kuicksilver.http2.runtime.H2ServerStream) -> Unit)? = null
 
+        /** Test hook: runs before anything of an HTTP/2 request's handling, its watch of the stream's failure among it. */
+        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+        internal var h2BeforeRequestForTest: (suspend (io.kuicksilver.http2.runtime.H2ServerStream) -> Unit)? = null
+
         /**
          * Test seam: lets this engine permit fewer than the 100 request streams RFC 9114 section 6.1 holds a server to
          * (`http3 { quic { maxBidiStreams } }`), so a test can exhaust a client's stream credit with a few requests. This

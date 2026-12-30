@@ -57,6 +57,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
@@ -100,6 +101,9 @@ class ClientSocketTimeoutTest {
 
         /** The next one that waits. */
         suspend fun next(): CompletableDeferred<Unit> = places.receive()
+
+        /** The bytes of a request's body that the server's `/count` has read. */
+        val received = MutableStateFlow(0)
     }
 
     /** One protocol's run: its server's [port], and where that waits. */
@@ -162,12 +166,15 @@ class ClientSocketTimeoutTest {
         assertContains(timeout.message.orEmpty(), ", socket_timeout=$millis] ms", message = what)
     }
 
-    /** [block] over each protocol, with a server of its own. */
+    /**
+     * [block] over each protocol, with a server and a clock of its own: a client that was closed still waits for its connections
+     * to end, for [short] at most too (`H1Pool.closeAll`), and on one clock the next protocol would find that timer beside its own.
+     */
     private fun each(
         protos: List<Proto> = protos(),
         block: suspend Run.() -> Unit,
-    ) = steppedTest {
-        for (proto in protos) {
+    ) = protos.forEach { proto ->
+        steppedTest {
             val held = Held()
             val (server, port) =
                 server(proto) {
@@ -210,11 +217,19 @@ class ClientSocketTimeoutTest {
                     post("/sink") { held.here() }
                     post("/count") {
                         val ch = call.receiveChannel()
-                        call.respondText("${ch.discard()}")
+                        val piece = ByteArray(4096)
+                        while (true) {
+                            val n = ch.readAvailable(piece)
+                            if (n < 0) break
+                            held.received.update { it + n }
+                        }
+                        call.respondText("${held.received.value}")
                     }
                 }
             try {
                 Run(this, proto, port, held).block()
+            } catch (e: AssertionError) {
+                throw AssertionError("$proto: ${e.message}", e)
             } finally {
                 server.stopSuspend(0, 0)
             }
@@ -455,7 +470,11 @@ class ClientSocketTimeoutTest {
             }
         }
 
-    /** The same for a request's body. */
+    /**
+     * The same for a request's body. The next piece goes only once the server has read the last one: over HTTP/2 one that comes
+     * while the connection's writer still has the last one waits for it, rightly, with a timer of its own (`H2Runtime.awaitPeer`)
+     * beside the exchange's, which is the one meant here. So one timer is all there may be at each step.
+     */
     @Test fun aSlowButProgressingUploadNeverTimesOut() =
         each {
             client().use { c ->
@@ -477,8 +496,9 @@ class ClientSocketTimeoutTest {
                             }
                         r.bodyAsText()
                     }
-                repeat(SLOW_STEPS) {
+                repeat(SLOW_STEPS) { i ->
                     val place = held.next()
+                    held.received.first { it == (i + 1) * 1024 }
                     clock.awaitTimer(short)
                     clock.advanceOverSeveral(short * 3 / 4)
                     place.complete(Unit)

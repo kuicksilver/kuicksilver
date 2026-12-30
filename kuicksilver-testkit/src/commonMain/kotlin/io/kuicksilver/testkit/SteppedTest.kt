@@ -67,14 +67,14 @@ private suspend fun stepped(
     timeout: Duration,
     test: suspend SteppedTestScope.() -> Unit,
 ) {
-    var stuck: List<Duration>? = null
+    var stuck: String? = null
     try {
         coroutineScope {
             val body = async { SteppedTestScope(this, clock, seams).test() }
             val watchdog =
                 launch {
                     delay(timeout)
-                    stuck = clock.armed()
+                    stuck = "${clock.armed()}${clock.describe()}"
                     clock.letGo() // the test's own `finally` blocks close components, which may wait for a timer
                     body.cancel()
                 }

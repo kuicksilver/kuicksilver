@@ -237,6 +237,8 @@ what the peers really do, and is delivered whole or not at all.
 - The GSSAPI method of SOCKS5, a MUST of [RFC 1928 §3](spec/rfc/1928-1929.md#s3-gssapi): where the platform has a GSS-API
   (JGSS on the JVM, GSS.framework on Apple, SSPI on Windows, libgssapi on Linux); Android has none, so there it stays
   unavailable, documented.
+- Request content held in memory goes on to the server after the call has ended with its whole response, the SHOULD of
+  [RFC 9114 §4.1](spec/rfc/9114.md); 0.3.0 resets what was not handed to the transport by then.
 - ML-DSA (FIPS 204) signatures in TLS 1.3 for both roles, from OpenSSL 4.x, as an opt-in next to the classical
   schemes; the key exchange is already post-quantum by default (X25519MLKEM768). Added to 0.4.0 on 2026-12-04.
 - mTLS client keys that never leave the Android Keystore or the Apple Keychain: non-exportable keys, with the TLS
