@@ -352,28 +352,51 @@ class RapidResetTest {
 
     /**
      * A connection error the client caused fails the request's body before the session counts as closed: a reader that learns of
-     * it in between has its engine's handler cancelled for it all the same, with that error.
+     * it in between has its engine's handler cancelled for it all the same, with that error, and ends with the cancellation.
      */
     @Test fun negative_aBodyThatFailsWithAConnectionErrorCancelsTheHandler() =
-        h3Test {
-            io.kuicksilver.http3.H3Pair.open().useScoped { p ->
-                val request = launch { runCatching { p.client.request(openPost()) } }
-                val r = p.server.acceptRequest() as ServerRequestImpl
-                val error = Http3Exception.Protocol(Http3ErrorCode.FRAME_UNEXPECTED, Initiator.Local, null)
-                r.brokenConnection = error // the pump's two steps, the body still open
-                r.bodyChannel.cancel(error)
-                val left = CompletableDeferred<Throwable>()
-                val reader =
-                    launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                        runCatching { r.body.readAvailable(ByteArray(1)) }
-                    }
-                r.cancelOnAbandonment { left.complete(it) }
-                withTimeout(5.seconds) { reader.join() }
-                val seen = assertIs<Http3Exception.Protocol>(withTimeout(5.seconds) { left.await() })
-                assertEquals(Http3ErrorCode.FRAME_UNEXPECTED, seen.h3Code)
-                request.cancel()
+        readerMeets(Http3ErrorCode.FRAME_UNEXPECTED, byteArrayOf(0x04, 0x00)) // SETTINGS
+
+    @Test fun negative_aBodyCutInsideAFrameCancelsTheHandler() =
+        readerMeets(Http3ErrorCode.FRAME_ERROR, byteArrayOf(0x00, 0x05), ends = true) // DATA of five bytes, none sent
+
+    /** A static table entry there is not, index 99 (RFC 9204 section 3.1). */
+    @Test fun negative_trailersThatDoNotDecodeCancelTheHandler() =
+        readerMeets(Http3ErrorCode.QPACK_DECOMPRESSION_FAILED, byteArrayOf(0x01, 0x04, 0x00, 0x00, 0xFF.toByte(), 0x24))
+
+    private fun readerMeets(
+        code: Long,
+        wrong: ByteArray,
+        ends: Boolean = false,
+    ) = h3Test {
+        io.kuicksilver.http3.H3Pair.open().useScoped { p ->
+            val stream = CompletableDeferred<io.kuicksilver.quic.QuicStream>()
+            val request = launch { runCatching { p.client.request(openPost()) { stream.complete(it) } } }
+            val r = p.server.acceptRequest() as ServerRequestImpl
+            val left = CompletableDeferred<Pair<Throwable, Boolean>>()
+            val got = CompletableDeferred<Throwable?>()
+            // unconfined: it goes on inside the pump's cancellation of the body, ahead of the session's end
+            val reader =
+                launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+                    got.complete(runCatching { r.body.readAvailable(ByteArray(1)) }.exceptionOrNull())
+                }
+            r.cancelOnAbandonment {
+                left.complete(it to p.server.closed.isCompleted)
+                reader.cancel()
             }
+            val st = stream.await()
+            st.output.writeFully(wrong)
+            if (ends) st.output.flushAndClose() else st.output.flush()
+            val e = withTimeout(5.seconds) { got.await() }
+            assertTrue(left.isCompleted, "the reader got $e, and the handler counts as active")
+            val (how, ended) = left.await()
+            assertFalse(ended, "the session ended first")
+            assertIs<Http3Exception.Protocol>(how)
+            assertEquals(code to Initiator.Local, how.h3Code to how.initiator)
+            assertIs<kotlinx.coroutines.CancellationException>(e)
+            request.cancel()
         }
+    }
 
     /** What the application gave the body as its end, here a failure of a connection of its own, says nothing of the client. */
     @Test fun negative_aBodyTheApplicationEndedWithAConnectionsErrorDoesNotCancelTheHandler() =
