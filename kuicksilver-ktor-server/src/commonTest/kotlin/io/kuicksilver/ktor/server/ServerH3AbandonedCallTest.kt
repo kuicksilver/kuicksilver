@@ -24,8 +24,10 @@ import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3ErrorCode
+import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.afterResponseFinForTest
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -86,16 +88,20 @@ class ServerH3AbandonedCallTest {
     }
 
     private enum class Leaves(
-        /** What the cause of the call's end says of it. */
-        val said: String,
+        /** The code the cause of the call's end has, and whose it is. */
+        val code: Long,
+        val from: Initiator,
         val leave: suspend (Http3Connection, QuicStream) -> Unit,
     ) {
-        ByStop("H3_REQUEST_CANCELLED", { _, st -> st.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }),
-        ByReset("H3_REQUEST_CANCELLED", { _, st -> st.reset(Http3ErrorCode.REQUEST_CANCELLED) }),
-        ByClose("H3_NO_ERROR", { c, _ -> c.close() }),
+        ByStop(Http3ErrorCode.REQUEST_CANCELLED, Initiator.Peer, { _, st -> st.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }),
+        ByReset(Http3ErrorCode.REQUEST_CANCELLED, Initiator.Peer, { _, st -> st.reset(Http3ErrorCode.REQUEST_CANCELLED) }),
+        ByClose(Http3ErrorCode.NO_ERROR, Initiator.Peer, { c, _ -> c.close() }),
 
-        /** SETTINGS on a request stream: a connection error (RFC 9114 section 7.2.4). */
-        ByMistake("H3_FRAME_UNEXPECTED", { _, st -> st.output.writeFully(byteArrayOf(0x04, 0x00)).also { st.output.flush() } }),
+        /** SETTINGS on a request stream: a connection error (RFC 9114 section 7.2.4), which the server closes the connection with. */
+        ByMistake(Http3ErrorCode.FRAME_UNEXPECTED, Initiator.Local, { _, st ->
+            st.output.writeFully(byteArrayOf(0x04, 0x00))
+            st.output.flush()
+        }),
     }
 
     /**
@@ -119,7 +125,8 @@ class ServerH3AbandonedCallTest {
             assertIs<CancellationException>(e, seen)
             assertEquals(false, active, seen)
             assertIs<CancellationException>(cause, seen)
-            assertTrue(leaves.said in generateSequence<Throwable>(cause) { it.cause }.joinToString(), seen)
+            val left = generateSequence<Throwable>(cause) { it.cause }.firstNotNullOfOrNull { it as? Http3Exception.Protocol }
+            assertEquals(leaves.code to leaves.from, left?.let { it.h3Code to it.initiator }, seen)
             assertTrue(log.debugs.none { "the error response failed" in it }, seen)
         }
         assertEquals(emptyList(), log.callLines) // the client's doing: neither a warning nor an error
