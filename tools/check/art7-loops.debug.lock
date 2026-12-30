@@ -663,8 +663,6 @@ io.kuicksilver.ktor.server.Http2ServingKt.closeWhenIdle-ck1zr5g | java.lang.Numb
 io.kuicksilver.ktor.server.Http2ServingKt.closeWhenIdle-ck1zr5g | java.lang.Number.longValue | 1
 io.kuicksilver.ktor.server.Http2ServingKt.closeWhenIdle-ck1zr5g | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 16
 io.kuicksilver.ktor.server.Http2ServingKt.closeWhenIdle-ck1zr5g | kotlinx.coroutines.flow.StateFlow.getValue | 40
-io.kuicksilver.ktor.server.Http2ServingKt.handleH2-6Cr9VjU | java.util.Iterator.hasNext | 1
-io.kuicksilver.ktor.server.Http2ServingKt.handleH2-6Cr9VjU | java.util.Iterator.next | 1
 io.kuicksilver.ktor.server.Http3ListenerKt$startHttp3$2$acceptJob$1.invokeSuspend | io.kuicksilver.ktor.server.KuicksilverServerEventListener.connectionOpened | 1
 io.kuicksilver.ktor.server.Http3ListenerKt$startHttp3$2$acceptJob$1.invokeSuspend | io.kuicksilver.quic.QuicConnection.getPaths | 1
 io.kuicksilver.ktor.server.Http3ListenerKt$startHttp3$2$acceptJob$1.invokeSuspend | io.kuicksilver.quic.QuicPath.getRemoteAddress | 1
