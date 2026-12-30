@@ -3,13 +3,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Merges the results of many run-local.sh runs (one job per image and peer) into one table, as Markdown and as JSON.
 
-Usage: merge-results.py --scope wide|all --in DIR --json FILE --markdown FILE [--baseline FILE] [--public FILE]
+Usage: merge-results.py --scope wide|all --in DIR --json FILE --markdown FILE [--baseline FILE] [--public FILE]...
          DIR: the jobs' result files (<peer>-<role>.json, their -rerun and -repeat files, *.runner.log and
          *.environment.txt), in any directories. The peers and cases expected are those of tools/ci/matrix.sh, the roles
          and images those of tools/interop/wide-peers.json. FILE of --baseline: the JSON table of an earlier run.
          FILE of --public: a result file of the public QUIC Interop Runner (many servers, many clients). Beside each cell
          with a red verdict it prints how many implementations pass and fail that case against the same peer there, the
-         peer with itself included, ours not. Never downloaded here. It has no webtransport cases.
+         peer with itself included, ours not. Never downloaded here. The public runner keeps its webtransport suite in
+         a result file of its own: give both. Each says itself which suite it is, by its cases.
          Exit 0; 1 when an expected cell is MISSING or the baseline or the public file cannot be used (both files are
          written all the same).
        merge-results.py --red-cases RESULT.json
@@ -195,8 +196,9 @@ def load_baseline(path):
     return out
 
 
-def load_public(path):
-    """{(server, client, case): verdict} of a result file of the runner with many pairs; ValueError when it is none."""
+def load_public(path, wt_cases):
+    """(whether it is of the webtransport suite, {(server, client, case): verdict}) of a result file of the runner with many
+    pairs; ValueError when it is none. The suites share a case name (handshake), so all the names together decide."""
     d = json.loads(read_text(path))
     if not isinstance(d, dict):
         raise ValueError("no object")
@@ -216,18 +218,35 @@ def load_public(path):
             if not isinstance(name, str) or not NAME.fullmatch(name) or not (res is None or res in VERDICTS):
                 raise ValueError("a cell of it is malformed")
             out[(server, client, name)] = res
+    cases = {case for _, _, case in out}
+    if not cases:
+        raise ValueError("it has no cells")
+    return cases <= set(wt_cases), out
+
+
+def load_all_public(paths, wt_cases):
+    """{whether webtransport: the verdicts of that suite's file}; ValueError for two files of one suite."""
+    out = {}
+    for path in paths:
+        wt, verdicts_ = load_public(path, wt_cases)
+        if wt in out:
+            raise ValueError("two files of the same suite")
+        out[wt] = verdicts_
     return out
 
 
 def add_public(cells, public):
-    """To each cell with a red verdict: how many implementations pass and fail the same case with the same peer."""
+    """To each cell with a red verdict: how many implementations pass and fail the same case with the same peer in the results
+    of its suite, when they were given. The webtransport suite's file names a peer without our prefix."""
     for c in cells:
-        if not c["red"] or c["peer"].startswith(WT):
+        wt = c["peer"].startswith(WT)
+        if not c["red"] or wt not in public:
             continue
+        peer = c["peer"][len(WT):] if wt else c["peer"]
         # our server's peer is the client: the others are the servers this client was run with
-        same = [v for (server, client, case), v in public.items() if case == c["case"] and
-                (client == c["peer"] and server not in OURS.values() if c["role"] == "server" else
-                 server == c["peer"] and client not in OURS.values())]
+        same = [v for (server, client, case), v in public[wt].items() if case == c["case"] and
+                (client == peer and server not in OURS.values() if c["role"] == "server" else
+                 server == peer and client not in OURS.values())]
         c["public"] = {"passed": same.count("succeeded"), "failed": same.count("failed")}
 
 
@@ -334,7 +353,7 @@ def merge(args):
     unusable = False
     if args.public:
         try:
-            add_public(cells, load_public(args.public))
+            add_public(cells, load_all_public(args.public, matrix_lists()["KSL_INTEROP_WT_CASES"].split(",")))
             table["public"] = {"red_cells": sum("public" in c for c in cells)}
         except (OSError, ValueError, RecursionError) as e:
             table["public"], unusable = {"error": plain(getattr(e, "strerror", None) or str(e))}, True
@@ -379,7 +398,7 @@ def main(a):
     p.add_argument("--json", required=True)
     p.add_argument("--markdown", required=True)
     p.add_argument("--baseline")
-    p.add_argument("--public")
+    p.add_argument("--public", action="append")
     return merge(p.parse_args(a))
 
 

@@ -188,7 +188,7 @@ PY
 public public.json
 fresh; set_ transfer '"failed"'; set_ retry '"failed"'
 put "$A/aioquic-server.json" kuicksilver aioquic transfer '"failed"'
-W2=interop-cells-jvm-wt-xquic-a1/20270101-000000; put "$W2/wt-xquic-client-repeat1-handshake.json" xquic kuicksilver handshake '"failed"'
+W2=interop-cells-jvm-wt-xquic-a1/20270101-000000; put "$W2/wt-xquic-client-repeat1-handshake.json" wt-xquic kuicksilver handshake '"failed"'
 table > /dev/null; cp "$tmp/t.json" "$tmp/without.json"
 check "public results: the red cells are looked up"              1 "public results: 3 red cells looked up" -- table --public "$tmp/public.json"
 check "  the others as clients of the peer, the peer's own among them" 0 "" -- grep -qE "^\| transfer \|.* 1/1 red \(3 lost\); public 2 pass, 0 fail \|" "$tmp/t.md"
@@ -202,6 +202,17 @@ assert with_ == {("aioquic", "client", "transfer"): {"passed": 2, "failed": 0}, 
                  ("aioquic", "client", "retry"): {"passed": 0, "failed": 0}}, with_
 assert a["cells"] == b["cells"] and a["counts"] == b["counts"] and a["public"] is None' "$tmp/without.json" "$tmp/t.json"
 check "a webtransport peer has no public count"                  1 "" -- grep -q "public" <(sed -n '/^## WebTransport/,/^✓ green/p' "$tmp/t.md" | sed '$d')
+# the webtransport suite's file: the peers there have no prefix, and its handshake is not the QUIC suite's
+public wt.json 'S[:] = ["xquic", "flupke-webtransport"]; C[:] = ["ngtcp2", "chrome"]; d["results"] = [[{"abbr": "H", "name": "handshake", "result": r}] for r in ("succeeded", "succeeded", "failed", "succeeded")]'
+check "the webtransport suite's file: its red cell is looked up"  1 "public results: 1 red cells looked up" -- table --public "$tmp/wt.json"
+check "  the others as clients of the same peer"                  0 "" -- grep -qE "^\| handshake \|.* 1/2 red[^|]*; public 1 pass, 1 fail \|" "$tmp/t.md"
+check "both files, in any order"                                  1 "public results: 4 red cells looked up" -- table --public "$tmp/wt.json" --public "$tmp/public.json"
+check "  each cell has its own suite's count"                     0 "" -- python3 -I -c '
+import json, sys
+got = {(c["peer"], c["role"], c["case"]): c["public"] for c in json.load(open(sys.argv[1]))["cells"] if "public" in c}
+assert got == {("aioquic", "client", "transfer"): {"passed": 2, "failed": 0}, ("aioquic", "server", "transfer"): {"passed": 1, "failed": 1},
+               ("aioquic", "client", "retry"): {"passed": 0, "failed": 0}, ("wt-xquic", "client", "handshake"): {"passed": 1, "failed": 1}}, got' "$tmp/t.json"
+check "two files of one suite are refused"                        1 "public results: two files of the same suite" -- table --public "$tmp/public.json" --public "$tmp/public.json"
 fresh; set_ transfer '"failed"'
 bad_public() {   # name change reason: the table is written without counts, and the run fails
   public bad.json "$2"
@@ -213,6 +224,7 @@ bad_public "another shape" 'd = []' "no object"
 bad_public "a name with markup" 'd["clients"][0] = "<b>|"' "its implementation names are malformed"
 bad_public "a name twice" 'd["servers"][0] = "neqo"' "its implementation names are malformed"
 bad_public "an unknown verdict" 'd["results"][0][0]["result"] = "<b>"' "a cell of it is malformed"
+bad_public "no cell at all" 'd["results"] = [[] for _ in d["results"]]' "it has no cells"
 bad_public "a verdict that is a list" 'd["results"][0][0]["result"] = []' "a cell of it is malformed"
 check "public results that are no file"                          1 "public results: No such file" -- table --public "$tmp/none.json"
 check "  no markup and no path in the table"                     1 "" -- grep -qE "<b>|$tmp" "$tmp/t.md"
