@@ -16,6 +16,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
@@ -170,16 +171,36 @@ class ServerH2ResetCancelsTest {
             }
         }
 
-    /** A failure of the writer's own, thrown before the reset has cancelled its call, came of nothing the engine did: it stays itself. */
-    @Test fun negative_aWritersOwnFailureAsTheClientResetsStaysItself() =
+    /** A failure of the writer's own came of nothing the engine did: it stays itself, thrown before the reset has cancelled its call. */
+    @Test fun negative_aWritersOwnFailureAsTheClientResetsStaysItself() = ownFailure { awaitFailed() }
+
+    /** The same after the reset has cancelled the call and failed the writer's writes, as over HTTP/3. */
+    @Test fun negative_aWritersOwnFailureAfterTheClientsResetStaysItself() =
+        ownFailure {
+            awaitFailed()
+            val failed =
+                runCatching {
+                    while (true) {
+                        writeFully(ByteArray(10_000))
+                        flush()
+                    }
+                }
+            assertNotNull(failed.exceptionOrNull())
+        }
+
+    private fun ownFailure(before: suspend ByteWriteChannel.() -> Unit) =
         serverTest {
+            val configure: KuicksilverApplicationEngine.Configuration.() -> Unit = {
+                observability { eventListener = ended.listener }
+                holdsTheCancellation()
+            }
             val (server, port) =
-                tlsServer(configure = { holdsTheCancellation() }, log = log) {
+                tlsServer(configure = configure, log = log) {
                     handles { call ->
                         call.respondBytesWriter {
                             writeFully(ByteArray(3))
                             flush()
-                            awaitFailed()
+                            before()
                             throw IOException("the writer's own")
                         }
                     }
@@ -192,6 +213,7 @@ class ServerH2ResetCancelsTest {
                     raw.rstStream(1, 0x8)
                     assertEquals("the writer's own", withTimeout(HAND_OVER_BOUND * 2) { thrown.await() }.first?.message)
                     assertHandedOver()
+                    assertEquals("the writer's own", ended.await(1).single()?.message)
                 }
             } finally {
                 server.stop(100, 500)

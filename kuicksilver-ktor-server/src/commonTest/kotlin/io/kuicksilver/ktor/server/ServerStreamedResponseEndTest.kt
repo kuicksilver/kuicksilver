@@ -443,7 +443,9 @@ class ServerStreamedResponseEndTest {
             assertEquals(emptyList(), log.callLines.filter { it.level == "WARN" })
         }
 
-    private class SourceFailed : IOException("the source failed")
+    private class SourceFailed(
+        cause: Throwable? = null,
+    ) : IOException("the source failed", cause)
 
     /** The writer's own I/O failure is the call's as the writer threw it, not as the channel and the reset it led to say it. */
     @Test fun negative_aWritersOwnIoFailureStaysItself() =
@@ -464,41 +466,49 @@ class ServerStreamedResponseEndTest {
         }
 
     /**
-     * An I/O failure the writer ends with after the client's reset came of it, whether the reset ended a write or another wait
-     * of the writer's ([wait]): the reset is the call's failure.
+     * An I/O failure the writer ends with after the client's reset, which ended a write or another wait of the writer's ([wait]).
+     * One that says it came of that ([own] false: what the wait threw is its cause) gives way to the reset as the call's
+     * failure; one that does not is the writer's own and stays, as over HTTP/3.
      */
-    private fun ioFailureAfterTheReset(wait: suspend ByteWriteChannel.() -> Unit) =
-        serverTest {
-            withServer(
-                module = {
-                    answers { call ->
-                        call.respondBytesWriter {
-                            try {
-                                wait()
-                            } catch (_: Throwable) {
-                                throw SourceFailed()
-                            }
+    private fun ioFailureAfterTheReset(
+        own: Boolean,
+        wait: suspend ByteWriteChannel.() -> Unit,
+    ) = serverTest {
+        withServer(
+            module = {
+                answers { call ->
+                    call.respondBytesWriter {
+                        try {
+                            wait()
+                        } catch (e: Throwable) {
+                            throw SourceFailed(if (own) null else e)
                         }
                     }
-                },
-            ) { port ->
-                h2(port, window = 100) { raw ->
-                    assertNotNull(raw.await { it.type == RawFrame.DATA })
-                    raw.rstStream(1, 0x8)
-                    assertIs<Http2Exception.StreamReset>(oneCause())
                 }
+            },
+        ) { port ->
+            h2(port, window = 100) { raw ->
+                assertNotNull(raw.await { it.type == RawFrame.DATA })
+                raw.rstStream(1, 0x8)
+                if (own) assertIs<SourceFailed>(oneCause()) else assertIs<Http2Exception.StreamReset>(oneCause())
             }
-            assertEquals(emptyList(), log.callLines)
         }
+        assertEquals(emptyList(), log.callLines)
+    }
 
-    @Test fun negative_aWritersIoFailureAfterTheClientsResetIsTheReset() = ioFailureAfterTheReset { writeOn() }
+    private val anotherWait: suspend ByteWriteChannel.() -> Unit = {
+        writeFully(ByteArray(10))
+        flush()
+        awaitCancellation()
+    }
 
-    @Test fun negative_anIoFailureOfAWriterTheResetCancelledIsTheReset() =
-        ioFailureAfterTheReset {
-            writeFully(ByteArray(10))
-            flush()
-            awaitCancellation()
-        }
+    @Test fun negative_aWritersIoFailureAfterTheClientsResetIsTheReset() = ioFailureAfterTheReset(own = false) { writeOn() }
+
+    @Test fun negative_anIoFailureOfAWriterTheResetCancelledIsTheReset() = ioFailureAfterTheReset(own = false, anotherWait)
+
+    @Test fun negative_aWritersOwnIoFailureAfterTheClientsResetStaysItself() = ioFailureAfterTheReset(own = true) { writeOn() }
+
+    @Test fun negative_anOwnIoFailureOfAWriterTheResetCancelledStaysItself() = ioFailureAfterTheReset(own = true, anotherWait)
 
     /** The client cuts a response whose application still writes: its reset is the call's failure, not the failed write. */
     @Test fun negative_anH2ResponseTheClientCutsUnderItsWriterFailsWithTheReset() =

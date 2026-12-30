@@ -736,6 +736,7 @@ internal class H2ConnectionCore(
             p += n
             partialPos += n
             if (partialPos == cur.size) {
+                endOf(cur)?.let { endsHandedOut.addLast(it) }
                 partial = null
                 partialPos = 0
             } else {
@@ -746,8 +747,17 @@ internal class H2ConnectionCore(
         return p - off
     }
 
-    /** Server: the streams whose END_STREAM [poll] has begun to hand out; the driver takes them off. */
+    /** Server: the streams whose last frame [poll] has handed out to its last byte; the driver takes them off. */
     val endsHandedOut = ArrayDeque<Int>()
+
+    /** Server: the stream whose last frame [poll] has handed out in part: the rest follows, whatever happens to the stream. */
+    val endBegun: Int? get() = partial?.let(::endOf)
+
+    /** The stream that [frame] of a server's, DATA or a field block, ends (END_STREAM is the same bit in both); else null. */
+    private fun endOf(frame: ByteArray): Int? {
+        if (client || frame[3].toInt() !in 0x0..0x1 || frame[4].toInt() and 0x1 == 0) return null
+        return (5..8).fold(0) { id, i -> (id shl 8) or (frame[i].toInt() and 0xff) }
+    }
 
     /** The last [poll] returned output. */
     private var handedOut = false
@@ -1060,7 +1070,6 @@ internal class H2ConnectionCore(
             if (s.local) lastLocalSent = maxOf(lastLocalSent, s.id)
         }
         if (frame[3].toInt() <= 0x1) wroteSincePing = true // DATA or HEADERS
-        if (!client && frame[4].toInt() and 0x1 != 0) endsHandedOut.addLast(s.id) // END_STREAM, the same bit in both
         if (frame[3].toInt() == 0x0) {
             connectionTinyAllowance = minOf(connectionTinyAllowance + 1, TINY_CREDITS_HELD)
             s.tinyAllowance = minOf(s.tinyAllowance + 1, TINY_CREDITS_HELD)

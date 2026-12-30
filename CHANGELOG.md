@@ -300,8 +300,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   length) is reported as before.
 - Server, HTTP/2: a client that has the whole response no longer cancels a handler that goes on after its `respond` when it resets
   a request it had not finished (the client of this library resets such an upload) or closes the connection, as over HTTP/3 and
-  HTTP/1.1. A read of the rest of the request's body still fails. `H2ServerStream.invokeOnFailure` and `failed` leave such a
-  failure out; `failure` has it.
+  HTTP/1.1. A read of the rest of the request's body still fails. The response is whole once the transport has taken its end; a
+  client that leaves while the server is still handing it over cancels the handler if that fails or stalls for the send-stall
+  deadline. `H2ServerStream.invokeOnFailure` and `failed` leave such a failure out; `failure` has it.
+- Ktor server, HTTP/2: an `IOException` of the application's own in `respondBytesWriter`, thrown after the client's reset has cancelled
+  the call, stays the call's failure, as over HTTP/3. It was replaced by the reset, as one still is that has the failed write or the
+  cancellation among its causes.
 - Server, HTTP/3: a client that closed the connection the moment it had the whole of a response whose content the application
   streamed (`respondBytesWriter`, a channel) could cancel the call as abandoned. The response counts as complete, as one sent
   from bytes did.

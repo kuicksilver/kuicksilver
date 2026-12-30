@@ -5,18 +5,23 @@
 package io.kuicksilver.http2.runtime
 
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http2.Http2ErrorCode
 import io.kuicksilver.http2.Http2Settings
 import io.kuicksilver.http2.frame.FrameEncoder
+import io.kuicksilver.http2.hpack.HpackEncoder
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,10 +29,11 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Which failures of a request's stream reach its handler once the server has answered, the request unfinished: those that cut the
- * response, and none that meet a whole one, whose END_STREAM went to the transport (RFC 9113 section 8.1). The body's reader
+ * response, and none that meet a whole one, whose END_STREAM the transport took (RFC 9113 section 8.1). The body's reader
  * learns of every one.
  */
 class H2WholeResponseTest {
@@ -44,6 +50,7 @@ class H2WholeResponseTest {
     }
 
     private class Exchange(
+        val connection: H2ClientConnection,
         val client: H2ClientStream,
         val server: H2ServerConnection,
         val request: H2ServerStream,
@@ -67,6 +74,7 @@ class H2WholeResponseTest {
     private suspend fun TestScope.exchange(
         connect: Boolean = false,
         fields: List<Pair<String, String>> = emptyList(),
+        settings: Http2Settings = Http2Settings.Default,
     ): Exchange {
         val w = MemoryWire()
         val output = HeldOutput(w.toClient)
@@ -74,11 +82,12 @@ class H2WholeResponseTest {
             H2ServerConnection.start(
                 w.toServer,
                 output,
-                Http2Settings.Default,
+                settings,
                 backgroundScope,
                 { w.close() },
                 nanos(),
                 enableConnectProtocol = connect,
+                sendBound = SEND_BOUND,
             )
         val client = h2Client(w)
         runCurrent()
@@ -89,7 +98,7 @@ class H2WholeResponseTest {
             } else {
                 client.request(endStream = false, fields = fields)
             }
-        val x = Exchange(c, server, server.requests.receive(), output, w.toServer)
+        val x = Exchange(client, c, server, server.requests.receive(), output, w.toServer)
         x.request.invokeOnFailure { x.told = it }
         backgroundScope.launch { x.read.complete(runCatching { x.request.body.readAvailable(ByteArray(1)) }) }
         runCurrent()
@@ -161,35 +170,143 @@ class H2WholeResponseTest {
             x.request.release()
         }
 
-    /** The client closed on having it all, and the writer has yet to hear that its flush went through. */
-    @Test fun negative_aLossDuringTheFlushThatEndsTheResponseIsNotToldToTheHandler() = lostDuringTheFlush { }
-
-    /** The write that had the end failed: the response is cut. */
-    @Test fun negative_aLossThatFailsTheFlushOfTheEndIsToldToTheHandler() =
-        lostDuringTheFlush(told = true) { throw IOException("the transport took nothing") }
-
-    private fun lostDuringTheFlush(
-        told: Boolean = false,
-        ends: () -> Unit,
-    ) = runTest {
-        val x = exchange()
-        val gate = CompletableDeferred<Unit>()
-        x.output.flushing = {
-            // the writer is cancelled with the loss: a write that is under way ends all the same
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gate.await() }
-            ends()
-        }
-        x.request.respond(200, endStream = true)
-        runCurrent()
-        x.server.rt.lost(IOException("the client closed"))
-        runCurrent()
-        assertNull(x.told, "told before the write had ended")
-        gate.complete(Unit)
-        runCurrent()
-        x.assertBodyFailed()
-        if (told) assertIs<Http2Exception.ConnectionClosed>(x.told) else assertNull(x.told)
-        x.request.release()
+    /** What can fail a stream while the writer is at the end of its response. */
+    private enum class Fails(
+        val by: suspend Exchange.() -> Unit,
+    ) {
+        TheClientsReset({ clientResets(Http2ErrorCode.CANCEL) }),
+        AMalformedRequest({ clientSends(FrameEncoder.data(request.id, ByteArray(2), 0, 2, endStream = false)) }),
+        OurConnectionError({ server.goAway(Http2ErrorCode.ENHANCE_YOUR_CALM) }),
+        TheClientsConnectionError({ clientSends(FrameEncoder.data(0, ByteArray(1), 0, 1, endStream = false)) }),
+        AResetAsTheServerStops({
+            server.shutdown()
+            clientResets(Http2ErrorCode.CANCEL)
+        }),
+        TheLoss({ server.rt.lost(IOException("the client closed")) }),
+        AMalformedRequestAsItIsLost({
+            server.rt.lost(IOException("no answer"), inOrder = true)
+            clientSends(FrameEncoder.data(request.id, ByteArray(2), 0, 2, endStream = false))
+        }),
     }
+
+    /** Whatever failed the stream, the flush that was under way ended well: the response is whole. */
+    @Test fun negative_aFailureDuringTheFlushThatEndsTheResponseIsNotToldToTheHandler() =
+        duringTheFlush { fails, x, flush ->
+            flush.complete(Unit)
+            runCurrent()
+            assertNull(x.told, "$fails")
+        }
+
+    /** The flush failed after all: the client never got the whole response. */
+    @Test fun negative_aFailureDuringAFlushThatFailsIsToldToTheHandler() =
+        duringTheFlush { fails, x, flush ->
+            flush.completeExceptionally(IOException("the transport took nothing"))
+            runCurrent()
+            assertNotNull(x.told, "$fails")
+        }
+
+    /** A client that takes nothing more holds the writer for good, and the handler no longer than the send bound. */
+    @Test fun negative_aFailureDuringAFlushThatDoesNotEndIsToldWithinTheSendBound() =
+        duringTheFlush { fails, x, flush ->
+            advanceTimeBy(SEND_BOUND)
+            assertNull(x.told, "$fails: told before the bound")
+            runCurrent()
+            assertNotNull(x.told, "$fails")
+            flush.complete(Unit) // ends the writer
+            runCurrent()
+        }
+
+    /**
+     * Each of [Fails] while the flush behind a response's END_STREAM has not returned: the reader of the request's body gets the
+     * failure at once, the handler is not told yet, and then [then] with what that flush waits for.
+     */
+    private fun duringTheFlush(then: suspend TestScope.(Fails, Exchange, CompletableDeferred<Unit>) -> Unit) =
+        runTest {
+            for (fails in Fails.entries) {
+                val x = exchange(fields = listOf("content-length" to "1"))
+                val gate = CompletableDeferred<Unit>()
+                // also under the writer's cancellation, as a write that does not return
+                x.output.flushing = { withContext(NonCancellable) { gate.await() } }
+                x.request.respond(200, endStream = true)
+                runCurrent()
+                fails.by(x)
+                runCurrent()
+                x.assertBodyFailed()
+                assertNull(x.told, "$fails: told before the flush had ended")
+                then(fails, x, gate)
+                x.request.release()
+                x.server.abort(IOException("the test is over"))
+                runCurrent()
+            }
+        }
+
+    /** The writer has more to write, and does not come to where it has nothing left; the client has the response and leaves. */
+    @Test fun negative_aLossOnABusyConnectionAfterTheWholeResponseIsNotToldToTheHandler() =
+        runTest {
+            val x = exchange()
+            var passes = 0
+            x.server.rt.writerPassForTest = { if (++passes == 2) awaitCancellation() }
+            x.request.respond(200, endStream = true)
+            runCurrent()
+            assertEquals(200, x.client.response().status)
+            x.server.rt.lost(IOException("the client closed"))
+            runCurrent()
+            x.assertBodyFailed()
+            assertNull(x.told)
+            x.request.release()
+        }
+
+    /** The last frame went out in part, flushed, when the transport is lost: the response is not whole. */
+    @Test fun negative_aLossAmidTheLastFrameIsToldToTheHandler() =
+        runTest {
+            val x = exchange()
+            val queued = CompletableDeferred<Unit>()
+            val others =
+                List(3) {
+                    x.connection.request()
+                    runCurrent()
+                    x.server.requests.receive()
+                }
+            for (r in others) r.respond(200)
+            x.request.choosePriority { _, _ -> 7 * 2 } // behind the others
+            x.request.respond(200)
+            runCurrent()
+            var takes = 0
+            x.server.rt.writerPassForTest = {
+                queued.await()
+                if (++takes == 2) awaitCancellation()
+            }
+            // four frames of 16 KiB and their headers are more than the writer takes at once (64 KiB): the last, this one's, is cut
+            for (r in others + x.request) r.sendBody(ByteReadChannel(ByteArray(16_384))) { error("no stall") }
+            queued.complete(Unit)
+            runCurrent()
+            x.clientResets(Http2ErrorCode.CANCEL)
+            runCurrent()
+            x.assertBodyFailed()
+            assertNull(x.told, "the rest of the frame follows a reset")
+            x.server.rt.lost(IOException("the client closed"))
+            runCurrent()
+            assertIs<Http2Exception.StreamReset>(x.told)
+            x.request.release()
+        }
+
+    /** The stream of a handler that goes on still counts toward the client's limit (RFC 9113 section 10.5). */
+    @Test fun negative_aResetAfterTheWholeResponseGivesNoStreamBackBeforeItsHandlerEnds() =
+        runTest {
+            val x = exchange(settings = Http2Settings.Builder().apply { maxConcurrentStreams = 1 }.build())
+            x.request.respond(200, endStream = true)
+            runCurrent()
+            x.clientResets(Http2ErrorCode.CANCEL)
+            val hpack = HpackEncoder()
+            val get = listOf(":method" to "GET", ":scheme" to "https", ":authority" to "example.com", ":path" to "/")
+            x.clientSends(FrameEncoder.headers(3, hpack.encode(get), true, true, -1))
+            runCurrent()
+            assertEquals(1L, x.server.requestsTaken.value)
+            x.request.release()
+            x.clientSends(FrameEncoder.headers(5, hpack.encode(get), true, true, -1))
+            runCurrent()
+            assertEquals(2L, x.server.requestsTaken.value)
+        }
 
     /** A tunnel has no response to be whole: its other direction is the handler's (RFC 9113 section 8.5). */
     @Test fun negative_aResetOfATunnelTheServerEndedIsToldToTheHandler() =
@@ -205,5 +322,9 @@ class H2WholeResponseTest {
             x.request.release()
         }
 
-    private suspend fun H2ServerStream.respondEnd() = sendBody(io.ktor.utils.io.ByteReadChannel.Empty) { error("no stall") }
+    private suspend fun H2ServerStream.respondEnd() = sendBody(ByteReadChannel.Empty) { error("no stall") }
+
+    private companion object {
+        val SEND_BOUND = 7.seconds
+    }
 }

@@ -38,12 +38,16 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * One rule over the three protocols: a client that has the whole response abandons nothing (RFC 9113 section 8.1, RFC 9114
  * section 4.1), though it never ends its request. Whatever it does then, the handler goes on after its `respond`, a later read of
  * the request's content fails and never ends as if the content were whole, and the call ends without a cause.
+ *
+ * The client here acts on the whole response, by when the server has long known that it went out: what the server makes of a
+ * client that acts while the end is on its way is pinned by `H2WholeResponseTest` and, over HTTP/3, by `ResponseFinRaceTest`.
  */
 class ServerWholeResponseTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -184,6 +188,27 @@ class ServerWholeResponseTest {
     @Test fun negative_h2ANoErrorResetAfterTheWholeResponseLeavesTheHandler() = overH2(Leaves.ByNoError)
 
     @Test fun negative_h2TheConnectionsEndAfterTheWholeResponseLeavesTheHandler() = overH2(Leaves.ByClose)
+
+    /** The wait for the end of a response that is on its way is bounded as every wait for a client that takes nothing. */
+    @Test fun anH2ConnectionHasTheEnginesSendBound() =
+        serverTest {
+            val (server, port) = tlsServer(configure = { tcp { idleTimeout = 11.minutes } }) { }
+            try {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    server.engine.h2Live.count
+                        .first { it == 1 }
+                    assertEquals(
+                        listOf(11.minutes),
+                        server.engine.h2Live
+                            .live()
+                            .map { it.sendBound },
+                    )
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
 
     @Test fun negative_h3ACancelAfterTheWholeResponseLeavesTheHandler() = overH3(Leaves.ByCancel)
 
