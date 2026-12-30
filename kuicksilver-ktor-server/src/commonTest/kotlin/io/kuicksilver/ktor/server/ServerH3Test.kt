@@ -539,166 +539,222 @@ class ServerH3Test {
     }
 
     /**
+     * What a server on port 0 asked for, and the ports a test refuses it. The refusals are thrown by the test, not left to
+     * what the host's ports look like; [why] shows them all, with the host's own.
+     */
+    private class PairBinds(
+        val log: CapturedLog = CapturedLog(),
+    ) {
+        /** The numbers the server chose itself. */
+        val chosen = ArrayList<Int>()
+
+        /** The numbers asked for, by side; 0 where the OS picks. */
+        val udp = ArrayList<Int>()
+        val tcp = ArrayList<Int>()
+
+        /** The endpoints bound with their number picked by the OS (UDP first). */
+        val udpFirst = ArrayList<Http3Endpoint>()
+
+        fun refuse(
+            side: String,
+            port: Int,
+        ): Nothing = throw kotlinx.io.IOException("test: no $side twin")
+
+        /** Binds as the server does unless [refuseUdp] or [refuseTcp] throws, both called with the number asked for. */
+        fun install(
+            to: KuicksilverApplicationEngine.Configuration,
+            refuseUdp: suspend (Int) -> Unit = {},
+            refuseTcp: suspend (Int) -> Unit = {},
+        ) {
+            val pick = to.pairPort
+            to.pairPort = { pick().also { chosen += it } }
+            val bindTcp = to.tcpBind
+            to.tcpBind = { selector, host, port ->
+                tcp += port
+                refuseTcp(port)
+                bindTcp(selector, host, port)
+            }
+            val bindUdp = to.http3Bind
+            to.http3Bind = { a, c, s ->
+                udp += a.port
+                refuseUdp(a.port)
+                bindUdp(a, c, s).also { if (a.port == 0) udpFirst += it }
+            }
+        }
+
+        val why: String
+            get() = "asked TCP $tcp, UDP $udp, chose $chosen; ${log.debugs.filter { "another TCP + UDP pair" in it }} ${log.lines}"
+    }
+
+    /** HTTP/1.1 on [port] names HTTP/3 on the same number, and HTTP/3 answers there. */
+    private suspend fun assertServesHttp3(port: Int) {
+        val resp = rawHttp(port, "GET / HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n")
+        assertTrue(resp.contains("Alt-Svc: h3=\":$port\""), resp)
+        h3(port) { c -> assertEquals(200, c.request(get()).status) }
+    }
+
+    /**
      * `port = 0`: the UDP twin of the port the OS gave TCP may be taken. The hook occupies it before the first HTTP/3 bind,
      * so that bind fails for real; the server retries the pair and serves h3 and Alt-Svc on one new number. Other
      * processes hold UDP ports too (a parallel test run opens hundreds), so a later pair may also be refused: the contract
      * is "the taken port is skipped, within the budget", not an exact attempt count.
      */
-    @Test fun ephemeralPortRetriesWhenUdpTwinIsTaken() = ephemeralPairRetry(occupied = 1)
+    @Test fun ephemeralPortRetriesWhenUdpTwinIsTaken() =
+        h3ServerTest {
+            val binds = PairBinds()
+            var held: DatagramIo? = null
+            var taken = 0
+            val (server, port) =
+                tlsServer(configure = {
+                    binds.install(this, refuseUdp = {
+                        if (taken == 0) {
+                            taken = it
+                            // already held by another process: the bind that follows fails all the same
+                            held = runCatching { DatagramIo.open(InetSocketAddress("127.0.0.1", it)) }.getOrNull()
+                        }
+                    })
+                }, log = binds.log) { routing { get("/") { call.respondText("ok") } } }
+            try {
+                assertTrue(taken != 0 && binds.udp.first() == taken && binds.udp.getOrNull(1) == 0, binds.why)
+                assertTrue(port != taken && binds.tcp.size <= EPHEMERAL_PAIR_ATTEMPTS, binds.why)
+                assertServesHttp3(port)
+            } finally {
+                server.stop(100, 500)
+                held?.close()
+            }
+        }
 
     /**
      * Every UDP twin of a port the OS gives TCP is taken: what the Windows runner did to a busy test run (CI 40645584772,
      * two ktor-client HTTP/3 tests timed out connecting to a server that served HTTP/1.1 only). Windows hands out TCP ports
      * one after the other, so each TCP-first retry lands on the next number, and a run of UDP ports held by other sockets
-     * refuses them all. The server still serves HTTP/3, on a pair whose UDP side the OS picked (port 0) and TCP followed.
-     * Red before: sixteen refused twins, then HTTP/1.1 alone.
+     * refuses them all. The server asks the OS for a UDP port next, and TCP takes that number; where the host refuses that
+     * twin too, a later attempt serves.
      */
-    @Test fun ephemeralPortServesHttp3WhenEveryTcpTwinIsTaken() = ephemeralPairRetry(occupied = EPHEMERAL_PAIR_ATTEMPTS)
-
-    /**
-     * Occupies the UDP twin of the first [occupied] TCP-chosen ports the server tries (a port 0 bind is the UDP side
-     * chosen first: nothing to occupy), then checks the retry contract: every taken port is skipped, the server ends on
-     * the pair it bound last, TCP and UDP share that number (Alt-Svc names it, h3 answers on it) and it took at most
-     * [EPHEMERAL_PAIR_ATTEMPTS] pairs.
-     */
-    private fun ephemeralPairRetry(occupied: Int) =
+    @Test fun ephemeralPortServesHttp3WhenEveryTcpTwinIsTaken() =
         h3ServerTest {
-            val taken = ArrayList<DatagramIo>()
-            val takenPorts = HashSet<Int>()
-            val tried = ArrayList<Int>()
-            val bound = ArrayList<Int>()
-            val log = CapturedLog()
+            val binds = PairBinds()
             val (server, port) =
                 tlsServer(configure = {
-                    observability { logger = log.quic }
-                    http3Bind = { a, c, s ->
-                        tried += a.port
-                        if (a.port != 0 && takenPorts.size < occupied && a.port !in takenPorts) {
-                            // Already held by another process: the bind below fails all the same.
-                            val held = runCatching { DatagramIo.open(InetSocketAddress("127.0.0.1", a.port)) }
-                            held.getOrNull()?.let { taken += it }
-                            takenPorts += a.port
-                        }
-                        Http3Endpoint.bind(a, c, s).also { bound += it.localAddress.port }
-                    }
-                }, log = log) { routing { get("/") { call.respondText("ok") } } }
+                    binds.install(this, refuseUdp = { if (it != 0 && it !in binds.chosen) binds.refuse("UDP", it) })
+                }, log = binds.log) { routing { get("/") { call.respondText("ok") } } }
             try {
-                val why = "taken $takenPorts, tried $tried, bound $bound, serving $port"
-                assertTrue(takenPorts.isNotEmpty() && takenPorts.size <= occupied, why)
-                assertTrue(tried.size in 2..EPHEMERAL_PAIR_ATTEMPTS, why)
-                assertTrue(0 in tried, why) // a pair whose UDP side the OS picked was tried
-                assertEquals(port, bound.lastOrNull(), why)
-                assertTrue(port !in takenPorts, why)
-                val resp = rawHttp(port, "GET / HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n")
-                assertTrue(resp.contains("Alt-Svc: h3=\":$port\""), resp)
-                h3(port) { c -> assertEquals(200, c.request(get()).status) }
+                assertEquals(0, binds.udp[1], binds.why)
+                assertEquals(
+                    listOf(
+                        0,
+                        binds.udpFirst
+                            .first()
+                            .localAddress.port,
+                    ),
+                    binds.tcp.take(2),
+                    binds.why,
+                )
+                assertTrue(
+                    port in binds.chosen || port ==
+                        binds.udpFirst
+                            .last()
+                            .localAddress.port,
+                    binds.why,
+                )
+                assertServesHttp3(port)
             } finally {
                 server.stop(100, 500)
-                taken.forEach { it.close() }
             }
         }
 
     /**
-     * The UDP-first pair loses its TCP twin: the first pair's UDP twin is taken (TCP first), then the hook binds the
-     * UDP-first endpoint and holds a TCP listener on the number the OS gave it, so the engine's TCP bind there fails. The
-     * engine closes that endpoint and waits until its socket is released before the next attempt, and a later pair serves
-     * h3. Until a UDP-first pair is held, the UDP twin of every TCP-first pair is taken: a UDP-first number whose TCP port
-     * is in use elsewhere already (TCP numbers are handed out in sequence, UDP ones at random) fails that pair before the
-     * test holds it, and the engine's next TCP-first pair must not end the start before the case ran.
-     *
-     * The release is read from the endpoint itself when the next pair is tried: its `closeAndJoin` returns without
-     * suspending only when the engine already closed it and its loops released their sockets. The port is then bound once
-     * at that same moment, as the end-to-end proof that the OS freed it: only the engine's TCP bind of that attempt ran
-     * since the release. Bound after the start (before), the port stayed free through the HTTP/1.1 and HTTP/3 requests,
-     * and as macOS hands out ephemeral UDP ports at random, any other bind meanwhile (this test's own HTTP/3 client,
-     * another test process) could take it, failing the check with the engine not involved.
+     * The twins of every number the OS picks are refused, TCP's and UDP's, all through the budget: the Windows runner again
+     * (run 52735821066), where it handed out both kinds one after the other and all sixteen attempts failed. The server
+     * then serves on a number it chose itself, the first that the test lets through: the fourth.
      */
-    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
-    @Test
-    fun ephemeralPortUdpFirstPairWhoseTcpTwinIsTakenIsReleased() =
+    @Test fun ephemeralPortServesHttp3WhenEveryNumberTheOsPicksIsRefused() =
         h3ServerTest {
-            val taken = ArrayList<DatagramIo>()
-            val tried = ArrayList<Int>()
-            val bound = ArrayList<Int>()
-            var heldPort = -1
-            val selector = SelectorManager(Dispatchers.IO)
-            var heldTcp: io.ktor.network.sockets.ServerSocket? = null
-            var udpFirst: Http3Endpoint? = null
+            val binds = PairBinds()
+            val refuse = { side: String, port: Int ->
+                if (port != 0 && (port !in binds.chosen || binds.chosen.size < 4)) binds.refuse(side, port)
+            }
+            val (server, port) =
+                tlsServer(configure = {
+                    // the first two chosen numbers are refused for TCP, the third for UDP
+                    binds.install(
+                        this,
+                        refuseUdp = { refuse("UDP", it) },
+                        refuseTcp = { if (it !in binds.chosen || binds.chosen.size < 3) refuse("TCP", it) },
+                    )
+                }, log = binds.log) { routing { get("/") { call.respondText("ok") } } }
+            try {
+                assertTrue(port in binds.chosen && binds.chosen.size >= 4, "serving $port; ${binds.why}")
+                assertTrue(binds.chosen.all { it in PAIR_PORTS }, binds.why)
+                // the pairs that failed are gone: closed and joined, so joining again does not wait
+                for (e in binds.udpFirst) assertTrue(isReleased(e), "UDP ${e.localAddress.port} is not released; ${binds.why}")
+                assertServesHttp3(port)
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /** Whether [endpoint] is closed and its sockets released: its closeAndJoin then returns without suspending. */
+    @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+    private suspend fun isReleased(endpoint: Http3Endpoint): Boolean =
+        coroutineScope {
+            launch(start = CoroutineStart.UNDISPATCHED) { endpoint.closeAndJoin() }.isCompleted
+        }
+
+    /**
+     * The UDP-first pair loses its TCP twin: the engine closes that endpoint and waits until its socket is released before
+     * the next attempt, and a later pair serves h3. The first UDP twin and the TCP twin are refused by the test.
+     *
+     * The release is read from the endpoint itself when the next attempt begins (its TCP bind): its `closeAndJoin` returns
+     * without suspending only when the engine already closed it and its loops released their sockets. The port is then bound
+     * once at that same moment, as the end-to-end proof that the OS freed it: nothing of the engine or of this test bound a
+     * port since the release, so no number the OS hands out at random can be this one yet.
+     */
+    @Test fun ephemeralPortUdpFirstPairWhoseTcpTwinIsTakenIsReleased() =
+        h3ServerTest {
+            val binds = PairBinds()
             var releasedBeforeNextPair: Boolean? = null
             var rebound: Result<Unit>? = null
-            val log = CapturedLog()
-            var server: Server? = null
+            val (server, port) =
+                tlsServer(configure = {
+                    binds.install(
+                        this,
+                        refuseUdp = { if (binds.udp.size == 1) binds.refuse("UDP", it) },
+                        refuseTcp = {
+                            when (binds.tcp.size) {
+                                2 -> {
+                                    binds.refuse("TCP", it)
+                                }
+
+                                3 -> {
+                                    val failed = binds.udpFirst.single()
+                                    releasedBeforeNextPair = isReleased(failed)
+                                    rebound = runCatching { DatagramIo.open(failed.localAddress).close() }
+                                }
+                            }
+                        },
+                    )
+                }, log = binds.log) { routing { get("/") { call.respondText("ok") } } }
             try {
-                val (started, port) =
-                    tlsServer(configure = {
-                        observability { logger = log.quic }
-                        http3Bind = { a, c, s ->
-                            tried += a.port
-                            if (a.port != 0 && heldTcp == null) {
-                                // a TCP-first pair before the UDP-first one is held: its UDP twin is taken (or already held
-                                // elsewhere), the bind below fails all the same
-                                runCatching { DatagramIo.open(InetSocketAddress("127.0.0.1", a.port)) }
-                                    .getOrNull()
-                                    ?.let { taken += it }
-                            }
-                            val failed = udpFirst
-                            if (failed != null && releasedBeforeNextPair == null) {
-                                // the attempt after the failed UDP-first pair: the engine must have closed and joined its
-                                // endpoint by now, so joining it again completes at once; one that is still open or still
-                                // closing suspends here (and this test then closes it)
-                                coroutineScope {
-                                    val join = launch(start = CoroutineStart.UNDISPATCHED) { failed.closeAndJoin() }
-                                    releasedBeforeNextPair = join.isCompleted
-                                }
-                                // and the OS agrees: the port binds at once. Only the engine's TCP bind of this attempt ran
-                                // since the release, so no other bind (this test's HTTP/3 client comes later) had time to
-                                // take it
-                                rebound = runCatching { DatagramIo.open(InetSocketAddress("127.0.0.1", heldPort)).close() }
-                            }
-                            Http3Endpoint.bind(a, c, s).also { e ->
-                                bound += e.localAddress.port
-                                if (a.port == 0 && heldTcp == null) {
-                                    // a TCP port of that number already in use elsewhere: this pair fails as a taken one
-                                    // does, its endpoint closed here, and a later UDP-first pair is the one held
-                                    heldTcp =
-                                        try {
-                                            bindTcp(selector, "127.0.0.1", e.localAddress.port)
-                                        } catch (x: Throwable) {
-                                            e.closeAndJoin()
-                                            throw x
-                                        }
-                                    heldPort = e.localAddress.port
-                                    udpFirst = e
-                                }
-                            }
-                        }
-                    }, log = log) { routing { get("/") { call.respondText("ok") } } }
-                server = started
-                val why = "tried $tried, bound $bound, held TCP $heldPort, serving $port"
-                assertTrue(tried.size >= 3 && tried[1] == 0, why)
-                assertTrue(heldPort > 0 && port != heldPort, why)
-                assertEquals(port, bound.lastOrNull(), why)
-                val resp = rawHttp(port, "GET / HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n")
-                assertTrue(resp.contains("Alt-Svc: h3=\":$port\""), resp)
-                h3(port) { c -> assertEquals(200, c.request(get()).status) }
-                val warnings = log.lines.filter { it.level == "WARN" }.map { it.message }
-                assertTrue(warnings.none { "was not released" in it }, "the release of UDP $heldPort timed out: $warnings")
-                assertEquals(
-                    true,
-                    releasedBeforeNextPair,
-                    "UDP $heldPort not released when the next pair was tried ($why, warnings $warnings)",
-                )
-                val again = assertNotNull(rebound, why)
+                val failed =
+                    binds.udpFirst
+                        .first()
+                        .localAddress.port
+                assertEquals(listOf(0, failed), binds.tcp.take(2), binds.why)
+                val warnings =
+                    binds.log.lines
+                        .filter { it.level == "WARN" }
+                        .map { it.message }
+                assertTrue(warnings.none { "was not released" in it }, "the release of UDP $failed timed out: $warnings")
+                assertEquals(true, releasedBeforeNextPair, "UDP $failed not released when the next pair was tried; ${binds.why}")
+                val again = assertNotNull(rebound, binds.why)
                 assertTrue(
                     again.isSuccess,
-                    "UDP $heldPort not bindable when the next pair was tried ($why): ${again.exceptionOrNull()}",
+                    "UDP $failed not bindable when the next pair was tried: ${again.exceptionOrNull()}; ${binds.why}",
                 )
+                assertServesHttp3(port)
             } finally {
-                server?.stop(100, 500)
-                udpFirst?.close() // closed by the engine already, unless the start failed before it
-                heldTcp?.close()
-                selector.close()
-                taken.forEach { it.close() }
+                server.stop(100, 500)
             }
         }
 
@@ -747,21 +803,36 @@ class ServerH3Test {
             }
         }
 
-    /** No free twin within [EPHEMERAL_PAIR_ATTEMPTS] pairs: exactly that many tries, then HTTP/1.1 alone, no Alt-Svc. */
+    /**
+     * No free twin within [EPHEMERAL_PAIR_ATTEMPTS] pairs: exactly that many tries, by all three ways to pick a number, then
+     * HTTP/1.1 alone, no Alt-Svc, and a warning that names the refused numbers and the error of each.
+     */
     @Test fun ephemeralPortGivesUpHttp3AfterTheBudget() =
         h3ServerTest {
-            val tried = ArrayList<Int>()
-            val log = CapturedLog()
+            val binds = PairBinds()
             val (server, port) =
                 tlsServer(configure = {
-                    http3Bind = { a, _, _ ->
-                        tried += a.port
-                        throw kotlinx.io.IOException("UDP ${a.port}: Address already in use")
-                    }
-                }, log = log) { routing { get("/") { call.respondText("ok") } } }
+                    binds.install(
+                        this,
+                        refuseUdp = { if (it != 0) binds.refuse("UDP", it) },
+                        refuseTcp = { if (it != 0) binds.refuse("TCP", it) },
+                    )
+                }, log = binds.log) { routing { get("/") { call.respondText("ok") } } }
             try {
-                assertEquals(EPHEMERAL_PAIR_ATTEMPTS, tried.size, "tried $tried")
-                log.assertLogged("WARN", "HTTP/3 is not served: no TCP + UDP pair free on one port number")
+                assertEquals(EPHEMERAL_PAIR_ATTEMPTS + 1, binds.tcp.size, "one TCP bind a pair, and the last; ${binds.why}")
+                assertEquals(listOf(6, 5, 5), listOf(binds.udp.count { it != 0 }, binds.udpFirst.size, binds.chosen.size), binds.why)
+                binds.log.assertLogged("WARN", "HTTP/3 is not served: no TCP + UDP pair free on one port number")
+                val warning =
+                    binds.log.lines
+                        .single { "no TCP + UDP pair" in it.message }
+                        .message
+                val refused = mapOf("UDP" to binds.udp.filter { it != 0 }, "TCP" to binds.tcp.filter { it != 0 })
+                assertEquals(EPHEMERAL_PAIR_ATTEMPTS, refused.values.sumOf { it.size }, binds.why)
+                for ((side, ports) in refused) {
+                    val named = Regex("$side ([0-9, ]+): \\S*IOException: test: no $side twin").find(warning)
+                    assertEquals(ports.joinToString(), named?.groupValues?.get(1), "$side is not told of in: $warning")
+                }
+                for (e in binds.udpFirst) assertTrue(isReleased(e), "UDP ${e.localAddress.port} is not released; ${binds.why}")
                 val resp = rawHttp(port, "GET / HTTP/1.1\r\nHost: server.test\r\nConnection: close\r\n\r\n")
                 assertTrue(resp.endsWith("ok") && !resp.contains("Alt-Svc"), resp)
             } finally {

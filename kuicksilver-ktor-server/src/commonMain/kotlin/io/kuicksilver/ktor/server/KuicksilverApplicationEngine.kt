@@ -9,6 +9,7 @@ import io.ktor.events.Events
 import io.ktor.events.raiseCatching
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.network.sockets.ServerSocket
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationEnvironment
 import io.ktor.server.application.ApplicationStopPreparing
@@ -26,6 +27,7 @@ import io.kuicksilver.annotations.SecuritySensitive
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3Settings
+import io.kuicksilver.ktor.network.bindTcp
 import io.kuicksilver.ktor.network.closeAndJoin
 import io.kuicksilver.ktor.network.ipv6Bindable
 import io.kuicksilver.ktor.server.h1.installH1CallHandling
@@ -304,6 +306,16 @@ public class KuicksilverApplicationEngine(
             QuicEndpointConfig,
             Http3Settings,
         ) -> Http3Endpoint = { a, c, s -> Http3Endpoint.bind(a, c, s, allowFewerBidiStreamsForTest) }
+
+        /** How the TCP side of a connector with HTTP/3 binds: selector, host, port (tests replace it to refuse ports). */
+        internal var tcpBind: suspend (
+            SelectorManager,
+            String,
+            Int,
+        ) -> ServerSocket = { selector, host, port -> bindTcp(selector, host, port) }
+
+        /** The numbers the server chooses itself for a TCP + UDP pair with `port = 0` ([PAIR_PORTS]). */
+        internal var pairPort: () -> Int = { PAIR_PORTS.random() }
 
         /**
          * The QUIC settings of the HTTP/3 listeners: the `http3 { quic { } }` block, its derived options refused, with

@@ -95,7 +95,7 @@ internal class H3Listener(
 
 /**
  * How a TLS connector binds its HTTP/3 endpoint on a given port, or null when it serves no HTTP/3 (turned off). [bindTcpAndUdp]
- * calls it with the port of the TCP socket it just bound, or, on its UDP-first attempts with `port = 0`, with 0 (the OS
+ * calls it with the port of the TCP socket it just bound (the OS's choice, or the server's own), or, on its UDP-first attempts with `port = 0`, with 0 (the OS
  * picks the UDP port and TCP follows). The endpoint's configuration is made here, one connector after another, not in the
  * bind: the connectors bind at the same time, and a configuration QUIC refuses fails the start before anything is bound.
  */

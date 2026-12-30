@@ -213,8 +213,9 @@ the descriptors in use can briefly exceed the limit).
 Every TLS connector also serves HTTP/3 on UDP on the same port number; the two sockets are bound as a pair, so with
 `port = 0` both share the resolved port (`resolvedConnectors()` lists the TCP connectors). The OS
 picks the TCP port first, so its UDP twin may be taken: the pair is then bound again on a new port, up to 16 times,
-every other time with the UDP port picked first and TCP taking the same number, after which the connector serves
-HTTP/1.1 alone with a warning. A fixed port whose UDP side is taken fails the start. HTTP/1.1
+taking turns: the OS picks the TCP port, the OS picks the UDP port and TCP takes the same number, the server picks a random
+number from 49152 to 65535 for both. After that the connector serves HTTP/1.1 and HTTP/2 alone with a warning that names the
+refused numbers and why. A fixed port whose UDP side is taken fails the start. HTTP/1.1
 responses then carry `Alt-Svc: h3=":<port>"; ma=86400` so clients can switch (RFC 7838) — unless the application set
 its own `Alt-Svc`, or the response is a 421; HTTP/2 responses carry it too, with an ALTSVC frame besides (see
 [HTTP/2 on the server](#http2-on-the-server)); `http3 { altSvc = false }` turns both off. At the start the engine logs
