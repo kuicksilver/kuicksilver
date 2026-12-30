@@ -71,6 +71,15 @@ import json, sys
 t = json.load(open(sys.argv[1])); has = {(c["peer"], c["role"]) for c in t["cells"]}
 assert ("nginx", "client") in has and ("nginx", "server") not in has and ("chrome", "server") in has and ("chrome", "client") not in has
 assert t["commit"] == "0123456789abcdef0123456789abcdef01234567" and t["images"]["nginx"].count("@sha256:") == 1' "$tmp/t.json"
+check "  the webtransport suite has a section of its own, with its peers and cases only" 0 "" -- python3 -I -c '
+import sys
+quic, wt = open(sys.argv[1], encoding="utf-8").read().split("\n## WebTransport, the runner")
+assert "wt-" not in quic and "transfer-datagram-send" not in quic and "| v2 |" not in wt and "| case | wt-" in wt
+assert wt.count("| transfer-datagram-send | ") == 4 and "### kuicksilver-native as client, WebTransport" in wt' "$tmp/t.md"
+check "  the same case name of both suites is two cells"         0 "" -- python3 -I -c '
+import json, sys
+c = [(c["peer"], c["role"]) for c in json.load(open(sys.argv[1]))["cells"] if c["image"] == "jvm" and c["case"] == "handshake" and c["peer"].endswith("xquic")]
+assert sorted(c) == [("wt-xquic", "client"), ("wt-xquic", "server"), ("xquic", "client"), ("xquic", "server")], c' "$tmp/t.json"
 cp "$tmp/t.json" "$tmp/base.json"
 check "scope all has the usual six too"                          0 "$ALL green, 0 red, .* 0 MISSING" -- mr --scope all --in "$tmp/all" --json "$tmp/t.json" --markdown "$tmp/t.md"
 check "scope all without the usual jobs: MISSING"                1 "MISSING: native msquic, kuicksilver as client" -- mr --scope all --in "$tmp/wide" --json "$tmp/t.json" --markdown "$tmp/t.md"

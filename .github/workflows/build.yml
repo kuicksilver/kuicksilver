@@ -1329,7 +1329,8 @@ jobs:
       fail-fast: false
       matrix:
         image: [jvm, native]
-        peer: [aioquic, neqo, kwik, lsquic, mvfst, s2n-quic, xquic, go-x-net, rama, nginx, haproxy, chrome]   # = KSL_INTEROP_WIDE_PEERS (tools/interop/wide-peers.py check)
+        peer: [aioquic, neqo, kwik, lsquic, mvfst, s2n-quic, xquic, go-x-net, rama, nginx, haproxy, chrome,
+               wt-webtransport-go, wt-chrome, wt-firefox, wt-flupke-webtransport, wt-ngtcp2, wt-xquic, wt-aiopquic]   # = KSL_INTEROP_WIDE_PEERS (tools/interop/wide-peers.py check)
     runs-on: ubuntu-24.04
     permissions: { contents: read }
     timeout-minutes: 345
@@ -1354,6 +1355,7 @@ jobs:
         run: |
           . tools/ci/matrix.sh
           cases=$KSL_INTEROP_WIDE_CASES; [ "$IMAGE" != native ] || cases=$KSL_INTEROP_WIDE_NATIVE_CASES
+          case "$PEER" in wt-*) cases=$KSL_INTEROP_WT_CASES ;; esac   # the runner's webtransport suite
           bash tools/interop/run-local.sh --wide --repeat-red "$KSL_INTEROP_WIDE_REPEATS" --image "$IMAGE" -t "$cases" "$PEER"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         # the verdicts alone, for the interop-table job; each attempt of a job started again keeps its own, and the table counts both

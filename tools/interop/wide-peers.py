@@ -7,13 +7,13 @@ Usage: wide-peers.py check [ROOT]
          the file is well formed (every image name:tag@sha256:<digest>, every role server, client or both), its peers are
          KSL_INTEROP_WIDE_PEERS of tools/ci/matrix.sh and the peers of the interop-wide job of .github/workflows/build.yml,
          none of them is one of the usual peers (KSL_INTEROP_PEERS), and the usual interop job runs those; exit 1 otherwise
-       wide-peers.py register IMPLEMENTATIONS.json [--usual "PEER PEER..."]
-         writes the peers over the entries of the runner's list (run-local.sh --wide, in the runner's checkout); with
+       wide-peers.py register quic|webtransport IMPLEMENTATIONS.json [--usual "PEER PEER..."]
+         writes that suite's peers over the entries of the runner's list (run-local.sh --wide, in the runner's checkout); with
          --usual, names on stderr each implementation of the list that neither scope has
        wide-peers.py has-role PEER server|client
          exit 0 when the peer has that role, 1 when it has not, 2 for a peer the file does not have
-       wide-peers.py list
-         the peers, one per line
+       wide-peers.py list [quic|webtransport]
+         the peers, or those of one of the runner's suites, one per line: wt-<name> is a peer of webtransport, any other of quic
        wide-peers.py refresh [--dry-run] [PEER...]
          asks the registry what each image's tag names now and writes that digest (and the platforms of a multi-platform
          image) into the file; prints every change. Exit 1 when an image cannot be read: its pin stays. Needs the docker
@@ -33,6 +33,8 @@ IMAGE = re.compile(r"([a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+)@sha256:([0-9a-f]{64
 URL = re.compile(r"https://[A-Za-z0-9._~/%-]+")
 PLATFORM = re.compile(r"linux/[a-z0-9]+")
 ROLES = ("server", "client", "both")
+SUITES = ("quic", "webtransport")
+WT = "wt-"
 
 
 def lock_file():
@@ -117,13 +119,17 @@ def loaded():
     return lock
 
 
-def register(path, usual):
-    peers, impls = loaded()["peers"], load(path)
+def of_suite(peers, suite):
+    return {n: p for n, p in peers.items() if n.startswith(WT) == (suite == "webtransport")}
+
+
+def register(suite, path, usual):
+    peers, impls = of_suite(loaded()["peers"], suite), load(path)
     for name, p in peers.items():
         impls[name] = {k: p[k] for k in ("image", "url", "role")}
     if usual is not None:
         for name in impls:
-            if name not in peers and name not in usual and not name.startswith("kuicksilver"):
+            if name not in peers and WT + name not in peers and name not in usual and not name.startswith("kuicksilver"):
                 print(f"wide-peers: the runner lists {name!r}, which no scope runs (tools/interop/wide-peers.json)", file=sys.stderr)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(impls, f, indent=2)
@@ -184,12 +190,14 @@ def refresh(names, dry):
 def main(a):
     if a[:1] == ["check"] and len(a) <= 2:
         return check(a[1] if len(a) == 2 else os.path.dirname(os.path.dirname(HERE)))
-    if a[:1] == ["register"] and (len(a) == 2 or (len(a) == 4 and a[2] == "--usual")):
-        return register(a[1], a[3].split() if len(a) == 4 else None)
+    if a[:1] == ["register"] and a[1:2] and a[1] in SUITES and (len(a) == 3 or (len(a) == 5 and a[3] == "--usual")):
+        return register(a[1], a[2], a[4].split() if len(a) == 5 else None)
     if a[:1] == ["has-role"] and len(a) == 3:
         return has_role(a[1], a[2])
     if a == ["list"]:
         print("\n".join(loaded()["peers"])); return 0
+    if a[:1] == ["list"] and len(a) == 2 and a[1] in SUITES:
+        print("\n".join(of_suite(loaded()["peers"], a[1]))); return 0
     if a[:1] == ["refresh"]:
         rest = [x for x in a[1:] if x != "--dry-run"]
         if not any(x.startswith("-") for x in rest):

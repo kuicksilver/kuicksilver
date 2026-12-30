@@ -35,6 +35,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 SCHEMA = "kuicksilver-interop-table/1"
 OURS = {"jvm": "kuicksilver", "native": "kuicksilver-native"}
 ROLES = ("server", "client")   # ours
+WT = "wt-"   # the peers of the runner's webtransport suite (wide-peers.py), which has cases of its own
 VERDICTS = ("succeeded", "failed", "unsupported")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 LIMIT = 4 << 20   # bytes of one file; the runner's are a few KB
@@ -98,7 +99,8 @@ def plan(scope):
                 has = lock.get(peer, {}).get("role", "both")   # the usual six have both
                 # by our role: a server-only peer leaves us the client
                 roles[peer] = {"server": has in ("client", "both"), "client": has in ("server", "both")}
-                cells += [(image, peer, r, c) for r in ROLES if roles[peer][r] for c in cases.split(",")]
+                cells += [(image, peer, r, c) for r in ROLES if roles[peer][r]
+                          for c in (m["KSL_INTEROP_WT_CASES"] if peer.startswith(WT) else cases).split(",")]
     return cells, roles, {p: lock[p]["image"] for p in roles if p in lock}, int(m["KSL_INTEROP_WIDE_REPEATS"])
 
 
@@ -216,11 +218,13 @@ def markdown(t):
     if t["missing_cells"]:
         out += [f"**MISSING** in jobs that left other verdicts ({len(t['missing_cells'])}): " + ", ".join(f"`{x}`" for x in t["missing_cells"]), ""]
     by = {key_of(c): c for c in t["cells"]}
-    peers = list(t["peers"])
-    for image in OURS:
-        cases = list(dict.fromkeys(c["case"] for c in t["cells"] if c["image"] == image))
+    for image, wt in ((i, w) for w in (False, True) for i in OURS):
+        peers = [p for p in t["peers"] if p.startswith(WT) == wt]
+        cases = list(dict.fromkeys(c["case"] for c in t["cells"] if c["image"] == image and c["peer"] in peers))
+        if wt and image == next(iter(OURS)):
+            out += ["## WebTransport, the runner's `webtransport` suite", ""]
         for role in ROLES:
-            out += [f"### {OURS[image]} as {role}", "", "| case | " + " | ".join(peers) + " |", "|---" * (len(peers) + 1) + "|"]
+            out += [f"### {OURS[image]} as {role}{', WebTransport' if wt else ''}", "", "| case | " + " | ".join(peers) + " |", "|---" * (len(peers) + 1) + "|"]
             for case in cases:
                 row = []
                 for p in peers:

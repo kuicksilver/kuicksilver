@@ -21,7 +21,7 @@ wp() { python3 -I "$here/wide-peers.py" "$@"; }
 count=$(wp list | wc -l | tr -d ' ')
 pin=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["peers"]["aioquic"]["image"])' "$here/wide-peers.json")
 old=${pin##*:}; old=${old:0:12}
-roles=$(python3 -I -c 'import json,sys; print(sum(2 if p["role"] == "both" else 1 for p in json.load(open(sys.argv[1]))["peers"].values()))' "$here/wide-peers.json")
+roles=$(python3 -I -c 'import json,sys; print(sum(2 if p["role"] == "both" else 1 for n, p in json.load(open(sys.argv[1]))["peers"].items() if not n.startswith("wt-")))' "$here/wide-peers.json")
 
 # check: the tree as it is, then one fault at a time in a copy of the files it reads
 fresh() {
@@ -62,14 +62,23 @@ fault "a peer in both scopes"                    "rama is a usual peer"         
 
 # register: our entries win over the runner's, the usual peers stay as they are, an implementation of no scope is named
 echo '{"quic-go":{"image":"q:latest","url":"u","role":"both"},"mvfst":{"image":"old/mvfst:latest","url":"u","role":"both"},"newquic":{"image":"n","url":"u","role":"both"}}' > "$tmp/impls.json"
-check "register names an implementation no scope runs" 0 "the runner lists 'newquic', which no scope runs" -- wp register "$tmp/impls.json" --usual "quic-go ngtcp2"
+check "register names an implementation no scope runs" 0 "the runner lists 'newquic', which no scope runs" -- wp register quic "$tmp/impls.json" --usual "quic-go ngtcp2"
 check "  the digest pin replaces the runner's image, rama is added, the usual peer is untouched" 0 "" -- python3 -I -c '
 import json, sys
-d, w = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))["peers"]
+d, w = json.load(open(sys.argv[1])), {p: v for p, v in json.load(open(sys.argv[2]))["peers"].items() if not p.startswith("wt-")}
+assert not any(p.startswith("wt-") for p in d)
 assert all(d[p]["image"] == w[p]["image"] and "@sha256:" in d[p]["image"] and d[p]["role"] == w[p]["role"] for p in w) and "rama" in d
 assert d["quic-go"] == {"image": "q:latest", "url": "u", "role": "both"}' "$tmp/impls.json" "$here/wide-peers.json"
+echo '{"chrome":{"image":"c","url":"u","role":"client"},"newwt":{"image":"n","url":"u","role":"both"}}' > "$tmp/impls3.json"
+check "register webtransport: its own peers, and only the unknown one is named" 0 "^wide-peers: the runner lists 'newwt', which no scope runs [^,]*$" -- wp register webtransport "$tmp/impls3.json" --usual ""
+check "  beside the runner's entries"  0 "" -- python3 -I -c '
+import json, sys
+d, w = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))["peers"]
+assert sorted(p for p in d if p.startswith("wt-")) == sorted(p for p in w if p.startswith("wt-")) and "neqo" not in d and d["chrome"]["image"] == "c"' "$tmp/impls3.json" "$here/wide-peers.json"
+check "register of an unknown suite is refused" 2 "Usage" -- wp register http "$tmp/impls3.json"
+check "list webtransport: the peers wt-<name>" 0 "" -- bash -c '[ "$(python3 -I "$1" list webtransport)" = "$(python3 -I "$1" list | grep ^wt-)" ] && [ "$(python3 -I "$1" list quic)" = "$(python3 -I "$1" list | grep -v ^wt-)" ]' _ "$here/wide-peers.py"
 echo '{"quic-go":{"image":"q:latest","url":"u","role":"both"}}' > "$tmp/impls2.json"
-check "  and says nothing when every one has a scope" 0 "" -- bash -c '[ -z "$(python3 -I "$1" register "$2" --usual "quic-go" 2>&1)" ]' _ "$here/wide-peers.py" "$tmp/impls2.json"
+check "  and says nothing when every one has a scope" 0 "" -- bash -c '[ -z "$(python3 -I "$1" register quic "$2" --usual "quic-go" 2>&1)" ]' _ "$here/wide-peers.py" "$tmp/impls2.json"
 
 check "has-role: nginx is a server"        0 "" -- wp has-role nginx server
 check "has-role: nginx is no client"       1 "" -- wp has-role nginx client
@@ -121,7 +130,7 @@ cat > "$T/fake.py" <<'PY'
 import json, os, sys
 a = dict(zip(sys.argv[2::2], sys.argv[3::2])); T = os.environ["T"]
 s, c, cells = a["-s"], a["-c"], []
-image = json.load(open("implementations_quic.json"))[s if "kuicksilver" in c else c]["image"]
+image = json.load(open(f"implementations_{a['-p']}.json"))[s if "kuicksilver" in c else c]["image"]
 open(T + "/runs.log", "a").write(f"{s} {c} {a['-t']} {image}\n")
 if os.path.exists(f"{T}/crash") and open(f"{T}/crash").read().strip() == f"{s}_{c}":
     sys.exit("Traceback")
@@ -171,8 +180,13 @@ n=6; check "wide: our own image not compliant fails the run"    1 "our own image
 echo nginx > "$T/notcompliant"
 n=7; check "wide: a peer not compliant is a warning"            0 "WARNING: optional peer nginx (server) is not compliant" -- wide --wide --repeat-red 3 -t handshake nginx
 rm "$T/notcompliant"
-n=8; check "wide without peers runs all of the file"            0 "" -- wide --wide -t handshake
+n=8; check "wide without peers runs all of the QUIC suite"            0 "" -- wide --wide -t handshake
 check "  every role they have"                                            0 "" -- bash -c '[ "$(wc -l < "$T/runs.log" | tr -d " ")" = "$1" ]' _ "$roles"
+echo '{"chrome":{"image":"c","url":"u","role":"client"}}' > "$T/build/interop/runner/implementations_webtransport.json"
+n=11; check "wide: a peer wt-<name> runs the webtransport suite" 0 "not applicable, wt-chrome has no server" -- wide --wide -t handshake,transfer-datagram-send wt-chrome
+check "  against its own image, by digest"                      0 "" -- grep -qE "^kuicksilver wt-chrome handshake,transfer-datagram-send martenseemann/chrome-webtransport[^ ]*@sha256:" "$T/runs.log"
+n=12; check "wide refuses peers of both suites"                 2 "a run has one suite, not chrome with wt-chrome" -- wide --wide -t handshake wt-chrome chrome
+check "  in either order"                                       2 "a run has one suite, not wt-chrome with chrome" -- wide --wide -t handshake chrome wt-chrome
 n=9; check "wide refuses a usual peer"                          2 "no peer 'quic-go'" -- wide --wide quic-go
 check "wide goes not with --check-required"                     2 "a run of its own" -- wide --wide --check-required nginx
 check "wide goes not with --perf"                               2 "a run of its own" -- wide --wide --perf nginx

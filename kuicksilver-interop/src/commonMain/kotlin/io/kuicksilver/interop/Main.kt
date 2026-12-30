@@ -10,43 +10,41 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.tls.TlsIdentity
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-/** The QUIC Interop Runner endpoint: ROLE, TESTCASE, REQUESTS, SSLKEYLOGFILE, QLOGDIR (and our KSL_CC) from the environment; exit 0 / 1 (a failed transfer or a lost connection) / 127 (unsupported). */
+/** The QUIC Interop Runner endpoint: ROLE, TESTCASE, REQUESTS, SSLKEYLOGFILE, QLOGDIR, PROTOCOLS (the `webtransport` suite, [WebTransportCase]) and our KSL_CC from the environment; exit 0 / 1 (a failed transfer or a lost connection) / 127 (unsupported). */
 internal object Interop {
     val v1: List<VersionProfile> get() = Testcases.v1
-    private val keys = listOf("ROLE", "TESTCASE", "REQUESTS", "DOWNLOADS", "CERTS", "WWW", "SSLKEYLOGFILE", "QLOGDIR", "KSL_INTEROP_EXPECTED_NAME", "KSL_CC")
+    private val keys = listOf("ROLE", "TESTCASE", "REQUESTS", "DOWNLOADS", "CERTS", "WWW", "SSLKEYLOGFILE", "QLOGDIR", "KSL_INTEROP_EXPECTED_NAME", "KSL_CC", "PROTOCOLS")
     fun environment(): Map<String, String> = keys.mapNotNull { k -> envVar(k)?.let { k to it } }.toMap()
 
     fun run(env: Map<String, String>): Int {
         val testcase = env["TESTCASE"] ?: "handshake"
         val role = env["ROLE"] ?: return 127
+        val protocols = WebTransportCase.protocols(env)
+        if (protocols.isNotEmpty()) return webTransport(testcase, role, protocols, env)
         if (testcase !in Testcases.supported) { Files.log("unsupported test case $testcase"); return 127 }
         val cc = Testcases.congestionController(env["KSL_CC"]) ?: run { Files.log("unknown KSL_CC ${env["KSL_CC"]}"); return 127 }
         if (env["KSL_CC"] != null) Files.log("congestion controller ${env["KSL_CC"]}")
         KslLoader.ensureLoaded()
         return when (role) {
             "server" -> {
-                // the runner stops the server container with SIGTERM: the endpoints are then closed and joined, so every qlog trace is
-                // closed and written (a DirectoryQlogSink trace buffers until then; the server qlogs were empty files), within STOP_GRACE
-                val stop = CompletableDeferred<Unit>(); val closed = CompletableDeferred<Unit>()
-                installStopSignal(stop, closed)
-                try {
-                    runBlocking {
-                        val plan = Testcases.server(testcase, cc)!!; val certs = env["CERTS"] ?: "/certs"
-                        val identity = TlsIdentity.fromPem(Files.readText("$certs/cert.pem"), Files.readText("$certs/priv.key").toCharArray())
-                        val www = env["WWW"] ?: "/www"; val qlog = env["QLOGDIR"]?.let { DirectoryQlogSink(it) }
-                        val server = if (plan.http3) H3InteropServer.start(identity, 443, www, plan.versions, admission = plan.admission, cipherSuites = plan.cipherSuites, handshakeTimeout = plan.handshakeTimeout, qlog = qlog, congestionController = plan.congestionController)
-                            else HqInteropServer.start(identity, 443, www, plan.versions, admission = plan.admission, cipherSuites = plan.cipherSuites, handshakeTimeout = plan.handshakeTimeout, qlog = qlog, congestionController = plan.congestionController, earlyData = plan.earlyData, preferredAddress = plan.preferredAddress)
-                        serveUntilStopped(server, stop)
-                    }
-                } finally { closed.complete(Unit) }
+                untilStopped { stop ->
+                    val plan = Testcases.server(testcase, cc)!!; val identity = identity(env)
+                    val www = env["WWW"] ?: "/www"; val qlog = env["QLOGDIR"]?.let { DirectoryQlogSink(it) }
+                    val server = if (plan.http3) H3InteropServer.start(identity, 443, www, plan.versions, admission = plan.admission, cipherSuites = plan.cipherSuites, handshakeTimeout = plan.handshakeTimeout, qlog = qlog, congestionController = plan.congestionController)
+                        else HqInteropServer.start(identity, 443, www, plan.versions, admission = plan.admission, cipherSuites = plan.cipherSuites, handshakeTimeout = plan.handshakeTimeout, qlog = qlog, congestionController = plan.congestionController, earlyData = plan.earlyData, preferredAddress = plan.preferredAddress)
+                    serveUntilStopped(server, stop)
+                }
                 0
             }
             "client" -> runBlocking {
@@ -67,6 +65,39 @@ internal object Interop {
             }
             else -> 127
         }
+    }
+
+    /**
+     * Runs a server. The runner stops its container with SIGTERM, which completes the argument: the endpoints are then closed and
+     * joined, so every qlog trace is closed and written (a DirectoryQlogSink trace buffers until then; the server qlogs were empty
+     * files), within STOP_GRACE.
+     */
+    private fun untilStopped(serve: suspend CoroutineScope.(CompletableDeferred<Unit>) -> Unit) {
+        val stop = CompletableDeferred<Unit>(); val closed = CompletableDeferred<Unit>()
+        installStopSignal(stop, closed)
+        try { runBlocking { serve(stop) } } finally { closed.complete(Unit) }
+    }
+    private fun identity(env: Map<String, String>): TlsIdentity {
+        val certs = env["CERTS"] ?: "/certs"
+        return TlsIdentity.fromPem(Files.readText("$certs/cert.pem"), Files.readText("$certs/priv.key").toCharArray())
+    }
+
+    /** A case of the `webtransport` suite: as [run], and a server that has every file it asked for ends with 0 without being stopped. */
+    private fun webTransport(testcase: String, role: String, protocols: List<String>, env: Map<String, String>): Int {
+        val side = when (role) { "server" -> WebTransportCase.Role.Server; "client" -> WebTransportCase.Role.Client; else -> return 127 }
+        val case = WebTransportCase.of(testcase, side) ?: run { Files.log("unsupported WebTransport test case $testcase"); return 127 }
+        KslLoader.ensureLoaded()
+        val requests = WebTransportCase.words(env["REQUESTS"]); val www = env["WWW"] ?: "/www"; val downloads = env["DOWNLOADS"] ?: "/downloads"
+        val qlog = env["QLOGDIR"]?.let { DirectoryQlogSink(it) }
+        if (side == WebTransportCase.Role.Client) return runBlocking(Dispatchers.Default) { if (WebTransportInteropClient.run(case, protocols, requests, www, downloads, InteropTrust.config(env), env["SSLKEYLOGFILE"], qlog)) 0 else 1 }
+        var code = 0
+        untilStopped { stop ->
+            val server = WebTransportInteropServer.start(identity(env), 443, case, protocols, requests, www, downloads, qlog = qlog)
+            if (server == null) { code = 1; return@untilStopped }
+            val finished = launch { server.finished.await(); stop.complete(Unit) }
+            serveUntilStopped(server, stop); finished.cancel()
+        }
+        return code
     }
 
     /** [e] or the first of its causes that is a lost connection (ktor-io's channels wrap it), else null. */

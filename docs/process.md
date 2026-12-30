@@ -623,14 +623,16 @@ gh workflow run build.yml --ref <branch> -f interop_scope=all -f only=linux,inte
 gh workflow run build.yml --ref <branch> -f interop=true        # interop_scope=usual: the six peers, as every week
 ```
 
-- `wide` runs the other peers (24 jobs), `all` those and the six (36). GitHub starts as many at once as the account's
+- `wide` runs the other peers (38 jobs), `all` those and the six (50). GitHub starts as many at once as the account's
   plan allows (20 on the Free plan) and queues the rest. `only` leaves out the jobs the interop run does not need.
 - The peers, their roles and their images by digest are in
   [`tools/interop/wide-peers.json`](../tools/interop/wide-peers.json);
   `python3 -I tools/interop/wide-peers.py refresh [peer...]` moves the digests to what the tags name now, and its `check`
   is one of the lint gates. The six usual peers are run by the tag the runner lists, not by digest.
-- The cases are the usual ones and `connectionmigration`. A red cell is run three times more and shown as `1/4 red`; no
-  repeat replaces a verdict, so a cell that was red once is never green.
+- The cases are the usual ones and `connectionmigration`; the peers `wt-<name>` are the implementations of the runner's
+  WebTransport suite (`run.py -p webtransport`) and run its seven cases, a section of its own in the table. A red cell
+  is run three times more and shown as `1/4 red`; no repeat replaces a verdict, so a cell that was red once is never
+  green.
 - The `interop-table` job always runs last and merges every cell, as server and as client, into one table: in the job
   summary and in the artifact `interop-table-a<attempt>`, as Markdown and as JSON
   ([`tools/interop/merge-results.py`](../tools/interop/merge-results.py)). A role a peer lacks is `n/a`. A red cell only
