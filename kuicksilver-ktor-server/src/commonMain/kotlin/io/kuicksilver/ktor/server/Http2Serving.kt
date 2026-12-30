@@ -384,7 +384,7 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
     val job = currentCoroutineContext().job
     val beforeCancel = configuration.h2BeforeFailureCancelsForTest
     r.invokeOnFailure {
-        beforeCancel?.invoke()
+        beforeCancel?.invoke(r)
         job.cancel(CancellationException("HTTP/2 stream ${r.id} ended: ${it.message}", it))
     }
     var answered = false

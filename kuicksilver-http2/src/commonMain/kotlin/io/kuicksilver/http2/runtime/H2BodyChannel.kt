@@ -42,10 +42,16 @@ internal class H2BodyChannel(
     /** Set once: the first failure (the stream's, or a cancel) is the one every read throws. */
     private val failure = AtomicReference<Throwable?>(null)
 
+    /**
+     * The stream's failure a read met. It is the body's too from the moment the engine was told of it: a read that gave up
+     * before (its deadline) leaves the next one to wait as it did ([H2Runtime.found]).
+     */
+    @Volatile private var met: Throwable? = null
+
     /** The reader had all of the content ([isRead]) when it cancelled the body. */
     @Volatile private var readerDone = false
 
-    override val closedCause: Throwable? get() = failure.load()
+    override val closedCause: Throwable? get() = failure.load() ?: met?.takeIf { s.failureTold }
 
     override val readBuffer: Source get() {
         closedCause?.let { throw it }
@@ -83,11 +89,9 @@ internal class H2BodyChannel(
                 return buffer.size >= min
             }
             if (streamFailure != null) {
-                try {
-                    s.conn.found(s, streamFailure)
-                } finally {
-                    failure.compareAndSet(null, streamFailure)
-                }
+                met = streamFailure
+                s.conn.found(s, streamFailure)
+                failure.compareAndSet(null, streamFailure)
                 failIfClosed()
             }
             s.readable.receive()
@@ -112,7 +116,7 @@ internal class H2BodyChannel(
     override fun cancel(cause: Throwable?) {
         // read to its end: nothing is abandoned. A racy look at the buffer's size, which only the reader changes: at worst a
         // body the reader is just finishing is cancelled, and its complete stream is not reset (cancelRead)
-        if (eof && buffer.exhausted()) return
+        if (closedCause != null || (eof && buffer.exhausted())) return
         val c = cause ?: IOException("the body was cancelled")
         val read = isRead
         if (read) readerDone = true // before the failure, after which the body tells no more

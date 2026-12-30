@@ -452,6 +452,23 @@ class ServerH2Test {
             }
         }
 
+    /** RFC 9110 section 10.1.1: a request without content, its END_STREAM on the head, has nothing a 100 could ask for. */
+    @Test fun negative_expectContinueWithoutContentGetsNo100() =
+        serverTest {
+            val (server, port) = h2Server { routing { post("/") { call.respondText(call.receiveText()) } } }
+            try {
+                RawH2Client.connect(port).use { raw ->
+                    raw.preface()
+                    val post = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/")
+                    raw.headers(1, post + ("expect" to "100-continue"), endStream = true)
+                    val first = assertNotNull(raw.await { it.stream == 1 && it.type == RawFrame.HEADERS })
+                    assertEquals(0x88.toByte(), first.payload[0], ":status 200 (static index 8)")
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
     /**
      * RFC 9110 section 10.1.1: "an immediate 100 (Continue) response" when the head determines no final status: it goes out
      * as the handler starts, while the handler still waits before it reads or answers. Before, it went out only when the

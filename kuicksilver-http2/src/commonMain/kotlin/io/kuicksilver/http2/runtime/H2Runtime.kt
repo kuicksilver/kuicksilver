@@ -136,6 +136,12 @@ internal class StreamRt(
     /** The completion handlers of [failed] have run: a server's call is cancelled, and [failure] may be told ([H2Runtime.found]). */
     @Volatile var failureTold = false
 
+    /** Test hook ([H2ServerStream.failureAwaitedForTest]). */
+    @Volatile var failureAwaitedForTest: (() -> Unit)? = null
+
+    /** Server: the request's END_STREAM came with its head ([H2ServerStream.endedWithHead]). */
+    @Volatile var endedWithHead = false
+
     /** Wakes the body's reader. */
     val readable = Channel<Unit>(Channel.CONFLATED)
 
@@ -215,6 +221,9 @@ internal class H2Runtime(
     private val streams = HashMap<Int, StreamRt>()
     private val pending = ArrayDeque<H2Event>()
     private var dispatching = false
+
+    /** The event taken from [pending] whose dispatch runs: what it says of its stream is not recorded yet, perhaps. */
+    private var inDispatch: H2Event? = null
     private val kick = Channel<Unit>(Channel.CONFLATED)
     private val timerKick = Channel<Unit>(Channel.CONFLATED)
 
@@ -395,8 +404,17 @@ internal class H2Runtime(
         lock.withLock { dispatching = true }
     }
 
+    /** Tests, with the dispatch held: the other thread took the next event and stands before its dispatch. */
+    internal fun takeEventForTest() {
+        lock.withLock { inDispatch = pending.removeFirst() }
+    }
+
     internal fun releaseDispatchForTest() {
-        lock.withLock { dispatching = false }
+        lock.withLock { inDispatch }?.let(::dispatch)
+        lock.withLock {
+            dispatching = false
+            inDispatch = null
+        }
         afterCore(false)
     }
 
@@ -469,12 +487,18 @@ internal class H2Runtime(
             val e =
                 lock.withLock {
                     if (dispatching) return
-                    pending.removeFirstOrNull()?.also { dispatching = true } ?: return
+                    pending.removeFirstOrNull()?.also {
+                        dispatching = true
+                        inDispatch = it
+                    } ?: return
                 }
             try {
                 dispatch(e)
             } finally {
-                lock.withLock { dispatching = false }
+                lock.withLock {
+                    dispatching = false
+                    inDispatch = null
+                }
             }
         }
     }
@@ -658,6 +682,7 @@ internal class H2Runtime(
             s.headReceived = true
             s.contentLength = r.contentLength
         }
+        s.endedWithHead = e.endStream
         handler(s, r, e.neverIndexed.regularOnly())
         if (e.endStream) endOfMessage(s)
     }
@@ -756,8 +781,6 @@ internal class H2Runtime(
 
     private fun onReset(e: H2Event.StreamReset) {
         val s = lock.withLock { streams[e.streamId] } ?: return
-        val lost = transportLost
-        val ended = lock.withLock { core.isClosed }
         // RFC 9113 section 8.1: a server may answer before the whole request and then reset with NO_ERROR: the client stops
         // sending and keeps the response
         // (a client's NO_ERROR reset has no such meaning: on a server it fails the stream like any reset)
@@ -766,42 +789,47 @@ internal class H2Runtime(
             s.writable.trySend(Unit)
             return
         }
-        val cause =
-            when {
-                lost != null -> {
-                    ownFaultCause(lost, e.notProcessed)
-                        ?: Http2Exception.ConnectionClosed(
-                            goAwayCode,
-                            byPeer = transportLostByPeer,
-                            notProcessed = e.notProcessed,
-                            "the connection was lost" + (goAwayCode?.let { " after GOAWAY $it" } ?: "") + ": ${lost.message}",
-                            lost,
-                        )
-                }
+        fail(s, resetCause(e))
+    }
 
-                !e.byPeer && ended -> {
-                    val local = localError
-                    Http2Exception.ConnectionClosed(
-                        e.code,
-                        byPeer = false,
-                        e.notProcessed,
-                        "the connection ended with ${e.code}" + (local?.let { ": ${it.second}" } ?: ""),
-                        local?.first,
+    /** Why the stream of [e] ended: the transport's loss, this side's connection error, else the reset itself. */
+    private fun resetCause(e: H2Event.StreamReset): Http2Exception {
+        val lost = transportLost
+        val ended = lock.withLock { core.isClosed }
+        return when {
+            lost != null -> {
+                ownFaultCause(lost, e.notProcessed)
+                    ?: Http2Exception.ConnectionClosed(
+                        goAwayCode,
+                        byPeer = transportLostByPeer,
+                        notProcessed = e.notProcessed,
+                        "the connection was lost" + (goAwayCode?.let { " after GOAWAY $it" } ?: "") + ": ${lost.message}",
+                        lost,
                     )
-                }
-
-                else -> {
-                    Http2Exception.StreamReset(
-                        e.streamId,
-                        e.code,
-                        e.byPeer,
-                        e.notProcessed,
-                        "stream ${e.streamId} reset with ${e.code}" + (if (e.byPeer) " by the peer" else "") +
-                            (if (e.notProcessed) " (not processed)" else ""),
-                    )
-                }
             }
-        fail(s, cause)
+
+            !e.byPeer && ended -> {
+                val local = localError
+                Http2Exception.ConnectionClosed(
+                    e.code,
+                    byPeer = false,
+                    e.notProcessed,
+                    "the connection ended with ${e.code}" + (local?.let { ": ${it.second}" } ?: ""),
+                    local?.first,
+                )
+            }
+
+            else -> {
+                Http2Exception.StreamReset(
+                    e.streamId,
+                    e.code,
+                    e.byPeer,
+                    e.notProcessed,
+                    "stream ${e.streamId} reset with ${e.code}" + (if (e.byPeer) " by the peer" else "") +
+                        (if (e.notProcessed) " (not processed)" else ""),
+                )
+            }
+        }
     }
 
     private fun onGoAway(e: H2Event.GoAway) {
@@ -936,7 +964,13 @@ internal class H2Runtime(
         failure: Throwable,
     ): Throwable {
         if (client || lock.withLock { s.failure == null }) return failure
-        if (!s.failureTold) written.first { s.failureTold }
+        if (!s.failureTold) {
+            written.first {
+                val told = s.failureTold
+                if (!told) s.failureAwaitedForTest?.invoke()
+                told
+            }
+        }
         currentCoroutineContext().ensureActive()
         return failure
     }
@@ -1552,13 +1586,23 @@ internal class H2Runtime(
 
     /**
      * Why the core refused a call for [s] ([guarded]). The core can be ahead of the runtime there: the event that says why is
-     * still with another thread. The stream is over all the same, so it fails here, and the call is cancelled before the
-     * application hears of it ([found]).
+     * still queued, or with the thread that dispatches it, and it is read here instead of waited for. The stream is over all
+     * the same, so it fails here, with the cause that dispatch gives it, and the call is cancelled before the application
+     * hears of it ([found]).
      */
     private suspend fun endedUnderUs(s: StreamRt): Throwable {
-        lock.withLock { s.failure }?.let { return found(s, it) }
+        var reset: H2Event.StreamReset? = null
+        var over = false
+        val known =
+            lock.withLock {
+                reset = resetOf(inDispatch, s.id) ?: pending.firstNotNullOfOrNull { resetOf(it, s.id) }
+                over = !s.localEnded && (core.isClosed || (core.streams[s.id]?.state ?: StreamState.CLOSED) == StreamState.CLOSED)
+                s.failure
+            }
+        if (known != null) return found(s, known)
+        // the event first: a stream reset right before the connection ended did not end with the connection
         val cause =
-            closeCause
+            reset?.let(::resetCause) ?: closeCause
                 ?: Http2Exception.StreamReset(
                     s.id,
                     Http2ErrorCode.CANCEL,
@@ -1566,14 +1610,14 @@ internal class H2Runtime(
                     notProcessed = false,
                     "stream ${s.id} ended under us",
                 )
-        val over =
-            lock.withLock {
-                !s.localEnded &&
-                    (core.isClosed || (core.streams[s.id]?.state ?: StreamState.CLOSED) == StreamState.CLOSED)
-            }
         if (over) fail(s, cause)
         return found(s, lock.withLock { s.failure } ?: cause)
     }
+
+    private fun resetOf(
+        e: H2Event?,
+        id: Int,
+    ): H2Event.StreamReset? = (e as? H2Event.StreamReset)?.takeIf { it.streamId == id }
 
     /**
      * Runs [wait] (for the peer to let [s] send on) for as long as the peer moves: [stallMillis] without that fail the

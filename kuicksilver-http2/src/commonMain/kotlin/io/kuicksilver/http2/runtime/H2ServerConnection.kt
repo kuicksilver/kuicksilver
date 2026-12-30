@@ -243,6 +243,19 @@ public class H2ServerStream internal constructor(
      */
     public val body: ByteReadChannel get() = s.body
 
+    /** The request has no content: its END_STREAM came with its head (RFC 9113 section 8.1). Known from the start. */
+    public val endedWithHead: Boolean get() = s.endedWithHead
+
+    /**
+     * Test hook: runs when a caller of [respond], [trailers], [sendBody], [body] or [awaitClientEnd] waits for the handlers of
+     * [invokeOnFailure] to return, on the caller's thread, once the wait is in place.
+     */
+    public var failureAwaitedForTest: (() -> Unit)?
+        get() = s.failureAwaitedForTest
+        set(value) {
+            s.failureAwaitedForTest = value
+        }
+
     /** The stream failed ([invokeOnFailure] has run or runs now): nothing more can be sent on it. */
     public val failed: Boolean get() = s.failed.isCompleted
 

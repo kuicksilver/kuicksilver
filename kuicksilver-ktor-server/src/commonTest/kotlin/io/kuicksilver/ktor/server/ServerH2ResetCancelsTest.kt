@@ -40,7 +40,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -60,15 +59,24 @@ class ServerH2ResetCancelsTest {
 
     /** What the handler got, and whether its call was still active then. */
     private val thrown = CompletableDeferred<Pair<Throwable?, Boolean>>()
-    private val thrownLatch = ThreadLatch()
 
-    /** The connection's thread stands between a stream's failure and the call's cancellation until the handler got something. */
+    /** Opened once the handler got something, or something of its call waits in the stream for the call's cancellation. */
+    private val handedOver = ThreadLatch()
+    private val held = CompletableDeferred<Boolean>()
+
+    /**
+     * The connection's thread stands between a stream's failure and the call's cancellation until [handedOver]; the bound only
+     * ends a test that hangs, which [assertHandedOver] then fails.
+     */
     private fun KuicksilverApplicationEngine.Configuration.holdsTheCancellation() {
-        h2BeforeFailureCancelsForTest = {
+        h2BeforeFailureCancelsForTest = { r ->
+            r.failureAwaitedForTest = { handedOver.open() }
             failed.complete(Unit)
-            thrownLatch.await(300.milliseconds)
+            held.complete(handedOver.await(HAND_OVER_BOUND))
         }
     }
+
+    private suspend fun assertHandedOver() = assertTrue(held.await(), "the handler neither got anything nor waited in the stream")
 
     /** Waits, whatever happens to the call, until its stream has failed. */
     private suspend fun awaitFailed() = withContext(NonCancellable) { failed.await() }
@@ -77,7 +85,7 @@ class ServerH2ResetCancelsTest {
         val told: suspend (ApplicationCall) -> Unit = { call ->
             val e = runCatching { handle(call) }.exceptionOrNull()
             thrown.complete(e to call.coroutineContext.isActive)
-            thrownLatch.open()
+            handedOver.open()
             e?.let { throw it }
         }
         routing {
@@ -88,13 +96,14 @@ class ServerH2ResetCancelsTest {
 
     /**
      * The client resets the stream of its request once [ready] says so; [handle] goes on after [awaitFailed], and the
-     * connection's thread stands before the call's cancellation until the handler got something, or for as long as an
-     * implementation that hands out nothing yet deserves. [orReset]: the handler may get the reset itself in place of the
+     * connection's thread stands before the call's cancellation until the handler got something or waits for it
+     * ([holdsTheCancellation]); not with [hold] false. [orReset]: the handler may get the reset itself in place of the
      * cancellation, once the call is cancelled.
      */
     private fun resetUnder(
         post: Boolean = false,
         orReset: Boolean = false,
+        hold: Boolean = true,
         ready: suspend (RawH2Client) -> Unit = { assertNotNull(it.await { f -> f.type == RawFrame.DATA }) },
         handle: suspend (ApplicationCall) -> Unit,
     ) = serverTest {
@@ -102,7 +111,7 @@ class ServerH2ResetCancelsTest {
             tlsServer(
                 configure = {
                     observability { eventListener = ended.listener }
-                    holdsTheCancellation()
+                    if (hold) holdsTheCancellation()
                 },
                 log = log,
             ) { handles(handle) }
@@ -113,7 +122,8 @@ class ServerH2ResetCancelsTest {
                 raw.headers(1, if (post) head.map { if (it.first == ":method") ":method" to "POST" else it } else head, endStream = !post)
                 ready(raw)
                 raw.rstStream(1, 0x8)
-                val (e, active) = withTimeout(10.seconds) { thrown.await() }
+                val (e, active) = withTimeout(HAND_OVER_BOUND * 2) { thrown.await() }
+                if (hold) assertHandedOver()
                 val cause = assertNotNull(ended.await(1).single(), "the call ended as failed")
                 if (!orReset ||
                     e !is Http2Exception.StreamReset
@@ -180,7 +190,8 @@ class ServerH2ResetCancelsTest {
                     raw.headers(1, RawH2Client.get())
                     assertNotNull(raw.await { it.type == RawFrame.DATA })
                     raw.rstStream(1, 0x8)
-                    assertEquals("the writer's own", withTimeout(10.seconds) { thrown.await() }.first?.message)
+                    assertEquals("the writer's own", withTimeout(HAND_OVER_BOUND * 2) { thrown.await() }.first?.message)
+                    assertHandedOver()
                 }
             } finally {
                 server.stop(100, 500)
@@ -201,7 +212,7 @@ class ServerH2ResetCancelsTest {
      * cancellation.
      */
     private fun sourceEndedByTheCall(length: Long?) =
-        resetUnder { call ->
+        resetUnder(hold = false) { call ->
             val cancelled = CompletableDeferred<Unit>()
             CoroutineScope(call.coroutineContext).launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
@@ -258,5 +269,10 @@ class ServerH2ResetCancelsTest {
         }
 
         override fun cancel(cause: Throwable?) = Unit
+    }
+
+    private companion object {
+        /** No test waits for this unless it fails. */
+        val HAND_OVER_BOUND = 20.seconds
     }
 }

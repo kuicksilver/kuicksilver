@@ -111,7 +111,7 @@ internal class H2Call(
     suspend fun answerExpectation() {
         val expect = request.headers[HttpHeaders.Expect]?.lowercase() ?: return
         if (expect == "100-continue") {
-            if (h2.contentLength != 0L && !h2.body.isClosedForRead) {
+            if (h2.contentLength != 0L && !h2.endedWithHead) {
                 runCatching { h2.respond(100) } // a stream that failed meanwhile fails the read that follows
             }
             return

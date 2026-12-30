@@ -129,20 +129,118 @@ class H2FailureToldTest {
             assertEquals(false, o.active)
         }
 
-    /** The core refuses the head for a reset whose event is still with another thread: the call is cancelled for it here. */
-    @Test fun negative_aHeadRefusedBeforeTheResetIsDispatchedFindsTheCallCancelled() =
+    /**
+     * [use] is refused by the core for what [bytes] did to the stream, while the event that says so is still with another
+     * thread, not taken for its dispatch yet or, with [taken], taken; [begun]: the response's head went out before. The call is cancelled for it here, and the failure told
+     * is the event's, [code] and [byPeer], at once and once the event was dispatched.
+     */
+    private suspend fun TestScope.refusedBeforeTheDispatch(
+        code: Http2ErrorCode,
+        byPeer: Boolean,
+        taken: Boolean = false,
+        begun: Boolean = false,
+        bytes: (Int) -> ByteArray,
+        use: suspend (H2ServerStream) -> Unit,
+    ) {
+        val (client, server) = h2Pair()
+        val c = client.request(endStream = false)
+        val r = server.requests.receive()
+        if (begun) r.respond(200)
+        val call = Job()
+        r.invokeOnFailure { call.cancel(CancellationException("the stream ended", it)) }
+        server.rt.holdDispatchForTest()
+        server.rt.receiveWithoutDispatchForTest(bytes(r.id))
+        if (taken) server.rt.takeEventForTest()
+        var thrown: Throwable? = null
+        CoroutineScope(call + Dispatchers.Unconfined).launch { thrown = runCatching { use(r) }.exceptionOrNull() }
+        val cause = assertIs<Http2Exception.StreamReset>(assertIs<CancellationException>(thrown).cause)
+        assertEquals(code to byPeer, cause.code to cause.byPeer, "$cause")
+        assertSame(cause, r.failure)
+        server.rt.releaseDispatchForTest()
+        runCurrent()
+        assertSame(cause, r.failure)
+        r.release()
+        c.release()
+    }
+
+    private val clientsReset = { id: Int -> FrameEncoder.rstStream(id, Http2ErrorCode.INTERNAL_ERROR.code) }
+
+    /** RFC 9113 section 6.9.1: a window above 2^31-1 is a stream error of ours. */
+    private val windowOverflow = { id: Int -> FrameEncoder.windowUpdate(id, Int.MAX_VALUE) }
+
+    @Test fun negative_aHeadRefusedBeforeTheClientsResetIsDispatchedTellsThatReset() =
+        runTest {
+            for (taken in listOf(false, true)) {
+                refusedBeforeTheDispatch(Http2ErrorCode.INTERNAL_ERROR, byPeer = true, taken, bytes = clientsReset) { it.respond(200) }
+            }
+        }
+
+    @Test fun negative_aHeadRefusedBeforeOurStreamErrorIsDispatchedTellsThatError() =
+        runTest {
+            for (taken in listOf(false, true)) {
+                refusedBeforeTheDispatch(
+                    Http2ErrorCode.FLOW_CONTROL_ERROR,
+                    byPeer = false,
+                    taken,
+                    bytes = windowOverflow,
+                ) { it.respond(200) }
+            }
+        }
+
+    @Test fun negative_trailersRefusedBeforeTheResetIsDispatchedTellThatReset() =
+        runTest {
+            val trailers: suspend (H2ServerStream) -> Unit = { it.trailers(listOf("a" to "b")) }
+            refusedBeforeTheDispatch(Http2ErrorCode.INTERNAL_ERROR, byPeer = true, begun = true, bytes = clientsReset, use = trailers)
+            refusedBeforeTheDispatch(
+                Http2ErrorCode.FLOW_CONTROL_ERROR,
+                byPeer = false,
+                begun = true,
+                bytes = windowOverflow,
+                use = trailers,
+            )
+        }
+
+    /** The client's reset came first, the connection's end right behind it: the stream ended by the reset. */
+    @Test fun negative_aHeadRefusedForAResetBeforeTheConnectionsEndTellsTheReset() =
+        runTest {
+            // a PING of 4 bytes: FRAME_SIZE_ERROR, a connection error (RFC 9113 section 6.7)
+            val badPing = byteArrayOf(0, 0, 4, 6, 0, 0, 0, 0, 0, 1, 2, 3, 4)
+            refusedBeforeTheDispatch(Http2ErrorCode.INTERNAL_ERROR, byPeer = true, bytes = { clientsReset(it) + badPing }) {
+                it.respond(200)
+            }
+        }
+
+    /**
+     * A reader that gives up before the engine was told of the failure (its deadline) leaves the body as it was: the next
+     * read waits as the first did, and finds the call cancelled.
+     */
+    @Test fun negative_aReadAfterOneGivenUpBeforeTheCallIsCancelledFindsItCancelled() =
         runTest {
             val (client, server) = h2Pair()
             val c = client.request(endStream = false)
             val r = server.requests.receive()
             val call = Job()
+            var second: Outcome? = null
+            var closedEarly: Throwable? = null
+            r.invokeOnFailure {
+                val first = CoroutineScope(call + Dispatchers.Unconfined).launch { r.body.readAvailable(ByteArray(3)) }
+                assertTrue(first.isActive, "the first read waits")
+                first.cancel()
+                assertTrue(first.isCompleted)
+                closedEarly = r.body.closedCause
+                CoroutineScope(call + Dispatchers.Unconfined).launch {
+                    val e = runCatching { r.body.readAvailable(ByteArray(3)) }.exceptionOrNull()
+                    second = Outcome(e, null, call.isActive)
+                }
+            }
             r.invokeOnFailure { call.cancel(CancellationException("the stream ended", it)) }
-            server.rt.holdDispatchForTest()
-            server.rt.receiveWithoutDispatchForTest(FrameEncoder.rstStream(r.id, Http2ErrorCode.CANCEL.code))
-            var thrown: Throwable? = null
-            CoroutineScope(call + Dispatchers.Unconfined).launch { thrown = runCatching { r.respond(200) }.exceptionOrNull() }
-            assertIs<CancellationException>(thrown)
-            server.rt.releaseDispatchForTest()
+            c.cancel()
+            runCurrent()
+            assertCancelled(checkNotNull(second) { "the second read still waits" })
+            assertNull(closedEarly)
+            assertSame(r.failure, r.body.closedCause, "told by now, and so the body's failure")
+            r.body.cancel(IOException("the call is over"))
+            assertSame(r.failure, r.body.closedCause, "the first failure stays")
             r.release()
             c.release()
         }
