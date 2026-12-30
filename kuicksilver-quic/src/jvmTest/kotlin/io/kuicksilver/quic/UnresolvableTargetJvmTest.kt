@@ -3,14 +3,15 @@
 package io.kuicksilver.quic
 
 import io.ktor.network.sockets.InetSocketAddress
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.KslQuicCrypto
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -36,17 +37,23 @@ class UnresolvableTargetJvmTest {
      * datagram to the unresolved address lost.
      */
     @Test fun negative_aConnectToAnUnresolvableTargetIsNoViablePathAtOnce(): Unit =
-        runBlocking {
+        virtualTest {
             val client =
                 QuicEndpoint.bind(
-                    InetSocketAddress("127.0.0.1", 0),
-                    QuicEndpointConfig.Builder().apply { runtime { crypto = KslQuicCrypto } }.build(),
+                    InetSocketAddress("10.0.0.1", 1111),
+                    QuicEndpointConfig
+                        .Builder()
+                        .apply {
+                            runtime { crypto = KslQuicCrypto }
+                            runtime { io = { MemoryNetwork().open(it) } }
+                        }.build(),
                 )
             try {
                 val e =
                     assertFailsWith<QuicException.ConnectionLost.NoViablePath> {
                         withTimeout(5.seconds) { client.connect(name, QuicClientConfig.Builder(CoreFixtures.client()).build()) }
                     }
+                assertEquals(Duration.ZERO, elapsed, "at once")
                 val cause = e.cause
                 assertTrue(cause is kotlinx.io.IOException, "the address error as the cause: $cause")
                 assertTrue("unresolvable.invalid" in (cause.message ?: ""), "${cause.message}")
@@ -57,11 +64,16 @@ class UnresolvableTargetJvmTest {
 
     /** A closing endpoint answers EndpointClosing whatever the target. Red before: NoViablePath, the target checked first. */
     @Test fun negative_aClosingEndpointIsEndpointClosingEvenForAnUnresolvableTarget(): Unit =
-        runBlocking {
+        virtualTest {
             val client =
                 QuicEndpoint.bind(
-                    InetSocketAddress("127.0.0.1", 0),
-                    QuicEndpointConfig.Builder().apply { runtime { crypto = KslQuicCrypto } }.build(),
+                    InetSocketAddress("10.0.0.1", 1111),
+                    QuicEndpointConfig
+                        .Builder()
+                        .apply {
+                            runtime { crypto = KslQuicCrypto }
+                            runtime { io = { MemoryNetwork().open(it) } }
+                        }.build(),
                 )
             client.close()
             assertFailsWith<QuicException.EndpointClosing> {
