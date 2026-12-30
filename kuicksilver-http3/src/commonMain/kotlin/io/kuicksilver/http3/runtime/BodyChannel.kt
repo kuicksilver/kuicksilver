@@ -118,7 +118,7 @@ internal class BodyChannel : ByteReadChannel {
     /** Pump: whether it may go on to the next chunk; throws [BodyAbandoned] once the body was cancelled. */
     fun hasRoom(): Boolean {
         checkOpen()
-        return readerDone || queued < LIMIT
+        return queued < LIMIT
     }
 
     /** Pump: the message is complete; what was put is still read. No effect after [cancel]. */

@@ -26,12 +26,12 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicStream
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.IOException
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -229,17 +229,19 @@ class OrderlyEndTest {
                 fault(st)
                 awaitCancellation()
             }) { c, port ->
+                var early = true
                 val e =
                     assertFails {
                         c.prepareGet("https://127.0.0.1:$port/").execute { r ->
                             val ch = r.bodyAsChannel()
                             assertEquals("no", ch.readByteArray(2).decodeToString())
-                            assertFalse(ch.isClosedForRead, "the end has not come")
+                            early = ch.isClosedForRead
                             read.complete(Unit)
                             withTimeout(10.seconds) { while (!ch.isClosedForRead) ch.readAvailable(ByteArray(16)) }
                         }
                     }
-                assertFalse(e is TimeoutCancellationException, "$e")
+                assertFalse(early, "closed for read before the end came")
+                assertTrue(e is IOException, "$e")
             }
         }
 

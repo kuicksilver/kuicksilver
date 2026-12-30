@@ -50,6 +50,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -229,10 +230,23 @@ class H3OrderlyCloseTest {
 
     /** The client is closed while the pool is closing that connection: it gets the close's own bound, not an end at once. */
     @Test fun negative_theClientsCloseWaitsForAConnectionThePoolIsClosing() =
+        clientClosesBehindThePool { client ->
+            client.closeHttp3Connections()
+        }
+
+    /** The same for one idle past `idleTimeout`, which the pool forgets as it begins to close it. */
+    @Test fun negative_theClientsCloseWaitsForAnIdleConnectionThePoolIsClosing() =
+        clientClosesBehindThePool { client ->
+            val pool = (client.engine as KuicksilverEngine).h3
+            pool.clock.aheadForTest = 1.hours.inWholeMilliseconds
+            pool.evictExpired()
+        }
+
+    private fun clientClosesBehindThePool(poolCloses: suspend (HttpClient) -> Unit) =
         uploadBehindThePoolsClose { client, relay, uploaded, sent ->
             val pool = (client.engine as KuicksilverEngine).h3
             pool.orderlyCloseTimeoutForTest = 10.seconds // the upload's end decides, not how fast it crawls
-            client.closeHttp3Connections()
+            poolCloses(client)
             assertTrue(pool.connectionsForTest().isEmpty(), "the pool has let go of it")
             client.close()
             relay.crawlUntil = System.nanoTime() + 300_000_000L
