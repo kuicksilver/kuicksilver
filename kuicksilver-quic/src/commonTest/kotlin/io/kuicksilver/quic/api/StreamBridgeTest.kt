@@ -16,12 +16,16 @@ import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.receivedAll
+import io.kuicksilver.quic.sendCredit
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -37,7 +41,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
@@ -47,7 +50,7 @@ class StreamBridgeTest {
     private fun <T> causes(t: Throwable): Sequence<Throwable> = generateSequence(t) { it.cause }
 
     @Test fun slowReaderBackpressureNoGrowth() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(90.seconds) {
                     val (c, s) = p.connect()
@@ -61,7 +64,7 @@ class StreamBridgeTest {
                             st
                         }
                     val st = s.acceptStream()
-                    delay(1000)
+                    pass(5.seconds)
                     // the reader takes nothing, so the windows it advertised at the start are all the sender may use: 512 KiB of
                     // the stream's, within 768 KiB of the connection's. The sender's own count is what flow control holds back
                     // (the receiver's bytes in flight, asserted here before, are its acknowledgements: always next to nothing)
@@ -81,7 +84,7 @@ class StreamBridgeTest {
         }
 
     @Test fun cancelledReaderSendsStopSendingConnectionSurvives() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -90,7 +93,7 @@ class StreamBridgeTest {
                     st.output.flush()
                     val ss = s.acceptStream()
                     ss.input.readExactly(1)
-                    assertFailsWith<TimeoutCancellationException> { withTimeout(100.milliseconds) { ss.input.readByte() } }
+                    assertFailsWith<TimeoutCancellationException> { withTimeout(5.seconds) { ss.input.readByte() } }
                     ss.input.cancel() // the reader gives up the stream
                     val e =
                         assertFailsWith<Throwable> {
@@ -435,7 +438,7 @@ class StreamBridgeTest {
      * never answers as if the stream had ended (readAvailable 0 or -1 made an HTTP/3 body look complete).
      */
     @Test fun waitingReaderFailsWhenTheConnectionGoes() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -445,7 +448,7 @@ class StreamBridgeTest {
                     val ss = s.acceptStream()
                     ss.input.readExactly(1)
                     val read = async { runCatching { ss.input.readAvailable(ByteArray(4), 0, 4) } }
-                    assertFailsWith<TimeoutCancellationException> { withTimeout(100.milliseconds) { read.await() } } // it waits
+                    assertFailsWith<TimeoutCancellationException> { withTimeout(5.seconds) { read.await() } } // it waits
                     c.close(7, "bye")
                     val r = read.await()
                     val e = assertNotNull(r.exceptionOrNull(), "the waiting read answered ${r.getOrNull()}")
@@ -460,7 +463,7 @@ class StreamBridgeTest {
      * the reset, never answers as if the stream had ended.
      */
     @Test fun waitingReaderFailsOnResetAtOfWhatItRead() =
-        runBlocking {
+        virtualTest {
             val on = io.kuicksilver.quic.quicConfig { expert { resetStreamAt = true } }
             ApiPair.open(serverQuic = on).use { p ->
                 withTimeout(20.seconds) {
@@ -471,7 +474,7 @@ class StreamBridgeTest {
                     val ss = s.acceptStream()
                     ss.input.readExactly(10)
                     val read = async { runCatching { ss.input.readAvailable(ByteArray(4), 0, 4) } }
-                    assertFailsWith<TimeoutCancellationException> { withTimeout(100.milliseconds) { read.await() } }
+                    assertFailsWith<TimeoutCancellationException> { withTimeout(5.seconds) { read.await() } }
                     st.resetAt(5, 10)
                     val r = read.await()
                     val e = assertNotNull(r.exceptionOrNull(), "the waiting read answered ${r.getOrNull()}")
@@ -702,7 +705,7 @@ class StreamBridgeTest {
     }
 
     @Test fun cancelledFlushLosesNoBytes() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     // a flush cancelled while the core's send buffer is full keeps every byte it had not handed over
@@ -712,12 +715,17 @@ class StreamBridgeTest {
                     var next = 0
 
                     fun chunkOf(i: Int) = ByteArray(chunk) { (i * 31 + it / 7).toByte() }
-                    kotlinx.coroutines.withTimeoutOrNull(100.milliseconds) {
-                        while (true) {
-                            val i = next++
-                            st.output.writeFully(chunkOf(i), 0, chunk)
+                    val writer =
+                        launch {
+                            while (true) {
+                                val i = next++
+                                st.output.writeFully(chunkOf(i), 0, chunk)
+                            }
                         }
-                    } // the server is not reading: the writer blocks, then is cancelled mid-flush
+                    pass(5.seconds) // the server is not reading
+                    assertEquals(0L, st.sendCredit(), "the writer used all its credit")
+                    assertTrue(writer.isActive, "it waits, in a flush")
+                    writer.cancelAndJoin()
                     val total = next + 20
                     val reader =
                         async {

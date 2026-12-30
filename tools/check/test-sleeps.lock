@@ -117,8 +117,7 @@ kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ErrorModelTest.kt
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/QuicApiTest.kt	2
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/RuntimeRobustnessTest.kt	5
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ShutdownTest.kt	2
-kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamBridgeTest.kt	2
-kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamRetirementTest.kt	3
+kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamBridgeTest.kt	1
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/qlog/AsyncQlogSinkTest.kt	1
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/EcnFailureTest.kt	3
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt	8

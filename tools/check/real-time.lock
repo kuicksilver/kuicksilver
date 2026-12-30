@@ -171,8 +171,6 @@ poll kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/h1/H1
 poll kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/h2/H2PrefaceDrainRaceTest.kt	1
 poll kuicksilver-quic/src/appleTest/kotlin/io/kuicksilver/quic/AppleNetworksTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/ReceiveGroupTest.kt	1
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ApiFixtures.kt	2
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/AwaitSendCreditTest.kt	5
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/BlockedReportSendTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/CancelledFlushTest.kt	2
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/DatagramApiTest.kt	1
@@ -188,7 +186,6 @@ poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ResumptionDe
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/SocketLostDuringMigrationTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/SocketLostTest.kt	3
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamBridgeTest.kt	1
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamRetirementTest.kt	1
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamsBlockedReportTest.kt	3
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ZeroRttApiTest.kt	11
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/DispatchedGroupTest.kt	2

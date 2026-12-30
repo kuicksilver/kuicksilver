@@ -12,16 +12,15 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitFinished
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.ConnectionRuntime
+import io.kuicksilver.testkit.VirtualTestScope
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.seconds
 
@@ -30,19 +29,13 @@ import kotlin.time.Duration.Companion.seconds
 class StreamRetirementTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    private suspend fun assertRetired(
+    private suspend fun VirtualTestScope.assertRetired(
         c: QuicConnection,
         s: QuicConnection,
     ) {
         val rt = c as ConnectionRuntime
         val srt = s as ConnectionRuntime
-        withTimeoutOrNull(5.seconds) {
-            while (rt.streamCountForTest > 0 || srt.streamCountForTest > 0 || rt.tickerCountForTest > 0 ||
-                srt.tickerCountForTest > 0
-            ) {
-                delay(20)
-            }
-        }
+        pass(5.seconds)
         assertEquals(0, rt.streamCountForTest, "client wrappers ${rt.streamIdsForTest}")
         assertEquals(0, srt.streamCountForTest, "server wrappers ${srt.streamIdsForTest}")
         assertEquals(0, rt.tickerCountForTest)
@@ -55,7 +48,7 @@ class StreamRetirementTest {
     }
 
     @Test fun peerResetStreamsReturnStreamCredit() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(serverQuic = quicConfig { maxBidiStreams = 10 }).use { p ->
                 withTimeout(60.seconds) {
                     val (c, s) = p.connect()
@@ -81,7 +74,7 @@ class StreamRetirementTest {
         }
 
     @Test fun stoppedStreamsAreRetiredWhenThePeerResets() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(serverQuic = quicConfig { maxBidiStreams = 10 }).use { p ->
                 withTimeout(60.seconds) {
                     val (c, s) = p.connect()
@@ -109,7 +102,7 @@ class StreamRetirementTest {
      * unacknowledged therefore never piles wrappers up; here every packet from the client is lost until the end.
      */
     @Test fun streamResetByUsGoesAtRetirementAndFinishesAtTheAcknowledgment() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(60.seconds) {
                     val (c, s) = p.connect()
@@ -122,18 +115,13 @@ class StreamRetirementTest {
                     while (!ss.input.isClosedForRead) ss.input.awaitContent() // the client's FIN: our receiving half is done
                     p.net.lose = { from, _, _ -> from == p.clientIo.localAddress } // no acknowledgment comes back
                     ss.reset(8)
-                    val waiting =
-                        withTimeoutOrNull(10.seconds) {
-                            // each check is a turn of the loop (it runs the reset's task first): no fixed wait
-                            while (kotlinx.coroutines.withContext(srt.loopDispatcherForTest) { srt.awaitingResetAck.isEmpty() }) {
-                                kotlinx.coroutines.yield()
-                            }
-                        }
-                    assertNotNull(waiting, "the stream retired with its reset unacknowledged")
+                    awaitUntil("the stream to retire with its reset unacknowledged", 1.seconds) {
+                        kotlinx.coroutines.withContext(srt.loopDispatcherForTest) { srt.awaitingResetAck.isNotEmpty() }
+                    }
                     assertEquals(0, srt.streamCountForTest, "server wrappers ${srt.streamIdsForTest}")
                     assertEquals(0, srt.tickerCountForTest)
                     val finished = async { ss.awaitFinished() }
-                    kotlinx.coroutines.yield()
+                    pass(5.seconds)
                     assertEquals(false, finished.isCompleted, "finished before the reset was acknowledged")
                     p.net.lose = null // the client's acknowledgment of the retransmitted reset gets through
                     withTimeout(30.seconds) { finished.await() }
