@@ -243,12 +243,26 @@ public class H2ServerStream internal constructor(
      */
     public val body: ByteReadChannel get() = s.body
 
+    /** The request has no content: its END_STREAM came with its head (RFC 9113 section 8.1). Known from the start. */
+    public val endedWithHead: Boolean get() = s.endedWithHead
+
+    /**
+     * Test hook: runs when a caller of [respond], [trailers], [sendBody] or [body] waits for the handlers of [invokeOnFailure]
+     * to return, on the caller's thread, once the wait is in place.
+     */
+    public var failureAwaitedForTest: (() -> Unit)?
+        get() = s.failureAwaitedForTest
+        set(value) {
+            s.failureAwaitedForTest = value
+        }
+
     /** The stream failed ([invokeOnFailure] has run or runs now): nothing more can be sent on it. */
     public val failed: Boolean get() = s.failed.isCompleted
 
     /**
      * Why the stream failed, once it did; null before. Set before anything waiting on the stream wakes (its [body]'s reader,
      * [sendBody], [invokeOnFailure]'s handlers): a writer whose wait something else ended can tell the stream failed under it.
+     * So it can be there a moment before those handlers ran; what the stream's own calls throw is not.
      */
     public val failure: Throwable? get() = rt.lock.withLock { s.failure }
 
@@ -256,6 +270,10 @@ public class H2ServerStream internal constructor(
      * Runs [handler] with the stream's failure once the stream fails: the client reset it (RST_STREAM), the request was
      * malformed after its head (content that does not match content-length), or the connection ended. At once when it
      * failed already. Not run for a stream that completed both ways.
+     *
+     * [body], [sendBody], [respond], [trailers] and [awaitClientEnd] tell the failure only once the handlers returned: a
+     * caller whose coroutine a handler cancelled gets its CancellationException there, not the failure. What the caller made
+     * fail itself (its source, the send-stall deadline) it gets as it is.
      */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     public fun invokeOnFailure(handler: (Throwable) -> Unit) {
@@ -270,7 +288,7 @@ public class H2ServerStream internal constructor(
      * the stream can still take a smaller one. Fields named in
      * [neverIndexed] are sent as literals never indexed (RFC 7541 section 6.2.3).
      */
-    public fun respond(
+    public suspend fun respond(
         status: Int,
         fields: List<Pair<String, String>> = emptyList(),
         endStream: Boolean = false,
@@ -348,7 +366,7 @@ public class H2ServerStream internal constructor(
      * client's SETTINGS_MAX_HEADER_LIST_SIZE throw [Http2Exception.FieldSectionTooLarge] with nothing sent: the stream still
      * waits for its end.
      */
-    public fun trailers(
+    public suspend fun trailers(
         fields: List<Pair<String, String>>,
         neverIndexed: Set<String> = emptySet(),
     ): Unit = rt.respondTrailers(s, fields, neverIndexed)

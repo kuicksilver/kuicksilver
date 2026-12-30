@@ -382,7 +382,11 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
     scheme: String,
 ) {
     val job = currentCoroutineContext().job
-    r.invokeOnFailure { job.cancel(CancellationException("HTTP/2 stream ${r.id} ended: ${it.message}", it)) }
+    val beforeCancel = configuration.h2BeforeFailureCancelsForTest
+    r.invokeOnFailure {
+        beforeCancel?.invoke(r)
+        job.cancel(CancellationException("HTTP/2 stream ${r.id} ended: ${it.message}", it))
+    }
     var answered = false
     var cancelled: CancellationException? = null
     try {
@@ -436,6 +440,7 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
                     scheme,
                     this@handleH2.stopping,
                 )
+            if (!webSocket) call.answerExpectation()
             call.response.allowNonAsciiFieldValues = configuration.allowNonAsciiFieldValues
             call.handledBy(job)
             call.applyProxyHeader(proxy)
