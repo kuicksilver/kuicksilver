@@ -41,6 +41,7 @@ import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.awaitSendStopped
+import io.kuicksilver.quic.endDatagramGroup
 import io.kuicksilver.quic.sendCredit
 import io.kuicksilver.quic.sentToConnection
 import io.kuicksilver.quic.setSchedulingGroup
@@ -427,6 +428,9 @@ internal class WtSessionImpl(
                 for (s in streams.toList()) s.gone()
                 streams.clear()
                 datagramsIn.close()
+                // the FIN that ends the CONNECT stream follows at once (draft-ietf-webtrans-http3-17 section 6): it waits for no
+                // datagram, and none may follow it (RFC 9297 section 2.1)
+                h3.quic.endDatagramGroup(sessionId)
                 // the capsule reader (the first watcher) goes on to the peer's FIN, which ends the CONNECT stream's other side
                 watchers.drop(1).forEach { if (it !== caller) it.cancel() }
                 when (end) {
@@ -826,8 +830,8 @@ internal class WtSessionImpl(
     override suspend fun sendDatagram(payload: ByteArray) {
         if (closedInfo.isCompleted) throw sessionClosed()
         val own = capsules as? io.kuicksilver.http3.runtime.CapsuleStreamImpl ?: return capsules.sendDatagram(payload)
-        // the wait for room ends with the session, before its CONNECT stream does
-        own.sendDatagram(payload, owner = closedInfo) { if (closedInfo.isCompleted) throw sessionClosed() }
+        // the wait for room ends with the session, before its CONNECT stream does ([terminate] ends the stream's datagrams)
+        own.sendDatagram(payload) { if (closedInfo.isCompleted) throw sessionClosed() }
     }
 
     override suspend fun receiveDatagram(): ByteArray = datagramsIn.receiveCatching().getOrNull() ?: throw sessionClosed()

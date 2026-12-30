@@ -16,7 +16,7 @@ public sealed interface DatagramPolicy {
     /**
      * Refuse: `trySendDatagram` answers [DatagramSendResult.QueueFull] (also while other senders wait for room already),
      * `sendDatagram` waits for room. What was accepted is never dropped for room, by no policy; it has a bound of its own, as
-     * large as the queue of the other policies.
+     * large as the queue of the other policies (`datagrams { sendQueue }` of the configuration states both).
      */
     public object Reject : DatagramPolicy {
         /** For logs. */

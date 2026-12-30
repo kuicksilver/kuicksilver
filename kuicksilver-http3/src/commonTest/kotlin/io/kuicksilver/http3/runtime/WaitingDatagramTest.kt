@@ -1,9 +1,10 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
+@file:OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
 
 package io.kuicksilver.http3.runtime
 
+import io.ktor.utils.io.discard
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.H3Fixtures
 import io.kuicksilver.http3.H3Pair
@@ -27,6 +28,7 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.queuedDatagrams
 import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -34,15 +36,21 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /** sendDatagram of an HTTP/3 stream and of a WebTransport session waits for room and loses nothing on this side. */
 class WaitingDatagramTest {
@@ -268,6 +276,154 @@ class WaitingDatagramTest {
                 val other = async(start = CoroutineStart.UNDISPATCHED) { repeat(32) { stream.sendDatagram(ByteArray(1000)) } }
                 assertTrue(other.isCompleted, "the other stream has room of its own")
                 blocked.await()
+            }
+        }
+
+    private val Http3Connection.queued: Int get() = quic.queuedDatagrams
+
+    /** [send]s datagrams on [connection] whose window is shut, so some wait; returns how many. */
+    private suspend fun CoroutineScope.congested(
+        p: H3Pair,
+        connection: Http3Connection,
+        send: suspend (ByteArray) -> Unit,
+    ): Int {
+        // the peer's packets are lost, so nothing is acknowledged
+        p.quic.net.drop = { from, _, _ -> (from == p.quic.server.localAddress) == (connection === p.client) }
+        val sending = launch { runCatching { repeat(1000) { send(ByteArray(1000)) } } }
+        awaitCondition("the window full and datagrams waiting", 5.seconds) {
+            connection.quic.stats
+                .let { it.cwnd - it.bytesInFlight < 1200 } && connection.queued >= 16
+        }
+        sending.cancelAndJoin()
+        return connection.queued
+    }
+
+    /**
+     * RFC 9297 section 2.1, "HTTP Datagrams MUST NOT be sent unless the corresponding stream's send side is open": our reset
+     * drops the datagrams that wait, those of sendDatagram and of trySendDatagram, and counts them.
+     */
+    @Test fun negative_ourResetTakesTheQueuedDatagramsWithIt() {
+        for (waits in listOf(true, false)) {
+            for (client in listOf(true, false)) {
+                virtualTest {
+                    H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
+                        val accepting = async { p.server.acceptRequest().acceptConnect() }
+                        val ours = p.client.connect(wtReq(), "echo")
+                        val s = if (client) ours else accepting.await()
+                        accepting.await()
+                        val h3 = if (client) p.client else p.server
+                        val queued =
+                            congested(p, h3) { d -> if (waits) s.sendDatagram(d) else s.trySendDatagram(d) }
+                        val before = h3.quic.stats.datagramsDroppedSend
+                        val from = elapsed
+                        s.reset(Http3ErrorCode.REQUEST_CANCELLED)
+                        awaitCondition("the reset ran") { h3.queued == 0 }
+                        assertTrue(elapsed - from <= 2.milliseconds, "waits=$waits, client=$client: they left one by one, after the reset")
+                        assertEquals(before + queued, h3.quic.stats.datagramsDroppedSend)
+                        p.quic.net.drop = null
+                    }
+                }
+            }
+        }
+    }
+
+    /** A session's close is a FIN at once, for no datagram of its own to follow: those that wait are dropped, not waited for. */
+    @Test fun negative_aSessionsCloseWaitsForNoDatagram() =
+        virtualTest {
+            H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
+                val (session, _) = sessions(p)
+                val queued = congested(p, p.client, session::sendDatagram)
+                val from = elapsed
+                launch { session.close(0, "") }
+                awaitCondition("the close ran") { p.client.queued == 0 }
+                assertTrue(elapsed - from <= 2.milliseconds, "they left one by one")
+                assertEquals(queued.toLong(), p.client.quic.stats.datagramsDroppedSend)
+                p.quic.net.drop = null
+            }
+        }
+
+    /** The FIN goes behind the datagrams accepted before it, also when the congestion window takes few at a time. */
+    @Test fun datagramsQueuedBeforeTheFinLeaveAheadOfIt() =
+        virtualTest {
+            H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
+                val accepting = async { p.server.acceptRequest().acceptConnect() }
+                val s = p.client.connect(wtReq(), "echo")
+                val peer = accepting.await()
+                val got = async { peer.datagrams.toList().size }
+                repeat(32) { s.sendDatagram(ByteArray(1000)) }
+                s.output.flushAndClose()
+                assertEquals(32, got.await())
+                assertEquals(0, p.client.quic.stats.datagramsDroppedSend)
+            }
+        }
+
+    /**
+     * A peer that opens streams, takes nothing and lets them go, against a server that answers each with a burst and resets
+     * it: what the server holds for them stays within the total of the streams that are open.
+     */
+    @Test fun negative_streamsThatEndLeaveNoDatagramsBehind() =
+        virtualTest {
+            H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
+                p.client.peerSettings
+                    .filterNotNull()
+                    .first()
+                p.server.peerSettings
+                    .filterNotNull()
+                    .first()
+                // half of the server's full packets are lost: its window stays small
+                var large = 0
+                p.quic.net.drop = { from, _, d -> from == p.quic.server.localAddress && d.size > 600 && ++large % 2 == 0 }
+                p.quic.net.delay = 20.milliseconds
+                var most = 0
+                var answered = 0
+                val server =
+                    launch {
+                        while (true) {
+                            val r = p.server.acceptRequest()
+                            launch {
+                                val s = r.acceptConnect()
+                                runCatching { repeat(32) { s.sendDatagram(ByteArray(1000)) } }
+                                most = maxOf(most, p.server.queued)
+                                answered++
+                                s.reset(Http3ErrorCode.NO_ERROR)
+                            }
+                        }
+                    }
+                val from = elapsed
+                List(50) {
+                    launch {
+                        while (elapsed - from < 2.seconds) {
+                            val s = runCatching { withTimeoutOrNull(100.milliseconds) { p.client.connect(wtReq(), "echo") } }.getOrNull()
+                            s?.reset(Http3ErrorCode.NO_ERROR)
+                        }
+                    }
+                }.joinAll()
+                assertTrue(answered > 100, "$answered streams had their burst")
+                assertTrue(most in 33..4 * 32 + 100, "held $most datagrams at once")
+                server.cancel()
+                p.quic.net.drop = null
+            }
+        }
+
+    /** The peer's FIN ends what we receive, not what we send: the stream keeps the room it had, and gets no second one. */
+    @Test fun negative_thePeersFinGivesNoSecondRoom() =
+        virtualTest {
+            H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
+                val accepting = async { p.server.acceptRequest().acceptConnect() }
+                val ours = p.client.connect(wtReq(), "echo")
+                val s = accepting.await()
+                val queued = congested(p, p.server, s::sendDatagram)
+                p.quic.net.drop = { from, _, d -> from == p.quic.server.localAddress && d.size > 600 }
+                ours.output.flushAndClose()
+                s.input.discard()
+                s.datagrams.collect {} // it ends with the receive side
+                val more = async(start = CoroutineStart.UNDISPATCHED) { repeat(queued + 1) { s.sendDatagram(ByteArray(1000)) } }
+                assertFalse(more.isCompleted, "its room is still taken")
+                assertTrue(p.server.queued <= 32, "${p.server.queued}")
+                p.quic.net.drop = null
+                more.await()
+                awaitCondition("all of them left", 5.seconds) { p.server.queued == 0 }
+                assertEquals(0, p.server.quic.stats.datagramsDroppedSend, "the peer's end drops nothing of ours")
             }
         }
 }

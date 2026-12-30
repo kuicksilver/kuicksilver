@@ -8,7 +8,6 @@ import io.kuicksilver.quic.DatagramPolicy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -16,6 +15,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlin.concurrent.atomics.AtomicInt
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -63,10 +63,9 @@ class DatagramWaitingTest {
         q: DatagramSendQueue,
         n: Int,
         group: Long = 4,
-        end: Deferred<Unit>? = null,
         admissible: () -> Unit = {},
     ) = async(start = CoroutineStart.UNDISPATCHED) {
-        runCatching { q.offerWaiting(numbered(n), 3, group, end?.let { e -> { e.onJoin {} } }, admissible) }
+        runCatching { q.offerWaiting(numbered(n), 3, group, admissible) }
     }
 
     private fun fill(
@@ -100,7 +99,7 @@ class DatagramWaitingTest {
             val q = DatagramSendQueue(4, 15)
             assertTrue(q.offer(numbered(1), DatagramPolicy.Reject, 3, 4))
             assertFalse(q.offer(numbered(2), DatagramPolicy.Reject, 3, 4), "20 bytes of 15")
-            val large = async(start = CoroutineStart.UNDISPATCHED) { q.offerWaiting(numbered(3, 100), 3, 4, null) {} }
+            val large = async(start = CoroutineStart.UNDISPATCHED) { q.offerWaiting(numbered(3, 100), 3, 4) {} }
             assertFalse(large.isCompleted)
             assertEquals(listOf(1), send(q))
             large.await()
@@ -186,35 +185,26 @@ class DatagramWaitingTest {
             assertEquals(listOf(11), send(q))
         }
 
-    /** What it watches completes, or its limits change: the sender is asked again, and so is each one behind it. */
-    @Test fun aWaitingSenderEndsWithWhatItWaitsFor() =
+    /** Its limits change, or what it may do: each waiting sender is asked again, in its turn, and one that may go on waits on. */
+    @Test fun aWaitingSenderIsAskedAgainWhenWoken() =
         test {
             val q = DatagramSendQueue(1, 1000)
             fill(q, 1)
-            val end = CompletableDeferred<Unit>()
-            val ended = List(3) { waiting(q, it, end = end) { if (end.isCompleted) throw Over() } }
-            end.complete(Unit)
-            ended.forEach { assertFailsWith<Over> { it.await().getOrThrow() } }
-
             var fits = true
+            var asked = 0
             val limited = List(3) { waiting(q, it) { if (!fits) throw Over() } }
+            val other = waiting(q, 10) { asked++ }
+            q.wakeWaiting()
+            kotlinx.coroutines.yield()
+            assertTrue(limited.none { it.isCompleted })
             fits = false
             q.wakeWaiting()
             limited.forEach { assertFailsWith<Over> { it.await().getOrThrow() } }
             assertEquals(1, q.count.load(), "nothing of theirs was handed over")
-        }
-
-    /** A completed [end] that ends nothing is no reason to spin: the sender goes on waiting for room. */
-    @Test fun negative_anEndThatIsNoneLeavesItWaiting() =
-        test {
-            val q = DatagramSendQueue(1, 1000)
-            fill(q, 1)
-            var asked = 0
-            val w = waiting(q, 10, end = CompletableDeferred(Unit)) { asked++ }
+            assertFalse(other.isCompleted)
             assertTrue(asked <= 4, "asked $asked times")
-            assertFalse(w.isCompleted)
             send(q)
-            w.await().getOrThrow()
+            other.await().getOrThrow()
             assertEquals(listOf(10), send(q))
         }
 
@@ -229,7 +219,7 @@ class DatagramWaitingTest {
                 over = true
                 if (closeAll) q.close() else q.endGroup(4)
                 ws.forEach { assertFailsWith<Over> { it.await().getOrThrow() } }
-                if (closeAll) assertEquals(0, q.count.load()) else assertEquals(listOf(0), send(q))
+                assertEquals(0, q.count.load())
             }
         }
 
@@ -316,7 +306,7 @@ class DatagramWaitingTest {
                 async(Dispatchers.Default) {
                     repeat(300) {
                         val d = numbered(n)
-                        if (!q.offer(d, DatagramPolicy.Reject, 3, 4L)) q.offerWaiting(d, 3, 4L, null) {}
+                        if (!q.offer(d, DatagramPolicy.Reject, 3, 4L)) q.offerWaiting(d, 3, 4L) {}
                     }
                 }
             }.awaitAll()
@@ -324,5 +314,201 @@ class DatagramWaitingTest {
             assertEquals((0 until 16).associateWith { 300 }, got)
             assertTrue(most <= 8, "held at most $most")
             assertEquals(0, q.dropped)
+        }
+
+    /** However many streams come and go, all together hold four times a stream's bounds and one datagram a stream, no more. */
+    @Test fun negative_theTotalHoldsWhateverStreamsComeAndGo() {
+        for (maxBytes in listOf(1_000L, 25L)) { // the count decides, then the bytes: two datagrams a stream
+            val q = DatagramSendQueue(4, maxBytes)
+            val open = ArrayDeque<Long>()
+            val rnd = Random(maxBytes)
+            var most = 0L
+            var mostBytes = 0L
+            for (g in 1L..5_000L) {
+                open.addLast(g)
+                while (q.offer(numbered(1), DatagramPolicy.Reject, 3, g)) {}
+                q.offer(numbered(1), DatagramPolicy.Reject, 3, open[rnd.nextInt(open.size)])
+                if (rnd.nextBoolean()) q.applyCommands()
+                most = maxOf(most, q.keptForTest.first)
+                mostBytes = maxOf(mostBytes, q.keptForTest.second)
+                assertTrue(q.queuedForTest(g) <= 4)
+                if (open.size == 30) repeat(1 + rnd.nextInt(29)) { q.endGroup(open.removeFirst()) }
+            }
+            assertTrue(most <= 4 * 4 + 30, "$most datagrams")
+            assertTrue(mostBytes <= 4 * maxBytes + 30 * 10, "$mostBytes bytes")
+            assertTrue(if (maxBytes == 25L) mostBytes > 100 else most > 16, "the total was reached: $most, $mostBytes bytes")
+            open.forEach { q.endGroup(it) }
+            assertEquals(0, q.count.load())
+            assertEquals(0L to 0L, q.keptForTest)
+        }
+    }
+
+    /** With the total taken, a group that comes gets its part as datagrams leave: those above theirs are refused until then. */
+    @Test fun theTotalIsSharedOutAsGroupsCome() {
+        val q = DatagramSendQueue(4, 100_000)
+        val old = listOf(4L, 8L, 12L, 16L)
+        val more = { g: Long -> while (q.offer(numbered(g.toInt(), 1100), DatagramPolicy.Reject, 3, g)) {} }
+        old.forEach(more)
+        assertEquals(16, q.count.load())
+        val new = listOf(20L, 24L, 28L, 32L)
+        repeat(40) {
+            new.forEach(more)
+            old.forEach(more)
+            send(q, 1)
+        }
+        q.applyCommands()
+        assertTrue(q.count.load() >= 15, "all but the last to leave is taken again: ${q.count.load()}")
+        (old + new).forEach { assertTrue(q.queuedForTest(it) in 0..2, "group $it holds ${q.queuedForTest(it)}, of 16 for 8 groups") }
+    }
+
+    /** The total is full of datagrams that cannot leave: the senders of other groups go on all the same, one at a time. */
+    @Test fun negative_aTotalFullOfStalledDatagramsStopsNobody() =
+        test {
+            val q = DatagramSendQueue(4, 1_000)
+            val stalled = (1L..4L).map { 100 + it }
+            for (g in stalled) repeat(4) { assertTrue(q.offer(numbered(99), DatagramPolicy.Reject, 7, g)) }
+            assertEquals(16L, q.keptForTest.first)
+            val senders =
+                (1..8).map { n ->
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        repeat(20) { q.offerWaiting(numbered(n), 0, n.toLong()) {} }
+                    }
+                }
+            // more urgent, so only theirs leave
+            val sent = ArrayList<Int>()
+            while (senders.any { !it.isCompleted } || sent.size < 160) {
+                q.applyCommands()
+                val one = Sink(1).also { q.onTransmit(it) }.numbers
+                assertTrue(one.isNotEmpty() && one[0] != 99, "a sender waits with nothing of its own queued: ${sent.size} sent")
+                sent += one
+                kotlinx.coroutines.yield()
+            }
+            assertEquals((1..8).associateWith { 20 }, sent.groupingBy { it }.eachCount())
+            assertEquals(listOf(4, 4, 4, 4), stalled.map { q.queuedForTest(it) })
+        }
+
+    /** The stream's end is known to the core before the queue learns of it: a packet built in between carries none of its datagrams. */
+    @Test fun negative_aClosedStreamsDatagramNeverLeaves() {
+        for (policy in listOf(DatagramPolicy.Reject, DatagramPolicy.DropOldest)) {
+            var closed = -1L
+            val q = DatagramSendQueue(16, 1_000) { it != closed }
+            for (g in listOf(4L, 8L, DatagramSendQueue.NO_GROUP)) repeat(3) { q.offer(numbered(maxOf(g, 0L).toInt()), policy, 3, g) }
+            q.applyCommands()
+            closed = 4
+            val sink = Sink()
+            while (q.hasPending()) q.onTransmit(sink)
+            assertEquals(listOf(0, 0, 0, 8, 8, 8), sink.numbers.sorted())
+            assertEquals(3, q.dropped)
+            assertEquals(0L to 0L, q.keptForTest)
+        }
+    }
+
+    /** A first sender that found its group's admission just before the group, or the queue, ended: what it makes there is closed. */
+    @Test fun negative_aFirstSenderAfterTheEndFindsNoOpenChannel() {
+        for (closeAll in listOf(false, true)) {
+            val q = DatagramSendQueue(4, 1_000)
+            q.startGroup(4)
+            val found = q.admissionForTest(4)!!
+            if (closeAll) q.close() else q.endGroup(4)
+            val keep = q.keepOf(found)
+            val late = DatagramSendQueue.Cmd(numbered(1), DatagramPolicy.Reject, 3, 4)
+            assertTrue(keep.channel.trySend(late).isClosed, "a datagram put here would wait for ever")
+            assertTrue(keep.room.tryReceive().isClosed, "a sender that waits here would")
+        }
+    }
+
+    /** Two hand-overs that come between the loop's reads of the group's two channels: the first one still leaves first. */
+    @Test fun negative_aGroupsOrderHoldsForHandOversBetweenTheReads() {
+        val q = DatagramSendQueue(8, 1_000)
+        q.startGroup(4)
+        var n = 0
+        q.admissionForTest(4)!!.betweenReadsForTest = {
+            if (n == 0) for (policy in listOf(DatagramPolicy.Reject, DatagramPolicy.DropOldest)) q.offer(numbered(++n), policy, 3, 4)
+        }
+        assertEquals(listOf(1, 2), send(q))
+    }
+
+    private fun ByteArray.number() = (0..3).fold(0) { a, i -> a or ((this[i].toInt() and 255) shl (8 * i)) }
+
+    /**
+     * Senders on several threads that are cancelled or told to end at random, groups that end, limits that change, against a
+     * loop on one thread: a call that returned was sent exactly once (or dropped with its group), one that threw was not, and
+     * no room is lost.
+     */
+    @Test fun aCallThatReturnedWasSentAndOneThatThrewWasNot() =
+        test {
+            var threwInAll = 0
+            repeat(30) { seed ->
+                val rnd = Random(seed)
+                val q = DatagramSendQueue(1 + rnd.nextInt(6), if (rnd.nextBoolean()) 100 else 100_000)
+                val ending = seed % 3 == 0
+                val sent = HashMap<Int, Int>()
+                val ids = AtomicInt(0)
+                val done = AtomicInt(0)
+                val loop =
+                    launch(Dispatchers.Default) {
+                        val r = Random(seed + 1000)
+                        while (true) {
+                            val last = done.load() == 1
+                            val more =
+                                q.drain {
+                                    val s = Sink(r.nextInt(4)).also { q.onTransmit(it) }
+                                    for (d in s.out) d.number().let { sent[it] = (sent[it] ?: 0) + 1 }
+                                }
+                            if (r.nextInt(20) == 0) q.wakeWaiting()
+                            if (ending && r.nextInt(30) == 0) q.endGroup(4L * r.nextInt(3))
+                            if (last && !more && q.count.load() == 0) break
+                            kotlinx.coroutines.yield()
+                        }
+                    }
+                val results =
+                    List(8) { n ->
+                        async(Dispatchers.Default) {
+                            val r = Random(seed * 100 + n)
+                            val returned = ArrayList<Int>()
+                            val threw = ArrayList<Int>()
+                            repeat(40) {
+                                val id = ids.fetchAndAdd(1)
+                                val data = ByteArray(4 + r.nextInt(50)) { if (it < 4) (id ushr (8 * it)).toByte() else 0 }
+                                val group = if (r.nextInt(4) == 0) DatagramSendQueue.NO_GROUP else 4L * r.nextInt(3)
+                                val urgency = r.nextInt(-1, 8)
+                                val end = CompletableDeferred<Unit>()
+                                val call =
+                                    async(start = if (r.nextBoolean()) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT) {
+                                        runCatching {
+                                            if (!q.offer(data, DatagramPolicy.Reject, urgency, group)) {
+                                                q.offerWaiting(data, urgency, group) { if (end.isCompleted) throw Over() }
+                                            }
+                                        }.isSuccess.also { (if (it) returned else threw).add(id) }
+                                    }
+                                when (r.nextInt(5)) {
+                                    0 -> {
+                                        call.cancel()
+                                    }
+
+                                    1 -> {
+                                        end.complete(Unit)
+                                        q.wakeWaiting()
+                                    }
+                                }
+                                call.join()
+                            }
+                            returned to threw
+                        }
+                    }.awaitAll()
+                done.store(1)
+                loop.join()
+                for (id in results.flatMap { it.first }) {
+                    assertTrue(
+                        sent[id] == 1 || (ending && sent[id] == null),
+                        "seed $seed: $id, ${sent[id]}",
+                    )
+                }
+                for (id in results.flatMap { it.second }) assertEquals(null, sent[id], "seed $seed: threw, yet sent: $id")
+                assertEquals(0L to 0L, q.keptForTest, "seed $seed")
+                assertEquals(0L, q.bytes.load())
+                threwInAll += results.sumOf { it.second.size }
+            }
+            assertTrue(threwInAll > 100, "$threwInAll calls threw")
         }
 }

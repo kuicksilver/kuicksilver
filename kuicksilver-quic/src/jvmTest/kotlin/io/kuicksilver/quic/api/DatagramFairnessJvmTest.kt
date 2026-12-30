@@ -98,6 +98,9 @@ class DatagramFairnessJvmTest {
             ApiPair.open().use { p ->
                 val (c, s) = p.connect()
                 val rt = c as ConnectionRuntime
+                // a group is a stream's, its datagrams leave while that stream's send side is open
+                val groupA = c.openBidi().id
+                val groupB = c.openBidi().id
                 val sentB = AtomicInteger()
                 val darkB = AtomicInteger()
                 val sentAAfter = AtomicInteger()
@@ -140,18 +143,18 @@ class DatagramFairnessJvmTest {
                         virtual -> {
                             launch {
                                 while (!stop.get()) {
-                                    repeat(BURST) { offer(runA, 1L) }
+                                    repeat(BURST) { offer(runA, groupA) }
                                     delay(1.milliseconds)
                                 }
                             }
                         }
 
                         else -> {
-                            launch(Dispatchers.Default) { while (!stop.get()) offer(runA, 1L) }
+                            launch(Dispatchers.Default) { while (!stop.get()) offer(runA, groupA) }
                         }
                     }
                 repeat(50) {
-                    offer(runB, 2L)
+                    offer(runB, groupB)
                     delay(20) // a paced sender against a flood; on the real clock where the flood is another thread's
                 }
                 // a flood on another thread never suspends: a timeout must stop it too, or the test waits for it past the guard

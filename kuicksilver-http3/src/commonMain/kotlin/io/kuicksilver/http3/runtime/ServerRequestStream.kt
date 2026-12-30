@@ -42,6 +42,7 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.activePath
+import io.kuicksilver.quic.awaitDatagramsLeft
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.boundSendStall
 import io.kuicksilver.quic.markTunnel
@@ -803,7 +804,7 @@ internal class ServerRequestImpl(
             finished = true
             session.activeServerRequests.remove(st.id)
             LeakRegistry.close(leakId)
-            session.datagrams.unregister(st.id)
+            session.datagrams.end(st.id)
             if (isWebTransport) session.wtSessionEnded(st.id, wtSession)
             session.responseHandedOver(st, respondedInFull)
             session.requestDone()
@@ -1450,6 +1451,15 @@ internal class ResponseWriterImpl(
         channel.cancel(SendSideReset())
     }
 
+    /**
+     * A tunnel's FIN goes behind the datagrams accepted before it: "HTTP Datagrams MUST NOT be sent unless the corresponding
+     * stream's send side is open" (RFC 9297 section 2.1), so ahead of them it would drop them. They are few (the send queue's
+     * bound) and no more are accepted once [output] is closed; a reset, the peer's stop and the connection's end drop them.
+     */
+    private suspend fun datagramsBeforeFin() {
+        if (tunnel) session.quic.awaitDatagramsLeft(st.id)
+    }
+
     internal val pump: Job =
         session.scope.launch {
             val buf = ByteArray(CHUNK)
@@ -1482,6 +1492,7 @@ internal class ResponseWriterImpl(
                 channel.closedCause?.let { throw ApplicationSideFailure(it) }
                 if (declaredLength != null && sent != declaredLength) throw mismatch(declaredLength, sent, more = false)
                 if (!finishing) {
+                    datagramsBeforeFin()
                     request?.finalFlushStarting()
                     try {
                         st.output.flushAndClose()
@@ -1634,6 +1645,7 @@ internal class ResponseWriterImpl(
                         session.writeHeadersFrame(st, trailers.fields, trailers.neverIndexNames())
                     }
                     session.beforeResponseFinForTest?.invoke(st)
+                    datagramsBeforeFin()
                     request?.finalFlushStarting()
                     st.output.flushAndClose()
                     finSent = true

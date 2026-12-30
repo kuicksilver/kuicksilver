@@ -43,7 +43,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.SelectBuilder
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.time.Duration
@@ -189,9 +188,15 @@ internal class DatagramDemux(
     /** When the oldest waiting datagram's hold ends (test hook; session dispatcher only). */
     fun pendingDeadlineForTest(): TimeMark? = pending.firstOrNull()?.expires
 
+    /** The exchange of stream [streamId] is over, in both directions: [unregister], and nothing more is sent for it. */
+    fun end(streamId: Long) {
+        unregister(streamId)
+        session.quic.endDatagramGroup(streamId)
+    }
+
+    /** Nothing more is received for stream [streamId]: its receive side ended. What we send goes on (RFC 9297 section 2.1). */
     fun unregister(streamId: Long) {
         streams.remove(streamId)?.close()
-        session.quic.endDatagramGroup(streamId) // its send flow's state goes once its last datagram left
         leakIds?.let { LeakRegistry.close(it.remove(streamId) ?: 0L) }
     }
 
@@ -200,7 +205,7 @@ internal class DatagramDemux(
 
     /** The connection is gone: every registered channel closes (session dispatcher only). */
     fun unregisterAll() {
-        for (id in streams.keys.toList()) unregister(id)
+        for (id in streams.keys.toList()) end(id)
     }
 
     /** Streams with a registered datagram channel (test hook; session dispatcher only). */
@@ -253,13 +258,12 @@ internal class DatagramDemux(
     /**
      * [trySend] that waits for room instead of dropping: its room is the request stream's own, so it waits for datagrams of
      * that stream only. [admissible] throws once the stream takes no more; it is asked before each look at the room, also
-     * when a clause of [ends] is selected.
+     * when our send side ended (the transport's group ends with it) or the session on it.
      */
     suspend fun send(
         streamId: Long,
         payload: ByteArray,
         priority: StreamPriority,
-        ends: SelectBuilder<Unit>.() -> Unit,
         admissible: () -> Unit,
     ) {
         when (val u = unsupported()) {
@@ -271,7 +275,7 @@ internal class DatagramDemux(
         }
         val prefix = VarInt.encode(streamId / 4)
         try {
-            session.quic.sendDatagram(prefix + payload, DatagramPolicy.Reject, priority, streamId, ends) {
+            session.quic.sendDatagram(prefix + payload, DatagramPolicy.Reject, priority, streamId) {
                 unsupported()?.let { throw QuicException.DatagramUnsupported(it.reason) }
                 admissible()
             }
@@ -475,15 +479,14 @@ internal class Http3StreamImpl(
     override fun trySendDatagram(payload: ByteArray): DatagramSendResult =
         if (!datagramsAllowed || !sendOpen) DatagramSendResult.Closed else session.datagrams.trySend(st.id, payload, st.priority)
 
-    override suspend fun sendDatagram(payload: ByteArray) = sendDatagram(payload, null) {}
+    override suspend fun sendDatagram(payload: ByteArray) = sendDatagram(payload) {}
 
     /**
-     * [sendDatagram] on behalf of an [owner] on top of this stream (the Capsule Protocol, a WebTransport session), whose
-     * completion ends the wait as the end of our send side does; [admissible] throws once the owner sends no more.
+     * [sendDatagram] of what runs on top of this stream (the Capsule Protocol, a WebTransport session): [admissible] throws once
+     * it sends no more, and is asked again when our send side ends or its owner reports its end (`endDatagramGroup`).
      */
     internal suspend fun sendDatagram(
         payload: ByteArray,
-        owner: Job?,
         admissible: () -> Unit,
     ) {
         check(datagramsAllowed) {
@@ -494,16 +497,9 @@ internal class Http3StreamImpl(
             st.id,
             payload,
             st.priority,
-            ends = {
-                // completes with the FIN, our reset, the answer to the peer's STOP_SENDING, and the connection's end
-                st.sentFinalSize?.onJoin {}
-                owner?.onJoin {}
-            },
         ) {
             admissible()
             requireSendOpen()
-            // what the wait ended on, whether or not the output shows it yet
-            check(st.sentFinalSize?.isCompleted != true) { sendClosed() }
         }
     }
 

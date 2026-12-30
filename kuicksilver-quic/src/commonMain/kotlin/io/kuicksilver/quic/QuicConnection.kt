@@ -118,8 +118,9 @@ public interface QuicConnection : AutoCloseable {
      * Under [DatagramPolicy.Reject] it suspends while `sendQueue` such datagrams wait to leave, and what it queued is never
      * dropped for room, whatever is sent under the other policies. Callers that wait are served in the order they came. The
      * wait ends with an exception when the connection ends (its [QuicException.ConnectionLost]), when the datagram no longer
-     * fits ([QuicException.DatagramTooLarge]: the path MTU shrank meanwhile), or when the caller is cancelled. A call that
-     * threw has queued nothing: the datagram is not sent.
+     * fits ([QuicException.DatagramTooLarge]: the path MTU shrank meanwhile; noticed once the callers before it are through),
+     * or when the caller is cancelled. A call that threw has queued nothing: the datagram is not sent. A silent peer ends the
+     * wait through the idle timeout only; without one put the call into `withTimeout`.
      */
     public suspend fun sendDatagram(
         data: ByteArray,

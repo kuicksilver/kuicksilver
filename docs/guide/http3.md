@@ -330,9 +330,11 @@ answers `Closed` and `sendDatagram` throws `IllegalStateException`.
 `trySendDatagram` never waits: when the queue of 32 is full it drops the oldest datagram sent this way
 (`stats.datagramsDroppedSend` of the QUIC connection counts it), which suits media, games and proxies, where a late datagram is worth
 less than the next one. `sendDatagram` waits for room and drops nothing on this side: a burst of any length leaves whole, at the
-pace of the congestion window. Its room is the stream's own, so another stream's burst does not hold it up. Do not call it where
+pace of the congestion window. Its room is the stream's own, so another stream's burst does not hold it up. The FIN of
+a closed `output` leaves behind the datagrams accepted before it; a `reset`, or a session's `close`, drops those that wait (RFC
+9297 section 2.1 allows none after it). Do not call it where
 nothing may wait, such as a loop that also reads. The wait ends when the connection or our send side ends, or on
-cancellation; the datagram was not sent then. The same holds for a WebTransport session and a CONNECT-UDP tunnel
+cancellation; the datagram was not sent then. With the idle timeout off a silent peer ends nothing: use `withTimeout`. The same holds for a WebTransport session and a CONNECT-UDP tunnel
 (`trySend`, `send`). Neither makes datagrams reliable: the network and a receiver that does not collect still lose them.
 
 ```kotlin

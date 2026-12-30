@@ -79,7 +79,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.SelectBuilder
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
@@ -757,16 +756,23 @@ internal class ConnectionRuntime(
 
     // ---- datagrams (RFC 9221) ----
     private val sendQueue =
-        DatagramSendQueue(core.config.datagramSendQueue, core.config.datagramSendQueueBytes).also {
-            core.datagramSender =
-                it
-        }
+        DatagramSendQueue(core.config.datagramSendQueue, core.config.datagramSendQueueBytes) { core.streams.isSendOpen(it) }
+            .also { core.datagramSender = it }
+
+    /** Loop only: the send side of stream [id] ended (its reset queued, its FIN sent, the stream dropped): its datagrams go. */
+    private fun datagramsEnd(id: Long) {
+        sendQueue.endGroup(id)
+        core.datagramsDroppedSend = sendQueue.dropped
+    }
+
+    /** What [DatagramPolicy.Reject] senders hold in the send queue, as datagrams and bytes (a test hook). */
+    internal val datagramsKeptForTest: Pair<Long, Long> get() = sendQueue.keptForTest
 
     /** Datagrams buffered on the send side (commands not yet applied plus the queue), as seen from any thread (test hook). */
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     internal val datagramsQueuedForTest: Int get() = sendQueue.count.load()
 
-    /** The send queue's records of datagram groups: registered, ended and not drained yet, with loop state (a test hook, loop only). */
+    /** The send queue's records of datagram groups: registered, taken out and not drained yet, with loop state (a test hook, loop only). */
     internal val datagramGroupsForTest: List<Int>
         get() = listOf(sendQueue.admissionCountForTest, sendQueue.closingCountForTest, sendQueue.groupCountForTest)
     private val maxDatagramSizeFlow = MutableStateFlow(0)
@@ -865,7 +871,23 @@ internal class ConnectionRuntime(
 
     /** See [io.kuicksilver.quic.endDatagramGroup]. */
     internal fun endDatagramGroup(group: Long) {
-        loop.scope.launch { sendQueue.endGroup(group) }
+        loop.scope.launch {
+            datagramsEnd(group)
+            for (t in tickers) t.trySend(Unit) // [awaitDatagramsLeft]
+        }
+    }
+
+    /** See [io.kuicksilver.quic.awaitDatagramsLeft]. */
+    internal suspend fun awaitDatagramsLeft(group: Long) {
+        if (sendQueue.count.load() == 0) return
+        withContext(loop.dispatcher) {
+            val ticker = newTicker()
+            try {
+                while (!finished && sendQueue.holds(group)) if (ticker.receiveCatching().isClosed) break
+            } finally {
+                removeTicker(ticker)
+            }
+        }
     }
 
     /** See [io.kuicksilver.quic.sendDatagram] with a group. */
@@ -874,9 +896,8 @@ internal class ConnectionRuntime(
         policy: DatagramPolicy,
         priority: StreamPriority,
         group: Long,
-        ends: (SelectBuilder<Unit>.() -> Unit)?,
         admissible: () -> Unit,
-    ): Unit = sendDatagram(data, policy, urgencyOf(priority), group, ends, admissible)
+    ): Unit = sendDatagram(data, policy, urgencyOf(priority), group, admissible)
 
     private fun trySendDatagram(
         data: ByteArray,
@@ -913,7 +934,6 @@ internal class ConnectionRuntime(
         policy: DatagramPolicy,
         urgency: Int,
         group: Long = DatagramSendQueue.NO_GROUP,
-        ends: (SelectBuilder<Unit>.() -> Unit)? = null,
         admissible: () -> Unit = {},
     ) {
         requireDatagramFits(data.size)
@@ -921,7 +941,7 @@ internal class ConnectionRuntime(
         val copy = data.copyOf()
         if (!sendQueue.offer(copy, policy, urgency, group)) {
             try {
-                sendQueue.offerWaiting(copy, urgency, group, ends) {
+                sendQueue.offerWaiting(copy, urgency, group) {
                     if (finished) throw DatagramsOver()
                     admissible()
                     requireDatagramFits(copy.size) // the path MTU or the peer's limit may have changed while it waited
@@ -1108,6 +1128,7 @@ internal class ConnectionRuntime(
                 }
 
                 is ConnectionEvent.StreamFinalSize -> {
+                    if (e.sending) datagramsEnd(e.id)
                     wrapper(e.id)?.finalSize(e.sending, e.size)
                 }
 
@@ -1431,7 +1452,10 @@ internal class ConnectionRuntime(
 
     /** [s] names a stream a rejected 0-RTT dropped: it fails with EarlyDataRejected and leaves the map, if it is still there. Loop only. */
     internal fun dropRejected(s: StreamRuntime) {
-        if (streams[s.id] === s) streams.remove(s.id)
+        if (streams[s.id] === s) {
+            streams.remove(s.id)
+            datagramsEnd(s.id)
+        }
         endResetAckWait(s.id)
         s.earlyDataRejected()
     }

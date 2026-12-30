@@ -251,17 +251,16 @@ internal class CapsuleStreamImpl(
         }
     }
 
-    override suspend fun sendDatagram(payload: ByteArray) = sendDatagram(payload, null) {}
+    override suspend fun sendDatagram(payload: ByteArray) = sendDatagram(payload) {}
 
-    /** [sendDatagram] on behalf of an [owner], as [Http3StreamImpl.sendDatagram] takes one. */
+    /** [sendDatagram] of a session on top of this one, as [Http3StreamImpl.sendDatagram] takes it. */
     internal suspend fun sendDatagram(
         payload: ByteArray,
-        owner: Job?,
         admissible: () -> Unit,
     ) {
         requireNotClosing()
         if (!viaCapsule()) {
-            return stream.sendDatagram(payload, owner) {
+            return stream.sendDatagram(payload) {
                 admissible()
                 requireNotClosing()
             }

@@ -23,6 +23,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
@@ -642,6 +643,47 @@ class DatagramApiTest {
                         "the small datagram arrives: the oversized ones were dropped, not stuck ahead of it",
                     )
                     assertTrue(c.stats.datagramsDroppedSend >= 1L)
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /**
+     * The path MTU shrinks on a live connection: a sender that waits with a datagram that no longer fits
+     * fails at once, although nothing left the queue; one whose datagram still fits waits on.
+     */
+    @Test fun aWaitingDatagramThatNoLongerFitsFailsAtOnce() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    val scope = this
+                    c as ConnectionRuntime
+                    // all in one step of the loop, so nothing leaves meanwhile
+                    val (large, small) =
+                        withContext(c.loopDispatcherForTest) {
+                            repeat(32) { c.sendDatagram(payload(it), DatagramPolicy.Reject) }
+                            val waiting =
+                                listOf(1100, 10).map { size ->
+                                    scope.async(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
+                                        runCatching { c.sendDatagram(ByteArray(size), DatagramPolicy.Reject) }.exceptionOrNull()
+                                    }
+                                }
+                            assertTrue(waiting.none { it.isCompleted }, "the queue is full")
+                            val mtu = c.core.path.mtu
+                            c.core.path.mtu = 1000
+                            c.drainEvents()
+                            assertTrue(waiting[0].isCompleted, "not told of the new limit")
+                            assertFalse(waiting[1].isCompleted, "it still fits")
+                            assertEquals(32, c.datagramsQueuedForTest)
+                            c.core.path.mtu = mtu
+                            c.drainEvents()
+                            waiting
+                        }
+                    val e = assertIs<QuicException.DatagramTooLarge>(large.await())
+                    assertTrue(e.max < 1000, "${e.max}")
+                    assertEquals(null, small.await())
                     c.close()
                     s.close()
                 }

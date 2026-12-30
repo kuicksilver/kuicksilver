@@ -81,7 +81,7 @@ public interface WebTransportSession {
     /**
      * [trySendDatagram] that waits for room in the transport's queue instead of dropping, and throws, as
      * [Http3Stream.sendDatagram] does; [WebTransportException.SessionClosed] once the session is over, also when it ends
-     * while this call waits. The room is the session's own.
+     * while this call waits. The room is the session's own; what still waits when the session ends is dropped.
      */
     public suspend fun sendDatagram(payload: ByteArray)
 

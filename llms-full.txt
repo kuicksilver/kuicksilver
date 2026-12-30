@@ -6541,8 +6541,8 @@ are the endpoint's ([`quicEndpointConfig { }`](#quicendpointconfig--)). Guide: [
 |---|---|---|---|---|---|---|
 | `maxFrameSize` | `Long?` | 65 535 | 0.3.0 | stable | | our `max_datagram_frame_size`, 1..65 535; `null` does not advertise it and refuses DATAGRAM frames (no datagrams; 0.2: `maxDatagramFrameSize = 0`) |
 | `receiveQueue` | `Int` | 128 | 0.3.0 | stable | | received datagrams held for the application, at least 1; a full queue drops the oldest |
-| `sendQueue` | `Int` | 32 | 0.3.0 | stable | | datagrams queued for sending, at least 1; as many again, per HTTP/3 stream or session, for senders that wait instead of dropping |
-| `sendQueueBytes` | `Long` (bytes) | 1 048 576 (1 MiB) | 0.3.0 | stable | | byte ceiling of the same queue; whichever limit is reached first applies the `DatagramPolicy` |
+| `sendQueue` | `Int` | 32 | 0.3.0 | stable | | datagrams queued for sending, at least 1; as many again, per HTTP/3 stream or session, for senders that wait instead of dropping, and at most 4 × as many of those for all streams together (one per stream is always possible) |
+| `sendQueueBytes` | `Long` (bytes) | 1 048 576 (1 MiB) | 0.3.0 | stable | | byte ceiling of the same queue, and again, per HTTP/3 stream or session, of what waits instead of being dropped, 4 × that for all streams together; whichever limit is reached first applies the `DatagramPolicy` |
 
 #### `quicConfig { migration { } }`
 
@@ -9694,9 +9694,10 @@ sendQueueBytes }`). `DropOldest` (the default) and `LatestWins` never wait: a fu
 the entry with the same key. The hand-over to the loop is bounded too (at most another `sendQueue` datagrams), so
 a burst that outruns the loop drops its oldest datagrams even on an idle network; send a burst you cannot lose under
 `Reject`. `stats.datagramsDroppedSend` counts every datagram dropped on this side once, wherever it was: in the hand-over,
-in the queue, replaced under its key, or grown too large for the path. `Reject` makes `trySendDatagram` answer
+in the queue, replaced under its key, grown too large for the path, or left by an HTTP/3 stream whose send side ended. `Reject` makes `trySendDatagram` answer
 `QueueFull` and `sendDatagram` suspend until room returns; what it accepted is never dropped for room, also not by a flood
-under the other policies, as it has room of its own (as much again). Waiting callers are served in order; the wait ends with an
+under the other policies, as it has room of its own (as much again; HTTP/3 gives each stream so much, and all of them
+together at most four times that). Waiting callers are served in order; the wait ends with an
 exception when the connection ends, the datagram no longer fits or the caller is cancelled, and nothing was sent
 then. `trySendDatagram` never enters the loop and allocates only the copy plus a small wrapper. A payload above
 `maxDatagramSize` (a `StateFlow`, following the path MTU) gives `TooLarge` / `DatagramTooLarge`; without datagram support
@@ -11198,9 +11199,11 @@ answers `Closed` and `sendDatagram` throws `IllegalStateException`.
 `trySendDatagram` never waits: when the queue of 32 is full it drops the oldest datagram sent this way
 (`stats.datagramsDroppedSend` of the QUIC connection counts it), which suits media, games and proxies, where a late datagram is worth
 less than the next one. `sendDatagram` waits for room and drops nothing on this side: a burst of any length leaves whole, at the
-pace of the congestion window. Its room is the stream's own, so another stream's burst does not hold it up. Do not call it where
+pace of the congestion window. Its room is the stream's own, so another stream's burst does not hold it up. The FIN of
+a closed `output` leaves behind the datagrams accepted before it; a `reset`, or a session's `close`, drops those that wait (RFC
+9297 section 2.1 allows none after it). Do not call it where
 nothing may wait, such as a loop that also reads. The wait ends when the connection or our send side ends, or on
-cancellation; the datagram was not sent then. The same holds for a WebTransport session and a CONNECT-UDP tunnel
+cancellation; the datagram was not sent then. With the idle timeout off a silent peer ends nothing: use `withTimeout`. The same holds for a WebTransport session and a CONNECT-UDP tunnel
 (`trySend`, `send`). Neither makes datagrams reliable: the network and a receiver that does not collect still lose them.
 
 ```kotlin

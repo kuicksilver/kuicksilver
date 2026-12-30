@@ -8,9 +8,6 @@ import io.kuicksilver.quic.DatagramPolicy
 import io.kuicksilver.quic.DatagramSender
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ChannelResult
-import kotlinx.coroutines.selects.SelectBuilder
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.concurrent.atomics.AtomicInt
@@ -29,8 +26,8 @@ import kotlin.concurrent.atomics.incrementAndFetch
  * [io.kuicksilver.quic.trySendDatagram] with a group); the others are of [NO_GROUP]. Fairness between groups holds at every
  * step a datagram goes through (draft-ietf-webtrans-http3-16 sections 3.4 and 8, unchanged in -17 per the project's notes):
  * - admission: every group has an admission channel of its own ([Admission]: [maxCount] commands, DROP_OLDEST), made when
- *   the group starts ([startGroup], the request stream's start; at its first datagram otherwise) and removed when it ends
- *   ([endGroup]); datagrams of no group share one. A caller that outruns the loop drops its own group's oldest command,
+ *   the group starts ([startGroup], the request stream's start; at its first datagram otherwise) and removed when it ends;
+ *   datagrams of no group share one. A caller that outruns the loop drops its own group's oldest command,
  *   never another group's: no two groups ever share admission. The loop drains the channels in turn;
  * - the queue: per urgency ([Cmd.urgency], -1 and RFC 9218's 0..7; the most urgent first, so a datagram never waits behind a
  *   less urgent one) each group is one flow, a FIFO of its own, and the flows take turns by deficit round robin over bytes
@@ -44,14 +41,24 @@ import kotlin.concurrent.atomics.incrementAndFetch
  * LatestWins replaces a queued datagram of the same group and key only. Admission holds at most [maxCount] datagrams per
  * group on top of the queue and the one waiting for room.
  *
+ * **The end of a group.** A group is a stream, and RFC 9297 section 2.1 has it that "HTTP Datagrams MUST NOT be sent unless
+ * the corresponding stream's send side is open": once its reset is queued or its FIN went out [endGroup] drops what the
+ * group still has here, wherever it waits, and [sendOpen] is asked again as a datagram enters the queue and as it leaves,
+ * for the packets built and the calls made before the loop learned of the end. So an ended group holds nothing.
+ *
  * **What is kept.** A datagram under [DatagramPolicy.Reject] is refused, or its sender waits ([offerWaiting]), instead of
  * anything being dropped, so once accepted it is never dropped for room ([Cmd.kept]). It has a bound of its own: each group
- * may hold [maxCount] of them and [maxBytes] ([Keep.held]), reserved before the hand-over and given back when the datagram
- * left. They do not count toward the queue that eviction keeps within its bounds, so neither kind takes the other's room:
- * no flood of droppable datagrams starves a waiting sender, no waiting sender's burst evicts another group's datagram, and
- * a group's waiting senders wait for that group's own datagrams only. What leaves first is the flows' turns, whichever
- * kind; within a group order is kept across both ([Cmd.ticket]). Waiting senders of a group form a line ([Keep.line], fair):
- * its head alone waits for room, so a datagram that leaves wakes one sender, not all.
+ * may hold [maxCount] of them and [maxBytes] ([Keep.held]), and all groups together [TOTAL] times that ([Total]), reserved
+ * before the hand-over and given back when the datagram left. They do not count toward the queue that eviction keeps within
+ * its bounds, so neither kind takes the other's room: no flood of droppable datagrams starves a waiting sender, no waiting
+ * sender's burst evicts another group's datagram.
+ *
+ * A group that holds none always gets room for one, whatever the others hold, and the total is shared out: a group may not
+ * go above the total divided by the groups that hold some. So the total is exceeded by at most one datagram a group, groups
+ * whose datagrams do not move (behind more urgent streams) stop nobody, and a sender that waits always waits behind
+ * a datagram of its own group: that one leaving, or being dropped, is what wakes it, and nothing else has to. What leaves
+ * first is the flows' turns, whichever kind; within a group order is kept across both ([Cmd.ticket]). Waiting senders of a
+ * group form a line ([Keep.line], fair): its head alone waits for room, so a datagram that leaves wakes one sender, not all.
  *
  * Every accepted datagram that does not leave is counted once in [dropped], but for those the connection's end left here.
  *
@@ -65,6 +72,8 @@ import kotlin.concurrent.atomics.incrementAndFetch
 internal class DatagramSendQueue(
     private val maxCount: Int,
     private val maxBytes: Long,
+    /** Loop only: whether the send side of the stream with this id (a group) is open. */
+    private val sendOpen: (Long) -> Boolean = { true },
 ) : DatagramSender {
     internal class Cmd(
         val data: ByteArray,
@@ -82,9 +91,6 @@ internal class DatagramSendQueue(
 
         /** The order of its group's hand-overs ([Admission.tickets]): the two channels of an admission are read by it. */
         var ticket = 0L
-
-        /** Its group had ended when it was still on its way to the queue (loop only): the state it makes is an ended group's. */
-        var ofEndedGroup = false
     }
 
     /**
@@ -94,11 +100,12 @@ internal class DatagramSendQueue(
     internal class Keep(
         maxCount: Int,
         maxBytes: Long,
+        private val total: Total,
         /** Called for each command [channel] still held when it was cancelled. */
         onLeft: (Cmd) -> Unit,
     ) {
-        private val maxCount = minOf(maxCount.toLong(), COUNT_MASK)
-        private val maxBytes = minOf(maxBytes, Long.MAX_VALUE ushr (COUNT_BITS + 1))
+        private val maxCount = minOf(maxCount.toLong(), MOST_COUNT)
+        private val maxBytes = minOf(maxBytes, MOST_BYTES)
 
         /** Datagrams reserved and not given back (low [COUNT_BITS] bits) and their bytes, in one word: judged and taken in one step. */
         private val held = AtomicLong(0)
@@ -112,20 +119,29 @@ internal class DatagramSendQueue(
         /** A reservation was given back, or what a waiting sender has to look at changed; closed with the admission. */
         val room = Channel<Unit>(Channel.CONFLATED)
 
-        val isIdle: Boolean get() = held.load() == 0L
-
-        /** Takes room for [size] bytes; a datagram larger than the byte bound fits when nothing else is held, or it never would. */
+        /**
+         * Takes room for [size] bytes. The first datagram always gets it (one larger than the byte bound never would
+         * otherwise); more only within the group's bounds, its share of the [total], and the total.
+         */
         fun reserve(size: Int): Boolean {
             while (true) {
                 val h = held.load()
-                if (h and COUNT_MASK >= maxCount || (h != 0L && (h ushr COUNT_BITS) + size > maxBytes)) return false
-                if (held.compareAndSet(h, h + (size.toLong() shl COUNT_BITS) + 1)) return true
+                val first = h == 0L
+                if (!first && (count(h) >= total.share(maxCount) || bytes(h) + size > total.shareBytes(maxBytes))) return false
+                // the total first: it is exceeded by the groups' first ones only, also while several senders race here
+                if (!total.take(size, always = first)) return false
+                if (held.compareAndSet(h, h + word(size))) {
+                    if (first) total.groups.incrementAndFetch()
+                    return true
+                }
+                total.giveBack(size)
             }
         }
 
         /** Gives [reserve]'s room back, then wakes the head of the line: it looks again after every wake-up. */
         fun giveBack(size: Int) {
-            held.addAndFetch(-((size.toLong() shl COUNT_BITS) + 1))
+            total.giveBack(size)
+            if (held.addAndFetch(-word(size)) == 0L) total.groups.decrementAndFetch()
             room.trySend(Unit)
         }
 
@@ -133,11 +149,41 @@ internal class DatagramSendQueue(
             channel.close()
             room.close()
         }
+    }
 
-        private companion object {
-            const val COUNT_BITS = 20
-            const val COUNT_MASK = (1L shl COUNT_BITS) - 1
+    /** What the [Keep]s of all groups hold together ([TOTAL] times a group's bounds), and how many groups hold some. */
+    internal class Total(
+        maxCount: Int,
+        maxBytes: Long,
+    ) {
+        private val maxCount = minOf(maxCount.toLong(), MOST_COUNT) * TOTAL
+        private val maxBytes = minOf(maxBytes, MOST_BYTES) * TOTAL
+        private val held = AtomicLong(0)
+        val groups = AtomicInt(0)
+
+        /** A group's part of the count, at most [most]. */
+        fun share(most: Long): Long = minOf(most, maxOf(1, maxCount / maxOf(1, groups.load())))
+
+        /** A group's part of the bytes, at most [most]. */
+        fun shareBytes(most: Long): Long = minOf(most, maxBytes / maxOf(1, groups.load()))
+
+        fun take(
+            size: Int,
+            always: Boolean,
+        ): Boolean {
+            while (true) {
+                val h = held.load()
+                if (!always && (count(h) >= maxCount || bytes(h) + size > maxBytes)) return false
+                if (held.compareAndSet(h, h + word(size))) return true
+            }
         }
+
+        fun giveBack(size: Int) {
+            held.addAndFetch(-word(size))
+        }
+
+        /** Datagrams and bytes held (a test hook). */
+        internal val forTest: Pair<Long, Long> get() = held.load().let { count(it) to bytes(it) }
     }
 
     /**
@@ -162,9 +208,13 @@ internal class DatagramSendQueue(
         private var headKept: Cmd? = null
         private var headDroppable: Cmd? = null
 
+        /** Runs between the reads of the two channels ([next]), where another thread's hand-overs may come. */
+        internal var betweenReadsForTest: (() -> Unit)? = null
+
         /** Loop only: the oldest command of the two channels; null when there is none. */
         fun next(): Cmd? {
             var k = headKept ?: firstKept()
+            betweenReadsForTest?.invoke()
             val d = headDroppable ?: channel.tryReceive().getOrNull()
             if (k == null && d != null) k = firstKept() // one handed over between the two reads, before [d]
             val first = if (k == null || (d != null && d.ticket < k.ticket)) d else k
@@ -236,17 +286,22 @@ internal class DatagramSendQueue(
         }
 
     private fun newKeep(a: Admission) =
-        Keep(maxCount, maxBytes) {
+        Keep(maxCount, maxBytes, total) {
             a.held.decrementAndFetch()
             release(it)
         }
 
     /** Any thread: [a]'s [Keep], made at the first call. */
-    private fun keepOf(a: Admission): Keep {
+    internal fun keepOf(a: Admission): Keep {
         val k = a.keep.load() ?: newKeep(a).let { if (a.keep.compareAndSet(null, it)) it else a.keep.load()!! }
-        if (a.gone.load() != 0 || closed.load() != 0) k.close() // the admission closed and may not have seen it
+        if (a.gone.load() != 0) k.close() // the admission closed and may not have seen it: nobody would read what goes in
         return k
     }
+
+    private val total = Total(maxCount, maxBytes)
+
+    /** What is held under [DatagramPolicy.Reject], as datagrams and bytes (a test hook). */
+    internal val keptForTest: Pair<Long, Long> get() = total.forTest
 
     /** Set by [close]: later sends are dropped at once. */
     private val closed = AtomicInt(0)
@@ -256,7 +311,7 @@ internal class DatagramSendQueue(
     /** The admission of datagrams of no group. */
     private val shared = newAdmission(NO_GROUP)
 
-    /** Loop only: admissions of ended groups that still held a datagram at their end, drained until empty ([letGo]). */
+    /** Loop only: swept admissions that a sender raced and that hold a datagram, drained until empty ([letGo]). */
     private val closing = ArrayDeque<Admission>()
 
     /** Loop only: where the next drain round starts (the channels take turns). */
@@ -282,24 +337,24 @@ internal class DatagramSendQueue(
         var inRing = false
     }
 
-    /** A group's state: its flows per urgency index, its queued bytes, whether its stream ended. */
+    /** A group's state: its flows per urgency index and what they hold. */
     private class Group(
         val id: Long,
     ) {
         val flows = arrayOfNulls<Flow>(URGENCIES)
 
-        /** Of its datagrams that may be dropped for room. */
+        /** Its datagrams that may be dropped for room, and their bytes. */
+        var droppable = 0
         var droppableBytes = 0L
         var queuedCount = 0
-        var ended = false
 
-        /** Its place in [active] while it has datagrams queued, -1 otherwise. */
+        /** Its place in [active] while it has datagrams that may be dropped, -1 otherwise. */
         var activeIndex = -1
     }
 
     private val groups = LongMap<Group>()
 
-    /** The groups with datagrams queued (eviction looks only at these). */
+    /** The groups with datagrams that may be dropped (eviction looks only at these): at most [maxCount]. */
     private val active = ArrayList<Group>()
 
     /** Per urgency index: the flows with datagrams, in turn order; [nonEmpty] has bit i set while ring i has one. */
@@ -338,7 +393,7 @@ internal class DatagramSendQueue(
         groups.removeIf { it.queuedCount == 0 && !isRegistered(it.id) }
         sweepAt = maxOf(SWEEP_AT, groups.size * 2)
         for (a in table.load().admissions) {
-            if (a.registered.load() == 0 && a.held.load() == 0 && groups[a.group] == null && a.keep.load()?.isIdle != false) {
+            if (a.registered.load() == 0 && a.held.load() == 0 && groups[a.group] == null) {
                 unregister(a.group)?.let { letGo(it) }
             }
         }
@@ -351,7 +406,6 @@ internal class DatagramSendQueue(
 
     private fun addLast(c: Cmd) {
         val g = groupOf(c.group)
-        if (c.ofEndedGroup) g.ended = true
         val f = flowOf(g, c.urgency + 1)
         c.seq = nextSeq++
         f.fifo.addLast(c)
@@ -360,10 +414,6 @@ internal class DatagramSendQueue(
             f.deficit = 0
             rings[f.index].addLast(f)
             nonEmpty = nonEmpty or (1 shl f.index)
-        }
-        if (g.queuedCount == 0) {
-            g.activeIndex = active.size
-            active += g
         }
         g.queuedCount++
         queued++
@@ -377,10 +427,24 @@ internal class DatagramSendQueue(
         c: Cmd,
         sign: Int,
     ) {
+        val g = f.group
+        if (g.droppable == 0) {
+            g.activeIndex = active.size
+            active += g
+        }
         f.droppable += sign
-        f.group.droppableBytes += sign * c.data.size
+        g.droppable += sign
+        g.droppableBytes += sign * c.data.size
         droppable += sign
         droppableBytes += sign * c.data.size
+        if (g.droppable == 0) {
+            val last = active.removeAt(active.size - 1)
+            if (last !== g) {
+                active[g.activeIndex] = last
+                last.activeIndex = g.activeIndex
+            }
+            g.activeIndex = -1
+        }
     }
 
     /** Takes [f]'s oldest datagram; an emptied flow leaves its ring (it stays with its group). */
@@ -394,26 +458,10 @@ internal class DatagramSendQueue(
         val c = f.fifo.removeAt(index)
         if (f.fifo.isEmpty()) leaveRing(f)
         if (c.kept == null) countDroppable(f, c, -1)
-        taken(f.group, c)
-        return c
-    }
-
-    private fun taken(
-        g: Group,
-        c: Cmd,
-    ) {
-        g.queuedCount--
+        f.group.queuedCount--
         queued--
         queuedBytes -= c.data.size
-        if (g.queuedCount == 0) {
-            val last = active.removeAt(active.size - 1)
-            if (last !== g) {
-                active[g.activeIndex] = last
-                last.activeIndex = g.activeIndex
-            }
-            g.activeIndex = -1
-            if (g.ended) groups.remove(g.id)
-        }
+        return c
     }
 
     private fun leaveRing(f: Flow) {
@@ -470,11 +518,10 @@ internal class DatagramSendQueue(
     }
 
     /**
-     * Loop only: [a] left the table and takes no more sends (late ones fail and go to a new admission); while it still
-     * holds datagrams it is kept for the drainer ([closing]). An empty one is garbage at once, so [closing] is bounded by the
-     * datagrams that wait. Read after the close, [Admission.held] at 0 means empty for good; above 0 a datagram is in, or a
-     * sender is about to find the channel closed and offer to a new admission: either way that sender's [signal] comes after
-     * this and wakes the drainer, which empties [closing] first.
+     * Loop only: [a] was swept out of the table and takes no more sends (late ones fail and go to a new admission); while it
+     * still holds a datagram, of a sender that raced the sweep, it is kept for the drainer ([closing]). Read after the close,
+     * [Admission.held] at 0 means empty for good; above 0 a datagram is in, or a sender is about to find the channel closed
+     * and offer to a new admission: either way that sender's [signal] comes after this and wakes the drainer.
      */
     private fun letGo(a: Admission) {
         a.close()
@@ -505,7 +552,7 @@ internal class DatagramSendQueue(
     /**
      * Any thread: [offer] under [DatagramPolicy.Reject] that waits for its turn and for room. [admissible] runs before each
      * look at the room and throws when the datagram may no longer go; it is asked again after every wake-up: when a kept
-     * datagram of the group left, when [wakeWaiting] is called, when a clause of [ends] is selected, when the group or the
+     * datagram of the group left, when [wakeWaiting] is called, when the group or the
      * queue ended. Nothing suspends between the reservation and the hand-over, so a call that ends with an exception, a
      * cancellation included, handed nothing over and holds no room.
      */
@@ -513,10 +560,8 @@ internal class DatagramSendQueue(
         data: ByteArray,
         urgency: Int,
         group: Long,
-        ends: (SelectBuilder<Unit>.() -> Unit)?,
         admissible: () -> Unit,
     ) {
-        var watched = ends
         while (true) {
             admissible()
             val keep = keepOf(admission(group))
@@ -527,13 +572,8 @@ internal class DatagramSendQueue(
                         handOver(Cmd(data, DatagramPolicy.Reject, urgency, group).also { it.kept = keep })
                         return
                     }
-                    var room: ChannelResult<Unit>? = null
-                    select {
-                        keep.room.onReceiveCatching { room = it }
-                        watched?.invoke(this)
-                    }
-                    if (room == null) watched = null // selected for good: [admissible] judges it now, and it wakes no one again
-                    if (room?.isClosed == true) break // the group's admission closed: [admissible] says whether to go on, with its next one
+                    // closed with the group's admission: [admissible] says whether to go on, with its next one
+                    if (keep.room.receiveCatching().isClosed) break
                 }
             }
         }
@@ -592,20 +632,18 @@ internal class DatagramSendQueue(
     }
 
     /**
-     * Loop only: the next admitted command. Ended groups' admissions go first, each until it is empty (at most [maxCount]
-     * commands each, and they precede anything the group's new admission holds, so order within a group is kept); then the
+     * Loop only: the next admitted command. Swept admissions go first, each until it is empty (what they hold precedes
+     * anything the group's new admission holds, so order within a group is kept); then the
      * shared one and the registered groups' take turns, one command each, so no channel waits behind another's flood. Null
      * when none holds one.
      */
     private fun nextCommand(): Cmd? {
         while (closing.isNotEmpty()) {
             val a = closing.first()
-            a.next()?.let {
-                if (a.held.load() == 0) closing.removeFirst() // its last one: a closed admission takes no more
-                it.ofEndedGroup = true
-                return it
-            }
-            closing.removeFirst() // closed before it was put here: empty means drained for good
+            val cmd = a.next()
+            if (a.held.load() == 0) closing.removeFirst() // a closed admission takes no more
+            if (cmd != null) return cmd
+            if (closing.firstOrNull() === a) break // a sender is in the middle of its hand-over: it signals after it
         }
         val adms = table.load().admissions
         val n = adms.size + 1
@@ -672,6 +710,11 @@ internal class DatagramSendQueue(
             val cmd =
                 pending ?: (if (taken < budget) nextCommand() else null)?.also { taken++ } ?: break
             pending = null
+            if (!isOpen(cmd.group)) {
+                drop(cmd)
+                endGroup(cmd.group) // its sender may have made the ended group an admission
+                continue
+            }
             if (cmd.policy is DatagramPolicy.LatestWins && replace(cmd)) {
                 addLast(cmd)
                 any = true
@@ -698,7 +741,6 @@ internal class DatagramSendQueue(
             if (f == null) continue
             val i = f.fifo.indexOfFirst { (it.policy as? DatagramPolicy.LatestWins)?.key == key }
             if (i < 0) continue
-            if (g.ended) cmd.ofEndedGroup = true
             drop(remove(f, i))
             return true
         }
@@ -750,17 +792,40 @@ internal class DatagramSendQueue(
         return null
     }
 
+    /** Loop only: whether a datagram of [group] may still leave ([sendOpen]). */
+    private fun isOpen(group: Long): Boolean = group == NO_GROUP || sendOpen(group)
+
     /**
-     * Loop only: [group]'s stream ended. An ended group has state only while it has datagrams queued ([taken]): those still
-     * in its admission or waiting for room make it again when they are queued, as an ended group's ([Cmd.ofEndedGroup]).
+     * Loop only: the send side of [group]'s stream ended, and every datagram of it here is dropped: queued, waiting for room,
+     * or in admission. Its waiting senders look again and end ([offerWaiting]).
      */
     fun endGroup(group: Long) {
-        unregister(group)?.let { letGo(it) }
-        pending?.let { if (it.group == group) it.ofEndedGroup = true }
-        val g = groups[group] ?: return
-        g.ended = true
-        if (g.queuedCount == 0) groups.remove(group)
+        unregister(group)?.let { a ->
+            a.close()
+            while (true) drop(a.next() ?: break)
+            if (a.held.load() > 0) closing.addLast(a) // a sender is in the middle of its hand-over: the next pass drops what is left
+        }
+        pending?.let {
+            if (it.group == group) {
+                pending = null
+                drop(it)
+            }
+        }
+        groups.remove(group)?.let { g ->
+            for (f in g.flows) while (f != null && f.fifo.isNotEmpty()) drop(removeFirst(f))
+        }
     }
+
+    /** Loop only: whether a datagram of [group] is queued, waits for room or is on its way here. */
+    fun holds(group: Long): Boolean =
+        groups[group]?.let { it.queuedCount > 0 } == true || pending?.group == group ||
+            (
+                table
+                    .load()
+                    .find(group)
+                    ?.held
+                    ?.load() ?: 0
+            ) > 0 || closing.any { it.group == group }
 
     /** Datagrams queued for [group] (a test hook, loop only). */
     internal fun queuedForTest(group: Long): Int = groups[group]?.queuedCount ?: 0
@@ -771,11 +836,14 @@ internal class DatagramSendQueue(
     /** Admissions registered (a test hook). */
     internal val admissionCountForTest: Int get() = table.load().admissions.size
 
-    /** Admissions of ended groups still to be drained (a test hook, loop only). */
+    /** Swept admissions still to be drained (a test hook, loop only). */
     internal val closingCountForTest: Int get() = closing.size
 
     /** Groups with state kept (a test hook, loop only). */
     internal val groupCountForTest: Int get() = groups.size
+
+    /** Groups an eviction looks at (a test hook, loop only). */
+    internal val evictableGroupsForTest: Int get() = active.size
 
     val isFull: Boolean get() = droppable >= maxCount || droppableBytes >= maxBytes
 
@@ -792,7 +860,7 @@ internal class DatagramSendQueue(
 
     /**
      * Accepted datagrams that never left, each counted once whichever step dropped it: for room, in admission or in the
-     * queue; replaced under their LatestWins key; outgrown by the path MTU; the peer takes none ([dropQueued]). Not
+     * queue; replaced under their LatestWins key; outgrown by the path MTU; their stream's send side ended; the peer takes none ([dropQueued]). Not
      * those the connection's end left here.
      */
     val dropped: Long get() = drops.load()
@@ -829,6 +897,10 @@ internal class DatagramSendQueue(
         while (true) {
             val f = ring.firstOrNull() ?: break
             val c = f.fifo.first()
+            if (!isOpen(f.group.id)) {
+                endGroup(f.group.id) // this packet or one before it in the same flush carries the end
+                continue
+            }
             if (c.data.size > packet.maxPayload) {
                 drop(removeFirst(f))
                 continue
@@ -893,6 +965,20 @@ internal class DatagramSendQueue(
         /** The bytes a flow's turn adds to its deficit: about one datagram of a full-size packet. */
         const val QUANTUM = 1200
 
+        /** What all groups may hold under [DatagramPolicy.Reject], as a multiple of what one may. */
+        const val TOTAL = 4
+
+        /** [Keep] and [Total] count datagrams (the low bits) and their bytes in one word: judged and taken in one step. */
+        private const val COUNT_BITS = 24
+        private const val MOST_COUNT = 1L shl (COUNT_BITS - 4)
+        private const val MOST_BYTES = 1L shl (64 - COUNT_BITS - 5)
+
+        private fun word(size: Int): Long = (size.toLong() shl COUNT_BITS) + 1
+
+        private fun count(held: Long): Long = held and ((1L shl COUNT_BITS) - 1)
+
+        private fun bytes(held: Long): Long = held ushr COUNT_BITS
+
         /** Groups kept before idle ones whose end was never reported are swept. */
         private const val SWEEP_AT = 1024
     }
@@ -938,14 +1024,17 @@ internal class LongMap<V : Any> {
         size++
     }
 
-    fun remove(key: Long) {
+    /** The value [key] had. */
+    @Suppress("UNCHECKED_CAST")
+    fun remove(key: Long): V? {
         val mask = keys.size - 1
         var i = slot(key)
         while (true) {
-            if (values[i] == null) return
+            if (values[i] == null) return null
             if (keys[i] == key) break
             i = (i + 1) and mask
         }
+        val removed = values[i] as V
         // backward-shift: later entries of the probe chain move into the gap
         var gap = i
         var j = (i + 1) and mask
@@ -961,6 +1050,7 @@ internal class LongMap<V : Any> {
         }
         values[gap] = null
         size--
+        return removed
     }
 
     @Suppress("UNCHECKED_CAST")

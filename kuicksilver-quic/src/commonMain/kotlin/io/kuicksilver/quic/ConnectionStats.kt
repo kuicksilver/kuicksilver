@@ -87,7 +87,8 @@ public class ConnectionStats internal constructor(
     /**
      * Datagrams accepted for sending (`Sent`, or `sendDatagram` returned) that never left, each counted once: dropped by
      * policy, on the way to the connection's loop or in its queue (DropOldest, LatestWins, a datagram replaced under its key
-     * included), no longer fitting the path MTU (after a black hole), or taken by no one, as the server that refused the
+     * included), no longer fitting the path MTU (after a black hole), of an HTTP/3 stream whose
+     * send side ended first (RFC 9297 section 2.1), or taken by no one, as the server that refused the
      * 0-RTT they were queued in takes none. Not what still waited when the connection ended.
      */
     public val datagramsDroppedSend: Long,

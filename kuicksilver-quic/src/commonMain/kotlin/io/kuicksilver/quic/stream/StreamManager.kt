@@ -1447,6 +1447,9 @@ internal class StreamManager(
         }
     }
 
+    /** Whether the sending half of stream [id] is open: neither its reset was queued nor its FIN sent, and it still exists. */
+    fun isSendOpen(id: Long): Boolean = streams[id]?.send?.let { it.reportedFinalSize < 0 } ?: false
+
     /**
      * Reports the final size of [s]'s sending half once, when it can no longer change (RFC 9000 section 4.5); held while
      * the server's answer to our 0-RTT is pending ([zeroRttPending]).

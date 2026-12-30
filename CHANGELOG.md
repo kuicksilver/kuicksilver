@@ -289,7 +289,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   because a queue was full or because `LatestWins` replaced them, so it stayed at 0 under a burst.
 - QUIC: a datagram accepted under `DatagramPolicy.Reject` is no longer dropped by datagrams sent under another policy or by
   several senders waiting at once, and a flood of one stream no longer keeps another stream's sender waiting.
-  Such datagrams have room of their own (`datagrams { sendQueue, sendQueueBytes }` again, per stream or session).
+  Such datagrams have room of their own (`datagrams { sendQueue, sendQueueBytes }` again, per stream or session, and at most
+  four times that for a connection).
+- HTTP/3 and WebTransport: datagrams that were still queued when a stream was reset or ended were sent after its RESET_STREAM or
+  FIN, which RFC 9297 section 2.1 forbids. A stream's FIN now leaves behind them; a reset, or a session's `close`, drops them, and
+  `stats.datagramsDroppedSend` counts them.
 - QUIC guide and KDoc: `trySendDatagram` on a closed connection answers `Closed`; the text still said that it throws.
 - Ktor server, HTTP/2: a client that resets its request ends the call as cancelled whatever the handler does at that moment. A
   handler that sent or read right then could get `Http2Exception.StreamReset` while its call was still active; the engine then tried
