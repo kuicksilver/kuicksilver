@@ -1426,6 +1426,8 @@ class ConnectUdpTest {
             val openTimeout = 3.seconds
             val release = CompletableDeferred<Unit>()
             val late = OpenedIos<InetSocketAddress>()
+            // a call given up on before a thread took it never reaches the factory, and opens nothing
+            val blocked = Channel<Unit>(Channel.UNLIMITED)
             val rig =
                 steppedRig { f ->
                     UdpProxyConfig(
@@ -1436,6 +1438,7 @@ class ConnectUdpTest {
                             if (':' in a.ipLiteral()) {
                                 f(a)
                             } else {
+                                blocked.trySend(Unit)
                                 kotlinx.coroutines.runBlocking { release.await() } // blocks this thread until the test ends
                                 f(a).also { late.add(it.localAddress) }
                             }
@@ -1447,6 +1450,7 @@ class ConnectUdpTest {
                     val got = rig.echo(InetSocketAddress("2001:db8::50", 5000))
                     val opening = async { r.pair.client.connectUdp(template, "dual.example", 5000) }
                     clock.awaitTimer(openTimeout)
+                    withTimeout(10.seconds) { blocked.receive() }
                     clock.advance(openTimeout) // IPv4 is given up
                     val t = withTimeout(10.seconds) { opening.await() }
                     t.send("dual".encodeToByteArray())
@@ -1458,6 +1462,7 @@ class ConnectUdpTest {
                             assertFailsWith<Http3Exception.ConnectRejected> { r.pair.client.connectUdp(template, "v4only.example", 5000) }
                         }
                     clock.awaitTimer(openTimeout)
+                    withTimeout(10.seconds) { blocked.receive() }
                     clock.advance(openTimeout)
                     val e = withTimeout(10.seconds) { refused.await() }
                     assertEquals(502, e.status)
