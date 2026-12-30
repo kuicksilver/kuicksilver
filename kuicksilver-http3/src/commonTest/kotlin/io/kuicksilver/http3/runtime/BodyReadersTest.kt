@@ -57,7 +57,7 @@ class BodyReadersTest {
                 },
                 "readBuffer" to { b -> b.readBuffer().readByteArray().size },
                 "readRemaining" to { b -> b.readRemaining().readByteArray().size },
-                "readFully" to { b -> CUT_BODY.also { b.readFully(ByteArray(it)) } },
+                OF_A_KNOWN_SIZE to { b -> CUT_BODY.also { b.readFully(ByteArray(it)) } },
                 "readLine" to { b ->
                     var n = 0
                     while (true) n += (b.readLine() ?: break).length + 1
@@ -79,6 +79,9 @@ class BodyReadersTest {
 /** The bytes that came of the body before its failure: ten lines. */
 internal const val CUT_BODY = 100
 
+/** The one reader that asks for so many bytes, not for the body's end. */
+private const val OF_A_KNOWN_SIZE = "readFully"
+
 /** Every one of [readers], which read the whole body and return its size, against a failure at each of its first accesses. */
 internal fun readersOfACutBody(readers: Map<String, suspend (ByteReadChannel) -> Int>) =
     runBlocking {
@@ -89,8 +92,8 @@ internal fun readersOfACutBody(readers: Map<String, suspend (ByteReadChannel) ->
                     val body = CutBeforeAccess(at, cancelled)
                     val outcome = runCatching { withTimeout(10.seconds) { read(body) } }
                     val how = "$name, cut before access $at, the handler ${if (cancelled) "cancelled" else "not cancelled"}"
-                    // a reader of a known size may have had all of it before the failure
-                    outcome.onSuccess { if (it < CUT_BODY) taken += "$how: $it bytes taken for the whole body" }
+                    // a reader of a known size may have had all of it before the failure; one that reads to the end never got there
+                    outcome.onSuccess { if (name != OF_A_KNOWN_SIZE || it < CUT_BODY) taken += "$how: $it bytes taken for the whole body" }
                     outcome.onFailure { assertTrue(body.seen, "$how: the reader got $it, and nobody was told before") }
                 }
             }

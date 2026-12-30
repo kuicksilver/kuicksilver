@@ -298,6 +298,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   client's code as its cause, which it had not; it says so when the server closed the connection itself. A read of the body may
   still end with the `Http3Exception`, the call being cancelled by then. A failure of the response's own (its source, its
   length) is reported as before.
+- Server, HTTP/3: a client that closed the connection the moment it had the whole of a response whose content the application
+  streamed (`respondBytesWriter`, a channel) could cancel the call as abandoned. The response counts as complete, as one sent
+  from bytes did.
 - Android 7.0 and 7.1, a debug build: a GC abort ("Tried to mark 0xebadde09") under the read loop of an HTTP/2 connection. It
   is a fault of that Android version's runtime, seen once in the device tests; its likely cause, calls in that loop, is
   out of it. By the audit in `docs/spec/art7-deopt-loops.md` a release build has no such place there.
