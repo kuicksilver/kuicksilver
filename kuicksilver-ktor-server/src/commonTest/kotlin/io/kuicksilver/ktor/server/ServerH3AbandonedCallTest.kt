@@ -19,7 +19,9 @@ import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.InternalAPI
+import io.ktor.utils.io.discard
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.readByte
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3Endpoint
@@ -130,7 +132,7 @@ class ServerH3AbandonedCallTest {
     ) = h3ServerTest {
         withServer(passes, handle) { c, st ->
             withTimeout(10.seconds) { started.await() }
-            if (afterContent) assertTrue(withTimeout(10.seconds) { st.input.readAvailable(ByteArray(1)) } > 0)
+            if (afterContent) awaitContent(st)
             leaves.leave(c, st)
             val (e, active) = withTimeout(10.seconds) { thrown.await() }
             val cause = ended.await(1).single()
@@ -298,6 +300,25 @@ class ServerH3AbandonedCallTest {
             call.respond(content(source, length))
         }
 
+    /**
+     * Returns once a byte of the response's content came, not of its head: a client that stops at the first byte of the stream
+     * can meet the engine still writing the rest of the head, and the writer of the content then never runs.
+     */
+    private suspend fun awaitContent(st: QuicStream) =
+        withTimeout(10.seconds) {
+            while (readVarint(st) != DATA_FRAME) st.input.discard(readVarint(st))
+            assertTrue(readVarint(st) > 0)
+            st.input.readByte()
+        }
+
+    /** A variable-length integer (RFC 9000 section 16). */
+    private suspend fun readVarint(st: QuicStream): Long {
+        val first = st.input.readByte().toInt() and 0xff
+        var value = (first and 0x3f).toLong()
+        repeat((1 shl (first ushr 6)) - 1) { value = (value shl 8) or (st.input.readByte().toLong() and 0xff) }
+        return value
+    }
+
     /** A failure of the writer's own stays itself, thrown before the client's stop has cancelled its call or after. */
     @Test fun negative_aWritersOwnFailureAsTheClientStopsStaysItself() = ownFailure(afterAWrite = false)
 
@@ -314,7 +335,7 @@ class ServerH3AbandonedCallTest {
                     throw IOException("the writer's own")
                 }
             }) { _, st ->
-                assertTrue(withTimeout(10.seconds) { st.input.readAvailable(ByteArray(1)) } > 0)
+                awaitContent(st)
                 st.stopSending(Http3ErrorCode.REQUEST_CANCELLED)
                 assertEquals("the writer's own", withTimeout(10.seconds) { thrown.await() }.first?.message)
                 assertEquals("the writer's own", assertNotNull(ended.await(1).single()).message)
@@ -406,5 +427,8 @@ class ServerH3AbandonedCallTest {
     private companion object {
         /** More than ktor-io's channel holds before a writer of it has to flush. */
         const val STEP = 8 * 1024
+
+        /** RFC 9114 section 7.2.1. */
+        const val DATA_FRAME = 0x0L
     }
 }
