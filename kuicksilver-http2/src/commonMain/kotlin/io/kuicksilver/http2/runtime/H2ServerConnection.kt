@@ -247,8 +247,8 @@ public class H2ServerStream internal constructor(
     public val endedWithHead: Boolean get() = s.endedWithHead
 
     /**
-     * Test hook: runs when a caller of [respond], [trailers], [sendBody], [body] or [awaitClientEnd] waits for the handlers of
-     * [invokeOnFailure] to return, on the caller's thread, once the wait is in place.
+     * Test hook: runs when a caller of [respond], [trailers], [sendBody] or [body] waits for the handlers of [invokeOnFailure]
+     * to return, on the caller's thread, once the wait is in place.
      */
     public var failureAwaitedForTest: (() -> Unit)?
         get() = s.failureAwaitedForTest

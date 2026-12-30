@@ -284,10 +284,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Ktor server, HTTP/2: a client that resets its request ends the call as cancelled whatever the handler does at that moment. A
   handler that sent or read right then could get `Http2Exception.StreamReset` while its call was still active; the engine then tried
   an error response, and a request whose body the client cut could reach `requestEnded` without a cause. Now nothing of the reset
-  reaches the handler before its call is cancelled, and what it gets then is a `CancellationException`. Two exceptions: the writer of
-  `respondBytesWriter` may still get `StreamReset`, with its call cancelled, and so may a handler that runs in `NonCancellable`. A
-  failure of the response's own (its source, its length, a client that takes nothing) is reported as before, but a source
-  that fails with an `IOException` after the reset has cancelled the call ends as that cancellation, with a declared length too.
+  reaches the handler before its call is cancelled, and what it gets then is a `CancellationException`. With its call cancelled, these
+  may still get `StreamReset`: the writer of `respondBytesWriter`, a writer of WebSocket frames, a handler that runs in
+  `NonCancellable`, and one that reads the body again after it caught the cancellation. A failure of the response's own (its
+  source, its length, a client that takes nothing) is reported as before, but a source that fails with an `IOException` after
+  the reset has cancelled the call ends as that cancellation, with a declared length too.
 - Ktor server, HTTP/2: a request with `Expect: 100-continue` whose head ends the stream gets no `100 Continue`: there is no content to
   ask for. One without a `content-length` got it.
 - Android 7.0 and 7.1, a debug build: a GC abort ("Tried to mark 0xebadde09") under the read loop of an HTTP/2 connection. It

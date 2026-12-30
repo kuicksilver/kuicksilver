@@ -1600,7 +1600,8 @@ internal class H2Runtime(
                 s.failure
             }
         if (known != null) return found(s, known)
-        // the event first: a stream reset right before the connection ended did not end with the connection
+        // the event first: a stream reset right before the connection closed did not end with the connection ([resetCause]
+        // still tells a lost transport as the connection's end)
         val cause =
             reset?.let(::resetCause) ?: closeCause
                 ?: Http2Exception.StreamReset(
