@@ -29,18 +29,22 @@ import io.kuicksilver.tls.TrustConfig
 import io.kuicksilver.tls.VerifyResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -356,9 +360,9 @@ class EndpointLifecycleTest {
             }
         }
 
-    /** On real time: the thread that cancels is held from the hand-over, by the loop's thread, to the cancel. */
+    /** The waiter's dispatcher is a queue: what the hand-over resumed waits there until after the cancel. */
     @Test fun cancelledAcceptReleasesItsSlot() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 // an accept() cancelled just after the queue handed it a connection must not keep its slot (nor the connection)
                 val net = MemoryNetwork()
@@ -390,28 +394,31 @@ class EndpointLifecycleTest {
                 try {
                     repeat(3) {
                         val handed = loop.acceptHandOffsForTest
-                        val waiter = launch(start = CoroutineStart.UNDISPATCHED) { server.accept() }
-                        launch(kotlinx.coroutines.Dispatchers.Default) {
-                            runCatching { client.connect(serverAddr, QuicClientConfig.Builder(CoreFixtures.client()).build()) }
-                        }
-                        // spin without suspending: the queue resumes the waiter, which cannot run on this thread before the cancel
-                        val spin =
-                            kotlin.time.TimeSource.Monotonic
-                                .markNow()
-                        while (loop.acceptHandOffsForTest == handed) {
-                            // a leaked slot refuses the handshake instead: fail rather than spin past withTimeout
-                            if (spin.elapsedNow() >
-                                10.seconds
-                            ) {
-                                kotlin.test.fail(
-                                    "handshake ${it + 1} never reached the accept queue (pending ${loop.pendingAcceptForTest})",
-                                )
+                        val resumed = Channel<Runnable>(Channel.UNLIMITED)
+                        val held =
+                            object : CoroutineDispatcher() {
+                                override fun dispatch(
+                                    context: CoroutineContext,
+                                    block: Runnable,
+                                ) {
+                                    resumed.trySend(block)
+                                }
                             }
-                        }
+                        val waiter = CoroutineScope(held).launch(start = CoroutineStart.UNDISPATCHED) { server.accept() }
+                        val connect =
+                            launch {
+                                runCatching { client.connect(serverAddr, QuicClientConfig.Builder(CoreFixtures.client()).build()) }
+                            }
+                        // a leaked slot refuses the handshake instead
+                        awaitUntil("handshake ${it + 1} to reach the accept queue", 1.seconds) { loop.acceptHandOffsForTest > handed }
+                        val hand = resumed.receive() // the queue resumed the waiter, which has not run yet
                         waiter.cancel()
-                        waiter.join()
+                        hand.run()
+                        while (!waiter.isCompleted) resumed.receive().run()
+                        assertTrue(waiter.isCancelled, "the connection was handed to a call that is gone")
+                        connect.join()
                     }
-                    while (loop.pendingAcceptForTest != 0) delay(5)
+                    awaitUntil("the slots to come back", 1.seconds) { loop.pendingAcceptForTest == 0 }
                     val accepted = async { server.accept() }
                     client.connect(serverAddr, QuicClientConfig.Builder(CoreFixtures.client()).build())
                     accepted.await()

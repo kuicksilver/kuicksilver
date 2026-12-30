@@ -85,9 +85,7 @@ clock kuicksilver-native/src/commonTest/kotlin/io/kuicksilver/native/LeakSentine
 clock kuicksilver-native/src/jvmTest/kotlin/io/kuicksilver/native/KslAvailabilityTest.kt	2
 clock kuicksilver-native/src/jvmTest/kotlin/io/kuicksilver/native/KslLoaderTest.kt	3
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/AddressLookupTest.kt	1
-clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/EndpointLifecycleTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/NetworkMigratorTest.kt	1
-clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ShutdownTest.kt	4
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/ClosingPeriodRecordTest.kt	1
 clock kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/StuckDeadlineNetTest.kt	1
 clock kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/OwnLoopGuideSamplesTest.kt	1
@@ -188,7 +186,7 @@ poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamsBlock
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/ZeroRttApiTest.kt	11
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/DispatchedGroupTest.kt	2
 poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/FailingSocketCloseTest.kt	5
-poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt	7
+poll kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/runtime/LoopGroupTest.kt	5
 poll kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/GuideSamplesTest.kt	1
 poll kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/KslDatagramIoTest.kt	1
 poll kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/MultiLoopTest.kt	1

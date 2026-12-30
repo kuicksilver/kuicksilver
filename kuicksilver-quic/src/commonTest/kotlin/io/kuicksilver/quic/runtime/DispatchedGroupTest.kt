@@ -119,7 +119,7 @@ class DispatchedGroupTest {
      * address (eight ports, their Initials hashed over the loops) get two connections, and the rest are dropped and counted.
      */
     @Test fun negative_perIpLimitHoldsAcrossLoops() =
-        runBlocking {
+        virtualTest {
             withTimeout(60.seconds) {
                 val net = MemoryNetwork()
                 val g = group(serverConfig(net, maxConnectionsPerIp = 2))
@@ -140,7 +140,7 @@ class DispatchedGroupTest {
 
     /** `maxConnections` bounds the whole endpoint too: four loops with a limit of 2 hold two connections of eight clients. */
     @Test fun negative_maxConnectionsHoldsAcrossLoops() =
-        runBlocking {
+        virtualTest {
             withTimeout(60.seconds) {
                 val net = MemoryNetwork()
                 val g = group(serverConfig(net, maxConnections = 2, maxConnectionsPerIp = null))
