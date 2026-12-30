@@ -1,0 +1,104 @@
+{
+  "note": "The peers of the wide interop scope (tools/interop/run-local.sh --wide; interop_scope of .github/workflows/build.yml): the implementations of the QUIC Interop Runner's implementations_quic.json that the usual six leave out, with the role, URL and image the runner lists at quic-interop-runner@1458e18e271c (2026-12-12), each image pinned by digest. The runner itself stays at tools/interop/runner.lock, whose list has no rama and names an mvfst image that can no longer be pulled (ghcr.io/facebook/..., moved to ghcr.io/meta/...): run-local.sh --wide writes these entries over that list, so neither needs a newer runner. platforms: what the image has a manifest for. Refresh the digests with tools/interop/wide-peers.py refresh [peer...]; tools/interop/wide-peers.py check (lint) holds this file, KSL_INTEROP_WIDE_PEERS and the workflow's matrix together.",
+  "peers": {
+    "aioquic": {
+      "image": "aiortc/aioquic-qns:latest@sha256:1cc610a2f33acfbce3b7b962e6ee2aa8f05e2ed444d5dda57d5e336de4cb19f4",
+      "url": "https://github.com/aiortc/aioquic",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "neqo": {
+      "image": "ghcr.io/mozilla/neqo-qns:latest@sha256:0f66fdcd6cd45863f285e10020350c18eea580e7b5fbc0a4b70680fe41222ed8",
+      "url": "https://github.com/mozilla/neqo",
+      "role": "both",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "kwik": {
+      "image": "peterdoornbosch/kwik_n_flupke-interop:latest@sha256:4513dc767c4617518bf492865d6c26992379696d813ff3ee9df930c62b3285bf",
+      "url": "https://github.com/ptrd/kwik",
+      "role": "both",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "lsquic": {
+      "image": "litespeedtech/lsquic-qir:latest@sha256:7819190d3b19ac4f1a9b85d994fdc3a6de900973376d1c7dad345641c3fb28c8",
+      "url": "https://github.com/litespeedtech/lsquic",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "mvfst": {
+      "image": "ghcr.io/meta/proxygen/mvfst-interop:latest@sha256:37250775b541bff3441f376f266ef6b043353a636d94f903c7617c9d5653bf44",
+      "url": "https://github.com/facebookincubator/mvfst",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "s2n-quic": {
+      "image": "ghcr.io/aws/s2n-quic/s2n-quic-qns:latest@sha256:1350dd94ced1e48dc1e742459eb0fb68adb93e30fe7d955353937fee51be164f",
+      "url": "https://github.com/aws/s2n-quic",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "xquic": {
+      "image": "ghcr.io/alibaba/xquic/xquic-interop:latest@sha256:a077c91f9d26e034837bfe4ef6c4f8cea629ce19552ee71cd838cc705b7feb16",
+      "url": "https://github.com/alibaba/xquic",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "go-x-net": {
+      "image": "us-central1-docker.pkg.dev/golang-interop-testing/quic/go-x-net:latest@sha256:d18fa4cfbd84bd43768bce72af9569ad8e56c47a91e31a26f8ae283bab0536a2",
+      "url": "https://pkg.go.dev/golang.org/x/net/internal/quic",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "rama": {
+      "image": "glendc/rama-quic-interop:edge@sha256:ab16fe05b25a0c8dc2ec7d595e75023516d0bc66aa8c223a31f06da79fedb049",
+      "url": "https://github.com/plabayo/rama",
+      "role": "both",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "nginx": {
+      "image": "ghcr.io/nginx/nginx-quic-qns:latest@sha256:834b72250f10fca76288dbed38848f28f05056ea66e6aca85a8248d35b749048",
+      "url": "https://quic.nginx.org/",
+      "role": "server",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "haproxy": {
+      "image": "haproxytech/haproxy-qns:latest@sha256:ac955141927b813ba8386f13b63e28d77c7cfecfc17ff6b175ac143f0eebec64",
+      "url": "https://github.com/haproxy/haproxy",
+      "role": "server",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "chrome": {
+      "image": "martenseemann/chrome-quic-interop-runner:latest@sha256:5f0762811a21631d656a8e321e577538e1a0ef8541967f7db346a8eadbf1491a",
+      "url": "https://github.com/quic-interop/chrome-quic-interop-runner",
+      "role": "client",
+      "platforms": [
+        "linux/amd64"
+      ]
+    }
+  }
+}

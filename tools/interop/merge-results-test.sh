@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# Copyright 2026 The Kuicksilver Authors
+# SPDX-License-Identifier: Apache-2.0
+# Cases for merge-results.py on made-up result files: a complete set of jobs, then one fault at a time (no Docker, no
+# network; needs python3). Usage: merge-results-test.sh
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+fails=0
+unset KSL_WIDE_PEERS GITHUB_RUN_ID
+export GITHUB_SHA=0123456789abcdef0123456789abcdef01234567
+check() {   # name expected-exit [pattern in the output] -- command
+  local name=$1 want=$2 pat=$3; shift 4
+  local got out; out=$("$@" 2>&1); got=$?
+  if [ "$got" != "$want" ]; then echo "FAIL $name: exit $got, want $want"; printf '    %s\n' "$out"; fails=$((fails + 1))
+  elif [ -n "$pat" ] && ! grep -q -- "$pat" <<< "$out"; then echo "FAIL $name: no '$pat' in"; printf '    %s\n' "$out"; fails=$((fails + 1))
+  else echo "ok   $name"; fi
+}
+mr() { python3 -I "$here/merge-results.py" "$@"; }
+# a green result file for every role of every job, in the layout of the artifacts: <artifact>/<run>/<peer>-<role>.json
+cat > "$tmp/make.py" <<'PY'
+import importlib.util, json, os, sys
+spec = importlib.util.spec_from_file_location("m", sys.argv[1]); m = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True; spec.loader.exec_module(m)
+jobs = {}
+for image, peer, role, case in m.plan(sys.argv[2])[0]:
+    jobs.setdefault((image, peer, role), []).append(case)
+for (image, peer, role), cases in jobs.items():
+    d = f"{sys.argv[3]}/interop-cells-{image}-{peer}-a1/20270101-000000"; os.makedirs(d, exist_ok=True)
+    pair = (m.OURS[image], peer) if role == "server" else (peer, m.OURS[image])
+    with open(f"{d}/{peer}-{role}.json", "w") as f:
+        json.dump({"servers": [pair[0]], "clients": [pair[1]], "results": [[{"name": c, "result": "succeeded"} for c in cases]]}, f)
+PY
+python3 -I "$tmp/make.py" "$here/merge-results.py" wide "$tmp/wide"; python3 -I "$tmp/make.py" "$here/merge-results.py" all "$tmp/all"
+cells_of() { python3 -I -c 'import glob,json,sys; print(sum(len(json.load(open(f))["results"][0]) for f in glob.glob(sys.argv[1], recursive=True)))' "$1"; }
+W=$(cells_of "$tmp/wide/**/*.json"); W1=$((W - 1)); ALL=$(cells_of "$tmp/all/**/*.json"); K=$(cells_of "$tmp/wide/interop-cells-jvm-aioquic-a1/**/aioquic-client.json")
+A=interop-cells-jvm-aioquic-a1/20270101-000000   # the job the faults below are planted in
+fresh() { rm -rf "$tmp/in"; cp -R "$tmp/wide" "$tmp/in"; }
+table() { mr --scope wide --in "$tmp/in" --json "$tmp/t.json" --markdown "$tmp/t.md" "$@"; }
+put() {   # file server client case verdict: a result file with one cell (verdict as JSON)
+  printf '{"servers":["%s"],"clients":["%s"],"results":[[{"name":"%s","result":%s}]]}' "$2" "$3" "$4" "$5" > "$tmp/in/$1"
+}
+set_() {   # case verdict (JSON): in the result file of the aioquic server, that is our client
+  python3 -I - "$tmp/in/$A/aioquic-client.json" "$1" "$2" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); c = [x for x in d["results"][0] if x["name"] == sys.argv[2]]
+c[0]["result"] = json.loads(sys.argv[3]); json.dump(d, open(sys.argv[1], "w"))
+PY
+}
+cell() {   # peer role case expected-text [image]: the cell of the JSON, and the same text in the Markdown table
+  python3 -I - "$tmp/t.json" "$tmp/t.md" "$@" <<'PY'
+import json, sys
+t = json.load(open(sys.argv[1])); peer, role, case, want = sys.argv[3:7]; image = (sys.argv[7:] or ["jvm"])[0]
+c = [x for x in t["cells"] if (x["image"], x["peer"], x["role"], x["case"]) == (image, peer, role, case)]
+assert len(c) == 1 and c[0]["text"] == want, (c, want)
+ours = {"jvm": "kuicksilver", "native": "kuicksilver-native"}[image]
+part = open(sys.argv[2], encoding="utf-8").read().split(f"### {ours} as {role}\n")[1].strip("\n").split("\n\n")[0].splitlines()
+head = [x.strip() for x in part[0].split("|")]
+row = next(l for l in part if l.startswith(f"| {case} |")).split("|")
+assert row[head.index(peer)].strip() == want, row
+print("status", c[0]["status"])
+PY
+}
+
+fresh
+check "every job green: exit 0"                                  0 "$W green, 0 red, 0 flaky, 0 unsupported, 0 not compliant, 0 MISSING; 0 refused" -- table
+check "  a cell"                                                 0 "status green" -- cell aioquic client transfer "✓"
+check "  a role a peer lacks is n/a in the table"                0 "" -- bash -c 'sed -n "/^### kuicksilver as server/,/^### kuicksilver as client/p" "$1" | grep -E "^\| handshake \|.*\| n/a \| n/a \| ✓ \|$"' _ "$tmp/t.md"
+check "  and no cell of the JSON"                                0 "" -- python3 -I -c '
+import json, sys
+t = json.load(open(sys.argv[1])); has = {(c["peer"], c["role"]) for c in t["cells"]}
+assert ("nginx", "client") in has and ("nginx", "server") not in has and ("chrome", "server") in has and ("chrome", "client") not in has
+assert t["commit"] == "0123456789abcdef0123456789abcdef01234567" and t["images"]["nginx"].count("@sha256:") == 1' "$tmp/t.json"
+cp "$tmp/t.json" "$tmp/base.json"
+check "scope all has the usual six too"                          0 "$ALL green, 0 red, .* 0 MISSING" -- mr --scope all --in "$tmp/all" --json "$tmp/t.json" --markdown "$tmp/t.md"
+check "scope all without the usual jobs: MISSING"                1 "MISSING: native msquic, kuicksilver as client" -- mr --scope all --in "$tmp/wide" --json "$tmp/t.json" --markdown "$tmp/t.md"
+
+# red cells and their repeats: nothing turns a red verdict green
+fresh; set_ transfer '"failed"'
+for i in 1 2 3; do put "$A/aioquic-client-repeat$i-transfer.json" aioquic kuicksilver transfer '"succeeded"'; done
+check "red once, green three times: informs, exit 0"             0 "$W1 green, 0 red, 1 flaky" -- table
+check "  shown as 1/4 red, never as green"                       0 "status flaky" -- cell aioquic client transfer "1/4 red"
+for i in 1 2 3; do put "$A/aioquic-client-repeat$i-transfer.json" aioquic kuicksilver transfer '"failed"'; done
+check "red four times"                                           0 "$W1 green, 1 red, 0 flaky" -- table
+check "  shown as 4/4 red"                                       0 "status red" -- cell aioquic client transfer "4/4 red"
+rm "$tmp/in/$A/aioquic-client-repeat3-transfer.json"
+check "a repeat that left no file is said"                       0 "1 red" -- table
+check "  as lost"                                                0 "status red" -- cell aioquic client transfer "3/3 red (1 lost)"
+put "$A/aioquic-client-repeat3-transfer.json" aioquic kuicksilver transfer null; table > /dev/null
+check "a repeat without a verdict is lost, not green"            0 "status red" -- cell aioquic client transfer "3/3 red (1 lost)"
+fresh; mkdir -p "$tmp/in/interop-cells-jvm-aioquic-a2/20270102-000000"; cp "$tmp/in/$A/aioquic-client.json" "$tmp/in/interop-cells-jvm-aioquic-a2/20270102-000000/"
+set_ transfer '"failed"'; for i in 1 2 3; do put "$A/aioquic-client-repeat$i-transfer.json" aioquic kuicksilver transfer '"failed"'; done; table > /dev/null
+check "a job started again and green hides no red of the first"  0 "status flaky" -- cell aioquic client transfer "4/5 red"
+fresh; set_ v2 '"unsupported"'
+check "unsupported is neither green nor red"                     0 "$W1 green, 0 red, 0 flaky, 1 unsupported" -- table
+check "  shown as ?"                                             0 "status unsupported" -- cell aioquic client v2 "?"
+
+# MISSING
+fresh; rm -r "$tmp/in/interop-cells-native-kwik-a1"
+check "a job without results fails the run"                      1 "MISSING: native kwik, kuicksilver as server" -- table
+check "  its cells are MISSING"                                  0 "status MISSING" -- cell kwik client handshake MISSING native
+check "  the Markdown names the job"                             0 "" -- grep -q 'MISSING.*`native kwik, kuicksilver as client`' "$tmp/t.md"
+fresh; rm "$tmp/in/$A/aioquic-server.json"
+check "one role without results fails the run"                   1 "^MISSING: jvm aioquic, kuicksilver as server$" -- table
+fresh; set_ http3 null
+check "one cell without a verdict fails the run"                 1 "^MISSING: aioquic->kuicksilver:http3$" -- table
+check "  and is named"                                           0 "" -- grep -q '`aioquic->kuicksilver:http3`' "$tmp/t.md"
+rm -rf "$tmp/in"; mkdir "$tmp/in"
+check "no artifact at all: every cell MISSING, a table all the same" 1 " 0 green, .* $W MISSING" -- table
+check "  written"                                                0 "" -- grep -q "$W MISSING of $W cells" "$tmp/t.md"
+
+# a peer the runner refused: no verdict, told from MISSING by the runner's log; our own refusal is no excuse
+fresh; python3 -I - "$tmp/in/$A/aioquic-client.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for c in d["results"][0]: c["result"] = None
+json.dump(d, open(sys.argv[1], "w"))
+PY
+check "no verdicts and no reason: MISSING"                       1 "$K MISSING" -- table
+printf '\033[31maioquic server not compliant.\033[0m\nNot compliant, skipping\n' > "$tmp/in/$A/aioquic-client.runner.log"
+check "the peer's image refused by the runner: informs"          0 "$K not compliant, 0 MISSING" -- table
+check "  shown so"                                               0 "status not compliant" -- cell aioquic client handshake "not compliant"
+printf 'kuicksilver client not compliant.\n' > "$tmp/in/$A/aioquic-client.runner.log"
+check "our own image refused: MISSING"                           1 "$K MISSING" -- table
+
+# results are data: a file that is anything else is refused, its cells are MISSING, and nothing of it reaches the table
+refuse() {   # name reason: the planted aioquic-client.json is refused
+  check "$1" 1 "$K MISSING; 1 refused" -- table
+  check "  with the reason" 0 "" -- grep -q "$2" "$tmp/t.md"
+}
+fresh; echo '{"servers":' > "$tmp/in/$A/aioquic-client.json"; refuse "a result file cut off" "aioquic-client.json': "
+fresh; echo '[]' > "$tmp/in/$A/aioquic-client.json"; refuse "a result file of another shape" "no object"
+fresh; put "$A/aioquic-client.json" aioquic kuicksilver '<img src=x>|' '"succeeded"'; refuse "a case name with markup" "a cell without a case name"
+check "  no markup in the table" 1 "" -- grep -q "<img" "$tmp/t.md"
+fresh; put "$A/aioquic-client.json" aioquic kuicksilver handshake '"green"'; refuse "a verdict the runner does not have" "known verdict"
+fresh; put "$A/aioquic-client.json" neqo kuicksilver handshake '"succeeded"'; refuse "another pair than the file name's" "not the file name's"
+fresh; put "$A/aioquic-client.json" quic-go aioquic handshake '"succeeded"'; refuse "a pair without us" "not the file name's"
+fresh; python3 -I -c 'import sys; open(sys.argv[1], "w").write("[" * 100000)' "$tmp/in/$A/aioquic-client.json"; refuse "a file nested without end" "RecursionError"
+fresh; python3 -I -c 'import sys; open(sys.argv[1], "w").write(" " * (5 << 20))' "$tmp/in/$A/aioquic-client.json"; refuse "a file larger than a result" "larger than a result file"
+fresh; mv "$tmp/in/$A/aioquic-client.json" "$tmp/elsewhere.json"; ln -s "$tmp/elsewhere.json" "$tmp/in/$A/aioquic-client.json"; refuse "a link" "a link"
+fresh; put "$A/aioquic-client-repeat1-retry.json" aioquic kuicksilver transfer '"succeeded"'
+check "a repeat of another case than its name's is refused"      0 "$W green, .* 1 refused" -- table
+fresh; put "$A/aioquic-client-repeat1-goodput.json" aioquic kuicksilver goodput '"succeeded"'
+check "a cell the scope does not expect is listed, not counted"  0 "$W green, .* 1 refused" -- table
+
+# the environment's reasons
+fresh; set_ rebind-port '"failed"'; printf 'aioquic_kuicksilver rebind-port the close | <b>raced</b> the rebind\nneqo_kuicksilver retry no such pair\n' > "$tmp/in/$A/aioquic-client.environment.txt"; table > /dev/null
+check "a verdict that rests on the environment is told, still red" 0 "status red" -- cell aioquic client rebind-port "1/1 red (3 lost)"
+check "  with the reason, without its markup"                    0 "" -- grep -qF -- "- \`aioquic->kuicksilver:rebind-port\` (1/1 red (3 lost)): 1 of its verdicts: the close ' 'b'raced'/b' the rebind" "$tmp/t.md"
+check "  a line of another pair is not taken"                    1 "" -- grep -q "no such pair" "$tmp/t.md"
+
+# the baseline
+fresh; set_ transfer '"failed"'; put "$A/aioquic-client-repeat1-transfer.json" aioquic kuicksilver transfer '"succeeded"'
+check "a cell worse than the baseline is named, exit 0"          0 "baseline: 1 worse" -- table --baseline "$tmp/base.json"
+check "  with both states"                                       0 "" -- grep -qF -- '- `aioquic->kuicksilver:transfer`: green → 1/2 red (2 lost)' "$tmp/t.md"
+cp "$tmp/t.json" "$tmp/worse.json"; fresh
+check "a cell better than the baseline"                          0 "baseline: 0 worse" -- table --baseline "$tmp/worse.json"
+check "  is named"                                               0 "" -- grep -qF -- '- `aioquic->kuicksilver:transfer`: 1/2 red (2 lost) → ✓' "$tmp/t.md"
+check "no change: only counts"                                   0 "" -- bash -c 'python3 -I "$1" --scope wide --in "$2" --json "$3" --markdown "$4" --baseline "$5" > /dev/null && grep -q "^$6 cells as before, 0 not in the baseline, 0 of" "$4" && ! grep -q "^Worse" "$4"' _ "$here/merge-results.py" "$tmp/in" "$tmp/t.json" "$tmp/t.md" "$tmp/base.json" "$W"
+for f in none.json "$A/aioquic-client.json"; do
+  check "a baseline that is no table fails: $(basename "$f")"    1 "$W green.*baseline: " -- table --baseline "$tmp/in/$f"
+  check "  the table is written, and says so"                    0 "" -- grep -q "The baseline cannot be used" "$tmp/t.md"
+done
+sed 's/"status": "green"/"status": "<b>"/' "$tmp/base.json" > "$tmp/bad.json"
+check "a baseline with an unknown status fails"                  1 "a cell of it is malformed" -- table --baseline "$tmp/bad.json"
+
+# the workflow's input
+check "baseline kind: empty"                 0 "^none$" -- mr --baseline-kind ""
+check "baseline kind: digits"                0 "^run 40571281407$" -- mr --baseline-kind 40571281407
+check "baseline kind: a file of the tree"    0 "^file tools/interop/required.json$" -- mr --baseline-kind tools/interop/required.json
+for v in ../../etc/passwd /etc/passwd 'tools/../README.md' 'no/such.json' $'1\nrun=2' '$(id)' '-x'; do
+  check "baseline kind: refused: ${v//$'\n'/ }" 2 "neither a run id nor a file" -- mr --baseline-kind "$v"
+done
+fresh; set_ transfer '"failed"'; set_ v2 '"unsupported"'
+check "--red-cases names the red cells only" 0 "" -- bash -c '[ "$(python3 -I "$1" --red-cases "$2")" = transfer ]' _ "$here/merge-results.py" "$tmp/in/$A/aioquic-client.json"
+
+[ $fails -eq 0 ] && echo "all merge-results cases passed" || { echo "$fails case(s) failed"; exit 1; }

@@ -569,7 +569,8 @@ builds in Docker; `linux` (x64 and arm64: C tests, `libksl.so`, JVM suites, syst
 Windows runner); `windows-jvm` (JVM suites on Windows against the mingw-w64 dll); `windows-loops-bench` (by hand only, with `only=windows-loops-bench`: `MultiLoopBenchmark` on Windows, not a gate); `openssl-next` (weekly, or by hand with `only=openssl-next`: the newest OpenSSL 4.x built on linux-x64 and macos-arm64 with the C tests and a JVM smoke test; `continue-on-error`, never required, no artifact); `apple` (ABI dumps, ASan C tests, JVM suites, the Intel-Mac library, the double build) and `apple-native` (`macosArm64`
 and `iosSimulatorArm64` suites, `iosArm64` compiled, the release `Kuicksilver.xcframework` built); `android` (API 24 and 35 emulators); `jdk-compat`
 (tests on JDK 17 and 25); `jvm-jar` and `consumer-smoke` (the jar with all five JNI libraries, a sample and the Compose demo's Android app built
-from a local publication); and, weekly or on request, the QUIC Interop Runner against the six peers. Nothing in it publishes,
+from a local publication); and, weekly or on request, the QUIC Interop Runner against the six peers, and by hand against its other implementations
+([the wide interop run](#the-wide-interop-run)). Nothing in it publishes,
 signs or reads a secret, and pull requests from forks run with read-only rights; a maintainer approves the workflow
 runs of every pull request from an outside contributor before they start (repository setting).
 
@@ -609,6 +610,36 @@ change lands; the hosted results are read, not enforced. The other workflows:
 - [`triage.yml`](../.github/workflows/triage.yml): labels every new issue `triage`, so one opened through the API or by
   a tool, which skips the issue forms (they set the label themselves), is not left unlabelled ([CONTRIBUTING.md,
   Reporting bugs](../CONTRIBUTING.md#reporting-bugs)); no action and no checkout, a token that may write issues only;
+
+### The wide interop run
+
+The weekly run and the gate test six peers, whose required cells must be green. Before a release the runner's other
+implementations are tried too, by hand: aioquic, neqo, kwik, lsquic, mvfst, s2n-quic, xquic, go-x-net, rama, nginx and
+haproxy (servers only) and Chrome (a client only), with both images of ours, a job per image and peer.
+
+```bash
+gh workflow run build.yml --ref <branch> -f interop_scope=wide -f only=linux,interop-images,interop-wide
+gh workflow run build.yml --ref <branch> -f interop_scope=all -f only=linux,interop-images,interop,interop-wide
+gh workflow run build.yml --ref <branch> -f interop=true        # interop_scope=usual: the six peers, as every week
+```
+
+- `wide` runs the other peers (24 jobs), `all` those and the six (36). GitHub starts as many at once as the account's
+  plan allows (20 on the Free plan) and queues the rest. `only` leaves out the jobs the interop run does not need.
+- The peers, their roles and their images by digest are in
+  [`tools/interop/wide-peers.json`](../tools/interop/wide-peers.json);
+  `python3 -I tools/interop/wide-peers.py refresh [peer...]` moves the digests to what the tags name now, and its `check`
+  is one of the lint gates. The six usual peers are run by the tag the runner lists, not by digest.
+- The cases are the usual ones and `connectionmigration`. A red cell is run three times more and shown as `1/4 red`; no
+  repeat replaces a verdict, so a cell that was red once is never green.
+- The `interop-table` job always runs last and merges every cell, as server and as client, into one table: in the job
+  summary and in the artifact `interop-table-a<attempt>`, as Markdown and as JSON
+  ([`tools/interop/merge-results.py`](../tools/interop/merge-results.py)). A role a peer lacks is `n/a`. A red cell only
+  informs; a cell nobody left a verdict for is `MISSING` and fails the job. In scope `all` the `interop` jobs still
+  fail on a red required cell.
+- `-f interop_baseline=<run id>` compares with the table of an earlier run, `-f interop_baseline=<path>` with a table
+  (JSON) in the repository; cells that got worse are listed and fail nothing.
+
+On a local host with Docker: `bash tools/interop/run-local.sh --wide --repeat-red 3 -t handshake,transfer neqo`.
 
 ## 7. Before a release: soak, fuzzing, benchmarks
 

@@ -14,6 +14,8 @@
 #                                                        ├─ linux-native: -kn OpenSSL, test.kexe x64 + arm64, mingw test.exe + ksl_test.exe ── windows
 #                                                        ├─ apple (macOS arm64): ABI dumps, ASan C tests, JVM + macosArm64 suites, Intel-Mac dylib, repro
 #                                                        └─ interop-images ── interop (weekly / dispatch): JVM and native image × 6 peers
+#                                                                           └─ interop-wide ── interop-table (dispatch with interop_scope wide or all):
+#                                                                              the runner's 12 other implementations, and one table of all cells
 #   openssl-docker ── windows-jvm (windows-2025): the JVM suites against the mingw-w64 JNI dll
 #   openssl-docker ── windows-loops-bench (windows-2025, dispatch with only=windows-loops-bench): MultiLoopBenchmark, not a gate
 #   openssl-docker + linux + apple ── jvm-jar: the kuicksilver-native jar with all five JNI libraries ── consumer-smoke (mavenLocal)
@@ -44,6 +46,15 @@ on:
         description: also run the QUIC Interop Runner matrix (hours)
         type: boolean
         default: false
+      interop_scope:
+        description: "peers of the QUIC Interop Runner matrix: usual (the six, with interop=true), wide (the runner's other implementations; needs no interop=true), all (both); wide and all merge every cell into one table (docs/process.md)"
+        type: choice
+        options: [usual, wide, all]
+        default: usual
+      interop_baseline:
+        description: with interop_scope wide or all, the table to compare with, a run id of this workflow or the path of a table (JSON) in the repository; empty compares with none
+        type: string
+        default: ''
 permissions: {}
 concurrency:
   # A newer push to a pull request cancels its older run: the workflow publishes nothing. A push to main or release/**
@@ -1203,7 +1214,7 @@ jobs:
   interop-images:
     # Both interop endpoint images: JVM (kuicksilver-interop:local, with the manylinux libksl.so from the linux job)
     # and Kotlin/Native (kuicksilver-interop-native:local), built once and handed to the per-peer jobs.
-    if: ${{ !cancelled() && needs.openssl-docker.result == 'success' && needs.linux.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.interop)) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',interop-images,')) }}
+    if: ${{ !cancelled() && needs.openssl-docker.result == 'success' && needs.linux.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.interop || inputs.interop_scope != 'usual'))) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',interop-images,')) }}
     needs: [openssl-docker, linux, gradle-deps]
     runs-on: ubuntu-24.04
     permissions: { contents: read }
@@ -1229,7 +1240,7 @@ jobs:
         with: { name: interop-images, path: interop-images.tar.gz, if-no-files-found: error, retention-days: 3, compression-level: 0 }
 
   interop:
-    if: ${{ !cancelled() && needs.interop-images.result == 'success' && (inputs.only == '' || contains(format(',{0},', inputs.only), ',interop,')) }}
+    if: ${{ !cancelled() && needs.interop-images.result == 'success' && inputs.interop_scope != 'wide' && (inputs.only == '' || contains(format(',{0},', inputs.only), ',interop,')) }}
     # The QUIC Interop Runner (pinned in tools/interop/runner.lock) with kuicksilver as server and as client against each peer;
     # --check-required fails on any cell of tools/interop/required.json in this run's scope (its image, peer and cases).
     needs: interop-images
@@ -1274,6 +1285,16 @@ jobs:
           name: 'interop-${{ matrix.image }}-${{ matrix.peer }}'
           path: build/interop/2*
           retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # scope all: the verdicts alone, for the interop-table job
+        if: ${{ !cancelled() && inputs.interop_scope == 'all' }}
+        with:
+          name: 'interop-cells-${{ matrix.image }}-${{ matrix.peer }}-a${{ github.run_attempt }}'
+          path: |
+            build/interop/2*/*.json
+            build/interop/2*/*.runner.log
+          if-no-files-found: warn
+          retention-days: 14
       - name: 'verify: results for the documentation site (tools/docs/verify.py)'
         if: '!cancelled()'
         # each cell keeps its log directory inside the interop-<image>-<peer> artifact and, when it failed, the end of
@@ -1297,6 +1318,113 @@ jobs:
           # its results stay out of the uploaded build/interop/2* (they are not this job's verdict), and no ENVIRONMENT reruns
           KSL_INTEROP_DEBUG=1 KSL_INTEROP_ENV_RERUNS=0 bash tools/interop/run-local.sh --out build/interop-debug/handshake \
             --image "$IMAGE" -t handshake "$PEER" 2>&1 | tail -300 || true
+
+  interop-wide:
+    # The runner's other implementations (tools/interop/wide-peers.json: images by digest, roles), by hand only. The cells
+    # inform: a red one is run again three times and fails nothing (run-local.sh --wide); the job fails when a role left no
+    # verdict, and the interop-table job then shows its cells as MISSING.
+    if: ${{ !cancelled() && needs.interop-images.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.interop_scope != 'usual' && (inputs.only == '' || contains(format(',{0},', inputs.only), ',interop-wide,')) }}
+    needs: interop-images
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [jvm, native]
+        peer: [aioquic, neqo, kwik, lsquic, mvfst, s2n-quic, xquic, go-x-net, rama, nginx, haproxy, chrome]   # = KSL_INTEROP_WIDE_PEERS (tools/interop/wide-peers.py check)
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: interop-images }
+      - name: Docker Engine from Docker's repository   # as the interop job
+        run: bash tools/ci/interop-host.sh docker
+      - name: Load images
+        run: gunzip -c interop-images.tar.gz | docker load && rm interop-images.tar.gz
+      - name: Runner prerequisites
+        run: |
+          bash tools/ci/interop-host.sh tshark
+          sudo modprobe ip6table_filter   # the simulator's IPv6 network
+      - name: 'interop: ${{ matrix.image }} image vs ${{ matrix.peer }}, informing'
+        timeout-minutes: 300   # below the job's, so the uploads below still run: the roles that ended keep their verdicts
+        env:
+          IMAGE: ${{ matrix.image }}
+          PEER: ${{ matrix.peer }}
+        run: |
+          . tools/ci/matrix.sh
+          cases=$KSL_INTEROP_WIDE_CASES; [ "$IMAGE" != native ] || cases=$KSL_INTEROP_WIDE_NATIVE_CASES
+          bash tools/interop/run-local.sh --wide --repeat-red "$KSL_INTEROP_WIDE_REPEATS" --image "$IMAGE" -t "$cases" "$PEER"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # the verdicts alone, for the interop-table job; each attempt of a job started again keeps its own, and the table counts both
+        if: always()
+        with:
+          name: 'interop-cells-${{ matrix.image }}-${{ matrix.peer }}-a${{ github.run_attempt }}'
+          path: |
+            build/interop/2*/*.json
+            build/interop/2*/*.runner.log
+            build/interop/2*/*.environment.txt
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: 'interop-wide-${{ matrix.image }}-${{ matrix.peer }}-a${{ github.run_attempt }}'
+          path: build/interop/2*
+          if-no-files-found: warn
+          retention-days: 14
+
+  interop-table:
+    # Every cell of the wide or all scope in one table (tools/interop/merge-results.py), whatever became of the jobs before it:
+    # a cell nobody left a verdict for is MISSING, the one thing that fails this job; a red cell does not. The results come
+    # from other people's images and are read as data.
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.interop_scope != 'usual' && (inputs.only == '' || contains(format(',{0},', inputs.only), ',interop-wide,')) }}
+    needs: [interop-images, interop, interop-wide]
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, actions: read }   # actions: read for the table of an earlier run (interop_baseline)
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true   # nothing downloaded: every cell is MISSING, and the table says so
+        with: { pattern: 'interop-cells-*', path: '${{ runner.temp }}/interop-cells' }
+      - id: baseline
+        name: 'interop-table: what the baseline is'
+        continue-on-error: true   # the table is written without it; the last step fails then
+        env:
+          BASELINE: ${{ inputs.interop_baseline }}
+        run: |
+          kind=$(python3 -I tools/interop/merge-results.py --baseline-kind "$BASELINE")
+          case "$kind" in run\ *) echo "run=${kind#run }" >> "$GITHUB_OUTPUT" ;; file\ *) echo "file=${kind#file }" >> "$GITHUB_OUTPUT" ;; esac
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.baseline.outputs.run != ''
+        continue-on-error: true   # as above
+        with:
+          pattern: 'interop-table-a*'
+          path: '${{ runner.temp }}/interop-baseline'
+          run-id: ${{ steps.baseline.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: 'interop-table: one table of every cell'
+        env:
+          SCOPE: ${{ inputs.interop_scope }}
+          BASELINE: ${{ inputs.interop_baseline }}
+          BASELINE_FILE: ${{ steps.baseline.outputs.file }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/interop-cells" "$RUNNER_TEMP/interop-baseline" "$RUNNER_TEMP/interop-table"
+          # an earlier run's table: that of its last attempt
+          [ -z "$BASELINE" ] || [ -n "$BASELINE_FILE" ] \
+            || BASELINE_FILE=$(find "$RUNNER_TEMP/interop-baseline" -type f -name interop-table.json | sort -V | tail -1)
+          [ -z "$BASELINE" ] || [ -n "$BASELINE_FILE" ] || BASELINE_FILE=$RUNNER_TEMP/interop-baseline/none
+          rc=0
+          python3 -I tools/interop/merge-results.py --scope "$SCOPE" --in "$RUNNER_TEMP/interop-cells" \
+            --json "$RUNNER_TEMP/interop-table/interop-table.json" --markdown "$RUNNER_TEMP/interop-table/interop-table.md" \
+            ${BASELINE_FILE:+--baseline "$BASELINE_FILE"} || rc=$?
+          cat "$RUNNER_TEMP/interop-table/interop-table.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: 'interop-table-a${{ github.run_attempt }}', path: '${{ runner.temp }}/interop-table', if-no-files-found: error, retention-days: 90 }
 
   openssl-next:
     # Readiness for the next OpenSSL 4.x, never a gate: the release of gradle/openssl-next.toml (version, tarball SHA-256, signing
