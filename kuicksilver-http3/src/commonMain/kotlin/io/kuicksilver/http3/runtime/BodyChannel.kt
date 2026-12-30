@@ -43,8 +43,8 @@ internal class BodyChannel : ByteReadChannel {
     /** [queue]'s size, readable without the lock. */
     @Volatile private var queued = 0L
 
-    /** The bytes put so far; grows after [queued] did, so whoever reads it first finds them in [queue], in [taken] or read. */
-    @Volatile private var arrived = 0L
+    /** The bytes put so far; under [lock], with the [queue] they went to. */
+    private var arrived = 0L
 
     /** The reader's own: what it took from [queue]. */
     private val taken = Buffer()
@@ -87,8 +87,16 @@ internal class BodyChannel : ByteReadChannel {
      * The reader has all of the content: read to the end, or to the [length] it was announced with (0: it has none), whether or
      * not that end has come.
      */
-    fun isReadWhole(length: Long?): Boolean =
-        failure == null && (end.isClosedForWrite || (length != null && arrived >= length)) && queued == 0L && taken.exhausted()
+    fun isReadWhole(length: Long?): Boolean {
+        val came = end.isClosedForWrite || (length != null && lock.withLock { arrived >= length })
+        return failure == null && came && queued == 0L && taken.exhausted()
+    }
+
+    /**
+     * The reader had all of the content ([isReadWhole]) when it cancelled the body: the pump goes on to the message's end, which
+     * a stop of the stream would cut off. Set before [cancel], for good.
+     */
+    @Volatile var readerDone = false
 
     /** Pump: adds the first [n] bytes of [bytes]; throws [BodyAbandoned] once the body was cancelled. */
     fun put(
@@ -101,8 +109,8 @@ internal class BodyChannel : ByteReadChannel {
         lock.withLock {
             chunk.transferTo(queue)
             queued = queue.size
+            arrived += n
         }
-        arrived += n
         if (end.isClosedForWrite) drop() // cancelled meanwhile: nobody takes the chunk
         filled.trySend(Unit)
     }
@@ -110,7 +118,7 @@ internal class BodyChannel : ByteReadChannel {
     /** Pump: whether it may go on to the next chunk; throws [BodyAbandoned] once the body was cancelled. */
     fun hasRoom(): Boolean {
         checkOpen()
-        return queued < LIMIT
+        return readerDone || queued < LIMIT
     }
 
     /** Pump: the message is complete; what was put is still read. No effect after [cancel]. */
@@ -138,7 +146,7 @@ internal class BodyChannel : ByteReadChannel {
     }
 
     private fun checkOpen() {
-        if (isClosedForWrite) throw BodyAbandoned(failure)
+        if (isClosedForWrite && !readerDone) throw BodyAbandoned(failure)
     }
 
     private fun take() {

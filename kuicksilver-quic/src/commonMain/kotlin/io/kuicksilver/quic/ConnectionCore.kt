@@ -652,6 +652,9 @@ public class ConnectionCore internal constructor(
     /** [StreamManager.sentAll] of [id]. */
     internal fun streamSentAll(id: Long): Boolean = streams.sentAll(id)
 
+    /** [StreamManager.sendAcknowledged] of [id]. */
+    internal fun streamSendAcknowledged(id: Long): Boolean = streams.sendAcknowledged(id)
+
     /** [StreamManager.finHandedOver] of [id]. */
     internal fun streamFinHandedOver(id: Long): Boolean = streams.finHandedOver(id)
 

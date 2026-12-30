@@ -299,21 +299,25 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/3 client: the end of a call no longer cuts off an upload the server answered early. A server may answer before it has
   read the whole request, and the client sent RESET_STREAM with `H3_REQUEST_CANCELLED` at the end of the call as long as the
   request's last packet was not acknowledged, so the server could lose the rest. When a call ends with its whole response in
-  hand (the body read to its end or its `Content-Length`; no content, as for HEAD, 204 and 304; or a call that then failed of
-  itself, as `expectSuccess` fails it), a request that was handed to the connection whole is now sent to its end and closed
-  normally. It is reset only when nothing of it moves for `pool { idleTimeout }`, at most 5 minutes and at least eight probe
-  timeouts. Still reset, as before: a request of which a part is not handed over when the call ends, because its body is
-  still being produced or because it waits for the server's flow control or for room in the send buffer (a body in memory
-  too); and one whose call was cancelled, left the response's body unread, or failed before the response had come whole. On
-  the raw API `Http3Response.cancel()` sends nothing once the response's end was reached and all of the request has left.
+  hand (the body read to its end or its `Content-Length`; no content, as for HEAD, 204 and 304; or a response that came whole,
+  read or not), a request that was handed to the connection whole is now sent to its end and closed normally, also when the
+  call failed or was cancelled. It is reset only when nothing of it moves for `pool { idleTimeout }`, at most 5 minutes and at
+  least eight probe timeouts. A server that has the whole request and does not end its response is stopped after 1 s (or eight
+  probe timeouts, when longer). Still reset, as before: a request of which a part is not handed over when the call ends,
+  because its body is still being produced or because it waits for the server's flow control or for room in the send buffer (a
+  body in memory too); and one whose call ended with content of the response unread and the response not whole. On the raw API
+  `Http3Response.cancel()` sends nothing once the response's end was reached and all of the request has left.
 - HTTP/3 client: a connection the client closes of its own accord (idle, past `maxConnectionLifetime`,
-  `closeHttp3Connections()`, or after the server's GOAWAY) stays open while the server still acknowledges the rest of such an
-  upload, at most 5 minutes, and closes after 1 s (or eight probe timeouts, when longer) without an acknowledgement. After a
-  GOAWAY it was closed as soon as the last call ended, else 1 s after the close began, and a lost packet with the end of an
-  upload was never sent again. `HttpClient.close()` waits 1 s for it in all, as before.
-- HTTP/2 client: a call answered without content (HEAD, 204, 304) whose END_STREAM the server sends in a frame of its own no
-  longer ends with RST_STREAM when its request was handed over whole: that dropped the request's DATA still queued. The
-  stream ends with the server's END_STREAM, or is reset when nothing moves for `pool { idleTimeout }` (3 s to 5 minutes).
+  `closeHttp3Connections()`, or after the server's GOAWAY) stays open while the server still acknowledges the data of such an
+  upload, at most 5 minutes, and closes after 1 s (or eight probe timeouts, when longer) in which it acknowledged no stream
+  data or datagram. After a GOAWAY it was closed as soon as the last call ended, else 1 s after the close began, and a lost
+  packet with the end of an upload was never sent again. `HttpClient.close()` waits 1 s in all, as before, now also for the
+  connections it was already closing, which it cut off at once.
+- HTTP/2 client: a call whose response is complete but for an END_STREAM that the server sends in a frame of its own (a body
+  read to its `Content-Length`, or no content, as for HEAD, 204 and 304) no longer ends with RST_STREAM when its request was
+  handed over whole: that dropped the request's DATA still queued. The stream ends with the server's END_STREAM, or is reset
+  1 s after the request was written, or when a request still being written does not move for `pool { idleTimeout }` (3 s to 5
+  minutes). `HttpClient.close()` waits 1 s for such a stream also on a connection past its lifetime, which it cut off at once.
 - HTTP/3 server: a response whose end had just been handed to the connection when its handler was cancelled is complete. It was
   reset and counted as abandoned, and a client that had not received its last packet lost the response.
 - Testing (`kuicksilver-testing`, not published): a `MemoryNetwork` socket on `0.0.0.0` or `::` behaves as a real one. It takes

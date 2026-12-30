@@ -330,8 +330,15 @@ public class H2ClientStream internal constructor(
     /** Milliseconds from [at], a [sendMovedAt], to now. */
     public fun millisSince(at: Long): Long = (rt.clock() - at) / 1_000_000
 
-    /** The request is queued to its END_STREAM, and the stream waits for the server's only; false once it failed. */
-    public val onlyServerEndLeft: Boolean get() = rt.lock.withLock { s.localEnded && !s.remoteEnded && s.failure == null }
+    /**
+     * The exchange is over but for the server's END_STREAM: the request is queued to its own, and the reader has all of the
+     * response's content (it read as much as the content-length says, or there is none). False once the stream failed.
+     */
+    public val onlyServerEndLeft: Boolean
+        get() = s.body.isRead && rt.lock.withLock { s.localEnded && !s.remoteEnded && s.failure == null }
+
+    /** Everything this stream queued was handed to the transport. */
+    public val allWritten: Boolean get() = rt.lock.withLock { !rt.core.hasQueued(s.id) }
 
     /**
      * Suspends until the server ended its side of the stream in order (its END_STREAM, after the content it sent was

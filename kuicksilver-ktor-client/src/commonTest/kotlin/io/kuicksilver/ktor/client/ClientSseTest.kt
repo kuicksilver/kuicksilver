@@ -787,9 +787,12 @@ class ClientSseTest {
             }
         }
 
-    /** A caller that cancels with the whole response in hand still cancels the request (section 4.1.1). */
-    @Test fun h3ACallerThatCancelsWithItsWholeResponseInHandAbandonsBoth() =
-        h3CallEnd("/exact", listOf("stop", "reset")) {
+    /**
+     * Nor one whose caller cancels with the whole response in hand: the response decides, since Ktor's own end of a call whose
+     * reader did not wait for the FIN is a cancellation too.
+     */
+    @Test fun h3ACallerThatCancelsWithItsWholeResponseInHandAbandonsNothing() =
+        h3CallEnd("/exact", emptyList()) {
             coroutineScope {
                 launch {
                     it.execute { r ->

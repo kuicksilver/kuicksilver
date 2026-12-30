@@ -71,7 +71,6 @@ import io.kuicksilver.ktor.client.bodyGoesAgain
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
 import io.kuicksilver.ktor.client.bootTimeMillis
 import io.kuicksilver.ktor.client.budgetCapped
-import io.kuicksilver.ktor.client.cancelledByCaller
 import io.kuicksilver.ktor.client.canonicalHost
 import io.kuicksilver.ktor.client.checkCoalescing
 import io.kuicksilver.ktor.client.coalescingRetired
@@ -1143,7 +1142,7 @@ internal class H3Pool(
     private val idleTimeoutMillis = config.pool.idleTimeout.toMillisOrMax()
 
     /**
-     * How long a request whose call ended in order may stay in the send buffer without moving ([Http3Response.release], which
+     * How long a request whose call is over may stay in the send buffer without moving ([Http3Response.release], which
      * has a floor for it): see [drainStall].
      */
     private val requestDrainStall = config.pool.drainStall()
@@ -1860,13 +1859,15 @@ internal class H3Pool(
      * bound and the close's repeat, about 1.25 s of every engine close there, for acknowledgments that could not come.
      *
      * The bound is a flat one, unlike [goAwayAndClose]'s, however steadily a server takes the rest of an upload whose call is
-     * over: the application waits for this close.
+     * over: the application waits for this close. It covers the connections the pool was closing already, too, in the same
+     * second.
      */
     suspend fun closeOrderly() {
         val open =
             lock.withLock {
                 (connections.values + retired + wtExtras.values.flatten())
                     .mapNotNull { it.deferred.getCompletedOrNull() }
+                    .plus(closing.load())
                     .filter { !it.ended() }
                     .distinct()
             }
@@ -1934,24 +1935,36 @@ internal class H3Pool(
      * the same for the client's own close. The close waits until the server acknowledged the GOAWAY and what a request whose
      * call is over still had to send ([Http3Response.release]), in a coroutine of its own that closes [c] also when it is
      * cancelled. Nobody waits for it, so unlike [closeOrderly] it is bounded by standing still: as long as the server
-     * acknowledges something every [ORDERLY_CLOSE_TIMEOUT] (or eight probe timeouts, when longer; a path that is gone
-     * answers nothing), and [CLOSE_DRAIN_LIMIT] at most. A connection that ended, whose handshake has not completed (nothing on it was processed yet)
-     * or whose socket is gone is closed at once.
+     * acknowledges stream data or datagrams every [ORDERLY_CLOSE_TIMEOUT] (or eight probe timeouts, when longer; a path that
+     * is gone answers nothing), and [CLOSE_DRAIN_LIMIT] at most, or until the client is closed. A connection that ended, whose
+     * handshake has not completed (nothing on it was processed yet) or whose socket is gone is closed at once.
      */
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, kotlinx.coroutines.DelicateCoroutinesApi::class)
     internal fun goAwayAndClose(c: Http3Connection) {
         beforeCloseForTest?.invoke(c)
         if (c.ended() || !c.quic.isHandshakeComplete || c.quic.activeSocketLost()) return c.close()
-        monitorScope.launch(start = CoroutineStart.ATOMIC) {
+        closing.update { it + c }
+        closers.launch(start = CoroutineStart.ATOMIC) {
             try {
                 closingForTest?.invoke(c)
                 withTimeoutOrNull(orderlyCloseTimeoutForTest) { runCatching { c.goAway() } }
                 c.quic.awaitSendsSettled(orderlyCloseTimeoutForTest, CLOSE_DRAIN_LIMIT)
             } finally {
-                c.close()
+                try {
+                    c.close()
+                } finally {
+                    closing.update { it - c }
+                }
             }
         }
     }
+
+    /**
+     * Where [goAwayAndClose] waits, and the connections it waits for: not among the engine's background work, which ends before
+     * [closeOrderly]. That close takes them over within its own bound; [close] ends what is left.
+     */
+    private val closers = CoroutineScope(monitorScope.coroutineContext.minusKey(Job) + kotlinx.coroutines.SupervisorJob())
+    private val closing = kotlin.concurrent.atomics.AtomicReference(emptySet<Http3Connection>())
 
     /** Test hook: [goAwayAndClose] has a connection to close, and sends its GOAWAY once this returns. */
     @kotlin.concurrent.Volatile
@@ -1978,6 +1991,7 @@ internal class H3Pool(
 
     fun close() {
         ownScope.cancel()
+        closers.cancel()
         refusingWebTransport = true
         closed = true
         direct.close()
@@ -4492,19 +4506,19 @@ internal class H3Pool(
         val status = responseStatusOf(response.status, response.receivedStatus)
         val noBody = data.method == HttpMethod.Head || status == HttpStatusCode.NoContent || status == HttpStatusCode.NotModified
         callContext[Job]?.invokeOnCompletion { cause ->
-            // a call that ended with its whole response in hand cancels nothing: its reader has it all, or the call failed of
-            // itself once it had come (`expectSuccess` on an early 413). A body its reader left or cancelled (Ktor completes the
-            // job of such a call in order too, an SSE session's say) is the caller's cancellation, as one of the call is. Read
-            // before the body is cancelled below
+            // the response decides, not the cause: Ktor cancels a call whose reader has every byte and not seen the end as one
+            // that left its body ([CallHeldBody]). A response whose content was read, or that came whole, leaves nothing to
+            // abandon: the server is done answering, and RFC 9114 section 4.1 has the client go on with the request. Read before
+            // the body is cancelled below
             @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
             val came = response.bodyReceived?.let { it.isCompleted && it.getCompletionExceptionOrNull() == null } == true
-            val inOrder = !cancelledByCaller(cause) && (noBody || response.contentRead || (cause != null && came))
+            val whole = response.contentRead || came
             // the call is over: an unread rest of the body is abandoned (STOP_SENDING); a reader still waiting sees why
             // (the request timeout, the caller's exception), not the stream's cancellation (found by the vendored contract)
             if (cause != null) response.body.cancel(keptCause(cause)) // as the HTTP/1.1 body: closed with the call's own cancellation
             // a whole exchange also when its FIN is still on its way: the call's end, next, ends the watch as one that is not
-            if (inOrder) watch?.end(completed = true)
-            if (inOrder) response.release(requestDrainStall) else response.cancel()
+            if (whole) watch?.end(completed = true)
+            if (whole) response.release(requestDrainStall) else response.cancel()
             // the request no longer keeps this response through the abandon it was given (set below)
             data.attributes.remove(AbandonResponseKey)
             events.emit("connectionReleased") { connectionReleased(data, HttpProtocolVersion.HTTP_3_0, kept = !conn.ended()) }
@@ -4528,7 +4542,6 @@ internal class H3Pool(
                         cause = { watch?.stall?.exception(null) },
                     ),
                     callContext,
-                    isRead = { response.contentRead },
                 )
             }
         // the engine may drop this response (an alternative's 421) and send the request again: it is then abandoned at once,

@@ -42,6 +42,9 @@ internal class H2BodyChannel(
     /** Set once: the first failure (the stream's, or a cancel) is the one every read throws. */
     private val failure = AtomicReference<Throwable?>(null)
 
+    /** The reader had all of the content ([isRead]) when it cancelled the body. */
+    @Volatile private var readerDone = false
+
     override val closedCause: Throwable? get() = failure.load()
 
     override val readBuffer: Source get() {
@@ -50,6 +53,12 @@ internal class H2BodyChannel(
     }
 
     override val isClosedForRead: Boolean get() = closedCause == null && eof && buffer.exhausted()
+
+    /**
+     * The reader has all of the content, whether or not the peer's END_STREAM came: it read the body to its end or to its
+     * content-length, or there is none (HEAD, 204, 304). It is not the end: more content, or a reset, still fails the body.
+     */
+    val isRead: Boolean get() = readerDone || (closedCause == null && buffer.exhausted() && s.conn.lock.withLock { s.contentTaken() })
 
     override suspend fun awaitContent(min: Int): Boolean {
         failIfClosed()
@@ -90,7 +99,8 @@ internal class H2BodyChannel(
 
     /**
      * The application gave up the body: every read fails with [cause] from now on. A client's stream is reset with CANCEL
-     * unless the server had already sent all of it (RFC 9113 section 8.1); a server's goes on, its handler may still answer
+     * unless the server had already sent all of it (RFC 9113 section 8.1) or the reader had all of the content and only not
+     * seen the end ([isRead]: nothing is given up); a server's goes on, its handler may still answer
      * (`H2Runtime.cancelRead`). Idempotent and safe from any thread, against a
      * reader in the middle of a read and against content arriving: the first cancel (or the stream's own failure) wins,
      * the others do nothing, and the buffer is never touched here.
@@ -100,8 +110,11 @@ internal class H2BodyChannel(
         // body the reader is just finishing is cancelled, and its complete stream is not reset (cancelRead)
         if (eof && buffer.exhausted()) return
         val c = cause ?: IOException("the body was cancelled")
+        val read = isRead
+        if (read) readerDone = true // before the failure, after which the body tells no more
         if (!failure.compareAndSet(null, c)) return
         s.readable.trySend(Unit) // a reader waiting for content fails now, with c
+        if (read) return
         s.conn.cancelRead(s, c as? CancellationException ?: CancellationException("the body was cancelled", c))
     }
 }

@@ -184,7 +184,7 @@ internal fun H3Session.idleAfterGoAway(): Boolean =
  * use it): close it with H3_NO_ERROR (RFC 9114 section 5.2), which is what lets the server finish its graceful stop
  * without guessing whether our responses were read. A server may have answered before it had the whole request (section
  * 4.1), and after the CONNECTION_CLOSE nothing lost is sent again: the close waits until the server has acknowledged
- * all that was sent, as long as it acknowledges something every [IDLE_CLOSE_SETTLE] (or eight probe timeouts, when longer),
+ * all that was sent, as long as it acknowledges stream data every [IDLE_CLOSE_SETTLE] (or eight probe timeouts, when longer),
  * and [CLOSE_DRAIN_LIMIT] at most.
  */
 internal fun H3Session.closeIfIdleAfterGoAway() {

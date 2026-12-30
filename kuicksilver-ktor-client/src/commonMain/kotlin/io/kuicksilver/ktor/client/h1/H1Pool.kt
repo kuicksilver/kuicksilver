@@ -1515,10 +1515,11 @@ internal class H1Pool(
                                 return@attempt
                             }
                             val c = opened as H2Conn
+                            h2.opened(c)
                             h2Scope.launch {
                                 // its slot comes back once it ended (GOAWAY drained, an error, closed by the pool)
                                 c.client.awaitClosed()
-                                h2.remove(c)
+                                h2.ended(c)
                                 c.close()
                             }
                             // the waiting requests are told only once the connection is in the pool (or refused): told earlier,

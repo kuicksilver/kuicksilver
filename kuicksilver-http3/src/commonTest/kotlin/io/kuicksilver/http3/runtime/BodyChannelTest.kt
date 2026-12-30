@@ -204,4 +204,29 @@ class BodyChannelTest {
             assertTrue(body.closedCause != null, "$reason: the body reads as complete")
         }
     }
+
+    /**
+     * The reader takes the last bytes and cancels between the pump's put and its look for room: the pump goes on to the
+     * message's end, where a refusal would have it stop the stream. A reader that left content unread ends the pump there.
+     */
+    @Test fun negative_aPumpGoesOnBehindAReaderThatHadAllOfTheContent() =
+        h3Test {
+            for (all in listOf(true, false)) {
+                val body = BodyChannel()
+                val length = if (all) 2L else 3L
+                var stops = 0
+                val view = BodyReadChannel(body, isRead = { body.isReadWhole(length) }) { stops++ }
+                body.put(chunk, 2)
+                view.readFully(ByteArray(2))
+                view.cancel(IOException("the call failed"))
+                assertEquals(all, view.readWhole)
+                assertEquals(if (all) 0 else 1, stops)
+                if (all) {
+                    assertTrue(body.hasRoom())
+                    body.put(chunk, 0)
+                } else {
+                    assertFailsWith<BodyAbandoned> { body.hasRoom() }
+                }
+            }
+        }
 }

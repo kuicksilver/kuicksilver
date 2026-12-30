@@ -296,21 +296,64 @@ class RequestFinishedTest {
             assertLeftAlone(x)
         }
 
-    /** That FIN is waited for within the bound: a server that never sends it is stopped, and the request, sent whole, is not reset. */
-    @Test fun aServerThatNeverEndsItsResponseIsStoppedAtTheBound() =
+    /**
+     * That FIN is waited for a second once the server has acknowledged all of the request, however long the request's own
+     * bound is: the stream counts against the server's limit meanwhile. The server is stopped, the request not reset.
+     */
+    @Test fun aServerThatNeverEndsItsResponseIsStoppedASecondAfterTheRequestIsDone() {
+        for (head in listOf(listOf(":status" to "204"), listOf(":status" to "200", "content-length" to "2"))) {
+            exchange { x ->
+                val body = ByteChannel()
+                val (response, st) = answeredWithoutFin(x, body, head, if (head.size > 1) OK else ByteArray(0))
+                if (head.size > 1) assertContentEquals(OK, response.body.readByteArray(2))
+                body.writeFully(TAIL)
+                body.flushAndClose()
+                assertUploaded(st, TAIL)
+                assertTrue(x.quic.awaitSendsSettled())
+                response.end()
+                pass(1.seconds - PROMPT)
+                assertEquals(emptyList(), x.aborts(), "before the bound")
+                pass(PROMPT * 2)
+                assertEquals(listOf(true to false), x.aborts())
+                response.awaitSettled()
+            }
+        }
+    }
+
+    /** That second runs from the last acknowledgement, not from the call's end: until then the request's own bound holds. */
+    @Test fun negative_theServersEndIsAwaitedWhileTheRequestIsUnacknowledged() =
         exchange { x ->
             val body = ByteChannel()
             val (response, st) = answeredWithoutFin(x, body, listOf(":status" to "204"))
-            body.writeFully(TAIL)
-            body.flushAndClose()
+            x.loseTail(response, body)
+            response.end()
+            pass(2.seconds)
+            assertEquals(emptyList(), x.aborts(), "while the request is on its way")
+            x.lossy = false
             assertUploaded(st, TAIL)
             assertTrue(x.quic.awaitSendsSettled())
-            response.end()
-            pass(STALL - PROMPT)
-            assertEquals(emptyList(), x.aborts(), "before the bound")
-            pass(PROMPT * 2)
+            pass(0.5.seconds)
+            assertEquals(emptyList(), x.aborts(), "right after it arrived")
+            pass(1.seconds)
             assertEquals(listOf(true to false), x.aborts())
-            response.awaitSettled()
+        }
+
+    /** A response that came whole, whose body the failed call cancels unread: nothing is left to abandon, and the upload drains. */
+    @Test fun negative_anUploadDrainsWhenItsWholeResponseIsLeftUnread() =
+        exchange { x ->
+            val body = ByteChannel()
+            val call = async { x.client.request(http3Request("POST", "server.test", "/") { this.body = body }) }
+            val st = x.server.acceptBidi()
+            x.answer(st)
+            val response = call.await() as ResponseImpl
+            response.bodyReceived.await()
+            x.loseTail(response, body)
+            response.body.cancel(IllegalStateException("refused"))
+            assertFalse(response.contentRead)
+            response.end()
+            x.lossy = false
+            assertUploaded(st, TAIL)
+            assertLeftAlone(x)
         }
 
     /**
