@@ -148,9 +148,8 @@ published.
 | D8 `--debug`, before | 190 | 917 | 85 | | 832 to judge |
 | D8 `--debug`, after (2026-12-01) | 191 | 886 | 84 | 15 | 787 |
 
-The "after" rows are as of 2026-12-01. As of 2026-12-30 R8's output has 3 sites in 2 methods, 2 automatic and 1 judged
-`one-class`, D8's release output has none, and `tools/check/art7-loops.debug.lock` lists 975 sites in 207 methods (1704
-call instructions).
+The "after" rows are as of 2026-12-01. As of 2026-12-30 neither R8's nor D8's release output has a site, and
+`tools/check/art7-loops.debug.lock` lists 974 sites in 206 methods (1704 call instructions).
 
 "Before" is the tree this audit started from (`4214a86e1`), scanned by the final check without the app stub; with the
 stub R8 also keeps the listener's calls, which the fixes below take out of the loops.
