@@ -75,6 +75,7 @@ class OrderlyEndTest {
     private suspend fun answeredWithoutEnd(
         answer: ByteArray = frame(HEADERS, END_HEADERS, 1, STATUS_204),
         engine: KuicksilverEngineConfig.() -> Unit = {},
+        before: (KuicksilverEngine) -> Unit = {},
         call: suspend (HttpStatement) -> Unit = { it.execute { r -> assertEquals(HttpStatusCode.NoContent, r.status) } },
         next: suspend (HttpClient, port: Int) -> Unit = { _, _ -> },
         after: suspend (ByteReadChannel, ByteWriteChannel) -> Unit,
@@ -100,6 +101,7 @@ class OrderlyEndTest {
             }
         }) { port ->
             testClient(engine = engine).use { c ->
+                before(c.engine as KuicksilverEngine)
                 call(c.preparePost("https://127.0.0.1:$port/") { setBody("upload") })
                 over.complete(Unit)
                 next(c, port)
@@ -115,6 +117,7 @@ class OrderlyEndTest {
     ) = h3Test {
         answeredWithoutEnd(
             answer,
+            before = { it.h1.h2.serverEndWaitForTest = STRETCHED },
             call = call,
             next = { c, port -> assertEquals("ok", c.get("https://127.0.0.1:$port/").bodyAsText()) },
         ) { input, output ->
@@ -170,6 +173,10 @@ class OrderlyEndTest {
             val closing = CompletableDeferred<Unit>()
             answeredWithoutEnd(
                 engine = { pool { maxConnectionLifetime = 1.milliseconds } },
+                before = {
+                    it.h1.h2.serverEndWaitForTest = STRETCHED
+                    it.h1.orderlyCloseTimeoutForTest = STRETCHED
+                },
                 next = { c, _ ->
                     val h1 = (c.engine as KuicksilverEngine).h1
                     while (h1.h2.connectionsForTest().isNotEmpty()) h1.evictExpired()
@@ -178,7 +185,7 @@ class OrderlyEndTest {
                 },
             ) { input, output ->
                 closing.await()
-                // well inside the second; the close used to cut the connection at once, which ends the input
+                // well inside the close's bound; the close used to cut the connection at once, which ends the input
                 assertNull(withTimeoutOrNull(200.milliseconds) { input.framesUntil(RST_STREAM) }, "the stream is left alone")
                 output.writeFully(frame(DATA, END_STREAM, 1))
                 output.flush()
@@ -284,6 +291,9 @@ class OrderlyEndTest {
 
         /** Far above the second a server's end is awaited, far below `pool { idleTimeout }`. */
         val SOON = 10.seconds
+
+        /** In place of the second a server's end is awaited, where the server does end the stream: a slow host's steps fit in. */
+        val STRETCHED = 60.seconds
 
         // HEADERS and DATA frames with QPACK's static table (RFC 9204 appendix A): ":status: 204" is 64, ":status: 200" 25, and
         // "content-length" the name of 4

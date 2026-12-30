@@ -227,7 +227,8 @@ private fun h2Fields(data: HttpRequestData): List<Pair<String, String>> {
  * timeout covers both as inactivity (a body that keeps moving, or waits only for its turn behind other requests' on a
  * connection that moves, never times out), and each wait of the body for the server's window until the response head
  * came; from then on the response decides, whose reads have the same timeout, as over HTTP/1.1 and HTTP/3. The stream is
- * released when the call ends (its body read or abandoned): an unfinished one is reset with CANCEL.
+ * released when the call ends (its body read or abandoned): one whose response is not all there is reset with CANCEL, one that
+ * lacks only the server's END_STREAM is left open for it a little longer.
  *
  * Throws [H2NotProcessed] when the server provably did not process the request (only after the body could be sent
  * again) and [H2Http11Required] for HTTP_1_1_REQUIRED; any other failure is the call's.
@@ -245,6 +246,8 @@ internal suspend fun h2Exchange(
     // test hook (H2Pool.continueWaitForTest): the wait of an `Expect: 100-continue` body for the answer, in place of
     // CONTINUE_TIMEOUT's
     continueWaitForTest: (suspend (H2ClientStream) -> Unit)? = null,
+    // how long the server's end is awaited once the request is written (H2Pool.serverEndWaitForTest)
+    serverEndWait: Duration = SERVER_END_WAIT,
     // test hook (H2Pool.prefaceWaitForTest): the call's own wait for the server's preface, in place of its budget's end
     prefaceWaitForTest: (suspend () -> Unit)? = null,
     onReleased: (kept: Boolean) -> Unit,
@@ -342,7 +345,7 @@ internal suspend fun h2Exchange(
             if (cause != null) stream.body.cancel(cause)
             GlobalScope.launch(config.ownDispatcher + CoroutineName("kuicksilver-h2-server-end"), CoroutineStart.ATOMIC) {
                 try {
-                    awaitServerEnd(stream, maxOf(config.pool.drainStall(), MIN_DRAIN_STALL), config.time.markNow())
+                    awaitServerEnd(stream, maxOf(config.pool.drainStall(), MIN_DRAIN_STALL), serverEndWait, config.time.markNow())
                 } finally {
                     releaseLogged(events, stream) { release(cause) }
                 }
@@ -517,25 +520,26 @@ internal suspend fun h2Exchange(
 
 /**
  * Returns once the server ended [stream] (or it failed), or nothing of the request has moved for [stall] before that, or for
- * [SERVER_END_WAIT] when all of it is written.
+ * [written] when all of it is written.
  */
 private suspend fun awaitServerEnd(
     stream: H2ClientStream,
     stall: Duration,
+    written: Duration,
     from: TimeMark,
 ) {
     while (true) {
         val moved = stream.sendMovedAt
         val sinceMoved = if (moved == Long.MIN_VALUE) Duration.INFINITE else stream.millisSince(moved).milliseconds
-        val left = (if (stream.allWritten) SERVER_END_WAIT else stall) - minOf(from.elapsedNow(), sinceMoved)
+        val left = (if (stream.allWritten) written else stall) - minOf(from.elapsedNow(), sinceMoved)
         if (left <= Duration.ZERO) return
         // nothing wakes this at the last write: it looks again before the shorter bound from there can have passed
-        if (withTimeoutOrNull(minOf(left, SERVER_END_WAIT)) { stream.awaitServerEnd() } != null) return
+        if (withTimeoutOrNull(minOf(left, written)) { stream.awaitServerEnd() } != null) return
     }
 }
 
 /** How long the server's END_STREAM is awaited once nothing of the request is left to write: a stream of its limit is held. */
-private val SERVER_END_WAIT = 1.seconds
+internal val SERVER_END_WAIT = 1.seconds
 
 /**
  * The least bound of [awaitServerEnd] for a request not all written: TCP's first two retransmissions at its least timeout

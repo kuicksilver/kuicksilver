@@ -21,7 +21,7 @@ import kotlin.coroutines.CoroutineContext
  * the HTTP/1.1 path keep such a call going with the coroutine that produces the body, a child of the call's job; the
  * HTTP/2 and HTTP/3 bodies are filled by their connection, outside the call, so this child job ([hold]) does that instead:
  * the call's job stays completing, its stream open, until the body is done. Cancelling the call cancels [hold] with it,
- * and the stream is reset as before (RST_STREAM CANCEL, STOP_SENDING H3_REQUEST_CANCELLED).
+ * and the stream is reset (RST_STREAM CANCEL, STOP_SENDING H3_REQUEST_CANCELLED) unless the response was all there.
  *
  * The body is closed at its real end only: a server may send more than its `content-length`, or a reset, where the end was
  * due, and a reader that waits for the end must see that (RFC 9114 section 4.1.2, RFC 9113 section 8.1.1). Ktor cancels a call

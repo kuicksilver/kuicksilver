@@ -1941,8 +1941,17 @@ internal class H3Pool(
      */
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class, kotlinx.coroutines.DelicateCoroutinesApi::class)
     internal fun goAwayAndClose(c: Http3Connection) {
-        beforeCloseForTest?.invoke(c)
-        if (c.ended() || !c.quic.isHandshakeComplete || c.quic.activeSocketLost()) return c.close()
+        try {
+            beforeCloseForTest?.invoke(c)
+            if (c.ended() || !c.quic.isHandshakeComplete || c.quic.activeSocketLost()) {
+                c.close()
+                closing.update { it - c }
+                return
+            }
+        } catch (e: Throwable) {
+            closing.update { it - c }
+            throw e
+        }
         closing.update { it + c }
         closers.launch(start = CoroutineStart.ATOMIC) {
             try {
@@ -1965,6 +1974,9 @@ internal class H3Pool(
      */
     private val closers = CoroutineScope(monitorScope.coroutineContext.minusKey(Job) + kotlinx.coroutines.SupervisorJob())
     private val closing = kotlin.concurrent.atomics.AtomicReference(emptySet<Http3Connection>())
+
+    /** Tests: a [closeOrderly] now waits for [c] as one the pool is closing. */
+    internal fun isClosingForTest(c: Http3Connection): Boolean = c in closing.load()
 
     /** Test hook: [goAwayAndClose] has a connection to close, and sends its GOAWAY once this returns. */
     @kotlin.concurrent.Volatile
@@ -3885,6 +3897,7 @@ internal class H3Pool(
                     }
                 }
             }
+            closing.update { it + toClose } // in the same turn: a [closeOrderly] now finds them here or where they were
         }
         val closes = CloseAll()
         for (c in toClose.distinct()) closes.run { goAwayAndClose(c) }

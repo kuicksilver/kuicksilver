@@ -1957,6 +1957,7 @@ internal class H1Pool(
                             config,
                             obtained.coalesced,
                             h2.continueWaitForTest,
+                            h2.serverEndWaitForTest,
                             h2.prefaceWaitForTest,
                             released,
                         )

@@ -316,8 +316,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/2 client: a call whose response is complete but for an END_STREAM that the server sends in a frame of its own (a body
   read to its `Content-Length`, or no content, as for HEAD, 204 and 304) no longer ends with RST_STREAM when its request was
   handed over whole: that dropped the request's DATA still queued. The stream ends with the server's END_STREAM, or is reset
-  1 s after the request was written, or when a request still being written does not move for `pool { idleTimeout }` (3 s to 5
-  minutes). `HttpClient.close()` waits 1 s for such a stream also on a connection past its lifetime, which it cut off at once.
+  1 s after the call ended and the request was written, or when a request still being written does not move for
+  `pool { idleTimeout }` (3 s to 5 minutes). `HttpClient.close()` waits 1 s for such a stream also on a connection past its lifetime, which it cut off at once.
 - HTTP/3 server: a response whose end had just been handed to the connection when its handler was cancelled is complete. It was
   reset and counted as abandoned, and a client that had not received its last packet lost the response.
 - Testing (`kuicksilver-testing`, not published): a `MemoryNetwork` socket on `0.0.0.0` or `::` behaves as a real one. It takes

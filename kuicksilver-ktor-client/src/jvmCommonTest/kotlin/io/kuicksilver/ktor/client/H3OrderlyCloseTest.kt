@@ -239,6 +239,8 @@ class H3OrderlyCloseTest {
         clientClosesBehindThePool { client ->
             val pool = (client.engine as KuicksilverEngine).h3
             pool.clock.aheadForTest = 1.hours.inWholeMilliseconds
+            // a client closed between the two steps would find the connection nowhere, and cut it
+            pool.beforeCloseForTest = { assertTrue(pool.isClosingForTest(it), "forgotten before it is known as closing") }
             pool.evictExpired()
         }
 
