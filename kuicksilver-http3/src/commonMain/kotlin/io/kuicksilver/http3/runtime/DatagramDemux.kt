@@ -43,6 +43,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.SelectBuilder
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.time.Duration
@@ -249,11 +250,17 @@ internal class DatagramDemux(
         }
     }
 
-    /** [trySend] that waits for room. */
+    /**
+     * [trySend] that waits for room instead of dropping: its room is the request stream's own, so it waits for datagrams of
+     * that stream only. [admissible] throws once the stream takes no more; it is asked before each look at the room, also
+     * when a clause of [ends] is selected.
+     */
     suspend fun send(
         streamId: Long,
         payload: ByteArray,
         priority: StreamPriority,
+        ends: SelectBuilder<Unit>.() -> Unit,
+        admissible: () -> Unit,
     ) {
         when (val u = unsupported()) {
             is DatagramSendResult.Unsupported -> {
@@ -264,7 +271,10 @@ internal class DatagramDemux(
         }
         val prefix = VarInt.encode(streamId / 4)
         try {
-            session.quic.sendDatagram(prefix + payload, DatagramPolicy.DropOldest, priority, streamId)
+            session.quic.sendDatagram(prefix + payload, DatagramPolicy.Reject, priority, streamId, ends) {
+                unsupported()?.let { throw QuicException.DatagramUnsupported(it.reason) }
+                admissible()
+            }
         } catch (
             e: QuicException.DatagramTooLarge,
         ) {
@@ -465,13 +475,41 @@ internal class Http3StreamImpl(
     override fun trySendDatagram(payload: ByteArray): DatagramSendResult =
         if (!datagramsAllowed || !sendOpen) DatagramSendResult.Closed else session.datagrams.trySend(st.id, payload, st.priority)
 
-    override suspend fun sendDatagram(payload: ByteArray) {
+    override suspend fun sendDatagram(payload: ByteArray) = sendDatagram(payload, null) {}
+
+    /**
+     * [sendDatagram] on behalf of an [owner] on top of this stream (the Capsule Protocol, a WebTransport session), whose
+     * completion ends the wait as the end of our send side does; [admissible] throws once the owner sends no more.
+     */
+    internal suspend fun sendDatagram(
+        payload: ByteArray,
+        owner: Job?,
+        admissible: () -> Unit,
+    ) {
         check(datagramsAllowed) {
             "stream ${st.id} is a CONNECT whose protocol has no HTTP datagrams (classic CONNECT, websocket): none are sent (RFC 9297 section 2)"
         }
-        check(sendOpen) { "the send side of stream ${st.id} is closed: HTTP datagrams are no longer sent (RFC 9297 section 2.1)" }
-        session.datagrams.send(st.id, payload, st.priority)
+        requireSendOpen()
+        session.datagrams.send(
+            st.id,
+            payload,
+            st.priority,
+            ends = {
+                // completes with the FIN, our reset, the answer to the peer's STOP_SENDING, and the connection's end
+                st.sentFinalSize?.onJoin {}
+                owner?.onJoin {}
+            },
+        ) {
+            admissible()
+            requireSendOpen()
+            // what the wait ended on, whether or not the output shows it yet
+            check(st.sentFinalSize?.isCompleted != true) { sendClosed() }
+        }
     }
+
+    private fun requireSendOpen() = check(sendOpen) { sendClosed() }
+
+    private fun sendClosed() = "the send side of stream ${st.id} is closed: HTTP datagrams are no longer sent (RFC 9297 section 2.1)"
 
     override fun reset(code: Long) {
         resetSent = true

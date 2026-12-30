@@ -703,6 +703,54 @@ class DatagramApiTest {
             }
         }
 
+    /** A sender that waits for room behind a full window ends with the connection's reason, as do those in line behind it. */
+    @Test fun waitingSendersEndWithTheConnection() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    p.net.hold(p.clientIo.localAddress) // nothing is acknowledged: the window fills, then the queue
+                    val ends = List(3) { async { runCatching { while (true) c.sendDatagram(payload(1, 1000), DatagramPolicy.Reject) } } }
+                    awaitStats(
+                        c as ConnectionRuntime,
+                    ) { it.cwnd - it.bytesInFlight < MIN_WINDOW_DATAGRAM && c.datagramsQueuedForTest >= 32 }
+                    c.close()
+                    for (e in ends) assertIs<QuicException.ConnectionLost>(e.await().exceptionOrNull())
+                    s.close()
+                }
+            }
+        }
+
+    /**
+     * [io.kuicksilver.quic.ConnectionStats.datagramsDroppedSend] counts every datagram a dropping call lost on this side, the
+     * ones that never got past the hand-over to the loop included: what was sent is what arrived plus what is counted.
+     */
+    @Test fun everyDroppedDatagramIsCounted() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    // from the loop's own thread, so it takes none meanwhile: the hand-over keeps the newest 32
+                    withContext((c as ConnectionRuntime).loopDispatcherForTest) {
+                        repeat(500) { assertEquals(DatagramSendResult.Sent, c.trySendDatagram(payload(it))) }
+                    }
+                    assertEquals(
+                        (468 until 500).map { it and 0xff },
+                        s.datagrams
+                            .take(32)
+                            .toList()
+                            .map { key(it) },
+                    )
+                    assertEquals(
+                        468,
+                        awaitStats(c) { c.datagramsQueuedForTest == 0 && it.datagramsDroppedSend >= 468 }.datagramsDroppedSend,
+                    )
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
     /** What a connection's send queue keeps for datagram groups is bounded by the datagrams that wait in it. */
     @Test fun negative_endedGroupsLeaveNothingOnTheConnection() =
         runBlocking {

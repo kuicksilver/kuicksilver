@@ -522,7 +522,6 @@ class DatagramSendQueueTest {
     @Test fun negative_datagramQueueCap() {
         val q = DatagramSendQueue(32, 1_048_576)
         fill(q, 1000)
-        assertFalse(q.hasRoom(1000), "1000 offered: Reject callers see no room")
         assertEquals(32, q.count.load(), "the command channel keeps the newest 32 (runtime review I6)")
         assertTrue(q.applyCommands())
         fill(q, 1000)
@@ -548,7 +547,6 @@ class DatagramSendQueueTest {
             "the newest 32 survive",
         )
         assertEquals(0, q.count.load())
-        assertTrue(q.hasRoom(1000))
         assertTrue(q.isEmpty)
         val big = DatagramSendQueue(32, 10_000)
         fill(big, 20, 1000)

@@ -737,7 +737,7 @@ are the endpoint's ([`quicEndpointConfig { }`](#quicendpointconfig--)). Guide: [
 |---|---|---|---|---|---|---|
 | `maxFrameSize` | `Long?` | 65 535 | 0.3.0 | stable | | our `max_datagram_frame_size`, 1..65 535; `null` does not advertise it and refuses DATAGRAM frames (no datagrams; 0.2: `maxDatagramFrameSize = 0`) |
 | `receiveQueue` | `Int` | 128 | 0.3.0 | stable | | received datagrams held for the application, at least 1; a full queue drops the oldest |
-| `sendQueue` | `Int` | 32 | 0.3.0 | stable | | datagrams queued for sending, at least 1 |
+| `sendQueue` | `Int` | 32 | 0.3.0 | stable | | datagrams queued for sending, at least 1; as many again, per HTTP/3 stream or session, for senders that wait instead of dropping |
 | `sendQueueBytes` | `Long` (bytes) | 1 048 576 (1 MiB) | 0.3.0 | stable | | byte ceiling of the same queue; whichever limit is reached first applies the `DatagramPolicy` |
 
 ### `quicConfig { migration { } }`

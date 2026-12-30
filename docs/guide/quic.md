@@ -294,7 +294,7 @@ A socket error inside the endpoint loop ends the endpoint: every connection fail
 `accept()` and `connect()` throw `EndpointClosing`. A send that the socket refuses (a packet filter answering EPERM, an
 unreachable route) only loses that batch of datagrams; loss detection resends what mattered. `close()` closes the socket
 first, waits for a receive that is still inside the socket call, and frees the packet buffers only then. On a closed
-connection `trySendDatagram` throws the connection's `ConnectionLost` instead of answering `QueueFull`, and a write on a
+connection `trySendDatagram` answers `Closed` instead of `QueueFull`, and a write on a
 stream the peer stopped with `STOP_SENDING` fails with `ClosedWriteChannelException` whose cause is
 `StreamError.Stopped`, including `flushAndClose()`.
 
@@ -1323,8 +1323,12 @@ peer.datagrams.collect { d -> handle(d.data) }   // on the receiving end (the ot
 sendQueueBytes }`). `DropOldest` (the default) and `LatestWins` never wait: a full queue drops its oldest entry, or
 the entry with the same key. The hand-over to the loop is bounded too (at most another `sendQueue` datagrams), so
 a burst that outruns the loop drops its oldest datagrams even on an idle network; send a burst you cannot lose under
-`Reject`. `Reject` makes `trySendDatagram` answer `QueueFull` and `sendDatagram` suspend until room
-returns. `trySendDatagram` never enters the loop and allocates only the copy plus a small wrapper. A payload above
+`Reject`. `stats.datagramsDroppedSend` counts every datagram dropped on this side once, wherever it was: in the hand-over,
+in the queue, replaced under its key, or grown too large for the path. `Reject` makes `trySendDatagram` answer
+`QueueFull` and `sendDatagram` suspend until room returns; what it accepted is never dropped for room, also not by a flood
+under the other policies, as it has room of its own (as much again). Waiting callers are served in order; the wait ends with an
+exception when the connection ends, the datagram no longer fits or the caller is cancelled, and nothing was sent
+then. `trySendDatagram` never enters the loop and allocates only the copy plus a small wrapper. A payload above
 `maxDatagramSize` (a `StateFlow`, following the path MTU) gives `TooLarge` / `DatagramTooLarge`; without datagram support
 on either side you get `Unsupported` / `DatagramUnsupported`. `datagrams` reads the core's 128-entry queue directly, so
 what nobody collected in time is dropped there and counted in `stats.datagramsDropped` (beside the UDP datagrams the
@@ -1383,7 +1387,7 @@ From then on everything that waits on the connection fails with that
 same reason (on the JVM a copy may carry the receiving stack): `openBidi`, `acceptStream`, `sendDatagram`, `keyUpdate`, `addPath`, `migrate`, `QuicPath.probe`, `exportKeyingMaterial`, the stream
 channels (a writer waiting for send-buffer room gets `ClosedWriteChannelException` with it as the cause) and the
 `datagrams` flow, which throws it even after a local `close`; `incomingStreams()` completes instead. `trySendDatagram`
-throws it too rather than answering `QueueFull`, so a caller retrying on `QueueFull` cannot spin on a dead connection.
+answers `Closed` rather than `QueueFull`, so a caller retrying on `QueueFull` cannot spin on a dead connection.
 Cancelling your own coroutine is never turned into a `QuicException`; a cancelled `connect` closes the connection it
 started (CONNECTION_CLOSE, then the closing period). After `QuicEndpoint.close()`, `accept()` throws `EndpointClosing`
 even for connections that had completed their handshake and were still waiting in the accept queue.

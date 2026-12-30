@@ -10,6 +10,7 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.quic.runtime.LoopGroup
 import io.kuicksilver.quic.runtime.UnownedFailures
+import kotlinx.coroutines.selects.SelectBuilder
 import kotlin.time.Duration
 
 /**
@@ -254,7 +255,11 @@ public fun QuicConnection.endDatagramGroup(group: Long) {
     (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.endDatagramGroup(group)
 }
 
-/** [QuicConnection.sendDatagram] of a datagram of flow [group]; see the [trySendDatagram] with a group. */
+/**
+ * [QuicConnection.sendDatagram] of a datagram of flow [group]; see the [trySendDatagram] with a group. While it waits for
+ * room under [DatagramPolicy.Reject], [admissible] is asked before each look at the room, and whenever a clause of [ends] is
+ * selected: it throws once the flow takes no more datagrams, and nothing is sent then.
+ */
 @InternalKuicksilverApi
 @ExperimentalKuicksilverApi
 public suspend fun QuicConnection.sendDatagram(
@@ -262,9 +267,11 @@ public suspend fun QuicConnection.sendDatagram(
     policy: DatagramPolicy,
     priority: StreamPriority,
     group: Long,
+    ends: (SelectBuilder<Unit>.() -> Unit)?,
+    admissible: () -> Unit,
 ) {
     val rt = this as? io.kuicksilver.quic.runtime.ConnectionRuntime
-    if (rt != null) rt.sendGrouped(data, policy, priority, group) else sendDatagram(data, policy, priority)
+    if (rt != null) rt.sendGrouped(data, policy, priority, group, ends, admissible) else sendDatagram(data, policy, priority)
 }
 
 /**

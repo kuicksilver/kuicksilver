@@ -4,19 +4,29 @@ package io.kuicksilver.quic
 
 /** What happens when the send queue of [QuicConnection.sendDatagram] is full (docs/guide/quic.md, "Datagrams (RFC 9221)"). */
 public sealed interface DatagramPolicy {
-    /** Drop the oldest queued datagram to make room; never refuses, never waits. */
+    /**
+     * Drop the oldest queued datagram to make room; never refuses, never waits. Datagrams under [Reject] are not dropped for
+     * it. Each one dropped counts in [ConnectionStats.datagramsDroppedSend].
+     */
     public object DropOldest : DatagramPolicy {
         /** For logs. */
         override fun toString(): String = "DropOldest"
     }
 
-    /** Refuse: `trySendDatagram` answers [DatagramSendResult.QueueFull], `sendDatagram` waits for room. */
+    /**
+     * Refuse: `trySendDatagram` answers [DatagramSendResult.QueueFull] (also while other senders wait for room already),
+     * `sendDatagram` waits for room. What was accepted is never dropped for room, by no policy; it has a bound of its own, as
+     * large as the queue of the other policies.
+     */
     public object Reject : DatagramPolicy {
         /** For logs. */
         override fun toString(): String = "Reject"
     }
 
-    /** Replace a queued datagram sent under the same [key][DatagramPolicy.LatestWins.key] (a sensor reading, a cursor position); otherwise behaves like [DropOldest]. */
+    /**
+     * Replace a queued datagram sent under the same [key][DatagramPolicy.LatestWins.key] (a sensor reading, a cursor
+     * position); otherwise behaves like [DropOldest]. The replaced one counts in [ConnectionStats.datagramsDroppedSend].
+     */
     public class LatestWins(
         /** Datagrams sent under an equal key replace each other in the queue. */
         public val key: Any,
@@ -36,7 +46,7 @@ public sealed interface DatagramSendResult {
         override fun toString(): String = "Sent"
     }
 
-    /** The send queue is full under [DatagramPolicy.Reject]; worth retrying once the loop has sent some of it. */
+    /** The send queue is full under [DatagramPolicy.Reject], or other senders wait for room in it; worth retrying once the loop has sent some of it. */
     public object QueueFull : DatagramSendResult {
         /** For logs. */
         override fun toString(): String = "QueueFull"

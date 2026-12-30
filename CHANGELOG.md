@@ -281,6 +281,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/3 and WebTransport: `sendDatagram` (of `Http3Stream`, `CapsuleStream`, `WebTransportSession`, and `send` of a
+  CONNECT-UDP tunnel) waits for room, as its documentation says. It dropped the oldest waiting datagram instead: of 200 sent
+  in a burst some 150 never left, and nothing told so. **A call may now suspend** until earlier datagrams of the same stream
+  or session left. A loop that must not wait, such as one that also reads, uses `trySendDatagram`, which drops as before.
+- QUIC: `stats.datagramsDroppedSend` counts every datagram dropped on the sending side, once. Before, it missed those dropped
+  because a queue was full or because `LatestWins` replaced them, so it stayed at 0 under a burst.
+- QUIC: a datagram accepted under `DatagramPolicy.Reject` is no longer dropped by datagrams sent under another policy or by
+  several senders waiting at once, and a flood of one stream no longer keeps another stream's sender waiting.
+  Such datagrams have room of their own (`datagrams { sendQueue, sendQueueBytes }` again, per stream or session).
+- QUIC guide and KDoc: `trySendDatagram` on a closed connection answers `Closed`; the text still said that it throws.
 - Ktor server, HTTP/2: a client that resets its request ends the call as cancelled whatever the handler does at that moment. A
   handler that sent or read right then could get `Http2Exception.StreamReset` while its call was still active; the engine then tried
   an error response, and a request whose body the client cut could reach `requestEnded` without a cause. Now nothing of the reset

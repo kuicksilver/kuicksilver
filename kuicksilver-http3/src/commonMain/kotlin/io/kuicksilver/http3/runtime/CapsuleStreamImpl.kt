@@ -218,7 +218,7 @@ internal class CapsuleStreamImpl(
     }
 
     override suspend fun send(capsule: Capsule) {
-        check(!closing.load()) { "the capsule stream ${stream.streamId} is closed" }
+        requireNotClosing()
         enqueue(CapsuleRules.encode(capsule.type, capsule.value))
         stream.qlogCapsule(parsed = false, type = capsule.type, valueLength = capsule.value.size)
     }
@@ -251,15 +251,29 @@ internal class CapsuleStreamImpl(
         }
     }
 
-    override suspend fun sendDatagram(payload: ByteArray) {
-        check(!closing.load()) { "the capsule stream ${stream.streamId} is closed" }
-        if (!viaCapsule()) return stream.sendDatagram(payload)
+    override suspend fun sendDatagram(payload: ByteArray) = sendDatagram(payload, null) {}
+
+    /** [sendDatagram] on behalf of an [owner], as [Http3StreamImpl.sendDatagram] takes one. */
+    internal suspend fun sendDatagram(
+        payload: ByteArray,
+        owner: Job?,
+        admissible: () -> Unit,
+    ) {
+        requireNotClosing()
+        if (!viaCapsule()) {
+            return stream.sendDatagram(payload, owner) {
+                admissible()
+                requireNotClosing()
+            }
+        }
         check(
             stream.sendOpen,
         ) { "the send side of stream ${stream.streamId} is closed: HTTP datagrams are no longer sent (RFC 9297 section 2.1)" }
         enqueue(CapsuleRules.encode(CapsuleProtocol.DATAGRAM, payload))
         stream.qlogCapsule(parsed = false, type = CapsuleProtocol.DATAGRAM, valueLength = payload.size)
     }
+
+    private fun requireNotClosing() = check(!closing.load()) { "the capsule stream ${stream.streamId} is closed" }
 
     override suspend fun close() {
         if (closing.compareAndSet(expectedValue = false, newValue = true)) outgoing.close()

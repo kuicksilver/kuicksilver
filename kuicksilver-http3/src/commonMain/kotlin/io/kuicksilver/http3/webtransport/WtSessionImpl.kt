@@ -825,7 +825,9 @@ internal class WtSessionImpl(
 
     override suspend fun sendDatagram(payload: ByteArray) {
         if (closedInfo.isCompleted) throw sessionClosed()
-        capsules.sendDatagram(payload)
+        val own = capsules as? io.kuicksilver.http3.runtime.CapsuleStreamImpl ?: return capsules.sendDatagram(payload)
+        // the wait for room ends with the session, before its CONNECT stream does
+        own.sendDatagram(payload, owner = closedInfo) { if (closedInfo.isCompleted) throw sessionClosed() }
     }
 
     override suspend fun receiveDatagram(): ByteArray = datagramsIn.receiveCatching().getOrNull() ?: throw sessionClosed()

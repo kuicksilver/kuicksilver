@@ -606,7 +606,11 @@ public class QuicConfig private constructor(
             /** Default 128, at least 1: received datagrams the core holds for the application; a full queue drops the oldest. */
             public var receiveQueue: Int = 128
 
-            /** Default 32, at least 1: datagrams the coroutine API queues for sending. */
+            /**
+             * Default 32, at least 1: datagrams the coroutine API queues for sending. As many again, per HTTP/3 stream or
+             * WebTransport session, are kept for the senders that wait instead of dropping (`DatagramPolicy.Reject`, HTTP/3's
+             * `sendDatagram`).
+             */
             public var sendQueue: Int = 32
 
             /**

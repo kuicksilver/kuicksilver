@@ -79,6 +79,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.SelectBuilder
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
@@ -812,7 +813,9 @@ internal class ConnectionRuntime(
             for (u in sendQueue.signal) {
                 // a pass takes what was admitted when it started; senders that keep flooding get the next pass after the
                 // loop's other work (ACKs, timers, other connections), not at its cost
-                if (sendQueue.drain { loop.flush(core) }) {
+                val more = sendQueue.drain { loop.flush(core) }
+                core.datagramsDroppedSend = sendQueue.dropped // what the pass dropped after its last flush
+                if (more) {
                     sendQueue.signal.trySend(Unit)
                     kotlinx.coroutines.yield()
                 }
@@ -871,7 +874,9 @@ internal class ConnectionRuntime(
         policy: DatagramPolicy,
         priority: StreamPriority,
         group: Long,
-    ): Unit = sendDatagram(data, policy, urgencyOf(priority), group)
+        ends: (SelectBuilder<Unit>.() -> Unit)?,
+        admissible: () -> Unit,
+    ): Unit = sendDatagram(data, policy, urgencyOf(priority), group, ends, admissible)
 
     private fun trySendDatagram(
         data: ByteArray,
@@ -882,8 +887,7 @@ internal class ConnectionRuntime(
         datagramPrecheck(data.size)?.let { return it }
         // not QueueFull: a caller retrying on that would spin; a try-method answers instead of throwing
         if (finished) return DatagramSendResult.Closed
-        if (policy === DatagramPolicy.Reject && !sendQueue.hasRoom(data.size)) return DatagramSendResult.QueueFull
-        sendQueue.offer(data.copyOf(), policy, urgency, group)
+        if (!sendQueue.offer(data.copyOf(), policy, urgency, group)) return DatagramSendResult.QueueFull
         startDatagramDrainer()
         return DatagramSendResult.Sent
     }
@@ -909,10 +913,34 @@ internal class ConnectionRuntime(
         policy: DatagramPolicy,
         urgency: Int,
         group: Long = DatagramSendQueue.NO_GROUP,
+        ends: (SelectBuilder<Unit>.() -> Unit)? = null,
+        admissible: () -> Unit = {},
     ) {
-        when (val r = datagramPrecheck(data.size)) {
+        requireDatagramFits(data.size)
+        if (finished) throw closedDeferred.await()
+        val copy = data.copyOf()
+        if (!sendQueue.offer(copy, policy, urgency, group)) {
+            try {
+                sendQueue.offerWaiting(copy, urgency, group, ends) {
+                    if (finished) throw DatagramsOver()
+                    admissible()
+                    requireDatagramFits(copy.size) // the path MTU or the peer's limit may have changed while it waited
+                }
+            } catch (_: DatagramsOver) {
+                throw closedDeferred.await()
+            }
+        }
+        startDatagramDrainer()
+    }
+
+    /** The connection ended while a datagram's sender waited for room. */
+    private class DatagramsOver : Exception()
+
+    /** [datagramPrecheck] for the calls that throw. */
+    private fun requireDatagramFits(size: Int) {
+        when (val r = datagramPrecheck(size)) {
             is DatagramSendResult.TooLarge -> {
-                throw QuicException.DatagramTooLarge(data.size, r.max)
+                throw QuicException.DatagramTooLarge(size, r.max)
             }
 
             is DatagramSendResult.Unsupported -> {
@@ -921,22 +949,6 @@ internal class ConnectionRuntime(
 
             else -> {}
         }
-        if (policy === DatagramPolicy.Reject && !sendQueue.hasRoom(data.size)) {
-            withContext(loop.dispatcher) {
-                val ticker = newTicker()
-                try {
-                    while (!sendQueue.hasRoom(data.size)) {
-                        if (finished) throw closedDeferred.await()
-                        ticker.receive()
-                    }
-                } finally {
-                    removeTicker(ticker)
-                }
-            } // every poll ticks: datagrams leave, room returns
-        }
-        if (finished) throw closedDeferred.await()
-        sendQueue.offer(data.copyOf(), policy, urgency, group)
-        startDatagramDrainer()
     }
 
     /** Pull-based: the core's own 128-entry queue is the only buffer, so what nobody collects is dropped there and counted. */
@@ -976,7 +988,11 @@ internal class ConnectionRuntime(
         refreshPathRemotes()
         noteClosingPeriod()
         val limit = core.datagramPayloadLimit
-        datagramLimit = if (core.peerAcceptsDatagrams) limit else NO_DATAGRAMS
+        val now = if (core.peerAcceptsDatagrams) limit else NO_DATAGRAMS
+        if (now != datagramLimit) {
+            datagramLimit = now
+            sendQueue.wakeWaiting() // a datagram that waits for room may no longer fit at all
+        }
         resetStreamAtBoth = core.streams.peerResetStreamAt
         val max = maxOf(limit, 0)
         if (max != maxDatagramSizeFlow.value) maxDatagramSizeFlow.value = max
@@ -1373,7 +1389,8 @@ internal class ConnectionRuntime(
         for (p in pathList) ending { p.validation.completeExceptionally(reason) } // nothing if it completed
         if (core.state == ConnectionState.Closed) releasePaths()
         datagramDrainer.load()?.cancel()
-        ending { sendQueue.close() }
+        ending { sendQueue.close() } // a sender that waits for room wakes and finds [finished] set
+        core.datagramsDroppedSend = sendQueue.dropped
         datagramSignal.close()
         // every other waiter (open, flush, keyUpdate, addPath, sendDatagram) wakes with the connection's own reason
         for (t in tickers) t.close(reason)

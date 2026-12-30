@@ -109,18 +109,24 @@ public interface QuicConnection : AutoCloseable {
     public suspend fun migrate(newIo: DatagramIo): PathEvent.Changed
 
     /**
-     * Queues a datagram (RFC 9221). Under [DatagramPolicy.Reject] it suspends while the send queue is full; under
-     * DropOldest / LatestWins it never suspends, and what is buffered for the loop is bounded too (at most twice
-     * `quicConfig { datagrams { sendQueue } }`): a burst that outruns the loop loses its oldest datagrams even on an idle network, so
-     * send a burst you cannot lose under Reject. Throws [QuicException.DatagramTooLarge] above [maxDatagramSize] and
+     * Queues a datagram (RFC 9221). Under DropOldest / LatestWins it never suspends, and what is buffered for the loop is
+     * bounded too (at most twice `quicConfig { datagrams { sendQueue } }`): a burst that outruns the loop loses its oldest
+     * datagrams even on an idle network ([ConnectionStats.datagramsDroppedSend] counts them), so send a burst you cannot
+     * lose under Reject. Throws [QuicException.DatagramTooLarge] above [maxDatagramSize] and
      * [QuicException.DatagramUnsupported] when either side has datagrams off.
+     *
+     * Under [DatagramPolicy.Reject] it suspends while `sendQueue` such datagrams wait to leave, and what it queued is never
+     * dropped for room, whatever is sent under the other policies. Callers that wait are served in the order they came. The
+     * wait ends with an exception when the connection ends (its [QuicException.ConnectionLost]), when the datagram no longer
+     * fits ([QuicException.DatagramTooLarge]: the path MTU shrank meanwhile), or when the caller is cancelled. A call that
+     * threw has queued nothing: the datagram is not sent.
      */
     public suspend fun sendDatagram(
         data: ByteArray,
         policy: DatagramPolicy = DatagramPolicy.DropOldest,
     )
 
-    /** [sendDatagram] without suspending: the queue is the loop's, this call only hands the copy over and never blocks. Once the connection is gone it throws the connection's [QuicException.ConnectionLost] (not [DatagramSendResult.QueueFull]: a caller retrying on that would spin). */
+    /** [sendDatagram] without suspending: the queue is the loop's, this call only hands the copy over and never blocks. Once the connection is gone it answers [DatagramSendResult.Closed] (not [DatagramSendResult.QueueFull]: a caller retrying on that would spin). */
     public fun trySendDatagram(
         data: ByteArray,
         policy: DatagramPolicy = DatagramPolicy.DropOldest,
