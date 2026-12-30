@@ -623,12 +623,14 @@ gh workflow run build.yml --ref <branch> -f interop_scope=all -f only=linux,inte
 gh workflow run build.yml --ref <branch> -f interop=true        # interop_scope=usual: the six peers, as every week
 ```
 
-- `wide` runs the other peers (38 jobs), `all` those and the six (50). GitHub starts as many at once as the account's
-  plan allows (20 on the Free plan) and queues the rest. `only` leaves out the jobs the interop run does not need.
+- `wide` runs the other peers (38 jobs), `all` those and the six (50); `wide` with `interop=true` is `all`. GitHub
+  starts as many at once as the account's plan allows (20 on the Free plan) and queues the rest. `only` leaves out the jobs the interop run does not need; the cells
+  of a peer job it leaves out are `MISSING` in the table.
 - The peers, their roles and their images by digest are in
   [`tools/interop/wide-peers.json`](../tools/interop/wide-peers.json);
   `python3 -I tools/interop/wide-peers.py refresh [peer...]` moves the digests to what the tags name now, and its `check`
-  is one of the lint gates. The six usual peers are run by the tag the runner lists, not by digest.
+  is one of the lint gates. The six usual peers and the simulator are run by the tag the runner
+  lists; each job writes the digest it really had into `images.txt`, and the table lists them all.
 - The cases are the usual ones and `connectionmigration`; the peers `wt-<name>` are the implementations of the runner's
   WebTransport suite (`run.py -p webtransport`) and run its seven cases, a section of its own in the table. A red cell
   is run three times more and shown as `1/4 red`; no repeat replaces a verdict, so a cell that was red once is never
@@ -636,14 +638,23 @@ gh workflow run build.yml --ref <branch> -f interop=true        # interop_scope=
 - The `interop-table` job always runs last and merges every cell, as server and as client, into one table: in the job
   summary and in the artifact `interop-table-a<attempt>`, as Markdown and as JSON
   ([`tools/interop/merge-results.py`](../tools/interop/merge-results.py)). A role a peer lacks is `n/a`. A red cell only
-  informs; a cell nobody left a verdict for is `MISSING` and fails the job. In scope `all` the `interop` jobs still
+  informs. What is no result fails the job and is named at the top of the table: a cell nobody left a verdict for
+  (`MISSING`); a peer whose image the runner refused (`not compliant`), which fails that peer's job too; a case our own
+  endpoint ended with 127 (`our exit 127`), which the runner reports as unsupported like the peer's and
+  [`run-with-notes.py`](../tools/interop/run-with-notes.py) tells apart; a `handshake` or `transfer` the peer does not
+  support, or a role with no supported case, but for the cells `unsupported_basics` of `wide-peers.json` names (Chrome
+  speaks HTTP/3 only); results of different commits. In scope `all` the `interop` jobs still
   fail on a red required cell.
+- `9/200 asked again` beside a WebTransport datagram cell: that many requests more were sent for 200 files, because no
+  answer came within half a second. The simulator's link loses nothing in these cases, so none is expected; above 1 %
+  the table shows it, since datagrams an endpoint drops would hide behind the repetition. It fails nothing.
 - `-f interop_baseline=<run id>` compares with the table of an earlier run, `-f interop_baseline=<path>` with a table
   (JSON) in the repository; cells that got worse are listed and fail nothing.
 - `merge-results.py --public <file>`, by hand on the downloaded artifacts, takes a result file of the public QUIC Interop
   Runner and prints beside each cell with a red verdict how many other implementations pass and fail the same case with
   the same peer. The webtransport suite has a result file of its own there: give `--public` twice. The workflow does not
-  use it and downloads no such file.
+  use it and downloads no such file. The commit and the run in the table come from the jobs' `images.txt`; `--commit` and
+  `--run` give them for artifacts without one.
 
 On a local host with Docker: `bash tools/interop/run-local.sh --wide --repeat-red 3 -t handshake,transfer neqo`.
 

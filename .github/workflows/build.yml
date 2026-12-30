@@ -47,7 +47,7 @@ on:
         type: boolean
         default: false
       interop_scope:
-        description: "peers of the QUIC Interop Runner matrix: usual (the six, with interop=true), wide (the runner's other implementations; needs no interop=true), all (both); wide and all merge every cell into one table (docs/process.md)"
+        description: "peers of the QUIC Interop Runner matrix: usual (the six, with interop=true), wide (the runner's other implementations; with interop=true it is all), all (both); wide and all merge every cell into one table (docs/process.md)"
         type: choice
         options: [usual, wide, all]
         default: usual
@@ -1240,7 +1240,7 @@ jobs:
         with: { name: interop-images, path: interop-images.tar.gz, if-no-files-found: error, retention-days: 3, compression-level: 0 }
 
   interop:
-    if: ${{ !cancelled() && needs.interop-images.result == 'success' && inputs.interop_scope != 'wide' && (inputs.only == '' || contains(format(',{0},', inputs.only), ',interop,')) }}
+    if: ${{ !cancelled() && needs.interop-images.result == 'success' && (inputs.interop_scope != 'wide' || inputs.interop) && (inputs.only == '' || contains(format(',{0},', inputs.only), ',interop,')) }}
     # The QUIC Interop Runner (pinned in tools/interop/runner.lock) with kuicksilver as server and as client against each peer;
     # --check-required fails on any cell of tools/interop/required.json in this run's scope (its image, peer and cases).
     needs: interop-images
@@ -1286,13 +1286,15 @@ jobs:
           path: build/interop/2*
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        # scope all: the verdicts alone, for the interop-table job
-        if: ${{ !cancelled() && inputs.interop_scope == 'all' }}
+        # scope all (or wide with interop=true, which is the same): the verdicts alone, for the interop-table job
+        if: ${{ !cancelled() && (inputs.interop_scope == 'all' || (inputs.interop_scope == 'wide' && inputs.interop)) }}
         with:
           name: 'interop-cells-${{ matrix.image }}-${{ matrix.peer }}-a${{ github.run_attempt }}'
           path: |
             build/interop/2*/*.json
             build/interop/2*/*.runner.log
+            build/interop/2*/*.notes.txt
+            build/interop/2*/images.txt
           if-no-files-found: warn
           retention-days: 14
       - name: 'verify: results for the documentation site (tools/docs/verify.py)'
@@ -1322,7 +1324,7 @@ jobs:
   interop-wide:
     # The runner's other implementations (tools/interop/wide-peers.json: images by digest, roles), by hand only. The cells
     # inform: a red one is run again three times and fails nothing (run-local.sh --wide); the job fails when a role left no
-    # verdict, and the interop-table job then shows its cells as MISSING.
+    # verdict, and the interop-table job then shows its cells as MISSING or not compliant.
     if: ${{ !cancelled() && needs.interop-images.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.interop_scope != 'usual' && (inputs.only == '' || contains(format(',{0},', inputs.only), ',interop-wide,')) }}
     needs: interop-images
     strategy:
@@ -1366,6 +1368,8 @@ jobs:
             build/interop/2*/*.json
             build/interop/2*/*.runner.log
             build/interop/2*/*.environment.txt
+            build/interop/2*/*.notes.txt
+            build/interop/2*/images.txt
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1378,9 +1382,11 @@ jobs:
 
   interop-table:
     # Every cell of the wide or all scope in one table (tools/interop/merge-results.py), whatever became of the jobs before it:
-    # a cell nobody left a verdict for is MISSING, the one thing that fails this job; a red cell does not. The results come
-    # from other people's images and are read as data.
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.interop_scope != 'usual' && (inputs.only == '' || contains(format(',{0},', inputs.only), ',interop-wide,')) }}
+    # a red cell does not fail this job. What is no result does: a cell nobody left a verdict for (MISSING), a peer whose image the
+    # runner refused (not compliant), a case our own endpoint refused, a handshake or a whole role "unsupported". It runs too when
+    # `only` left out a part of the scope, whose cells are then MISSING. The results come from other people's images and are
+    # read as data.
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.interop_scope != 'usual' && (inputs.only == '' || contains(format(',{0},', inputs.only), ',interop-wide,') || contains(format(',{0},', inputs.only), ',interop,')) }}
     needs: [interop-images, interop, interop-wide]
     runs-on: ubuntu-24.04
     permissions: { contents: read, actions: read }   # actions: read for the table of an earlier run (interop_baseline)
@@ -1409,7 +1415,7 @@ jobs:
           github-token: ${{ github.token }}
       - name: 'interop-table: one table of every cell'
         env:
-          SCOPE: ${{ inputs.interop_scope }}
+          SCOPE: ${{ inputs.interop_scope == 'wide' && inputs.interop && 'all' || inputs.interop_scope }}
           BASELINE: ${{ inputs.interop_baseline }}
           BASELINE_FILE: ${{ steps.baseline.outputs.file }}
         run: |

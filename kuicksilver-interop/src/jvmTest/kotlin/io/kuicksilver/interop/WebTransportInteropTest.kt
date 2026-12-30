@@ -7,7 +7,10 @@ package io.kuicksilver.interop
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.WebTransportException
+import io.kuicksilver.http3.WebTransportSession
 import io.kuicksilver.http3.acceptWebTransport
+import io.kuicksilver.http3.http3Request
+import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
@@ -15,10 +18,14 @@ import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
 import io.ktor.network.sockets.InetSocketAddress
+import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.BeforeTest
@@ -28,6 +35,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** The runner's `webtransport` suite over loopback, our server against our client: each case as the runner hands it to the two sides. */
@@ -111,6 +119,66 @@ class WebTransportInteropTest {
             assertEquals(0, Interop.run(mapOf("ROLE" to "client", "TESTCASE" to "transfer-datagram-receive", "PROTOCOLS" to "p", "REQUESTS" to "https://127.0.0.1:${ep.localAddress.port}/e/f", "DOWNLOADS" to downloads.path)))
             assertEquals("hello", File(downloads, "e/f").readText()); peer.join(); assertEquals(listOf("GET f", "GET f"), asked)
         } finally { ep.close() }
+    }
+
+    /** Our client asks a server of the test's for the file `f` of the endpoint `e`, as [testcase]; [peer] is that server's side of the session. The client's exit code and what it printed. */
+    private suspend fun againstPeer(testcase: String, peer: suspend (WebTransportSession) -> Unit): Pair<Int, String> = coroutineScope {
+        val tls = tlsConfig(TlsRole.Server) { alpn = listOf(Http3Endpoint.H3); this.identity = identity() }
+        val config = QuicEndpointConfig.Builder().apply { server = QuicServerConfig.Builder(tls).apply { quic = WebTransportCase.quic }.build() }.build()
+        val ep = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0), config, WebTransportCase.settings)
+        val out = java.io.ByteArrayOutputStream(); val stdout = System.out
+        try {
+            val serving = launch(Dispatchers.Default) { try { peer(ep.accept().acceptRequest().acceptWebTransport()) } catch (_: java.io.IOException) { } }
+            System.setOut(java.io.PrintStream(out, true))
+            val code = Interop.run(mapOf("ROLE" to "client", "TESTCASE" to testcase, "PROTOCOLS" to "p", "REQUESTS" to "https://127.0.0.1:${ep.localAddress.port}/e/f", "DOWNLOADS" to dir("dl").path))
+            serving.cancel(); code to out.toString()
+        } finally { System.setOut(stdout); ep.close() }
+    }
+    private suspend fun answer(session: WebTransportSession, content: ByteArray) { val st = session.openUni().output; st.writeFully("PUSH f\n".encodeToByteArray() + content); st.flushAndClose() }
+
+    @Test fun theDatagramRequestsSentAgainAreTold() = runBlocking {
+        val (code, out) = againstPeer("transfer-datagram-receive") { s -> repeat(3) { s.receiveDatagram() }; s.sendDatagram("PUSH f\nhello".encodeToByteArray()); s.closed.await() }
+        assertEquals(0, code); assertTrue("datagram requests: 1 files, 2 sent again" in out, out)
+    }
+    @Test fun negative_anAnswerOverAnotherTransportFailsTheCase() = runBlocking {
+        val (datagram, why) = againstPeer("transfer-datagram-receive") { s -> s.receiveDatagram(); answer(s, "hello".encodeToByteArray()); s.closed.await() }
+        assertEquals(1, datagram, why); assertTrue("asked for by Datagram, came by Unidirectional" in why, why)
+        val (stream, whyStream) = againstPeer("transfer-unidirectional-receive") { s -> s.acceptUni(); s.sendDatagram("PUSH f\nhello".encodeToByteArray()); s.closed.await() }
+        assertEquals(1, stream, whyStream); assertTrue("asked for by Unidirectional, came by Datagram" in whyStream, whyStream)
+        assertEquals(0, againstPeer("transfer-unidirectional-receive") { s -> s.acceptUni(); answer(s, "hello".encodeToByteArray()); s.closed.await() }.first)
+    }
+    @Test fun negative_aStreamWithoutEndIsNotKeptInMemory() = runBlocking {
+        val (code, out) = againstPeer("transfer-bidirectional-receive") { s ->
+            val st = s.acceptBidi(); val chunk = ByteArray(1 shl 20)
+            repeat(WebTransportFiles.MAX_FILE / chunk.size + 1) { st.output.writeFully(chunk) }; st.output.flushAndClose(); s.closed.await()
+        }
+        assertEquals(1, code, out); assertTrue("more than ${WebTransportFiles.MAX_FILE} bytes" in out, out)
+    }
+
+    /** Opens the client's side of a session for each of [endpoints], one after the other, on one connection to [port]; each answers from [www] until the server closes it. */
+    private suspend fun sessions(port: Int, www: File, endpoints: List<String>) {
+        val client = Http3Endpoint.bind(InetSocketAddress("127.0.0.1", 0))
+        try {
+            val conn = client.connect(InetSocketAddress("127.0.0.1", port), tlsConfig(TlsRole.Client) { alpn = listOf(Http3Endpoint.H3); serverName = "127.0.0.1"; trust = InteropTrust.config(emptyMap()) }, WebTransportCase.quic, WebTransportCase.settings)
+            for (e in endpoints) WebTransportFiles(conn.webTransport(http3Request("CONNECT", "127.0.0.1:$port", "/$e"), listOf("p")), "${www.path}/$e", dir("none").path, emptyList()).serve()
+        } finally { client.closeAndJoin() }
+    }
+    private suspend fun sendServer(requests: List<String>) = assertNotNull(WebTransportInteropServer.start(identity(), 0, assertNotNull(WebTransportCase.of("transfer-bidirectional-send", WebTransportCase.Role.Server)), listOf("p"), requests, dir("w").path, dir("d").path, host = "127.0.0.1"))
+
+    @Test fun aSecondSessionOfOneEndpointDoesNotEndTheServer() = runBlocking {
+        val www = dir("cw"); files(www, "a", listOf(5)); files(www, "b", listOf(6))
+        sendServer(listOf("a/file-0.bin", "b/file-0.bin")).use { srv ->
+            sessions(srv.port, www, listOf("a", "a"))
+            assertNull(withTimeoutOrNull(300.milliseconds) { srv.finished.await() }, "the endpoint b had no session")
+            sessions(srv.port, www, listOf("b")); withTimeout(20.seconds) { srv.finished.await() }
+        }
+    }
+    @Test fun negative_aServerStoppedWithoutItsFilesExits1() = runBlocking {
+        assertEquals(1, serveWebTransport(sendServer(listOf("a/file-0.bin")), asks = true, stop = CompletableDeferred(Unit)))
+        assertEquals(0, serveWebTransport(sendServer(emptyList()), asks = false, stop = CompletableDeferred(Unit)))
+        val www = dir("cw"); files(www, "a", listOf(5)); val srv = sendServer(listOf("a/file-0.bin"))
+        val client = launch(Dispatchers.Default) { sessions(srv.port, www, listOf("a")) }
+        assertEquals(0, withTimeout(20.seconds) { serveWebTransport(srv, asks = true, stop = CompletableDeferred()) }); client.join()
     }
 
     // ---- which suite, which side

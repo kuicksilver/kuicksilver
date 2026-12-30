@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -82,7 +83,7 @@ internal object Interop {
         return TlsIdentity.fromPem(Files.readText("$certs/cert.pem"), Files.readText("$certs/priv.key").toCharArray())
     }
 
-    /** A case of the `webtransport` suite: as [run], and a server that has every file it asked for ends with 0 without being stopped. */
+    /** A case of the `webtransport` suite: as [run], and a server that asks for files ends by itself with 0 once it has them ([serveWebTransport]). */
     private fun webTransport(testcase: String, role: String, protocols: List<String>, env: Map<String, String>): Int {
         val side = when (role) { "server" -> WebTransportCase.Role.Server; "client" -> WebTransportCase.Role.Client; else -> return 127 }
         val case = WebTransportCase.of(testcase, side) ?: run { Files.log("unsupported WebTransport test case $testcase"); return 127 }
@@ -94,8 +95,7 @@ internal object Interop {
         untilStopped { stop ->
             val server = WebTransportInteropServer.start(identity(env), 443, case, protocols, requests, www, downloads, qlog = qlog)
             if (server == null) { code = 1; return@untilStopped }
-            val finished = launch { server.finished.await(); stop.complete(Unit) }
-            serveUntilStopped(server, stop); finished.cancel()
+            code = serveWebTransport(server, case.requestBy != null, stop)
         }
         return code
     }
@@ -125,6 +125,13 @@ internal suspend fun serveUntilStopped(server: InteropServer, stop: Deferred<Uni
         if (!joined) { Files.log("the endpoints did not close within $grace"); server.close() }
     }
     return joined
+}
+
+/** Serves until [stop], which a server that has every file it [asks] for completes itself; 0, or 1 when it was stopped without them. */
+internal suspend fun serveWebTransport(server: WebTransportInteropServer, asks: Boolean, stop: CompletableDeferred<Unit>): Int = coroutineScope {
+    val finished = launch { server.finished.await(); stop.complete(Unit) }
+    serveUntilStopped(server, stop); finished.cancel()
+    if (!asks || server.finished.isCompleted) 0 else { Files.log("stopped before every file it asked for arrived"); 1 }
 }
 
 /**

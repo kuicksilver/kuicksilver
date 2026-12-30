@@ -7,6 +7,9 @@
 #   image_of PEER IMPLEMENTATIONS.json    the image of a peer in the runner's list (empty: none)
 #   report_noncompliant REQUIRED.json IMPLEMENTATIONS.json LOG...   an error naming the image for each required peer the runner found
 #                                not compliant in the logs (return 1); an optional peer only warns; a log that does not exist is skipped
+#   record_images IMPLEMENTATIONS.json PEER...    what the images of a run are, for merge-results.py: "image <name> <image> <digest>" with
+#                                tabs, for the simulator ("sim") and each peer, and in CI "commit <sha>" and "run <id>"; the digest is the
+#                                registry's, or the image's own ID for one built here, "unknown" when docker cannot say
 # The runner probes every peer image and, when the probe does not run (an image of the wrong platform: cloudflare/quiche-qns:latest
 # has no linux/arm64 manifest), logs "<peer> client not compliant." and "Not compliant, skipping": all cells of that pair then
 # go red without a cause (0.2.1 gate, 2026-11-04, arm64 host). Docker Desktop runs linux/amd64 images by emulation on arm64.
@@ -98,6 +101,18 @@ try:
 except (OSError, ValueError, KeyError, TypeError):
     pass
 ' "$1" "$2"
+}
+
+# record_images IMPLEMENTATIONS_JSON PEER...
+record_images() {
+  local impls=$1 name img digest; shift
+  [ -z "${GITHUB_SHA:-}" ] || printf 'commit\t%s\n' "$GITHUB_SHA"
+  [ -z "${GITHUB_RUN_ID:-}" ] || printf 'run\t%s\n' "$GITHUB_RUN_ID"
+  for name in sim "$@"; do
+    if [ "$name" = sim ]; then img=martenseemann/quic-network-simulator; else img=$(image_of "$name" "$impls"); fi
+    digest=$(_pi_docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}{{.Id}}{{end}}' "$img" 2>/dev/null | grep -oE 'sha256:[0-9a-f]{64}$') || digest=unknown
+    printf 'image\t%s\t%s\t%s\n' "$name" "$img" "$digest"
+  done
 }
 
 # the peers named in the cells of REQUIRED_JSON, one per line (a read error is an error, not an empty set)

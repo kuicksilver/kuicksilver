@@ -63,7 +63,7 @@ PY
 }
 
 fresh
-check "every job green: exit 0"                                  0 "$W green, 0 red, 0 flaky, 0 unsupported, 0 not compliant, 0 MISSING; 0 refused" -- table
+check "every job green: exit 0"                                  0 "$W green, 0 red, 0 flaky, 0 unsupported, 0 our exit 127, 0 not compliant, 0 MISSING; 0 refused" -- table
 check "  a cell"                                                 0 "status green" -- cell aioquic client transfer "✓"
 check "  a role a peer lacks is n/a in the table"                0 "" -- bash -c 'sed -n "/^### kuicksilver as server/,/^### kuicksilver as client/p" "$1" | grep -E "^\| handshake \|.*\| n/a \| n/a \| ✓ \|$"' _ "$tmp/t.md"
 check "  and no cell of the JSON"                                0 "" -- python3 -I -c '
@@ -100,9 +100,67 @@ check "a repeat without a verdict is lost, not green"            0 "status red" 
 fresh; mkdir -p "$tmp/in/interop-cells-jvm-aioquic-a2/20270102-000000"; cp "$tmp/in/$A/aioquic-client.json" "$tmp/in/interop-cells-jvm-aioquic-a2/20270102-000000/"
 set_ transfer '"failed"'; for i in 1 2 3; do put "$A/aioquic-client-repeat$i-transfer.json" aioquic kuicksilver transfer '"failed"'; done; table > /dev/null
 check "a job started again and green hides no red of the first"  0 "status flaky" -- cell aioquic client transfer "4/5 red"
-fresh; set_ v2 '"unsupported"'
-check "unsupported is neither green nor red"                     0 "$W1 green, 0 red, 0 flaky, 1 unsupported" -- table
+check "  and has lost nothing"                                   1 "" -- grep -q "lost)" "$tmp/t.md"
+rm "$tmp/in/$A"/aioquic-client-repeat*.json; table > /dev/null
+check "  its other verdicts do not stand for the lost repeats"   0 "status flaky" -- cell aioquic client transfer "1/2 red (3 lost)"
+note() { printf '%s\n' "$@" > "$tmp/in/$A/aioquic-client.notes.txt"; }   # what run-with-notes.py wrote for the aioquic server
+fresh; set_ v2 '"unsupported"'; note $'v2\texit127\tserver'
+check "the peer's unsupported is neither green nor red"          0 "$W1 green, 0 red, 0 flaky, 1 unsupported" -- table
 check "  shown as ?"                                             0 "status unsupported" -- cell aioquic client v2 "?"
+no_result() {   # name reason: the run fails, and the table says why at its top
+  check "$1" 1 "^NO RESULT: .*$2" -- table
+  check "  the table says so" 0 "" -- bash -c 'grep -A9 "^\*\*This table is no result" "$1" | grep -q -- "$2"' _ "$tmp/t.md" "$2"
+}
+note $'v2\texit127\tclient';                          no_result "our own exit 127 is no 'unsupported'" "aioquic->kuicksilver:v2.: 1/1 our exit 127"
+note $'v2\texit127\tclient' $'v2\texit127\tserver';  no_result "  nor when the peer did too" "1/1 our exit 127"
+note $'v2\texit127\tunknown';                         no_result "  nor when nobody is known to have" "1/1 exit 127, side unknown"
+rm "$tmp/in/$A/aioquic-client.notes.txt";              no_result "  nor without notes" "1/1 exit 127, side unknown"
+note $'v2\texit127\tserver' '<b>';                    no_result "  nor with notes that are none" "side unknown"
+fresh; set_ transfer '"unsupported"'; note $'transfer\texit127\tserver'
+no_result "a peer that does not do transfer" "aioquic->kuicksilver:transfer. is unsupported, which wide-peers.json does not expect"
+unsupported() {   # file side case...: the peer has none of these cases
+  python3 -I - "$tmp/in/$1" "${@:2}" <<'PY'
+import json, sys
+f, side, cases = sys.argv[1], sys.argv[2], sys.argv[3:]; d = json.load(open(f))
+for c in d["results"][0]:
+    if not cases or c["name"] in cases: c["result"] = "unsupported"
+json.dump(d, open(f, "w"))
+open(f[:-5] + ".notes.txt", "w").writelines(f"{c['name']}\texit127\t{side}\n" for c in d["results"][0] if c["result"] == "unsupported")
+PY
+}
+C=interop-cells-jvm-chrome-a1/20270101-000000
+fresh; unsupported "$C/chrome-server.json" client handshake transfer
+check "chrome's handshake and transfer are named as exceptions"  0 "2 unsupported" -- table
+unsupported "$C/chrome-server.json" client;            no_result "  a whole role unsupported is none" "jvm chrome, kuicksilver as server: every cell is unsupported"
+
+# datagram requests sent again: beside the cell from more than one in a hundred, and only as our own endpoint counted them
+D=interop-cells-jvm-wt-xquic-a1/20270101-000000/wt-xquic-client
+wt_row() { sed -n '/^### kuicksilver as client, WebTransport/,/^###* k/p' "$tmp/t.md" | grep '^| transfer-datagram-receive |'; }
+for x in "2 client 0" "3 client 1" "200 server 0"; do
+  read -r k side shown <<< "$x"; fresh; printf 'transfer-datagram-receive\tagain\t%s\t%s\t200\n' "$side" "$k" > "$tmp/in/$D.notes.txt"
+  check "$k of 200 datagram requests sent again by the $side: exit 0" 0 "$W green" -- table
+  check "  shown: $shown" $((1 - shown)) "" -- grep -qF "| ✓ ($k/200 asked again) |" <(wt_row)
+done
+
+# whose results they are, and the images that ran
+fresh; H=$(printf '%040d' 7); G=sha256:$(printf '%064d' 9)
+images() { printf "commit\t$1\nrun\t41\nimage\tsim\tx/sim\t$2\nimage\taioquic\taiortc/aioquic-qns:latest@$G\t$G\n" > "$tmp/in/$3/images.txt"; }
+images "$H" "$G" "$A"
+said() { python3 -I -c 'import json,sys; t = json.load(open(sys.argv[1])); print(t["commit"], t["run"], t["images_used"]["sim"], t["images_used"]["aioquic"], t["images_used"]["neqo"])' "$tmp/t.json"; }
+GITHUB_SHA="" table > /dev/null
+check "commit, run and digests are those the jobs wrote"         0 "^$H 41 \['x/sim@$G'\] \['aiortc/aioquic-qns:latest@$G'\] \[\]$" -- said
+check "  the table has the digests"                              0 "" -- grep -qF -- "- sim: \`x/sim@$G\`" "$tmp/t.md"
+check "  and says which are not recorded"                        0 "" -- grep -qF -- "- neqo: **not recorded**" "$tmp/t.md"
+images "$H" unknown "$C"; GITHUB_SHA="" table > /dev/null
+check "  another digest of the same image stands beside it"      0 "x/sim@$G', 'x/sim@unknown" -- said
+images "$(printf '%040d' 8)" "$G" "$C"
+GITHUB_SHA="" no_result "results of two commits" "the results are of different commits"
+fresh; echo 'image<b>' > "$tmp/in/$A/images.txt"
+check "an images.txt that is none is refused"                    0 "; 1 refused" -- table
+check "--commit and --run say it for files that do not"          0 "" -- table --commit "$H" --run 42
+check "  in the table"                                           0 "^$H 42 " -- said
+check "--commit takes a commit"                                  2 "40 hex digits" -- table --commit main
+check "--run takes a run"                                        2 "a run id" -- table --run x
 
 # MISSING
 fresh; rm -r "$tmp/in/interop-cells-native-kwik-a1"
@@ -127,7 +185,8 @@ json.dump(d, open(sys.argv[1], "w"))
 PY
 check "no verdicts and no reason: MISSING"                       1 "$K MISSING" -- table
 printf '\033[31maioquic server not compliant.\033[0m\nNot compliant, skipping\n' > "$tmp/in/$A/aioquic-client.runner.log"
-check "the peer's image refused by the runner: informs"          0 "$K not compliant, 0 MISSING" -- table
+check "the peer's image refused by the runner: fails the run"    1 "$K not compliant, 0 MISSING" -- table
+no_result "  as no result" "jvm aioquic, kuicksilver as client: the runner refused the peer's image"
 check "  shown so"                                               0 "status not compliant" -- cell aioquic client handshake "not compliant"
 printf 'kuicksilver client not compliant.\n' > "$tmp/in/$A/aioquic-client.runner.log"
 check "our own image refused: MISSING"                           1 "$K MISSING" -- table
@@ -142,6 +201,7 @@ fresh; echo '[]' > "$tmp/in/$A/aioquic-client.json"; refuse "a result file of an
 fresh; put "$A/aioquic-client.json" aioquic kuicksilver '<img src=x>|' '"succeeded"'; refuse "a case name with markup" "a cell without a case name"
 check "  no markup in the table" 1 "" -- grep -q "<img" "$tmp/t.md"
 fresh; put "$A/aioquic-client.json" aioquic kuicksilver handshake '"green"'; refuse "a verdict the runner does not have" "known verdict"
+fresh; printf '{"servers":["aioquic"],"clients":["kuicksilver"],"results":[[{"name":"transfer","result":"failed"},{"name":"transfer","result":"succeeded"}]]}' > "$tmp/in/$A/aioquic-client.json"; refuse "a case twice, red and then green" "a case twice"
 fresh; put "$A/aioquic-client.json" neqo kuicksilver handshake '"succeeded"'; refuse "another pair than the file name's" "not the file name's"
 fresh; put "$A/aioquic-client.json" quic-go aioquic handshake '"succeeded"'; refuse "a pair without us" "not the file name's"
 fresh; python3 -I -c 'import sys; open(sys.argv[1], "w").write("[" * 100000)' "$tmp/in/$A/aioquic-client.json"; refuse "a file nested without end" "RecursionError"
@@ -172,6 +232,11 @@ for f in none.json "$A/aioquic-client.json"; do
 done
 sed 's/"status": "green"/"status": "<b>"/' "$tmp/base.json" > "$tmp/bad.json"
 check "a baseline with an unknown status fails"                  1 "a cell of it is malformed" -- table --baseline "$tmp/bad.json"
+for k in image peer role case status text; do
+  python3 -I -c 'import json,sys; t = json.load(open(sys.argv[1])); t["cells"][0][sys.argv[3]] = []; json.dump(t, open(sys.argv[2], "w"))' "$tmp/base.json" "$tmp/bad.json" "$k"; rm -f "$tmp/t.md"
+  check "a baseline whose $k is a list fails"                    1 "a cell of it is malformed" -- table --baseline "$tmp/bad.json"
+  check "  the table is written"                                 0 "" -- test -s "$tmp/t.md"
+done
 
 # the public runner's results: three servers, two clients, a verdict for each pair, client by client as the runner writes them
 public() {   # file [python to change d]

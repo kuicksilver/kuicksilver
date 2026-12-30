@@ -58,7 +58,6 @@ import kotlinx.io.IOException
 import kotlinx.io.readByteArray
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -107,70 +106,93 @@ internal class WebTransportCase private constructor(val handshake: Boolean, val 
 /**
  * The files of one session, either side: answers the peer's requests from [www] (`<www>/<endpoint>/`) and fetches [wanted] into
  * [downloads], all at once. A request is `GET <file>`: on a bidirectional stream the content comes back on it; on a unidirectional one,
- * or in a datagram, `PUSH <file>\n` and the content do, on a stream of the answering side or in one datagram.
+ * or in a datagram, `PUSH <file>\n` and the content do, on a stream of the answering side or in one datagram. The files are asked for
+ * [by] one of the three, and an answer that comes another way fails its file: the runner compares the files only.
  */
-internal class WebTransportFiles(private val session: WebTransportSession, private val www: String, private val downloads: String, wanted: List<String>) {
+internal class WebTransportFiles(private val session: WebTransportSession, private val www: String, private val downloads: String, wanted: List<String>, private val by: WebTransportCase.By? = null) {
     private val pushes: Map<String, CompletableDeferred<Unit>> = wanted.associateWith { CompletableDeferred() }
+    private val sentAgain = AtomicInt(0)
+    private val answered = AtomicInt(0)
+    private val cameAgain = AtomicInt(0)
 
-    /** Fetches the wanted files [by] streams or datagrams while the peer's requests are answered; true when all of them were written. */
-    suspend fun fetch(by: WebTransportCase.By): Boolean = supervisorScope {
+    /** Fetches the wanted files while the peer's requests are answered; true when all of them were written. */
+    suspend fun fetch(): Boolean = try { fetchAll(checkNotNull(by)) } finally { if (by == WebTransportCase.By.Datagram) Files.log(datagramNote(pushes.size, sentAgain.load(), "sent")) }
+    private suspend fun fetchAll(by: WebTransportCase.By): Boolean = supervisorScope {
         serveIn(this)
         // a session that ends early ends the waits for its pushes
         val watch = launch { val end = session.closed.await(); pushes.values.forEach { it.completeExceptionally(IOException("the session ended: $end")) } }
         val inFlight = Semaphore(DATAGRAMS_IN_FLIGHT)
         val ok = pushes.keys.map { file -> async { attempt("GET $file") { when (by) {
-            WebTransportCase.By.Bidirectional -> { val st = session.openBidi(); st.output.writeFully(get(file)); st.output.flushAndClose(); store(file, readAll(st.input)) }
+            WebTransportCase.By.Bidirectional -> { val st = session.openBidi(); st.output.writeFully(get(file)); st.output.flushAndClose(); store(file, readAll(st.input, MAX_FILE)) }
             WebTransportCase.By.Unidirectional -> { val st = session.openUni(); st.output.writeFully(get(file)); st.output.flushAndClose(); pushes.getValue(file).await() }
             // either datagram may be lost, so an unanswered request is sent again; only so many at a time, for the simulator's queue of 25 packets
-            WebTransportCase.By.Datagram -> inFlight.withPermit { do session.sendDatagram(get(file)) while (withTimeoutOrNull(DATAGRAM_REPEAT) { pushes.getValue(file).await() } == null) }
+            WebTransportCase.By.Datagram -> inFlight.withPermit {
+                session.sendDatagram(get(file))
+                while (withTimeoutOrNull(DATAGRAM_REPEAT) { pushes.getValue(file).await() } == null) { sentAgain.incrementAndFetch(); session.sendDatagram(get(file)) }
+            }
         } } } }.awaitAll().all { it }
         watch.cancel(); coroutineContext.cancelChildren()
         ok
     }
 
     /** Answers the peer's requests until the session ends. */
-    suspend fun serve() = supervisorScope { serveIn(this); session.closed.await(); coroutineContext.cancelChildren() }
+    suspend fun serve() = try { supervisorScope { serveIn(this); session.closed.await(); coroutineContext.cancelChildren() } }
+        finally { if (answered.load() > 0) Files.log(datagramNote(answered.load(), cameAgain.load(), "came")) }
 
     private fun serveIn(scope: CoroutineScope) {
         scope.launch { untilTheEnd { val st = session.acceptBidi(); scope.launch { attempt("a request on stream ${st.streamId}") {
-            val content = requested(readAll(st.input))?.second
+            val request = try { readAll(st.input, MAX_REQUEST) } catch (e: IOException) { st.reset(1); throw e }
+            val content = requested(request)?.second
             if (content == null) st.reset(1) else { st.output.writeFully(content); st.output.flushAndClose() }
         } } } }
         scope.launch { untilTheEnd { val st = session.acceptUni(); scope.launch { attempt("stream ${st.streamId}") {
-            val message = readAll(st.input)
-            if (!pushed(message)) requested(message)?.let { (file, content) -> val out = session.openUni().output; out.writeFully(push(file, content)); out.flushAndClose() }
+            val message = readAll(st.input, MAX_FILE)
+            if (!pushed(message, WebTransportCase.By.Unidirectional)) requested(message)?.let { (file, content) -> val out = session.openUni().output; out.writeFully(push(file, content)); out.flushAndClose() }
         } } } }
         // read without a pause: the session keeps the newest 32 datagrams only
-        scope.launch { untilTheEnd { val message = session.receiveDatagram(); scope.launch { attempt("a datagram") {
-            if (!pushed(message)) requested(message)?.let { (file, content) -> session.sendDatagram(push(file, content)) }
+        val seen = HashSet<String>()   // of this one coroutine
+        scope.launch { untilTheEnd { val message = session.receiveDatagram(); countRequest(message, seen); scope.launch { attempt("a datagram") {
+            if (!pushed(message, WebTransportCase.By.Datagram)) requested(message)?.let { (file, content) -> session.sendDatagram(push(file, content)) }
         } } } }
+    }
+
+    /** A request that comes again is one the peer had no answer to: the request, or our answer, was lost. */
+    private fun countRequest(message: ByteArray, seen: HashSet<String>) {
+        val text = if (message.size <= MAX_REQUEST) message.decodeToString() else return
+        if (!text.startsWith("GET ")) return
+        if (seen.add(text)) answered.incrementAndFetch() else cameAgain.incrementAndFetch()
     }
 
     /** The file a `GET` asks for and its content; null, logged, for anything else and for a file that is not there. */
     private fun requested(message: ByteArray): Pair<String, ByteArray>? {
-        val text = if (message.size <= 1024) message.decodeToString() else ""
+        val text = if (message.size <= MAX_REQUEST) message.decodeToString() else ""
         val file = text.removePrefix("GET ").trim()
         val content = if (text.startsWith("GET ") && WebTransportCase.isName(file)) Files.read("$www/$file") else null
         if (content == null) { Files.log("no file for the request '${text.take(100)}' (${message.size} bytes)"); return null }
         return file to content
     }
 
-    /** Stores what a `PUSH` brings, when it was asked for and is not there yet; false when [message] is no `PUSH`. */
-    private fun pushed(message: ByteArray): Boolean {
+    /** Stores what a `PUSH` that came [via] a stream or a datagram brings, when it was asked for that way and is not there yet; false when [message] is no `PUSH`. */
+    private fun pushed(message: ByteArray, via: WebTransportCase.By): Boolean {
         if (message.size < PUSH.size || !message.copyOf(PUSH.size).contentEquals(PUSH)) return false
         val end = message.indexOf('\n'.code.toByte())
         val file = if (end < 0) "" else message.decodeToString(PUSH.size, end).trim()
         val waiting = pushes[file]
         if (waiting == null) { Files.log("a push nobody asked for: '${file.take(100)}'"); return true }
+        if (via != by) { Files.log("the answer for '$file', asked for by $by, came by $via"); waiting.completeExceptionally(IOException("answered by $via, not by $by")); return true }
         if (!waiting.isCompleted) { store(file, message.copyOfRange(end + 1, message.size)); waiting.complete(Unit) }
         return true
     }
     private fun store(file: String, content: ByteArray) = Files.write("$downloads/$file", content)
     private fun get(file: String) = "GET $file".encodeToByteArray()
     private fun push(file: String, content: ByteArray) = PUSH + "$file\n".encodeToByteArray() + content
-    private suspend fun readAll(input: ByteReadChannel): ByteArray {
+    private suspend fun readAll(input: ByteReadChannel, limit: Int): ByteArray {
         val out = Buffer(); val buf = ByteArray(65536)
-        while (true) { val n = input.readAvailable(buf, 0, buf.size); if (n < 0) break; out.write(buf, 0, n) }
+        while (true) {
+            val n = input.readAvailable(buf, 0, buf.size); if (n < 0) break
+            if (out.size + n > limit) { val e = IOException("more than $limit bytes on a stream"); input.cancel(e); throw e }
+            out.write(buf, 0, n)
+        }
         input.closedCause?.let { throw it }
         return out.readByteArray()
     }
@@ -178,28 +200,37 @@ internal class WebTransportFiles(private val session: WebTransportSession, priva
         try { block(); true } catch (e: CancellationException) { throw e } catch (e: Exception) { Files.log("$what: $e"); false }
     private suspend fun untilTheEnd(next: suspend () -> Unit) { try { while (true) next() } catch (_: IOException) { } }
 
-    private companion object {
-        val PUSH = "PUSH ".encodeToByteArray()
-        const val DATAGRAMS_IN_FLIGHT = 16
-        val DATAGRAM_REPEAT = 500.milliseconds
+    companion object {
+        /** What run-with-notes.py takes from the container's output for the interop table: how many files were asked for by datagram and how many requests more it took. */
+        fun datagramNote(files: Int, again: Int, how: String): String = "datagram requests: $files files, $again $how again"
+        private val PUSH = "PUSH ".encodeToByteArray()
+        private const val MAX_REQUEST = 1024
+        /** Of a stream that carries a file; the runner's largest is 2 MiB. */
+        const val MAX_FILE = 16 shl 20
+        private const val DATAGRAMS_IN_FLIGHT = 16
+        private val DATAGRAM_REPEAT = 500.milliseconds
     }
 }
 
 /**
  * The suite's server: sessions on any path, whose first component names the endpoint, over one HTTP/3 endpoint (`0.0.0.0` takes both
- * families). [finished] completes once every file the case asks the client for arrived and its session is closed; the process may
- * end then, and else serves until it is stopped.
+ * families). [finished] completes once each endpoint of the requests had its session, every file asked for there arrived and the session is
+ * closed; the process may end then, and else serves until it is stopped.
  */
 internal class WebTransportInteropServer private constructor(private val endpoint: Http3Endpoint, private val case: WebTransportCase, private val protocols: List<String>, private val requests: Map<String, List<String>>, private val www: String, private val downloads: String) : InteropServer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val accepted = AtomicInt(0)
-    private val open = AtomicInt(requests.size)
+    private val ended: Map<String, CompletableDeferred<Unit>> = requests.keys.associateWith { CompletableDeferred() }
     private val done = CompletableDeferred<Unit>()
     val port: Int get() = endpoint.localAddress.port
     val connectionsAccepted: Int get() = accepted.load()
     val finished: Deferred<Unit> get() = done
 
-    private fun run() { scope.launch { while (true) { val c = endpoint.accept(); accepted.incrementAndFetch(); launch { serve(c) } } } }
+    private fun run() {
+        // by endpoint, not by session: a second session for one endpoint does not stand for another's
+        if (case.requestBy != null && ended.isNotEmpty()) scope.launch { ended.values.awaitAll(); done.complete(Unit) }
+        scope.launch { while (true) { val c = endpoint.accept(); accepted.incrementAndFetch(); launch { serve(c) } } }
+    }
     private suspend fun serve(c: Http3Connection) {
         try { while (true) { val r = c.acceptRequest(); scope.launch { try { session(r) } catch (e: IOException) { Files.log("session ${r.path}: $e") } } } } catch (_: IOException) { }
     }
@@ -211,9 +242,9 @@ internal class WebTransportInteropServer private constructor(private val endpoin
         if (case.handshake) Files.write("$downloads/${WebTransportCase.PROTOCOL_FILE}", (protocol ?: "").encodeToByteArray())
         val session = r.acceptWebTransport(protocol = protocol)
         val wanted = requests[name].orEmpty()
-        val files = WebTransportFiles(session, "$www/$name", "$downloads/$name", wanted)
-        if (case.requestBy == null || wanted.isEmpty()) { files.serve(); return }
-        if (files.fetch(case.requestBy)) { session.close(); if (open.decrementAndFetch() == 0) done.complete(Unit) } else session.close(1, "not every file arrived")
+        val files = WebTransportFiles(session, "$www/$name", "$downloads/$name", wanted, case.requestBy)
+        if (case.requestBy == null || wanted.isEmpty()) { files.serve(); ended[name]?.complete(Unit); return }
+        if (files.fetch()) { session.close(); ended.getValue(name).complete(Unit) } else session.close(1, "not every file arrived")
     }
     override fun close() { scope.cancel(); endpoint.close() }
     override suspend fun closeAndJoin() { scope.cancel(); endpoint.closeAndJoin() }
@@ -254,10 +285,10 @@ internal object WebTransportInteropClient {
         }
     }
     private suspend fun session(session: WebTransportSession, case: WebTransportCase, wanted: List<String>, www: String, downloads: String, root: String): Boolean {
-        val files = WebTransportFiles(session, www, downloads, wanted)
+        val files = WebTransportFiles(session, www, downloads, wanted, case.requestBy)
         if (case.handshake) Files.write("$root/${WebTransportCase.PROTOCOL_FILE}", (session.protocol ?: "").encodeToByteArray())
         else if (case.requestBy == null) { files.serve(); return endedByThePeer(session) }
-        val ok = if (case.requestBy == null) session.protocol != null else files.fetch(case.requestBy)
+        val ok = if (case.requestBy == null) session.protocol != null else files.fetch()
         session.close(); withTimeoutOrNull(STOP_GRACE) { awaitWebTransportExchangeEnd(session) }
         return ok
     }

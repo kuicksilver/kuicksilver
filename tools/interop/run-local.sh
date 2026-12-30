@@ -19,7 +19,9 @@
 # (default 0) into <peer>-<role>-repeat<N>-<case>/, whatever the repeats say: the first verdict stands beside theirs, and
 # tools/interop/merge-results.py shows "1/4 red". A cell whose verdict rests on the environment (below) is not rerun apart from that:
 # <run>.environment.txt names it, "<server>_<client> <case> <why>". The cells inform: exit 1 only when a role left no result
-# or our own image did not run. The peers wt-<name> run the runner's webtransport suite, with its cases for -t; a run has one suite.
+# or the runner refused an image, the peer's or ours ("not compliant": no cell of the role ran). The peers wt-<name> run the runner's webtransport suite, with its cases for -t; a run has one suite.
+# Beside each <result>.json: <result>.notes.txt (run-with-notes.py: whose exit 127 an "unsupported" is, datagram requests sent
+# again); in the results directory images.txt, the images that ran by the digest they had (record_images).
 # The sim container runs tools/interop/sim-entrypoint.sh (a compose override written next to the runner's docker-compose.yml) so its
 # dumpcaps finish writing before the container is torn down (it forwards the teardown signal 0.5 s late, so their last block of
 # packets is written too), and in the rebind cases opens the clients' ready port only after the first rebind (rebind-port 1.25 s,
@@ -175,6 +177,7 @@ dbg=(); [ -z "${KSL_INTEROP_DEBUG:-}" ] || dbg=(-d)   # the runner's debug log, 
 fail=0
 if [ -n "$results" ]; then out="$results"; else
 out=${outdir:-"build/interop/$(date +%Y%m%d-%H%M%S)"}; mkdir -p "$out"
+record_images "$impls" "$me" "${peers[@]}" > "$out/images.txt"
 for peer in "${peers[@]}"; do
   for role in server client; do
     if [ "$role" = server ]; then s=$me; c=$peer; else s=$peer; c=$me; fi
@@ -184,15 +187,18 @@ for peer in "${peers[@]}"; do
     fi
     dir="$out/$peer-$role"   # the runner creates it and refuses an existing one
     echo "== $me as $role vs $peer: $tests"
-    ( cd "$runner" && ../venv/bin/python run.py ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$tests" -l "../../../$dir" -j "../../../$dir.json" ) 2> >(tee "$dir.runner.log" >&2) || fail=1
+    ( cd "$runner" && ../venv/bin/python "$root/tools/interop/run-with-notes.py" ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$tests" -l "../../../$dir" -j "../../../$dir.json" ) 2> >(tee "$dir.runner.log" >&2) || fail=1
     if [ ! -f "$dir.json" ]; then   # the runner died (its traceback is in $dir.runner.log): no verdict for any cell of this role
       echo "RUNNER CRASH: $dir left no result file; rerunning the role once" >&2
       rm -rf "$dir"
-      ( cd "$runner" && ../venv/bin/python run.py ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$tests" -l "../../../$dir" -j "../../../$dir.json" ) 2> >(tee -a "$dir.runner.log" >&2) || fail=1
+      ( cd "$runner" && ../venv/bin/python "$root/tools/interop/run-with-notes.py" ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$tests" -l "../../../$dir" -j "../../../$dir.json" ) 2> >(tee -a "$dir.runner.log" >&2) || fail=1
       [ -f "$dir.json" ] || { echo "RUNNER CRASH: $dir again left no result file" >&2; fail=1; crashed=1; }
     fi
     report_noncompliant tools/interop/required.json "$impls" "$dir.runner.log" || noncompliant=1
     [ $perf -eq 1 ] && continue
+    if [ $wide -eq 1 ] && [ -n "$(noncompliant_peers "$dir.runner.log")" ]; then
+      echo "ERROR: $dir: the runner refused an image, no cell of this role ran" >&2; noncompliant=1
+    fi
     [ $wide -eq 0 ] || { environment_cells "$dir" > "$dir.environment.txt"; continue; }   # repeated below, once both roles have a verdict
     yellow=$(environment_yellow_cells "$dir")
     while read -r pair case why; do
@@ -204,7 +210,7 @@ for peer in "${peers[@]}"; do
       echo "ENVIRONMENT: $dir/$pair/$case: $why; rerunning the cell"
       for attempt in $(seq 1 "$env_reruns"); do
         rerun="$dir-rerun-$case"; [ "$attempt" -gt 1 ] && rerun="$dir-rerun$attempt-$case"
-        ( cd "$runner" && ../venv/bin/python run.py ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$case" -l "../../../$rerun" -j "../../../$rerun.json" ) 2> >(tee "$rerun.runner.log" >&2) || true   # --check-required merges all runs; the plain exit code keeps the first run's verdict
+        ( cd "$runner" && ../venv/bin/python "$root/tools/interop/run-with-notes.py" ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$case" -l "../../../$rerun" -j "../../../$rerun.json" ) 2> >(tee "$rerun.runner.log" >&2) || true   # --check-required merges all runs; the plain exit code keeps the first run's verdict
         report_noncompliant tools/interop/required.json "$impls" "$rerun.runner.log" || noncompliant=1
         again=$(environment_cells "$rerun")
         [ -n "$again" ] || break   # a verdict of the endpoints, green or red, stands
@@ -224,7 +230,7 @@ if [ "$repeat_red" -gt 0 ]; then
       for attempt in $(seq 1 "$repeat_red"); do
         rerun="$dir-repeat$attempt-$case"
         echo "RED: $dir/${s}_$c/$case: repeat $attempt of $repeat_red"
-        ( cd "$runner" && ../venv/bin/python run.py ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$case" -l "../../../$rerun" -j "../../../$rerun.json" ) < /dev/null 2> >(tee "$rerun.runner.log" >&2) || true
+        ( cd "$runner" && ../venv/bin/python "$root/tools/interop/run-with-notes.py" ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$case" -l "../../../$rerun" -j "../../../$rerun.json" ) < /dev/null 2> >(tee "$rerun.runner.log" >&2) || true
         environment_cells "$rerun" > "$rerun.environment.txt"
       done
     done < <(python3 -I tools/interop/merge-results.py --red-cases "$dir.json")

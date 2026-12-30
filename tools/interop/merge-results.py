@@ -4,15 +4,20 @@
 """Merges the results of many run-local.sh runs (one job per image and peer) into one table, as Markdown and as JSON.
 
 Usage: merge-results.py --scope wide|all --in DIR --json FILE --markdown FILE [--baseline FILE] [--public FILE]...
-         DIR: the jobs' result files (<peer>-<role>.json, their -rerun and -repeat files, *.runner.log and
-         *.environment.txt), in any directories. The peers and cases expected are those of tools/ci/matrix.sh, the roles
+                        [--commit SHA] [--run ID]
+         DIR: the jobs' result files (<peer>-<role>.json, their -rerun and -repeat files, *.runner.log, *.notes.txt,
+         *.environment.txt and images.txt), in any directories. The peers and cases expected are those of tools/ci/matrix.sh, the roles
          and images those of tools/interop/wide-peers.json. FILE of --baseline: the JSON table of an earlier run.
          FILE of --public: a result file of the public QUIC Interop Runner (many servers, many clients). Beside each cell
          with a red verdict it prints how many implementations pass and fail that case against the same peer there, the
          peer with itself included, ours not. Never downloaded here. The public runner keeps its webtransport suite in
          a result file of its own: give both. Each says itself which suite it is, by its cases.
-         Exit 0; 1 when an expected cell is MISSING or the baseline or the public file cannot be used (both files are
-         written all the same).
+         --commit and --run: whose results they are, for files without an images.txt that says it; otherwise GITHUB_SHA
+         and GITHUB_RUN_ID, else what the images.txt files say.
+         Exit 0; 1 when the table is no result (both files are written all the same): an expected cell is MISSING, not
+         compliant or refused by our own endpoint; a handshake or transfer is unsupported that wide-peers.json does not
+         name in unsupported_basics, or every cell of a role is; the jobs ran different commits; the baseline or the public
+         file cannot be used.
        merge-results.py --red-cases RESULT.json
          the cases of one result file that failed, one per line (run-local.sh repeats them)
        merge-results.py --baseline-kind VALUE
@@ -22,9 +27,15 @@ A cell is one case of one pair with one image of ours. All its verdicts count, t
 job started again; none replaces another:
   ✓                every verdict green
   1/4 red          one red verdict of four; 4/4 red: red each time. "(2 lost)": two repeats left no verdict
-  ?                unsupported by either side, as the runner reports it
+  ?                unsupported by the peer: it ended with 127 (*.notes.txt of run-with-notes.py; the runner does not say who)
+  1/1 our exit 127 our endpoint did, or nobody is known to: no case of the lists is one it lacks, so its image is broken
+  ✓ (9/200 asked again)   datagram requests sent again for 200 files, shown above 1 %. The simulator's link loses nothing in
+                   these cases (a queue of 25 packets, at most 16 requests in flight, half a second before one is sent again
+                   against 30 ms of round trip), so none is expected; two in 200 are left to a host that stalled. More means
+                   datagrams an endpoint dropped, which the repetition would hide
   n/a              the peer has no such role; never green or red, and not counted
-  not compliant    the runner refused the peer's image (it does not answer an unknown case with exit 127): no verdict
+  not compliant    the runner refused the peer's image (it does not answer an unknown case with exit 127): no verdict, and
+                   no result
   MISSING          expected, and no job left a verdict
 The result files hold what other people's images made of a run, so they are read as data: only names and verdicts of the
 known sets are taken, and a file that is anything else is listed as refused, its cells then MISSING.
@@ -45,7 +56,14 @@ VERDICTS = ("succeeded", "failed", "unsupported")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 LIMIT = 4 << 20   # bytes of one file; the runner's are a few KB
 RESULT = re.compile(r"(?P<peer>.+?)-(?P<role>server|client)(?:-(?P<again>rerun|repeat)(?P<n>\d*)-(?P<case>.+))?\.json")
-STATUSES = ("green", "red", "flaky", "unsupported", "not compliant", "MISSING")
+STATUSES = ("green", "red", "flaky", "unsupported", "our exit 127", "not compliant", "MISSING")
+NO_RESULT = STATUSES[-3:]
+OURS_127, UNKNOWN_127 = "ours", "unknown"   # verdicts beside the runner's: an "unsupported" that is not the peer's
+BASICS = ("handshake", "transfer")
+SHOW_AGAIN = 0.01   # the share of datagram requests sent again above which a cell shows it
+NOTE = re.compile(r"(?P<case>[a-z0-9-]+)\t(?:exit127\t(?P<who>client|server|unknown)|again\t(?P<side>client|server)\t(?P<n>\d{1,9})\t(?P<of>\d{1,9}))")
+IMAGE = re.compile(r"image\t(?P<name>[a-z0-9-]+)\t(?P<image>[A-Za-z0-9._/:@-]+)\t(?P<digest>sha256:[0-9a-f]{64}|unknown)")
+SIM = "sim"   # the simulator, in images.txt
 
 
 def read_text(path):
@@ -70,6 +88,8 @@ def verdicts(path):
         name, res = (c.get("name"), c.get("result")) if isinstance(c, dict) else (None, "")
         if not isinstance(name, str) or not NAME.fullmatch(name) or not (res is None or res in VERDICTS):
             raise ValueError("a cell without a case name or a known verdict")
+        if name in cells:
+            raise ValueError("a case twice")
         cells[name] = res
     return servers[0], clients[0], cells
 
@@ -90,10 +110,12 @@ def matrix_lists():
 
 
 def plan(scope):
-    """The expected cells in order, [(image, peer, role, case)], with the peers' roles and the images."""
+    """The expected cells in order, [(image, peer, role, case)], with the peers' roles, the images, the repeats of a red cell and the
+    names of the handshake and transfer cells that may be unsupported."""
     m = matrix_lists()
     with open(os.environ.get("KSL_WIDE_PEERS") or os.path.join(HERE, "wide-peers.json"), encoding="utf-8") as f:
-        lock = json.load(f)["peers"]
+        lock = json.load(f)
+    lock, basics = lock["peers"], set(lock.get("unsupported_basics", []))
     groups = [(m["KSL_INTEROP_WIDE_PEERS"].split(), m["KSL_INTEROP_WIDE_CASES"], m["KSL_INTEROP_WIDE_NATIVE_CASES"])]
     if scope == "all":
         groups.insert(0, (m["KSL_INTEROP_PEERS"].split(), m["KSL_INTEROP_CASES"], m["KSL_INTEROP_NATIVE_CASES"]))
@@ -106,7 +128,7 @@ def plan(scope):
                 roles[peer] = {"server": has in ("client", "both"), "client": has in ("server", "both")}
                 cells += [(image, peer, r, c) for r in ROLES if roles[peer][r]
                           for c in (m["KSL_INTEROP_WT_CASES"] if peer.startswith(WT) else cases).split(",")]
-    return cells, roles, {p: lock[p]["image"] for p in roles if p in lock}, int(m["KSL_INTEROP_WIDE_REPEATS"])
+    return cells, roles, {p: lock[p]["image"] for p in roles if p in lock}, int(m["KSL_INTEROP_WIDE_REPEATS"]), basics
 
 
 def order(path):
@@ -115,9 +137,44 @@ def order(path):
     return (os.path.dirname(path), {None: 0, "rerun": 1, "repeat": 2}[m["again"]], int(m["n"] or 1) if m["again"] else 0, os.path.basename(path))
 
 
+def read_notes(path, ours):
+    """({case: whether our endpoint, or nobody known, ended with 127}, {case: (requests sent again, files)}) of a notes file."""
+    who, again = {}, {}
+    for line in (read_text(path) if os.path.isfile(path) else "").splitlines():
+        m = NOTE.fullmatch(line)
+        if not m:
+            raise ValueError("a line that is no note")
+        if m["who"]:
+            who.setdefault(m["case"], set()).add(m["who"])
+        elif m["side"] == ours and int(m["of"]):
+            again[m["case"]] = (int(m["n"]), int(m["of"]))
+    return who, again
+
+
+def read_images(files, base, bad):
+    """({name: [image and digest...]}, commits, run ids) of the jobs' images.txt."""
+    used, commits, runs = {}, set(), set()
+    for path in files:
+        try:
+            for line in read_text(path).splitlines():
+                m = IMAGE.fullmatch(line)
+                if m:
+                    used.setdefault(m["name"], set()).add(m["image"].split("@")[0] + "@" + m["digest"])
+                elif re.fullmatch(r"commit\t[0-9a-f]{40}", line):
+                    commits.add(line[7:])
+                elif re.fullmatch(r"run\t[0-9]{1,20}", line):
+                    runs.add(line[4:])
+                else:
+                    raise ValueError("a line that names no image")
+        except (OSError, ValueError) as e:
+            bad.append((os.path.relpath(path, base), str(e)))
+    return {n: sorted(v) for n, v in sorted(used.items())}, commits, runs
+
+
 def collect(base):
-    """({(image, peer, role): {case: [verdict...]}}, refused peers, environment reasons, refused files)."""
-    found, refused_peers, env, bad = {}, {}, {}, []
+    """({(image, peer, role): {case: [(run, verdict)...]}}, refused peers, environment reasons, requests sent again, what the
+    images.txt files say, refused files). A run is one directory of results: a job started again leaves another."""
+    found, refused_peers, env, resent, bad = {}, {}, {}, {}, []
     files = [os.path.join(d, f) for d, _, fs in os.walk(base) for f in fs]
     for path in sorted((f for f in files if RESULT.fullmatch(os.path.basename(f))), key=order):
         m = RESULT.fullmatch(os.path.basename(path))
@@ -131,9 +188,17 @@ def collect(base):
         except (OSError, ValueError, RecursionError) as e:
             bad.append((os.path.relpath(path, base), type(e).__name__ if isinstance(e, RecursionError) else str(e))); continue
         key = (image, m["peer"], m["role"])
-        for case, verdict in cells.items():
-            found.setdefault(key, {}).setdefault(case, []).append(verdict)
         side = path[:-len(".json")]
+        try:
+            who, again = read_notes(side + ".notes.txt", m["role"])
+        except (OSError, ValueError) as e:
+            who, again = {}, {}; bad.append((os.path.relpath(side, base) + ".notes.txt", str(e)))
+        for case, verdict in cells.items():
+            if verdict == "unsupported" and who.get(case) != {"client" if m["role"] == "server" else "server"}:
+                verdict = OURS_127 if m["role"] in who.get(case, ()) else UNKNOWN_127
+            found.setdefault(key, {}).setdefault(case, []).append((os.path.dirname(path), verdict))
+            if case in again:
+                resent.setdefault(key + (case,), []).append(again[case])
         try:
             log = re.sub(r"\x1b\[[0-9;]*m", "", read_text(side + ".runner.log")) if os.path.isfile(side + ".runner.log") else ""
             other = "client" if m["role"] == "server" else "server"
@@ -145,17 +210,22 @@ def collect(base):
                     env.setdefault(key + (case,), []).append(plain(why))
         except (OSError, ValueError) as e:
             bad.append((os.path.relpath(side, base) + ".*", str(e)))
-    return found, refused_peers, env, bad
+    return found, refused_peers, env, resent, read_images([f for f in sorted(files) if os.path.basename(f) == "images.txt"], base, bad), bad
 
 
 def judge(seen, refused, expected_repeats):
-    """The status, the text of the table and the counts of one cell from all its verdicts."""
-    got = [v for v in seen if v is not None]
+    """The status, the text of the table and the counts of one cell from all its verdicts, [(run, verdict)...]."""
+    got = [v for _, v in seen if v is not None]
     red, green, total = got.count("failed"), got.count("succeeded"), len(got)
-    lost = max(0, len(seen) - total)
-    if red and expected_repeats:   # a wide cell red at first was to run that often again
-        lost = max(lost, 1 + expected_repeats - total)
-    if not got:
+    ours, unknown = got.count(OURS_127), got.count(UNKNOWN_127)
+    lost = 0
+    for run in {r for r, _ in seen}:   # each run by itself: the verdicts of another do not stand for its lost repeats
+        all_, there = [v for r, v in seen if r == run], [v for r, v in seen if r == run and v is not None]
+        # a wide cell red at first was to run that often again
+        lost += max(len(all_) - len(there), 1 + expected_repeats - len(there) if expected_repeats and "failed" in there else 0)
+    if ours or unknown:
+        status, text = "our exit 127", f"{ours}/{total} our exit 127" if ours else f"{unknown}/{total} exit 127, side unknown"
+    elif not got:
         status = "not compliant" if refused else "MISSING"
         text = status
     elif green == total:
@@ -187,7 +257,7 @@ def load_baseline(path):
         raise ValueError(f"not a table of {SCHEMA}")
     out = {}
     for c in d["cells"]:
-        if not isinstance(c, dict) or c.get("image") not in OURS or c.get("role") not in ROLES or c.get("status") not in STATUSES \
+        if not isinstance(c, dict) or not all(isinstance(c.get(k), str) for k in ("image", "role", "status")) or c["image"] not in OURS or c.get("role") not in ROLES or c.get("status") not in STATUSES \
                 or not all(isinstance(c.get(k), str) and NAME.fullmatch(c[k]) for k in ("peer", "case")) or not isinstance(c.get("text"), str):
             raise ValueError("a cell of it is malformed")
         out[key_of(c)] = (c["status"], plain(c["text"].replace("✓", "green").replace("?", "unsupported"), 40))
@@ -251,11 +321,12 @@ def add_public(cells, public):
 
 
 def table_text(c):
-    """What the table shows of a cell: its verdicts and, when known, those of the others."""
-    p = c.get("public")
+    """What the table shows of a cell: its verdicts, many datagram requests sent again and, when known, the verdicts of the others."""
+    p, a = c.get("public"), c.get("asked_again")
+    text = c["text"] + (f" ({a['again']}/{a['files']} asked again)" if a and a["again"] > SHOW_AGAIN * a["files"] else "")
     if not p:
-        return c["text"]
-    return c["text"] + (f"; public {p['passed']} pass, {p['failed']} fail" if p["passed"] or p["failed"] else "; public: no verdict")
+        return text
+    return text + (f"; public {p['passed']} pass, {p['failed']} fail" if p["passed"] or p["failed"] else "; public: no verdict")
 
 
 def compare(cells, base):
@@ -268,7 +339,7 @@ def compare(cells, base):
         if was == c["status"]:
             out["same"] += 1; continue
         now = c["status"]
-        kind = "worse" if was == "green" or now == "MISSING" or (was == "flaky" and now == "red") else \
+        kind = "worse" if was == "green" or now in NO_RESULT or (was == "flaky" and now == "red") else \
             "better" if now == "green" or (was == "red" and now == "flaky") else "other"
         out[kind].append({"cell": name_of(c), "was": text, "now": c["text"]})
     out["not_in_this_run"] = len(set(base) - {key_of(c) for c in cells})
@@ -280,6 +351,8 @@ def markdown(t):
     out = [f"## Interop table, scope {t['scope']}", ""]
     out += [f"Kuicksilver {t['commit'] or 'of an unknown commit'}, QUIC Interop Runner {t['runner'][:12]}; "
             + ", ".join(f"{n[s]} {s}" for s in STATUSES if n[s] or s in ("green", "red", "MISSING")) + f" of {len(t['cells'])} cells.", ""]
+    if t["faults"]:
+        out += ["**This table is no result**:", ""] + [f"- {x}" for x in t["faults"]] + [""]
     if t["missing_jobs"]:
         out += ["**MISSING**, a role of a job that left no verdict at all: " + ", ".join(f"`{j}`" for j in t["missing_jobs"]), ""]
     if t["missing_cells"]:
@@ -299,8 +372,10 @@ def markdown(t):
                     row.append(table_text(c) if c else "n/a" if not t["peers"][p][role] else "-")
                 out.append(f"| {case} | " + " | ".join(row) + " |")
             out.append("")
-    out += ["✓ green; `1/4 red`: one red verdict of four, none is dropped; ? unsupported by either side; n/a: the peer has no such role; "
-            "-: the case is not in this peer's list; not compliant: the runner refused the peer's image.", ""]
+    out += ["✓ green; `1/4 red`: one red verdict of four, none is dropped; ? unsupported by the peer; our exit 127: our own endpoint refused the case, "
+            "or nobody is known to; n/a: the peer has no such role; "
+            "-: the case is not in this peer's list; not compliant: the runner refused the peer's image; `9/200 asked again`: datagram "
+            "requests sent again for 200 files, shown above 1 %, none is expected on the simulator's link.", ""]
     if t["public"] and t["public"].get("error"):
         out += [f"**The public results cannot be used**: {t['public']['error']}", ""]
     elif t["public"]:
@@ -312,6 +387,8 @@ def markdown(t):
         out += [f"- `{name_of(c)}` ({c['text']}): {len(c['environment'])} of its verdicts: {c['environment'][0]}" for c in notes] + [""]
     if t["refused"]:
         out += ["### Refused result files", ""] + [f"- '{plain(r['file'])}': {plain(r['why'])}" for r in t["refused"]] + [""]
+    out += ["### Images", "", "By the digest each job's host had; an image whose tag moved between jobs has several.", ""]
+    out += [f"- {n}: " + (", ".join(f"`{x}`" for x in t["images_used"][n]) or "**not recorded**") for n in t["images_used"]] + [""]
     b = t["baseline"]
     if b and b.get("error"):
         out += ["### Baseline", "", f"**The baseline cannot be used**: {b['error']}", ""]
@@ -324,8 +401,8 @@ def markdown(t):
 
 
 def merge(args):
-    expected, roles, images, repeats = plan(args.scope)
-    found, refused_peers, env, bad = collect(args.dir)
+    expected, roles, images, repeats, basics = plan(args.scope)
+    found, refused_peers, env, resent, (used, commits, runs), bad = collect(args.dir)
     usual = [p for p in roles if p not in images]
     cells = []
     for image, peer, role, case in expected:
@@ -334,6 +411,9 @@ def merge(args):
         c.update(judge(found.get(key, {}).get(case, []), key in refused_peers, 0 if peer in usual else repeats))
         if key + (case,) in env:
             c["environment"] = env[key + (case,)]
+        if key + (case,) in resent:   # of its runs the one with the largest share
+            n, of = max(resent[key + (case,)], key=lambda x: x[0] / x[1])
+            c["asked_again"] = {"again": n, "files": of}
         cells.append(c)
     known = set(expected)
     bad += [(f"{i}-{p}-{r}: {case}", "a cell this scope does not expect") for (i, p, r), cs in sorted(found.items()) for case in cs
@@ -343,9 +423,21 @@ def merge(args):
         groups.setdefault((c["image"], c["peer"], c["role"]), []).append(c["status"])
     with open(os.path.join(HERE, "runner.lock"), encoding="utf-8") as f:
         runner = f.read().strip()
-    sha, run = os.environ.get("GITHUB_SHA", ""), os.environ.get("GITHUB_RUN_ID", "")
+    sha, run = args.commit or os.environ.get("GITHUB_SHA", ""), args.run or os.environ.get("GITHUB_RUN_ID", "")
+    sha, run = sha or (min(commits) if len(commits) == 1 else ""), run or (min(runs) if len(runs) == 1 else "")
+    faults = [f"`{name_of(c)}`: {c['text']}" for c in cells if c["status"] == "our exit 127"]
+    faults += [f"`{name_of(c)}` is unsupported, which wide-peers.json does not expect" for c in cells
+               if c["status"] == "unsupported" and c["case"] in BASICS and name_of(c) not in basics]
+    for (i, p, r), st in groups.items():
+        if set(st) == {"unsupported"}:
+            faults.append(f"{i} {p}, kuicksilver as {r}: every cell is unsupported")
+        elif "not compliant" in st:
+            faults.append(f"{i} {p}, kuicksilver as {r}: the runner refused the peer's image, {st.count('not compliant')} cells without a verdict")
+    if len(commits | ({sha} if sha else set())) > 1:
+        faults.append("the results are of different commits: " + ", ".join(sorted(commits | ({sha} if sha else set()))))
     table = {"schema": SCHEMA, "scope": args.scope, "commit": sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None,
-             "run": int(run) if run.isdigit() else None, "runner": runner, "images": images, "peers": roles,
+             "run": int(run) if run.isdigit() else None, "runner": runner, "images": images,
+             "images_used": {n: used.get(n, []) for n in [SIM, *OURS.values(), *roles]}, "faults": faults, "peers": roles,
              "counts": {s: sum(c["status"] == s for c in cells) for s in STATUSES},
              "missing_jobs": [f"{i} {p}, kuicksilver as {r}" for (i, p, r), st in groups.items() if set(st) == {"MISSING"}],
              "missing_cells": [name_of(c) for c in cells if c["status"] == "MISSING" and set(groups[key_of(c)[:3]]) != {"MISSING"}],
@@ -372,7 +464,9 @@ def merge(args):
           + (f"; public results: {table['public'].get('error') or str(table['public']['red_cells']) + ' red cells looked up'}" if args.public else ""))
     for j in table["missing_jobs"] + table["missing_cells"]:
         print(f"MISSING: {j}")
-    return 1 if n["MISSING"] or unusable else 0
+    for x in faults:
+        print(f"NO RESULT: {x}")
+    return 1 if n["MISSING"] or faults or unusable else 0
 
 
 def baseline_kind(value):
@@ -392,14 +486,21 @@ def main(a):
         print("\n".join(c for c, v in verdicts(a[1])[2].items() if v == "failed")); return 0
     if len(a) == 2 and a[0] == "--baseline-kind":
         return baseline_kind(a[1])
-    p = argparse.ArgumentParser(usage=__doc__, add_help=False, allow_abbrev=False)
+    p = argparse.ArgumentParser(usage=__doc__.replace("%", "%%"), add_help=False, allow_abbrev=False)
     p.add_argument("--scope", choices=("wide", "all"), required=True)
     p.add_argument("--in", dest="dir", required=True)
     p.add_argument("--json", required=True)
     p.add_argument("--markdown", required=True)
     p.add_argument("--baseline")
     p.add_argument("--public", action="append")
-    return merge(p.parse_args(a))
+    p.add_argument("--commit")
+    p.add_argument("--run")
+    args = p.parse_args(a)
+    if args.commit is not None and not re.fullmatch(r"[0-9a-f]{40}", args.commit):
+        p.error("--commit takes 40 hex digits")
+    if args.run is not None and not re.fullmatch(r"[0-9]{1,20}", args.run):
+        p.error("--run takes a run id, digits")
+    return merge(args)
 
 
 if __name__ == "__main__":

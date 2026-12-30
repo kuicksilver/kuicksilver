@@ -52,6 +52,9 @@ fault "platforms left empty"                     "platforms \[\] is no list"    
 fault "a peer name that is no name"              "is not lower-case words"           $L 's.replace("\"chrome\":", "\"Chrome;x\":")'
 fault "no peers at all"                          "no peers"                          $L 'json.dumps({"peers": {}})'
 fault "a file that is not JSON"                  "wide-peers: "                      $L 's[:-20]'
+fault "an exception for a case that is no basic one" "unsupported_basics: 'kuicksilver->chrome:retry' is no" $L 's.replace("\"kuicksilver->chrome:handshake\"", "\"kuicksilver->chrome:retry\"")'
+fault "an exception for a role the peer has not"  "unsupported_basics: 'chrome->kuicksilver:handshake' is no" $L 's.replace("\"kuicksilver->chrome:handshake\"", "\"chrome->kuicksilver:handshake\"")'
+fault "an exception for no peer"                  "unsupported_basics: 'kuicksilver->edge:handshake' is no" $L 's.replace("\"kuicksilver->chrome:handshake\"", "\"kuicksilver->edge:handshake\"")'
 fault "a peer the lists do not have"             "KSL_INTEROP_WIDE_PEERS (tools/ci/matrix.sh): " $L 's.replace("\"chrome\":", "\"chromium\":")'
 fault "matrix.sh lacks a peer"                   "KSL_INTEROP_WIDE_PEERS (tools/ci/matrix.sh): " $M 's.replace("rama nginx", "nginx")'
 fault "matrix.sh lost the list"                  "KSL_INTEROP_WIDE_PEERS (tools/ci/matrix.sh): not found" $M 's.replace("KSL_INTEROP_WIDE_PEERS=", "KSL_OTHER=")'
@@ -124,7 +127,7 @@ cp -R "$root/tools/interop" "$T/tools/interop"; mkdir -p "$T/tools/ci"; cp "$roo
 echo '{"mvfst":{"image":"old/mvfst:latest","url":"https://x.example","role":"both"}}' > "$T/build/interop/runner/implementations_quic.json"
 printf '#!/bin/bash\nexit 0\n' > "$T/bin/git"
 printf '#!/bin/bash\necho "TShark (Wireshark) 4.6.0"\n' > "$T/bin/tshark"
-printf '#!/bin/bash\necho "$*" >> "$T/docker.log"; exit 0\n' > "$T/bin/docker"
+printf '#!/bin/bash\necho "$*" >> "$T/docker.log"; case "$*" in *--format*sim*) echo "x/sim@sha256:%%064d" ;; *--format*) echo "sha256:%064d" ;; esac; exit 0\n' 5 > "$T/bin/docker"; sed -i.bak "s/%064d/$(printf %064d 6)/" "$T/bin/docker"
 printf '#!/bin/bash\nexec python3 -I "$T/fake.py" "$@"\n' > "$T/build/interop/venv/bin/python"
 cat > "$T/fake.py" <<'PY'
 import json, os, sys
@@ -165,6 +168,8 @@ import json, sys
 v = [json.load(open(f"{sys.argv[1]}/aioquic-client{x}.json"))["results"][0][-1]["result"] for x in ("", "-repeat1-transfer", "-repeat2-transfer", "-repeat3-transfer")]
 assert v == ["failed", "succeeded", "succeeded", "failed"], v' "$T/build/run1"
 check "  the runner was given the image by digest"              0 "" -- grep -qF "$pin" "$T/runs.log"
+check "  the images are recorded with the digests docker has"  0 "" -- bash -c '
+  [ "$(cut -f1,2 "$1" | tr "\t\n" " |")" = "image sim|image kuicksilver|image aioquic|" ] && [ "$(cut -f4 "$1" | grep -cE "^sha256:[0-9a-f]{64}$")" = 3 ] && grep -qF "$2" "$1"' _ "$T/build/run1/images.txt" "$pin"
 check "  and the image was looked for by digest before the run" 0 "" -- grep -qF "image inspect $pin" "$T/docker.log"
 n=2; check "wide: a role a server-only peer lacks is not run"   0 "not applicable, nginx has no client" -- wide --wide -t handshake nginx
 check "  the other one is"                                      0 "" -- runs "nginx kuicksilver handshake|"
@@ -178,7 +183,7 @@ n=5; check "wide: a role without a result file fails the run"   1 "again left no
 rm "$T/crash"; echo kuicksilver > "$T/notcompliant"
 n=6; check "wide: our own image not compliant fails the run"    1 "our own image kuicksilver-interop:local" -- wide --wide --repeat-red 3 -t handshake chrome
 echo nginx > "$T/notcompliant"
-n=7; check "wide: a peer not compliant is a warning"            0 "WARNING: optional peer nginx (server) is not compliant" -- wide --wide --repeat-red 3 -t handshake nginx
+n=7; check "wide: a peer not compliant fails the run"           1 "ERROR: .*the runner refused an image, no cell of this role ran" -- wide --wide --repeat-red 3 -t handshake nginx
 rm "$T/notcompliant"
 n=8; check "wide without peers runs all of the QUIC suite"            0 "" -- wide --wide -t handshake
 check "  every role they have"                                            0 "" -- bash -c '[ "$(wc -l < "$T/runs.log" | tr -d " ")" = "$1" ]' _ "$roles"
@@ -198,5 +203,71 @@ echo "failed" > "$T/verdict/quic-go_kuicksilver_handshake"
 n=10; check "the usual run still fails on a red cell"           1 "" -- wide -t handshake quic-go
 check "  both roles once"                                       0 "" -- runs "kuicksilver quic-go handshake|quic-go kuicksilver handshake|"
 check "  with the runner's own list"                            1 "" -- grep -q sha256 "$T/build/interop/runner/implementations_quic.json"
+
+# run-with-notes.py around a stub of the runner: the real class's names, a case per line of $N/out.<case>
+N="$tmp/notes"; mkdir -p "$N"
+cat > "$N/interop.py" <<'PY'
+import os
+class InteropRunner:
+    def _is_unsupported(self, lines):
+        return any("exited with code 127" in str(l) for l in lines) or any("exit status 127" in str(l) for l in lines)
+    def _run_testcase(self, server, client, test):
+        return self._is_unsupported(open("out." + test.name(), "rb").read().splitlines())
+PY
+cat > "$N/run.py" <<'PY'
+import sys
+from interop import InteropRunner
+r = InteropRunner(); r._is_unsupported([b"client exited with code 127"])   # the compliance probe: no case, no note
+for name in sys.argv[sys.argv.index("-t") + 1].split(","):
+    r._run_testcase("s", "c", type("T", (), {"name": staticmethod(lambda n=name: n)}))
+sys.exit(3)
+PY
+printf 'client  | x\n\033[Kclient exited with code 127\n\033[Kserver exited with code 137\n' > "$N/out.retry"
+printf '\033[Kserver exited with code 127\n' > "$N/out.v2"
+printf 'client exited with code 127\nserver exited with code 127\n' > "$N/out.ecn"
+printf 'server  | main: exit status 127\r\nclient exited with code 1\n' > "$N/out.http3"
+printf 'exit status 127 of something\n' > "$N/out.ipv6"
+printf 'client  | datagram requests: 200 files, 7 sent again\r\nserver  | datagram requests: 200 files, 7 came again\nclient exited with code 0\n' > "$N/out.dg"
+printf 'client exited with code 0\n' > "$N/out.transfer"
+notes() { (cd "$N" && echo old > r.notes.txt && python3 "$here/run-with-notes.py" -t "$1" -j r.json); }
+check "run-with-notes keeps the runner's exit code"             3 "" -- notes retry,v2,ecn,http3,ipv6,dg,transfer
+check "  and notes whose exit 127 it was, and what was sent again" 0 "" -- bash -c '[ "$(tr "\t\n" " |" < "$1")" = "$2" ]' _ "$N/r.notes.txt" \
+  "retry exit127 client|v2 exit127 server|ecn exit127 client|ecn exit127 server|http3 exit127 server|ipv6 exit127 unknown|dg again client 7 200|dg again server 7 200|"
+sed -i.bak 's/_run_testcase/_run_case/g' "$N/interop.py"
+check "  a runner without the methods is an error"              1 "AttributeError" -- notes retry
+check "  as is a run without a result file"                     2 "Usage" -- python3 "$here/run-with-notes.py" -t retry
+
+# the workflow: which of the interop jobs run, and the scope of the table, for each choice of inputs (the conditions evaluated as
+# GitHub does); no input may leave a part of the matrix out in silence
+cat > "$tmp/conditions.py" <<'PY'
+import re, sys
+yml = open(sys.argv[1], encoding="utf-8").read()
+def job(name): return re.search(rf"^  {name}:\n((?:(?:    .*)?\n)+)", yml, re.M)[1]
+def value(expr, event, scope, interop, only):
+    e = expr.replace("!cancelled()", "True").replace("always()", "True").replace("&&", " and ").replace("||", " or ")
+    e = re.sub(r"needs\.[a-z-]+\.result", "'success'", e)
+    e = re.sub(r"contains\(format\(',\{0\},', inputs\.only\), ('[^']*')\)", r"(\1 in ',' + only + ',')", e)
+    for a, b in (("github.event_name", "event"), ("inputs.interop_scope", "scope"), ("inputs.interop", "interop"), ("inputs.only", "only")): e = e.replace(a, b)
+    return eval(e, {"__builtins__": {}}, dict(event=event, scope=scope, interop=interop, only=only))
+def runs(name, *i): return bool(value(re.search(r"^    if: \$\{\{ (.*) \}\}$", job(name), re.M)[1], *i))
+def seen(*i):
+    six = runs("interop-images", *i) and runs("interop", *i); wide = runs("interop-images", *i) and runs("interop-wide", *i)
+    table = runs("interop-table", *i); cells = re.search(r"verdicts alone, for the interop-table job\n        if: \$\{\{ (.*) \}\}", job("interop"))[1]
+    scope = value(re.search(r"SCOPE: \$\{\{ (.*) \}\}", job("interop-table"))[1], *i)
+    return six, wide, scope if table else None, six and bool(value(cells, *i))
+D, all_ = "workflow_dispatch", "linux,interop-images,interop,interop-wide"
+want = {   # (event, interop_scope, interop, only): the six, the others, the table's scope, the six's verdicts for the table
+    ("push", "", "", ""): (False, False, None, False), ("schedule", "", "", ""): (True, False, None, False),
+    (D, "usual", False, ""): (False, False, None, False), (D, "usual", True, ""): (True, False, None, False),
+    (D, "wide", False, ""): (False, True, "wide", False), (D, "all", False, ""): (True, True, "all", True),
+    (D, "wide", True, ""): (True, True, "all", True), (D, "wide", True, all_): (True, True, "all", True),
+    # a part left out by \`only\`: the table runs, for the whole scope, so that part is MISSING there
+    (D, "all", False, "linux,interop-images,interop"): (True, False, "all", True),
+    (D, "all", False, "linux,interop-images,interop-wide"): (False, True, "all", False),
+    (D, "wide", False, "linux,interop-images,interop"): (False, False, "wide", False)}
+bad = {k: (seen(*k), v) for k, v in want.items() if seen(*k) != v}
+assert not bad, bad
+PY
+check "the workflow leaves no part of the scope out in silence" 0 "" -- python3 -I "$tmp/conditions.py" "$root/$Y"
 
 [ $fails -eq 0 ] && echo "all wide-peers cases passed" || { echo "$fails case(s) failed"; exit 1; }

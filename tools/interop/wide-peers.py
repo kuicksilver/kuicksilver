@@ -18,6 +18,7 @@ Usage: wide-peers.py check [ROOT]
          asks the registry what each image's tag names now and writes that digest (and the platforms of a multi-platform
          image) into the file; prints every change. Exit 1 when an image cannot be read: its pin stays. Needs the docker
          CLI (KSL_DOCKER, as peer-images.sh), pulls nothing.
+The file's unsupported_basics names the only cells of handshake and transfer that may be "unsupported" (merge-results.py).
 KSL_WIDE_PEERS names another file than tools/interop/wide-peers.json (tests).
 """
 import hashlib
@@ -31,6 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 IMAGE = re.compile(r"([a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+)@sha256:([0-9a-f]{64})")
 URL = re.compile(r"https://[A-Za-z0-9._~/%-]+")
+BASIC = re.compile(r"(kuicksilver(?:-native)?->(?P<client>[a-z0-9-]+)|(?P<server>[a-z0-9-]+)->kuicksilver(?:-native)?):(?:handshake|transfer)")
 PLATFORM = re.compile(r"linux/[a-z0-9]+")
 ROLES = ("server", "client", "both")
 SUITES = ("quic", "webtransport")
@@ -66,6 +68,12 @@ def problems(lock):
         pl = p.get("platforms")
         if not isinstance(pl, list) or not pl or not all(PLATFORM.fullmatch(str(x)) for x in pl):
             out.append(f"{name}: platforms {pl!r} is no list of linux/<arch>")
+    basics = lock.get("unsupported_basics", [])
+    for cell in basics if isinstance(basics, list) else [basics]:
+        m = BASIC.fullmatch(cell) if isinstance(cell, str) else None
+        peer = m and peers.get(m["client"] or m["server"])
+        if not isinstance(peer, dict) or peer.get("role") not in ("both", "client" if m["client"] else "server"):
+            out.append(f"unsupported_basics: {cell!r} is no handshake or transfer cell of a peer")
     return out
 
 
