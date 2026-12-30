@@ -385,8 +385,11 @@ class RapidResetTest {
                 reader.cancel()
             }
             val st = stream.await()
-            st.output.writeFully(wrong)
-            if (ends) st.output.flushAndClose() else st.output.flush()
+            // the session closes the connection for these bytes, and its close can come before the flush returns
+            peerClosed(code) {
+                st.output.writeFully(wrong)
+                if (ends) st.output.flushAndClose() else st.output.flush()
+            }
             val e = withTimeout(5.seconds) { got.await() }
             assertTrue(left.isCompleted, "the reader got $e, and the handler counts as active")
             val (how, ended) = left.await()
