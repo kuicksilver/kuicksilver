@@ -32,14 +32,10 @@ class DefaultLoggerTest {
                 l.log(LogLevel.Debug, "kuicksilver logger test: not wanted")
                 l.log(LogLevel.Info, line, IllegalStateException("its cause"))
             }
-        if (written == null) {
-            println("platformTakesItsLevelAndAbove: the platform's log cannot be read here")
-            return
-        }
         val ours = written.lines().filter { "kuicksilver logger test" in it }
         assertEquals(1, ours.size, "one line, the one at the level: $written")
-        assertContains(ours.single(), "kuicksilver: INFO $line")
-        assertContains(ours.single(), "its cause")
+        assertContains(ours.single(), platformLogShape.infoPrefix + line)
+        assertContains(if (platformLogShape.causeOnTheLine) ours.single() else written.substringAfter(line), "its cause")
     }
 
     @Test fun anEndpointLogsToTheDefaultLogger() {
