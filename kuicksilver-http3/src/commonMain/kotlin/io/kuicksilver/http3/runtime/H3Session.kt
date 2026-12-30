@@ -399,6 +399,13 @@ internal class H3Session(
             testHooksFor(v)?.abandonmentMeetsFinalFlushForTest = v
         }
 
+    /** Test hook: a request's failure was put down to its client, the response not yet looked at ([ServerRequestImpl.cancelledForClient]). */
+    internal var clientLeftSeenForTest: (() -> Unit)?
+        get() = testHooks?.clientLeftSeenForTest
+        set(v) {
+            testHooksFor(v)?.clientLeftSeenForTest = v
+        }
+
     /** Test hook: a request's STOP_SENDING watch was started, before it is stored in [ServerRequestImpl.stopWatch]. */
     internal var stopWatchStartedForTest: ((ServerRequestImpl, kotlinx.coroutines.Job) -> Unit)?
         get() = testHooks?.stopWatchStartedForTest
@@ -1526,6 +1533,7 @@ internal class H3TestHooks {
     var beforeResponseFinForTest: (suspend (QuicStream) -> Unit)? = null
     var afterResponseFinForTest: (suspend (QuicStream) -> Unit)? = null
     var abandonmentMeetsFinalFlushForTest: (() -> Unit)? = null
+    var clientLeftSeenForTest: (() -> Unit)? = null
     var stopWatchStartedForTest: ((ServerRequestImpl, kotlinx.coroutines.Job) -> Unit)? = null
     var beforeFailTransportCloseForTest: (suspend () -> Unit)? = null
     var beforeCloseTransportCloseForTest: (suspend () -> Unit)? = null

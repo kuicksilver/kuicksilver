@@ -12,6 +12,7 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3ErrorCode
+import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3ServerHost
 import io.kuicksilver.http3.Http3ServerRequest
 import io.kuicksilver.http3.Http3Settings
@@ -30,6 +31,7 @@ import io.kuicksilver.quic.AdmissionDecision
 import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.quic.ConnectionInfo
 import io.kuicksilver.quic.ConnectionListener
+import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.PathEvent
 import io.kuicksilver.quic.PathInfo
 import io.kuicksilver.quic.QuicConfig
@@ -431,8 +433,25 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
     }
 }
 
-/** What a request's handler is cancelled with once its client left, [left] saying how. */
-private fun clientAbandoned(left: Throwable) = CancellationException("the client abandoned the request", left)
+/**
+ * What a request's handler is cancelled with once its client left or its connection ended, [left] saying how. A QPACK failure
+ * does not say who found it.
+ */
+private fun clientAbandoned(left: Throwable): CancellationException {
+    val closedBy =
+        when (left) {
+            is Http3Exception.Protocol -> left.initiator.takeIf { left.streamId == null }
+            is QuicException.ConnectionLost.TransportClosed -> left.initiator
+            else -> null
+        }
+    val how =
+        when {
+            closedBy == Initiator.Local -> "the server closed the request's connection"
+            left is Http3Exception.Qpack -> "the request's connection failed"
+            else -> "the client abandoned the request"
+        }
+    return CancellationException(how, left)
+}
 
 /**
  * GOAWAY for an HTTP/3 connection without a request for [idle] (`http3 { idleTimeout }`), as `closeWhenIdle` sends it on

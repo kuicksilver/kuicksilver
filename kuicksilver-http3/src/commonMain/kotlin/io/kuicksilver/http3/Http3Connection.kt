@@ -560,9 +560,11 @@ public suspend fun Http3ServerRequest.awaitAbandoned(): Throwable =
 /**
  * Has [cancel] cancel the engine's handler of [this] request before a call of the handler's fails for its client's leaving (see
  * [awaitAbandoned], which stays the way to learn of it for a handler that calls nothing): the response's sends and the reads of
- * the request's body then end with the handler's own cancellation. [cancel] gets what the client did, may run more than once and
- * on any thread, and must not wait. To call before the handler uses the request. Without effect on requests of other
- * implementations.
+ * the request's body then end with the handler's own cancellation, or, from a read of the body's buffer and a write to the
+ * response's output, with the failure, the handler being cancelled by then. The request's `trailers` do not ask here: they are a
+ * Deferred that fails by itself. [cancel] gets what the client did, or this side's own error when it closed the connection, may
+ * run more than once and on any thread, and must not wait. To call before the handler uses the request. Without effect on
+ * requests of other implementations.
  */
 @InternalKuicksilverApi
 public fun Http3ServerRequest.cancelOnAbandonment(cancel: (Throwable) -> Unit) {

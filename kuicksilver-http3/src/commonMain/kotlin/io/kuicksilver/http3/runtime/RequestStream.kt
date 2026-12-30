@@ -261,11 +261,13 @@ internal suspend fun H3Session.pumpBody(
     } catch (
         e: IncompleteFrame,
     ) {
-        truncated(st, out, trailers)
+        truncated(st, out, trailers, abandoned)
     } catch (
         e: H3ProtocolError,
     ) {
-        out.cancel(Http3Exception.Protocol(e.code, Initiator.Local, null, e.message))
+        val broken = Http3Exception.Protocol(e.code, Initiator.Local, null, e.message)
+        abandoned?.brokenConnection = broken
+        out.cancel(broken)
         settleFailed(trailers, e)
         fail(
             e.code,
@@ -274,7 +276,9 @@ internal suspend fun H3Session.pumpBody(
     } catch (
         e: QpackError,
     ) {
-        out.cancel(Http3Exception.Qpack(e.code, e.message))
+        val broken = Http3Exception.Qpack(e.code, e.message)
+        abandoned?.brokenConnection = broken
+        out.cancel(broken)
         settleFailed(trailers, e)
         fail(
             e.code,
@@ -403,9 +407,11 @@ internal suspend fun H3Session.truncated(
     st: QuicStream,
     out: BodyChannel?,
     trailers: CompletableDeferred<Http3Headers?>?,
+    request: ServerRequestImpl? = null,
 ) {
     val reason = "stream ${st.id} ended inside a frame"
     val x = Http3Exception.Protocol(Http3ErrorCode.FRAME_ERROR, Initiator.Local, null, reason)
+    request?.brokenConnection = x
     out?.cancel(x)
     trailers?.let { settleFailed(it, x) }
     fail(Http3ErrorCode.FRAME_ERROR, reason)

@@ -107,12 +107,13 @@ class ServerH3AbandonedCallTest {
     /**
      * A POST whose body stays open, answered by [handle], while the client [leaves], once the response's first bytes came with
      * [afterContent]. The engine's watch stands before its cancellation of the call until the handler got something; not when it
-     * [passes] at once.
+     * [passes] at once. [orFailure]: the handler may get the failure itself in place of the cancellation, once it is cancelled.
      */
     private fun abandonedUnder(
         leaves: Leaves,
         afterContent: Boolean = false,
         passes: Boolean = false,
+        orFailure: Boolean = false,
         handle: suspend (ApplicationCall) -> Unit,
     ) = h3ServerTest {
         withServer(passes, handle) { c, st ->
@@ -122,9 +123,14 @@ class ServerH3AbandonedCallTest {
             val (e, active) = withTimeout(10.seconds) { thrown.await() }
             val cause = ended.await(1).single()
             val seen = "the handler got $e (active: $active), the call ended with $cause, the log ${log.callLines} ${log.debugs}"
-            assertIs<CancellationException>(e, seen)
             assertEquals(false, active, seen)
-            assertIs<CancellationException>(cause, seen)
+            assertNotNull(cause, seen)
+            if (!orFailure || e !is Http3Exception) {
+                assertIs<CancellationException>(e, seen)
+                assertIs<CancellationException>(cause, seen)
+                val byServer = "the server closed the request's connection"
+                assertEquals(if (leaves.from == Initiator.Local) byServer else "the client abandoned the request", cause.message, seen)
+            }
             val left = generateSequence<Throwable>(cause) { it.cause }.firstNotNullOfOrNull { it as? Http3Exception.Protocol }
             assertEquals(leaves.code to leaves.from, left?.let { it.h3Code to it.initiator }, seen)
             assertTrue(log.debugs.none { "the error response failed" in it }, seen)
@@ -221,15 +227,21 @@ class ServerH3AbandonedCallTest {
             }
         }
 
-    @Test fun negative_aBodyReadAsTheClientResetsEndsTheCallAsCancelled() = abandonedUnder(Leaves.ByReset, handle = body)
+    @Test fun negative_aBodyReadAsTheClientResetsEndsTheCallAsCancelled() = abandonedUnder(Leaves.ByReset, orFailure = true, handle = body)
 
-    @Test fun negative_aBodyReadAsTheConnectionEndsEndsTheCallAsCancelled() = abandonedUnder(Leaves.ByClose, handle = body)
+    @Test fun negative_aBodyReadAsTheClientClosesEndsTheCallAsCancelled() = abandonedUnder(Leaves.ByClose, orFailure = true, handle = body)
 
-    @Test fun negative_aReaderThatWaitsAsTheClientResetsEndsTheCallAsCancelled() = abandonedUnder(Leaves.ByReset, handle = waiting)
+    @Test fun negative_aReaderThatWaitsAsTheClientResetsEndsTheCallAsCancelled() =
+        abandonedUnder(Leaves.ByReset, orFailure = true, handle = waiting)
 
-    @Test fun negative_aReaderThatWaitsAsTheConnectionEndsEndsTheCallAsCancelled() = abandonedUnder(Leaves.ByClose, handle = waiting)
+    @Test fun negative_aReaderThatWaitsAsTheConnectionEndsEndsTheCallAsCancelled() =
+        abandonedUnder(Leaves.ByClose, orFailure = true, handle = waiting)
 
-    @Test fun negative_aReaderThatWaitsAsTheClientErrsEndsTheCallAsCancelled() = abandonedUnder(Leaves.ByMistake, handle = waiting)
+    @Test fun negative_aReaderThatWaitsAsTheClientErrsEndsTheCallAsCancelled() =
+        abandonedUnder(Leaves.ByMistake, orFailure = true, handle = waiting)
+
+    /** The connection the server closed for the client's error is not said to be the client's doing. */
+    @Test fun negative_aHeadSentAsTheClientErrsEndsTheCallAsCancelled() = abandonedUnder(Leaves.ByMistake, handle = head)
 
     /** The next bytes of a source meet the failed stream, with and without a length said of them. */
     @Test fun negative_aSourceReadAsTheClientStopsEndsTheCallAsCancelled() = source(null)

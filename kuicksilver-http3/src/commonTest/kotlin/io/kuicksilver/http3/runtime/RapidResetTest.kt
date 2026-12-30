@@ -4,6 +4,7 @@
 
 package io.kuicksilver.http3.runtime
 
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
@@ -346,6 +347,9 @@ class RapidResetTest {
             }
         }
 
+    /** A request whose body goes on: one that came whole cannot fail any more. */
+    private fun openPost() = io.kuicksilver.http3.http3Request("POST", "server.test", "/") { body = ByteChannel() }
+
     /**
      * A connection error the client caused fails the request's body before the session counts as closed: a reader that learns of
      * it in between has its engine's handler cancelled for it all the same, with that error.
@@ -353,21 +357,105 @@ class RapidResetTest {
     @Test fun negative_aBodyThatFailsWithAConnectionErrorCancelsTheHandler() =
         h3Test {
             io.kuicksilver.http3.H3Pair.open().useScoped { p ->
-                val request = launch { p.client.request(io.kuicksilver.http3.http3Request("GET", "server.test", "/")) }
+                val request = launch { runCatching { p.client.request(openPost()) } }
                 val r = p.server.acceptRequest() as ServerRequestImpl
-                r.bodyChannel.cancel(Http3Exception.Protocol(Http3ErrorCode.FRAME_UNEXPECTED, Initiator.Local, null))
+                val error = Http3Exception.Protocol(Http3ErrorCode.FRAME_UNEXPECTED, Initiator.Local, null)
+                r.brokenConnection = error // the pump's two steps, the body still open
+                r.bodyChannel.cancel(error)
                 val left = CompletableDeferred<Throwable>()
                 val reader =
                     launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                        r.body.readAvailable(ByteArray(1))
+                        runCatching { r.body.readAvailable(ByteArray(1)) }
                     }
-                r.cancelOnAbandonment {
-                    left.complete(it)
-                    reader.cancel()
-                }
-                withTimeout(5.seconds) { reader.join() } // a failure of its own would fail this test
+                r.cancelOnAbandonment { left.complete(it) }
+                withTimeout(5.seconds) { reader.join() }
                 val seen = assertIs<Http3Exception.Protocol>(withTimeout(5.seconds) { left.await() })
                 assertEquals(Http3ErrorCode.FRAME_UNEXPECTED, seen.h3Code)
+                request.cancel()
+            }
+        }
+
+    /** What the application gave the body as its end, here a failure of a connection of its own, says nothing of the client. */
+    @Test fun negative_aBodyTheApplicationEndedWithAConnectionsErrorDoesNotCancelTheHandler() =
+        h3Test {
+            io.kuicksilver.http3.H3Pair.open().useScoped { p ->
+                val request = async { p.client.request(openPost()) }
+                val r = p.server.acceptRequest() as ServerRequestImpl
+                val left = CompletableDeferred<Throwable>()
+                r.cancelOnAbandonment { left.complete(it) }
+                r.body.cancel(Http3Exception.Protocol(Http3ErrorCode.INTERNAL_ERROR, Initiator.Peer, null))
+                runCatching { r.body.readAvailable(ByteArray(1)) }
+                r.body.closedCause
+                assertFalse(left.isCompleted, "cancelled for a client that is there")
+                r.respond(502).finish()
+                assertEquals(502, withTimeout(5.seconds) { request.await() }.status)
+            }
+        }
+
+    /**
+     * A client that has the whole response and closes the connection leaves nothing: a reader that meets the close looks at
+     * the response after it, so one whose final flush began in between counts.
+     */
+    @Test fun negative_aCloseThatFollowsTheFinalFlushDoesNotCancelTheHandler() =
+        h3Test {
+            io.kuicksilver.http3.H3Pair.open().useScoped { p ->
+                val request = launch { runCatching { p.client.request(openPost()) } }
+                val r = p.server.acceptRequest() as ServerRequestImpl
+                val left = CompletableDeferred<Throwable>()
+                r.cancelOnAbandonment { left.complete(it) }
+                p.client.close()
+                withTimeout(5.seconds) { p.server.closed.await() }
+                val met = CompletableDeferred<Unit>()
+                p.server.session.clientLeftSeenForTest = {
+                    r.finalFlushStarting()
+                    met.complete(Unit)
+                }
+                runCatching { r.body.readAvailable(ByteArray(1)) }
+                p.server.session.clientLeftSeenForTest = null
+                assertTrue(met.isCompleted, "the reader did not meet the close")
+                assertFalse(left.isCompleted, "cancelled after a whole response")
+                r.finalFlushSettled()
+                request.cancel()
+            }
+        }
+
+    /** The transport tells its streams of its end before the session has ended for it: that is the client's leaving already. */
+    @Test fun negative_aBodyThatEndsAheadOfTheSessionCancelsTheHandler() =
+        h3Test {
+            io.kuicksilver.http3.H3Pair.open().useScoped { p ->
+                val request = launch { runCatching { p.client.request(openPost()) } }
+                val r = p.server.acceptRequest() as ServerRequestImpl
+                val left = CompletableDeferred<Throwable>()
+                r.cancelOnAbandonment { left.complete(it) }
+                val read = CompletableDeferred<Unit>()
+                p.server.session.beforeTransportClosedForTest = { read.await() }
+                p.client.close()
+                runCatching { withTimeout(5.seconds) { r.body.readAvailable(ByteArray(1)) } }
+                val seen = left.isCompleted
+                val ended = p.server.closed.isCompleted
+                read.complete(Unit)
+                assertFalse(ended, "the session ended first")
+                assertTrue(seen, "the reader got the connection's end into a handler that counts as active")
+                request.cancel()
+            }
+        }
+
+    /** An interim response asks as the final one does. */
+    @Test fun negative_anInterimResponseToAClientThatLeftEndsWithTheCancellation() =
+        h3Test {
+            io.kuicksilver.http3.H3Pair.open().useScoped { p ->
+                val request = launch { runCatching { p.client.request(openPost()) } }
+                val r = p.server.acceptRequest() as ServerRequestImpl
+                p.client.close()
+                withTimeout(5.seconds) { p.server.closed.await() }
+                val told = CompletableDeferred<Throwable?>()
+                val handler =
+                    launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                        told.complete(runCatching { r.sendInformational(103) }.exceptionOrNull())
+                    }
+                r.cancelOnAbandonment { handler.cancel() }
+                handler.start()
+                assertIs<kotlinx.coroutines.CancellationException>(withTimeout(5.seconds) { told.await() })
                 request.cancel()
             }
         }

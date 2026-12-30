@@ -673,14 +673,26 @@ internal class ServerRequestImpl(
      * waits for it. A WebTransport CONNECT is left to the watch, its session's end being told by the session.
      */
     private fun clientLeft(): Throwable? {
-        if (isWebTransport || finalFlush?.isCompleted == false || respondedInFull) return null
-        if (session.closed.isCompleted) return session.connectionError()
-        // a connection error the body's pump found, which it closes the connection for next
-        (bodyChannel.failure as? Http3Exception)
-            ?.takeIf { it is Http3Exception.Qpack || (it is Http3Exception.Protocol && it.streamId == null) }
-            ?.let { return it }
-        return st.output.closedCause?.let { clientsStop(it) } ?: st.input.closedCause?.let { clientsReset(it) }
+        if (isWebTransport) return null
+        val left =
+            when {
+                session.closed.isCompleted -> session.connectionError()
+                else -> brokenConnection ?: st.output.closedCause?.let { clientsStop(it) } ?: st.input.closedCause?.let { clientsReset(it) }
+            } ?: st.input.closedCause?.let { lost(it) } ?: st.output.closedCause?.let { lost(it) } ?: return null
+        session.clientLeftSeenForTest?.invoke()
+        // read after what the client did: one that left because it has the whole response did so after the final flush began
+        return left.takeUnless { finalFlush?.isCompleted == false || respondedInFull }
     }
+
+    /**
+     * The client's error the body's pump found and closes the connection for next, set before the body fails with it. Not read
+     * from the body: that one may have ended with a cause of the application's, another connection's error among them.
+     */
+    @Volatile var brokenConnection: Http3Exception? = null
+
+    /** The transport is gone, which its streams tell before the session has ended for it. */
+    private fun lost(cause: Throwable): Throwable? =
+        cause.takeIf { H3Session.transportCause(it) is QuicException.ConnectionLost }?.let { session.map(it) }
 
     private fun clientsStop(cause: Throwable): Throwable? =
         (H3Session.transportCause(cause) as? QuicException.StreamError.Stopped)
@@ -1063,6 +1075,17 @@ internal class ServerRequestImpl(
         headers: Http3Headers,
     ) {
         require(status in 100..199 && status != 101) { "interim status must be 1xx other than 101" }
+        try {
+            sendInterim(status, headers)
+        } catch (e: Throwable) {
+            throw found(e)
+        }
+    }
+
+    private suspend fun sendInterim(
+        status: Int,
+        headers: Http3Headers,
+    ) {
         // a step of the session's: the caller can be cancelled while the write waits for the client's credit, and a frame cut
         // after its header would take the start of the next one as its payload
         session.step {
