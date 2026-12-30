@@ -103,8 +103,17 @@ internal class StreamRt(
     /** Our END_STREAM is queued (or our side ended otherwise: the peer stopped it after a complete response). */
     var localEnded = false
 
+    /**
+     * Server: which of the writer's takes ([H2Runtime.pollOutput]) had our END_STREAM, behind all of the response: nothing the
+     * client resets takes it back any more. 0 before.
+     */
+    var endTake = 0L
+
     /** Why the stream failed; the body and the sender throw it. */
     var failure: Throwable? = null
+
+    /** Server: [failure] came after the whole response ([H2Runtime.answeredWhole]), so it is not told to [failed]. */
+    var failedAfterAnswer = false
 
     /** The RFC 9218 priority our DATA on this stream is sent with ([H2Runtime.setPriority]). */
     @Volatile var urgency = 3
@@ -130,10 +139,16 @@ internal class StreamRt(
     var released = false
     var trailers: List<Pair<String, String>>? = null
 
-    /** Completed with [failure] when the stream fails (a server's engine cancels the request's handler on it). */
+    /**
+     * Completed with [failure] when the stream fails (a server's engine cancels the request's handler on it), but for a
+     * server's stream that fails after its whole response ([failedAfterAnswer]).
+     */
     val failed = CompletableDeferred<Throwable>()
 
-    /** The completion handlers of [failed] have run: a server's call is cancelled, and [failure] may be told ([H2Runtime.found]). */
+    /**
+     * The completion handlers of [failed] have run, or need not ([failedAfterAnswer]): a server's call is cancelled if it is to
+     * be, and [failure] may be told ([H2Runtime.found]).
+     */
     @Volatile var failureTold = false
 
     /** Test hook ([H2ServerStream.failureAwaitedForTest]). */
@@ -783,7 +798,7 @@ internal class H2Runtime(
         val s = lock.withLock { streams[e.streamId] } ?: return
         // RFC 9113 section 8.1: a server may answer before the whole request and then reset with NO_ERROR: the client stops
         // sending and keeps the response
-        // (a client's NO_ERROR reset has no such meaning: on a server it fails the stream like any reset)
+        // (a client's NO_ERROR reset has no such meaning: on a server it fails the stream like any reset, [answeredWhole] or not)
         if (client && e.byPeer && e.code == Http2ErrorCode.NO_ERROR && lock.withLock { s.remoteEnded }) {
             lock.withLock { s.localEnded = true }
             s.writable.trySend(Unit)
@@ -859,12 +874,25 @@ internal class H2Runtime(
         }
     }
 
-    /** Fails [s] with [cause] unless it already failed; a response read to its end stays complete. */
+    /**
+     * Fails [s] with [cause] unless it already failed; a response read to its end stays complete. Later, when the transport was
+     * lost while the writer was at the end of a server's response: how that write ends says whether the response is whole
+     * ([settleEnds]).
+     */
     fun fail(
         s: StreamRt,
         cause: Throwable,
     ): Boolean {
-        if (!lock.withLock { failLocked(s, cause) }) return false
+        val failed =
+            lock.withLock {
+                if (s.failure == null && s.endTake > flushedTake && !s.tunnel && transportLost != null && !writerOver) {
+                    unsettled.addLast(s to cause)
+                    false
+                } else {
+                    failLocked(s, cause)
+                }
+            }
+        if (!failed) return false
         signalFailed(s, cause)
         return true
     }
@@ -876,11 +904,54 @@ internal class H2Runtime(
     ): Boolean {
         if (s.failure != null || (s.remoteEnded && s.localEnded)) return false
         s.failure = cause
+        s.failedAfterAnswer = answeredWhole(s)
         // content of a message that will never be complete is not read (the body fails with the cause): it is not held
         // until the application lets go of the stream. The core gave its window back to the connection when the stream
         // was reset, so the peer may already be filling that window again
         if (!s.remoteEnded) s.content.clear()
         return true
+    }
+
+    /**
+     * Under [lock]: the client has, or will get, the whole response, so whatever fails [s] now ends only the request, which the
+     * client never finished: it abandons nothing, and the handler may go on (RFC 9113 section 8.1; HTTP/3's rule too). Our
+     * END_STREAM went to the writer, and what the writer took goes out in order, whatever the client resets; one that was still
+     * queued is dropped by the reset (section 5.4.2). With the transport lost only what a flush had handed to it counts.
+     * That is all this side can tell: what of it the client has read, HTTP/2 does not say. A tunnel's END_STREAM ends one
+     * direction, no response.
+     */
+    private fun answeredWhole(s: StreamRt): Boolean = s.endTake > 0 && !s.tunnel && (s.endTake <= flushedTake || transportLost == null)
+
+    /** Under [lock]: how often the writer took output from the core, and the last of these takes that a flush has followed. */
+    private var takes = 0L
+    private var flushedTake = 0L
+
+    /** Under [lock]: failures that wait for the writer's end of the response ([fail]). */
+    private val unsettled = ArrayDeque<Pair<StreamRt, Throwable>>()
+
+    /** The writer's next bytes for the transport; notes the responses that end with them. */
+    private fun pollOutput(buf: ByteArray): Int =
+        withCore {
+            takes++
+            val n = poll(buf, 0, clock())
+            while (true) this@H2Runtime.streams[endsHandedOut.removeFirstOrNull() ?: break]?.endTake = takes
+            n
+        }
+
+    /**
+     * The transport took everything the writer had ([flushed]), or the writer is over and it did not: what waited for that is
+     * told now. The wait of a [fail] ends here for certain, since the writer's end always comes to this.
+     */
+    private fun settleEnds(flushed: Boolean) {
+        val waiting =
+            lock.withLock {
+                if (flushed) flushedTake = takes
+                if (unsettled.isEmpty()) return
+                unsettled.toList().also { unsettled.clear() }
+            }
+        for ((s, cause) in waiting) {
+            if (lock.withLock { failLocked(s, cause) }) runCatching { signalFailed(s, cause) } // an engine's handler that throws
+        }
     }
 
     /**
@@ -932,14 +1003,15 @@ internal class H2Runtime(
 
     /**
      * The part of [fail] after [lock]: wakes whoever waits on [s] with its failure [cause]. The handlers of [StreamRt.failed]
-     * run first (a server engine's cancels the call), before any other waiter wakes and before [found] tells the failure.
+     * run first (a server engine's cancels the call), before any other waiter wakes and before [found] tells the failure. They
+     * do not run for a stream that failed after its whole response ([answeredWhole]).
      */
     private fun signalFailed(
         s: StreamRt,
         cause: Throwable,
     ) {
         try {
-            s.failed.complete(cause)
+            if (!s.failedAfterAnswer) s.failed.complete(cause)
         } finally {
             s.failureTold = true
             s.remoteEnd.complete(false)
@@ -1107,7 +1179,7 @@ internal class H2Runtime(
                 currentCoroutineContext().ensureActive()
                 writerPassForTest?.invoke()
                 writerPasses++ // one writer coroutine writes it
-                val n = ownWork { withCore { poll(buf, 0, clock()) } }
+                val n = ownWork { pollOutput(buf) }
                 if (n > 0) {
                     emptyPolls = 0
                     output.writeFully(buf, 0, n)
@@ -1115,6 +1187,7 @@ internal class H2Runtime(
                     continue
                 }
                 output.flush()
+                settleEnds(flushed = true)
                 if (ownWork { lock.withLock { core.isClosed && !core.wantsWrite } }) {
                     drained = true
                     break
@@ -1136,6 +1209,7 @@ internal class H2Runtime(
             // nothing queued is written from now on: the waits for the writer ([awaitQueuedWritten], a body's END_STREAM
             // behind its last DATA) look again, before the transport's close below, which may take its bound
             writerOver = true
+            settleEnds(flushed = false)
             written.update { it + 1 }
             // RFC 9113 section 5.4.1 and 6.8: the last GOAWAY is in the output; a transport that is still sound is closed
             // in order behind it (a hard close would drop what the transport has not sent yet)

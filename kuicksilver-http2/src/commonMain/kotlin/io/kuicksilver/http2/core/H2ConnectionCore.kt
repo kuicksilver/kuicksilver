@@ -746,6 +746,9 @@ internal class H2ConnectionCore(
         return p - off
     }
 
+    /** Server: the streams whose END_STREAM [poll] has begun to hand out; the driver takes them off. */
+    val endsHandedOut = ArrayDeque<Int>()
+
     /** The last [poll] returned output. */
     private var handedOut = false
 
@@ -1057,6 +1060,7 @@ internal class H2ConnectionCore(
             if (s.local) lastLocalSent = maxOf(lastLocalSent, s.id)
         }
         if (frame[3].toInt() <= 0x1) wroteSincePing = true // DATA or HEADERS
+        if (!client && frame[4].toInt() and 0x1 != 0) endsHandedOut.addLast(s.id) // END_STREAM, the same bit in both
         if (frame[3].toInt() == 0x0) {
             connectionTinyAllowance = minOf(connectionTinyAllowance + 1, TINY_CREDITS_HELD)
             s.tinyAllowance = minOf(s.tinyAllowance + 1, TINY_CREDITS_HELD)

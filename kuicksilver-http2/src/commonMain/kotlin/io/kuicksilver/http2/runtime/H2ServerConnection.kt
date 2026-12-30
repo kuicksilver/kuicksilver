@@ -256,7 +256,10 @@ public class H2ServerStream internal constructor(
             s.failureAwaitedForTest = value
         }
 
-    /** The stream failed ([invokeOnFailure] has run or runs now): nothing more can be sent on it. */
+    /**
+     * The stream failed before its whole response went out ([invokeOnFailure] has run or runs now): nothing more can be sent on
+     * it. A failure after that shows in [failure].
+     */
     public val failed: Boolean get() = s.failed.isCompleted
 
     /**
@@ -269,7 +272,8 @@ public class H2ServerStream internal constructor(
     /**
      * Runs [handler] with the stream's failure once the stream fails: the client reset it (RST_STREAM), the request was
      * malformed after its head (content that does not match content-length), or the connection ended. At once when it
-     * failed already. Not run for a stream that completed both ways.
+     * failed already. Not run for a stream that completed both ways, nor for one that fails after its whole response, END_STREAM
+     * included, went to the transport: the client abandons nothing then (RFC 9113 section 8.1), and only [body] fails.
      *
      * [body], [sendBody], [respond], [trailers] and [awaitClientEnd] tell the failure only once the handlers returned: a
      * caller whose coroutine a handler cancelled gets its CancellationException there, not the failure. What the caller made
