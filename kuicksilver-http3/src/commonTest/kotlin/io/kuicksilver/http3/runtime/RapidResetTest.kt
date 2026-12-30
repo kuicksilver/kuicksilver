@@ -7,6 +7,7 @@ package io.kuicksilver.http3.runtime
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.Http3Connection
 import io.kuicksilver.http3.Http3ErrorCode
+import io.kuicksilver.http3.Http3Exception
 import io.kuicksilver.http3.Http3ServerRequest
 import io.kuicksilver.http3.QuicPair
 import io.kuicksilver.http3.awaitAbandoned
@@ -15,6 +16,7 @@ import io.kuicksilver.http3.holdStreamUntilHandled
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.QuicStreamLimits
@@ -323,7 +325,7 @@ class RapidResetTest {
                 val response = async { p.client.request(io.kuicksilver.http3.http3Request("GET", "server.test", "/")) }
                 val early = p.server.acceptRequest() as ServerRequestImpl
                 val earlyWait = launch { early.awaitAbandoned() }
-                early.peerAbandoned.complete(Unit)
+                early.peerAbandoned.complete(Http3Exception.Protocol(Http3ErrorCode.REQUEST_CANCELLED, Initiator.Peer, 0))
                 withTimeout(5.seconds) { earlyWait.join() } // before the response: the abandonment ends the wait
                 early.respond(200).finish()
                 assertEquals(200, response.await().status)
@@ -332,7 +334,7 @@ class RapidResetTest {
                 r.respond(200).finish()
                 assertEquals(200, second.await().status)
                 val wait = launch { r.awaitAbandoned() }
-                r.peerAbandoned.complete(Unit)
+                r.peerAbandoned.complete(Http3Exception.Protocol(Http3ErrorCode.REQUEST_CANCELLED, Initiator.Peer, 0))
                 repeat(3) { kotlinx.coroutines.withContext(p.server.session.dispatcher) { kotlinx.coroutines.yield() } }
                 kotlinx.coroutines.yield()
                 assertTrue(wait.isActive, "the wait ended after a response sent in full")

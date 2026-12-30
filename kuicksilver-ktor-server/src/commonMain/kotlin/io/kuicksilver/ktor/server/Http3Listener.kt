@@ -16,6 +16,7 @@ import io.kuicksilver.http3.Http3ServerHost
 import io.kuicksilver.http3.Http3ServerRequest
 import io.kuicksilver.http3.Http3Settings
 import io.kuicksilver.http3.awaitAbandoned
+import io.kuicksilver.http3.cancelOnAbandonment
 import io.kuicksilver.http3.handlerEnded
 import io.kuicksilver.http3.holdStreamUntilHandled
 import io.kuicksilver.http3.resetIfUnanswered
@@ -355,6 +356,9 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
                                     launch {
                                         val handler =
                                             launch {
+                                                val job = currentCoroutineContext().job
+                                                @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                                                req.cancelOnAbandonment { job.cancel(clientAbandoned(it)) }
                                                 // a request's failure (e.g. a WebSocket reader seeing the peer's reset) ends that request only
                                                 try {
                                                     beforeH3HandlerForTest?.invoke()
@@ -385,8 +389,9 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
                                         val watch =
                                             launch {
                                                 @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
-                                                req.awaitAbandoned()
-                                                handler.cancel(CancellationException("the client abandoned the request"))
+                                                val left = req.awaitAbandoned()
+                                                beforeH3AbandonmentCancelsForTest?.invoke()
+                                                handler.cancel(clientAbandoned(left))
                                             }
                                         try {
                                             handler.join()
@@ -425,6 +430,9 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
         return listener
     }
 }
+
+/** What a request's handler is cancelled with once its client left, [left] saying how. */
+private fun clientAbandoned(left: Throwable) = CancellationException("the client abandoned the request", left)
 
 /**
  * GOAWAY for an HTTP/3 connection without a request for [idle] (`http3 { idleTimeout }`), as `closeWhenIdle` sends it on

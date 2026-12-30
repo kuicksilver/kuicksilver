@@ -281,6 +281,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor server, HTTP/3: a client that abandons its request (STOP_SENDING on the response, a reset, the connection's end, an error of
+  its own that closes the connection) ends the call as cancelled whatever the handler does at that moment. A handler that sent
+  or read right then could get an `Http3Exception` while its call was still active; the call then failed with it, and one whose
+  request broke the protocol could reach `requestEnded` without a cause. The `CancellationException` a handler gets has the
+  client's code as its cause, which it had not. A failure of the response's own (its source, its length) is reported as before.
 - Android 7.0 and 7.1, a debug build: a GC abort ("Tried to mark 0xebadde09") under the read loop of an HTTP/2 connection. It
   is a fault of that Android version's runtime, seen once in the device tests; its likely cause, calls in that loop, is
   out of it. By the audit in `docs/spec/art7-deopt-loops.md` a release build has no such place there.
