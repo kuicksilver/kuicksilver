@@ -146,7 +146,7 @@ internal open class H2Response(
     }
 
     /** Sends the head; [endStream] when no content follows. */
-    private fun sendHead(endStream: Boolean) {
+    private suspend fun sendHead(endStream: Boolean) {
         check(!answered) { "the response head was sent already" }
         if (statusCode.value in 100..199) {
             // RFC 9113 section 8.6: no 101 over HTTP/2, and a 1xx is interim, never a final response: an application that
@@ -292,7 +292,7 @@ internal open class H2Response(
             try {
                 content.writeTo(channel)
             } catch (e: IOException) {
-                throw wrongLength ?: h2.failure ?: e
+                throw wrongLength ?: cutBy() ?: e
             } catch (e: CancellationException) {
                 // the call goes on until the stream fails for this: its cancellation then came of the writer's, not before it
                 writerCancelled = call.coroutineContext.isActive
@@ -300,6 +300,12 @@ internal open class H2Response(
             }
         }
     }
+
+    /**
+     * The stream's failure once it has cancelled the call, null before: for a moment the stream has failed and the call goes on
+     * ([H2ServerStream.failure]), and what the application does then is not told of it yet.
+     */
+    protected fun cutBy(): Throwable? = if (call.coroutineContext.isActive) null else h2.failure
 
     /** The application's writer ended with a cancellation while the call went on. */
     private var writerCancelled = false
@@ -328,8 +334,8 @@ internal open class H2Response(
 
     /**
      * [send] of an application's channel. One that was cancelled while the call goes on fails it with an IOException
-     * ([failureIsNoEnd]); one cancelled together with its call ends with the call's cancellation. The stream's failure cancels
-     * the call too, and [send] fails the stream for the source: that cancellation is the failure's consequence.
+     * ([failureIsNoEnd]); one cancelled together with its call ends with the call's cancellation. A source or a length that fails
+     * the stream cancels the call too: that cancellation is the failure's consequence, and the failure stays what it is.
      */
     private suspend fun sendSource(source: ByteReadChannel) {
         try {
@@ -337,7 +343,8 @@ internal open class H2Response(
         } catch (e: IOException) {
             val end = runCatching { currentCoroutineContext().ensureActive() }.exceptionOrNull() ?: throw e
             val streamFailure = h2.failure
-            throw if (generateSequence(end) { it.cause }.take(CAUSES).any { it === streamFailure }) e else end
+            val own = e === streamFailure || e === wrongLength
+            throw if (own && generateSequence(end) { it.cause }.take(CAUSES).any { it === streamFailure }) e else end
         }
     }
 

@@ -98,7 +98,6 @@ internal class H2Call(
             @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
             attributes.put(ReceivedEarlyKey, true)
         }
-        if (!webSocket) answerExpectation()
     }
 
     /**
@@ -106,9 +105,10 @@ internal class H2Call(
      * "MUST" be "an immediate 100 (Continue) response" when the head alone does not determine a final status (those, 425
      * and 501, went out before the call was made): it goes out as the call starts (as on HTTP/1.1), never twice, and not
      * when the request has no content (its END_STREAM came with the head, or `content-length: 0`). Before, it went out only
-     * when the application first read the body. Another expectation is answered 417 when the application reads.
+     * when the application first read the body. Another expectation is answered 417 when the application reads. Not for a
+     * WebSocket. The engine calls it once, right after it made the call.
      */
-    private fun answerExpectation() {
+    suspend fun answerExpectation() {
         val expect = request.headers[HttpHeaders.Expect]?.lowercase() ?: return
         if (expect == "100-continue") {
             if (h2.contentLength != 0L && !h2.body.isClosedForRead) {

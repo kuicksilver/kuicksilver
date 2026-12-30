@@ -134,7 +134,7 @@ internal class H2UpgradeResponse(
         // END_STREAM, its failure (the session failed) a RST_STREAM CANCEL. The stream's failure fails the session's writes
         // at once (streamFailure): the input's end that it causes releases the lead before the sender has seen it
         val output =
-            H2StreamOutput(CoroutineScope(call.coroutineContext), streamFailure = { h2.failure }) { source, end ->
+            H2StreamOutput(CoroutineScope(call.coroutineContext), streamFailure = { cutBy() }) { source, end ->
                 try {
                     h2.sendBody(source, end = end, stallMillis = sendStallMillis, stallError = {
                         IOException("the client took no WebSocket frames for $sendStallMillis ms")

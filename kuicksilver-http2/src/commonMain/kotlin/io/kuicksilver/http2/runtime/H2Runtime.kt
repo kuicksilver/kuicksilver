@@ -20,6 +20,7 @@ import io.kuicksilver.http2.core.H2Event
 import io.kuicksilver.http2.core.H2HeaderListTooLarge
 import io.kuicksilver.http2.core.H2StreamLimit
 import io.kuicksilver.http2.core.Role
+import io.kuicksilver.http2.core.StreamState
 import io.kuicksilver.http2.core.deadlineAfter
 import io.kuicksilver.http2.message.H2Fields
 import io.kuicksilver.http2.message.H2Messages
@@ -131,6 +132,9 @@ internal class StreamRt(
 
     /** Completed with [failure] when the stream fails (a server's engine cancels the request's handler on it). */
     val failed = CompletableDeferred<Throwable>()
+
+    /** The completion handlers of [failed] have run: a server's call is cancelled, and [failure] may be told ([H2Runtime.found]). */
+    @Volatile var failureTold = false
 
     /** Wakes the body's reader. */
     val readable = Channel<Unit>(Channel.CONFLATED)
@@ -898,18 +902,43 @@ internal class H2Runtime(
         return set != null
     }
 
-    /** The part of [fail] after [lock]: wakes whoever waits on [s] with its failure [cause]. */
+    /**
+     * The part of [fail] after [lock]: wakes whoever waits on [s] with its failure [cause]. The handlers of [StreamRt.failed]
+     * run first (a server engine's cancels the call), before any other waiter wakes and before [found] tells the failure.
+     */
     private fun signalFailed(
         s: StreamRt,
         cause: Throwable,
     ) {
-        s.remoteEnd.complete(false)
-        s.failed.complete(cause)
-        s.head.completeExceptionally(cause)
-        s.answered.completeExceptionally(cause)
-        s.readable.trySend(Unit)
-        s.writable.trySend(Unit)
-        written.update { it + 1 } // a sender waiting to end its body looks again (and finds the failure)
+        try {
+            s.failed.complete(cause)
+        } finally {
+            s.failureTold = true
+            s.remoteEnd.complete(false)
+            s.head.completeExceptionally(cause)
+            s.answered.completeExceptionally(cause)
+            s.readable.trySend(Unit)
+            s.writable.trySend(Unit)
+            written.update { it + 1 } // a sender waiting to end its body looks again (and finds the failure), and [found]
+        }
+    }
+
+    /**
+     * What a server's sender or reader of [s] throws for [failure], which it found in the stream: every such throw goes
+     * through here. The failure is recorded under [lock] and the engine cancels the call right after it, on the thread that
+     * recorded it, so another thread can find the failure while the call still counts as active. It waits here until the
+     * engine was told, then ends with its own cancellation when it was cancelled, else with [failure]. The wait ends:
+     * [signalFailed] follows every recorded failure on the same thread, without a wait in between. A failure of the caller's
+     * own (its content, the send-stall deadline) does not come here, and neither does a client's, which has no such handler.
+     */
+    suspend fun found(
+        s: StreamRt,
+        failure: Throwable,
+    ): Throwable {
+        if (client || lock.withLock { s.failure == null }) return failure
+        if (!s.failureTold) written.first { s.failureTold }
+        currentCoroutineContext().ensureActive()
+        return failure
     }
 
     // ---- loops ----
@@ -1430,7 +1459,8 @@ internal class H2Runtime(
             throw e
         } catch (e: Throwable) {
             val failure = lock.withLock { s.failure }
-            if (failure != null && failure !== e) throw failure
+            // the stream's end ([sendable] threw it), or a failure of the source's or a deadline that came after one
+            if (failure != null && (failure !== e || e is Http2Exception)) throw found(s, failure)
             abandon(s, e)
             throw e
         }
@@ -1502,12 +1532,12 @@ internal class H2Runtime(
     }
 
     /**
-     * A core call for [s] that does not suspend (a server's response head and trailers): a refusal because the stream
-     * ended under us becomes the stream's failure, or a typed reset when the runtime does not know it yet; the core's
+     * A core call for [s] that does not wait for the client (a server's response head and trailers): a refusal because the
+     * stream ended under us becomes the stream's failure, or a typed reset when the runtime does not know it yet; the core's
      * IllegalStateException never reaches the application. A section above the client's limit is refused with nothing sent
      * ([Http2Exception.FieldSectionTooLarge]), and the stream stays as it was.
      */
-    private inline fun guarded(
+    private suspend inline fun guarded(
         s: StreamRt,
         crossinline block: H2ConnectionCore.() -> Unit,
     ) {
@@ -1517,14 +1547,32 @@ internal class H2Runtime(
             } catch (e: H2HeaderListTooLarge) {
                 throw Http2Exception.FieldSectionTooLarge("the response's ${e.message}", sending = true)
             }
-        done ?: throw lock.withLock { s.failure } ?: closeCause
-            ?: Http2Exception.StreamReset(
-                s.id,
-                Http2ErrorCode.CANCEL,
-                byPeer = true,
-                notProcessed = false,
-                "stream ${s.id} ended under us",
-            )
+        done ?: throw endedUnderUs(s)
+    }
+
+    /**
+     * Why the core refused a call for [s] ([guarded]). The core can be ahead of the runtime there: the event that says why is
+     * still with another thread. The stream is over all the same, so it fails here, and the call is cancelled before the
+     * application hears of it ([found]).
+     */
+    private suspend fun endedUnderUs(s: StreamRt): Throwable {
+        lock.withLock { s.failure }?.let { return found(s, it) }
+        val cause =
+            closeCause
+                ?: Http2Exception.StreamReset(
+                    s.id,
+                    Http2ErrorCode.CANCEL,
+                    byPeer = true,
+                    notProcessed = false,
+                    "stream ${s.id} ended under us",
+                )
+        val over =
+            lock.withLock {
+                !s.localEnded &&
+                    (core.isClosed || (core.streams[s.id]?.state ?: StreamState.CLOSED) == StreamState.CLOSED)
+            }
+        if (over) fail(s, cause)
+        return found(s, lock.withLock { s.failure } ?: cause)
     }
 
     /**
@@ -1678,7 +1726,7 @@ internal class H2Runtime(
     }
 
     /** A server's response head on [s]. */
-    fun respond(
+    suspend fun respond(
         s: StreamRt,
         status: Int,
         fields: List<Pair<String, String>>,
@@ -1715,7 +1763,7 @@ internal class H2Runtime(
     ): Boolean = withCoreUnlessRefused { sendAltSvc(s.id, value) } != null
 
     /** Trailers on [s] (RFC 9113 section 8.1): they end our side. */
-    fun respondTrailers(
+    suspend fun respondTrailers(
         s: StreamRt,
         fields: List<Pair<String, String>>,
         neverIndexed: Set<String> = emptySet(),

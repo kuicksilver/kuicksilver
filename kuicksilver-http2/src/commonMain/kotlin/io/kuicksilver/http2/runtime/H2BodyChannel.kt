@@ -83,7 +83,11 @@ internal class H2BodyChannel(
                 return buffer.size >= min
             }
             if (streamFailure != null) {
-                failure.compareAndSet(null, streamFailure)
+                try {
+                    s.conn.found(s, streamFailure)
+                } finally {
+                    failure.compareAndSet(null, streamFailure)
+                }
                 failIfClosed()
             }
             s.readable.receive()
