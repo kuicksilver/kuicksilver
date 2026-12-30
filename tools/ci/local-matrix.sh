@@ -321,6 +321,7 @@ step --tests "native: macosArm64 tests"         $G $KSL_MACOS_TESTS
 step "native: prefix whitelist (apple)"         bash -c "$G :kuicksilver-native:buildKslAMacosArm64 :kuicksilver-native:buildKslAIosArm64 :kuicksilver-native:buildKslAIosSimulatorArm64"' && for t in macos-arm64 ios-arm64 ios-sim-arm64; do bash tools/prefix/check-no-unprefixed.sh build/openssl-prefixed/$t/lib || exit 1; done'
 # shellcheck disable=SC2046,SC2086
 step --tests "native: iosSimulatorArm64 tests"  $G $KSL_IOS_SIM_TESTS
+step --tests "native: iosSimulatorArm64 host interop" $G "$KSL_IOS_HOST_INTEROP"
 step "native: compile iosArm64 (device)"        $G $KSL_IOS_COMPILE
 # shellcheck disable=SC2046,SC2086
 step "native: link linux/mingw tests"           $G $(ksl_tasks linkDebugTestLinuxX64 $KSL_LINK_MODULES) $(ksl_tasks linkDebugTestLinuxArm64 $KSL_LINK_MODULES) $(ksl_tasks linkDebugTestMingwX64 $KSL_LINK_MODULES)

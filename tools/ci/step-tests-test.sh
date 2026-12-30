@@ -19,7 +19,7 @@ printf '# ceilings
 :kuicksilver-a:jvmTest	0
 samples/s:jvmTest	0
 ' > "$r/tools/ci/test-skips.lock"
-printf '# lock\nkuicksilver-a/src/commonTest\tx.A.one\nkuicksilver-a/src/jvmTest\tx.A.two\nkuicksilver-a/src/androidDeviceTest\tx.A.dev\nkuicksilver-b/src/commonTest\tx.B.one\n' > "$r/tools/check/test-count.lock"
+printf '# lock\nkuicksilver-a/src/commonTest\tx.A.one\nkuicksilver-a/src/jvmTest\tx.A.two\nkuicksilver-a/src/androidDeviceTest\tx.A.dev\nkuicksilver-b/src/commonTest\tx.B.one\nkuicksilver-c/src/iosTest\tx.HostInteropTest.one\nkuicksilver-c/src/iosTest\tx.HostInteropTest.two\nkuicksilver-c/src/iosTest\tx.C.one\n' > "$r/tools/check/test-count.lock"
 xml() { # <dir> <n run> [skipped] [failed]: a JUnit file with n test cases, the first skipped or failed when asked
   mkdir -p "$r/$1"; { echo '<testsuite>'; local k
     for ((k = 1; k <= $2; k++)); do
@@ -63,6 +63,15 @@ start; xml kuicksilver-a/build/test-results/jvmTest 2; printf 'x\nSKIPPED negati
 t "SKIPPED and KSL-SKIP lines of the log are listed" 0 '^skip: KSL-SKIP x\.C\.t ipv6 unavailable$' "${G[@]}" :kuicksilver-a:jvmTest
 t "SKIPPED and KSL-SKIP lines of the log are listed: SKIPPED" 0 '^skip: SKIPPED negative_anUndecidedConnect: this network answers$' "${G[@]}" :kuicksilver-a:jvmTest
 t "SKIPPED and KSL-SKIP lines of the log are listed: both counted" 0 '^tests=2 skipped=0 failed=0 logged-skips=2$' "${G[@]}" :kuicksilver-a:jvmTest
+# a class with a test task of its own (HostInteropTest: 2 of the 3 the lock lists for iosTest)
+start; mkdir -p "$r/kuicksilver-c/build/test-results/iosSimulatorArm64Test"; xml kuicksilver-c/build/test-results/iosSimulatorArm64Test 1
+t "the target's task is not held to a class with a run of its own" 0 '^tests=1' "${G[@]}" :kuicksilver-c:iosSimulatorArm64Test
+start; xml kuicksilver-c/build/test-results/iosSimulatorArm64HostInteropTest 1
+t "negative_theClassesOwnRunBelowItsFloor" 1 ':kuicksilver-c:iosSimulatorArm64HostInteropTest ran 1 test\(s\); tools/check/test-count.lock lists 2' "${G[@]}" :kuicksilver-c:iosSimulatorArm64HostInteropTest
+start; xml kuicksilver-c/build/test-results/iosSimulatorArm64HostInteropTest 2
+t "the class's own run at its floor passes" 0 '^tests=2' "${G[@]}" :kuicksilver-c:iosSimulatorArm64HostInteropTest
+start; xml kuicksilver-c/build/test-results/iosSimulatorArm64Test 1
+t "negative_theClassesOwnRunWithoutResults" 1 ':kuicksilver-c:iosSimulatorArm64HostInteropTest wrote no test results' "${G[@]}" :kuicksilver-c:iosSimulatorArm64HostInteropTest
 # skips per runner, against tools/ci/test-skips.lock
 start; xml kuicksilver-a/build/test-results/jvmTest 2; xml kuicksilver-b/build/test-results/jvmTest 1 skipped
 t "each runner gets its line" 0 '^runner: :kuicksilver-b:jvmTest tests=1 skipped=1$' "${G[@]}" :kuicksilver-a:jvmTest :kuicksilver-b:jvmTest
