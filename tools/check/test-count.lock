@@ -7621,8 +7621,9 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PaddedAckTest.aLostClie
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PaddedAckTest.aLostClientHelloGoesAgainWhileTheServerSendsPings
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PaddedAckTest.aServerWithAFullWindowDoesNotPadItsAck
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PaddedAckTest.atMostEveryThirdAckCarriesAPing
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PaddedAckTest.lostDataDoesNotPushTheHandshakeAckIntoASecondDatagram
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PaddedAckTest.noServerSilencesTheClientOrMakesItSendMore
-kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PaddedAckTest.paddingLeavesFlightWithinARoundTripOfAnHonestServer
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PaddedAckTest.paddingLeavesFlightWithinTwoRoundTripsOfAnHonestServer
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PaddedAckTest.whatGoesAlongCostsNoByteMore
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathBoundTest.aClosedClientPathWithPacketsInFlightRetiresItsController
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.PathBoundTest.aPeerChurningAddressesKeepsAtMostEightControllers

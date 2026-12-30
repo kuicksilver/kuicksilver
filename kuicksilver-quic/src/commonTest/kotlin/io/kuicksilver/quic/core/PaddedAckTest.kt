@@ -223,15 +223,18 @@ class PaddedAckTest {
         }
     }
 
-    /** What only acknowledges leaves flight once the server acknowledges the PING that some of it carries. */
-    @Test fun paddingLeavesFlightWithinARoundTripOfAnHonestServer() {
+    /**
+     * What only acknowledges leaves flight once the server acknowledges the next PING behind it: a PING goes as soon as the one before
+     * is answered, so that takes two round trips of 30 ms at most, and up to three of the server's packets, 5 ms apart, to carry it.
+     */
+    @Test fun paddingLeavesFlightWithinTwoRoundTripsOfAnHonestServer() {
         Rig().use { r ->
             r.poll()
             repeat(30) { r.tick() }
             r.ack(0, 1)
             r.poll()
             assertEquals(0L, r.client.cc.bytesInFlight)
-            var most = 0L
+            val answered = r.sent.size
             val owed = ArrayDeque<Pair<Duration, Long>>()
             repeat(3000) {
                 if (it % 5 == 0) r.ping()
@@ -244,9 +247,12 @@ class PaddedAckTest {
                     val largest = byteArrayOf((0x40 or (pn shr 8).toInt()).toByte(), pn.toByte())
                     r.feed(byteArrayOf(2) + largest + 0 + 0 + largest, asks = false)
                 }
-                most = maxOf(most, r.client.cc.bytesInFlight)
+                var young = 0L
+                for (i in answered until r.sent.size) if (r.sent[i].at > r.at - 75.milliseconds) young += r.sent[i].size
+                val inFlight = r.client.cc.bytesInFlight
+                assertTrue(inFlight <= young, "$inFlight bytes in flight at ${r.at}, $young sent in the last 75 ms")
             }
-            assertTrue(most <= r.client.cc.cwnd, "$most bytes in flight at most, a window of ${r.client.cc.cwnd}")
+            assertTrue(r.sent.size >= answered + 600, "every PING was acknowledged")
         }
     }
 
@@ -345,6 +351,43 @@ class PaddedAckTest {
                 assertEquals(inFlight + 1200, r.client.cc.bytesInFlight, "it counts in flight like the padding it replaced")
             }
             assertTrue(r.sent.last().cryptoEnd >= r.sent[1].cryptoEnd - 100, "nearly all of it went")
+        }
+    }
+
+    /**
+     * With acknowledgments owed in the Initial and in the Handshake space, lost Initial CRYPTO data does not take the room of the
+     * Handshake packet: that one would leave in a second datagram, which the window does not allow for.
+     */
+    @Test fun lostDataDoesNotPushTheHandshakeAckIntoASecondDatagram() {
+        CorePair().use { p ->
+            assertTrue(p.runUntil(1.seconds) { p.server != null && p.toClient.isNotEmpty() }, "the server's flight left")
+            p.deliver(p.client, p.toClient)
+            val c = p.client
+            c.cryptoStreams.send[0].enqueue(ByteArray(3_000), 0, 3_000, false)
+            while (c.cc.cwnd - c.cc.bytesInFlight >= MIN_WINDOW_DATAGRAM) c.cc.onPacketSent(p.now, 1200)
+            val types = ArrayList<List<PacketType?>>()
+            p.filterToServer = { _, bytes ->
+                types += packetTypes(bytes)
+                false
+            }
+            p.poll(c, p.toServer, CoreFixtures.clientAddr, toServer = true)
+            assertEquals(listOf(listOf<PacketType?>(PacketType.Initial, PacketType.Handshake)), types.map { it.take(2) })
+        }
+    }
+
+    private fun packetTypes(bytes: ByteArray): List<PacketType?> {
+        val b = PacketBuffer.of(bytes)
+        try {
+            val view = PacketHeaderView()
+            val types = ArrayList<PacketType?>()
+            var at = 0
+            while (at < bytes.size && PacketHeaderCodec.parse(b, at, bytes.size, 8, view)) {
+                types += view.type
+                at = view.packetEnd
+            }
+            return types
+        } finally {
+            b.close()
         }
     }
 

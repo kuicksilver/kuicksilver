@@ -67,7 +67,7 @@ internal class PacketBuilder(
 
     /**
      * Set while a packet is built that leaves whatever the window and the pacer say, for its ACK, in a datagram the client must fill
-     * to 1200 bytes (RFC 9000 section 14.1): CRYPTO data that waits goes in the place of the PADDING. The datagram is as large and
+     * to 1200 bytes (RFC 9000 section 14.1), and closes it: CRYPTO data that waits goes in the place of the PADDING. The datagram is as large and
      * counts in flight as much as without it (RFC 9002 section 2), so the window gives nothing for it, and a lost ClientHello does
      * not wait for a window that nothing but such padding fills.
      */
@@ -617,7 +617,8 @@ internal class PacketBuilder(
             val initialNeedsPad =
                 space == SpaceId.Initial && !initialAckOnly && (c.role == TlsRole.Client || (!congested && hasData(SpaceId.Initial)))
             val pad = needPad || initialNeedsPad
-            cryptoForPadding = congested && pad && c.role == TlsRole.Client && maxLen >= 1200
+            // only in the last packet: in an earlier one it would take the room of the packet behind it, which then needs a datagram of its own
+            cryptoForPadding = last && congested && pad && c.role == TlsRole.Client && maxLen >= 1200
             val n = buildPacket(buf, pos, maxLen, space, now, padToEnd = last && pad, padIfNoRoomAfter = !last && pad)
             cryptoForPadding = false
             if (n == 0) continue
