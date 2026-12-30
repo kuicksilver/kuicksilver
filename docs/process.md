@@ -640,6 +640,9 @@ gh workflow run build.yml --ref <branch> -f interop=true        # interop_scope=
   fail on a red required cell.
 - `-f interop_baseline=<run id>` compares with the table of an earlier run, `-f interop_baseline=<path>` with a table
   (JSON) in the repository; cells that got worse are listed and fail nothing.
+- `merge-results.py --public <file>`, by hand on the downloaded artifacts, takes a result file of the public QUIC Interop
+  Runner and prints beside each cell with a red verdict how many other implementations pass and fail the same case with
+  the same peer. The workflow does not use it and downloads no such file.
 
 On a local host with Docker: `bash tools/interop/run-local.sh --wide --repeat-red 3 -t handshake,transfer neqo`.
 

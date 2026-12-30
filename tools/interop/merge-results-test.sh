@@ -173,6 +173,50 @@ done
 sed 's/"status": "green"/"status": "<b>"/' "$tmp/base.json" > "$tmp/bad.json"
 check "a baseline with an unknown status fails"                  1 "a cell of it is malformed" -- table --baseline "$tmp/bad.json"
 
+# the public runner's results: three servers, two clients, a verdict for each pair, client by client as the runner writes them
+public() {   # file [python to change d]
+  python3 -I - "$tmp/$1" "${2:-}" <<'PY'
+import json, sys
+S, C = ["aioquic", "neqo", "kuicksilver"], ["aioquic", "kwik"]
+v = {("aioquic", "aioquic"): "succeeded", ("neqo", "aioquic"): "failed", ("kuicksilver", "aioquic"): "failed",
+     ("aioquic", "kwik"): "succeeded", ("neqo", "kwik"): "succeeded", ("kuicksilver", "kwik"): "failed"}
+d = {"servers": S, "clients": C, "results": [[{"abbr": "DC", "name": "transfer", "result": v[s, c]},
+     {"abbr": "S", "name": "retry", "result": None if s == "neqo" else "unsupported"}] for c in C for s in S]}
+exec(sys.argv[2]); json.dump(d, open(sys.argv[1], "w"))
+PY
+}
+public public.json
+fresh; set_ transfer '"failed"'; set_ retry '"failed"'
+put "$A/aioquic-server.json" kuicksilver aioquic transfer '"failed"'
+W2=interop-cells-jvm-wt-xquic-a1/20270101-000000; put "$W2/wt-xquic-client-repeat1-handshake.json" xquic kuicksilver handshake '"failed"'
+table > /dev/null; cp "$tmp/t.json" "$tmp/without.json"
+check "public results: the red cells are looked up"              1 "public results: 3 red cells looked up" -- table --public "$tmp/public.json"
+check "  the others as clients of the peer, the peer's own among them" 0 "" -- grep -qE "^\| transfer \|.* 1/1 red \(3 lost\); public 2 pass, 0 fail \|" "$tmp/t.md"
+check "  the others as servers of the peer, without ours"        0 "" -- grep -qE "^\| transfer \|.* 1/1 red \(3 lost\); public 1 pass, 1 fail \|" "$tmp/t.md"
+check "  unsupported and no verdict are not counted"             0 "" -- grep -qE "^\| retry \|.* 1/1 red \(3 lost\); public: no verdict \|" "$tmp/t.md"
+check "  nothing beside the other cells, no status changed"      0 "" -- python3 -I -c '
+import json, sys
+a, b = (json.load(open(f)) for f in sys.argv[1:3])
+with_ = {(c["peer"], c["role"], c["case"]): c.pop("public") for c in b["cells"] if "public" in c}
+assert with_ == {("aioquic", "client", "transfer"): {"passed": 2, "failed": 0}, ("aioquic", "server", "transfer"): {"passed": 1, "failed": 1},
+                 ("aioquic", "client", "retry"): {"passed": 0, "failed": 0}}, with_
+assert a["cells"] == b["cells"] and a["counts"] == b["counts"] and a["public"] is None' "$tmp/without.json" "$tmp/t.json"
+check "a webtransport peer has no public count"                  1 "" -- grep -q "public" <(sed -n '/^## WebTransport/,/^✓ green/p' "$tmp/t.md" | sed '$d')
+fresh; set_ transfer '"failed"'
+bad_public() {   # name change reason: the table is written without counts, and the run fails
+  public bad.json "$2"
+  check "public results refused: $1" 1 "$W1 green.*public results: $3" -- table --public "$tmp/bad.json"
+  check "  the table says so" 0 "" -- grep -q "The public results cannot be used.*$3" "$tmp/t.md"
+}
+bad_public "a pair is missing" 'd["results"].pop()' "its results are not one list per pair"
+bad_public "another shape" 'd = []' "no object"
+bad_public "a name with markup" 'd["clients"][0] = "<b>|"' "its implementation names are malformed"
+bad_public "a name twice" 'd["servers"][0] = "neqo"' "its implementation names are malformed"
+bad_public "an unknown verdict" 'd["results"][0][0]["result"] = "<b>"' "a cell of it is malformed"
+bad_public "a verdict that is a list" 'd["results"][0][0]["result"] = []' "a cell of it is malformed"
+check "public results that are no file"                          1 "public results: No such file" -- table --public "$tmp/none.json"
+check "  no markup and no path in the table"                     1 "" -- grep -qE "<b>|$tmp" "$tmp/t.md"
+
 # the workflow's input
 check "baseline kind: empty"                 0 "^none$" -- mr --baseline-kind ""
 check "baseline kind: digits"                0 "^run 40571281407$" -- mr --baseline-kind 40571281407

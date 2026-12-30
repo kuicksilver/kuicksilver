@@ -3,11 +3,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Merges the results of many run-local.sh runs (one job per image and peer) into one table, as Markdown and as JSON.
 
-Usage: merge-results.py --scope wide|all --in DIR --json FILE --markdown FILE [--baseline FILE]
+Usage: merge-results.py --scope wide|all --in DIR --json FILE --markdown FILE [--baseline FILE] [--public FILE]
          DIR: the jobs' result files (<peer>-<role>.json, their -rerun and -repeat files, *.runner.log and
          *.environment.txt), in any directories. The peers and cases expected are those of tools/ci/matrix.sh, the roles
          and images those of tools/interop/wide-peers.json. FILE of --baseline: the JSON table of an earlier run.
-         Exit 0; 1 when an expected cell is MISSING or the baseline cannot be used (both files are written all the same).
+         FILE of --public: a result file of the public QUIC Interop Runner (many servers, many clients). Beside each cell
+         with a red verdict it prints how many implementations pass and fail that case against the same peer there, the
+         peer with itself included, ours not. Never downloaded here. It has no webtransport cases.
+         Exit 0; 1 when an expected cell is MISSING or the baseline or the public file cannot be used (both files are
+         written all the same).
        merge-results.py --red-cases RESULT.json
          the cases of one result file that failed, one per line (run-local.sh repeats them)
        merge-results.py --baseline-kind VALUE
@@ -191,6 +195,50 @@ def load_baseline(path):
     return out
 
 
+def load_public(path):
+    """{(server, client, case): verdict} of a result file of the runner with many pairs; ValueError when it is none."""
+    d = json.loads(read_text(path))
+    if not isinstance(d, dict):
+        raise ValueError("no object")
+    servers, clients, results = d.get("servers"), d.get("clients"), d.get("results")
+    if not all(isinstance(x, list) and x for x in (servers, clients, results)):
+        raise ValueError("not a result file of the runner")
+    for names in (servers, clients):
+        if not all(isinstance(x, str) and NAME.fullmatch(x) for x in names) or len(set(names)) != len(names):
+            raise ValueError("its implementation names are malformed")
+    if len(results) != len(servers) * len(clients):
+        raise ValueError("its results are not one list per pair")
+    out = {}
+    # the runner writes them client by client, and for each client server by server (interop.py, _export_results)
+    for (client, server), cells in zip(((c, s) for c in clients for s in servers), results):
+        for c in cells if isinstance(cells, list) else [None]:
+            name, res = (c.get("name"), c.get("result")) if isinstance(c, dict) else (None, "")
+            if not isinstance(name, str) or not NAME.fullmatch(name) or not (res is None or res in VERDICTS):
+                raise ValueError("a cell of it is malformed")
+            out[(server, client, name)] = res
+    return out
+
+
+def add_public(cells, public):
+    """To each cell with a red verdict: how many implementations pass and fail the same case with the same peer."""
+    for c in cells:
+        if not c["red"] or c["peer"].startswith(WT):
+            continue
+        # our server's peer is the client: the others are the servers this client was run with
+        same = [v for (server, client, case), v in public.items() if case == c["case"] and
+                (client == c["peer"] and server not in OURS.values() if c["role"] == "server" else
+                 server == c["peer"] and client not in OURS.values())]
+        c["public"] = {"passed": same.count("succeeded"), "failed": same.count("failed")}
+
+
+def table_text(c):
+    """What the table shows of a cell: its verdicts and, when known, those of the others."""
+    p = c.get("public")
+    if not p:
+        return c["text"]
+    return c["text"] + (f"; public {p['passed']} pass, {p['failed']} fail" if p["passed"] or p["failed"] else "; public: no verdict")
+
+
 def compare(cells, base):
     """Each cell whose status changed, as worse, better or other; the cells one side lacks are counted."""
     out = {"worse": [], "better": [], "other": [], "new": 0, "same": 0}
@@ -229,11 +277,16 @@ def markdown(t):
                 row = []
                 for p in peers:
                     c = by.get((image, p, role, case))
-                    row.append(c["text"] if c else "n/a" if not t["peers"][p][role] else "-")
+                    row.append(table_text(c) if c else "n/a" if not t["peers"][p][role] else "-")
                 out.append(f"| {case} | " + " | ".join(row) + " |")
             out.append("")
     out += ["✓ green; `1/4 red`: one red verdict of four, none is dropped; ? unsupported by either side; n/a: the peer has no such role; "
             "-: the case is not in this peer's list; not compliant: the runner refused the peer's image.", ""]
+    if t["public"] and t["public"].get("error"):
+        out += [f"**The public results cannot be used**: {t['public']['error']}", ""]
+    elif t["public"]:
+        out += ["`public 5 pass, 9 fail`: that many other implementations pass and fail the same case with the same peer in the "
+                "public runner's results given to this table; unsupported is not counted, and they are not runs with our images.", ""]
     notes = [c for c in t["cells"] if c.get("environment")]
     if notes:
         out += ["### Verdicts that rest on the environment (tools/interop/environment.sh)", ""]
@@ -277,8 +330,14 @@ def merge(args):
              "counts": {s: sum(c["status"] == s for c in cells) for s in STATUSES},
              "missing_jobs": [f"{i} {p}, kuicksilver as {r}" for (i, p, r), st in groups.items() if set(st) == {"MISSING"}],
              "missing_cells": [name_of(c) for c in cells if c["status"] == "MISSING" and set(groups[key_of(c)[:3]]) != {"MISSING"}],
-             "cells": cells, "refused": [{"file": f, "why": w} for f, w in bad], "baseline": None}
+             "cells": cells, "refused": [{"file": f, "why": w} for f, w in bad], "baseline": None, "public": None}
     unusable = False
+    if args.public:
+        try:
+            add_public(cells, load_public(args.public))
+            table["public"] = {"red_cells": sum("public" in c for c in cells)}
+        except (OSError, ValueError, RecursionError) as e:
+            table["public"], unusable = {"error": plain(getattr(e, "strerror", None) or str(e))}, True
     if args.baseline:
         try:
             table["baseline"] = compare(cells, load_baseline(args.baseline))
@@ -290,7 +349,8 @@ def merge(args):
         f.write(markdown(table) + "\n")
     n = table["counts"]
     print("interop table: " + ", ".join(f"{n[s]} {s}" for s in STATUSES) + f"; {len(bad)} refused"
-          + (f"; baseline: {table['baseline'].get('error') or str(len(table['baseline']['worse'])) + ' worse'}" if args.baseline else ""))
+          + (f"; baseline: {table['baseline'].get('error') or str(len(table['baseline']['worse'])) + ' worse'}" if args.baseline else "")
+          + (f"; public results: {table['public'].get('error') or str(table['public']['red_cells']) + ' red cells looked up'}" if args.public else ""))
     for j in table["missing_jobs"] + table["missing_cells"]:
         print(f"MISSING: {j}")
     return 1 if n["MISSING"] or unusable else 0
@@ -319,6 +379,7 @@ def main(a):
     p.add_argument("--json", required=True)
     p.add_argument("--markdown", required=True)
     p.add_argument("--baseline")
+    p.add_argument("--public")
     return merge(p.parse_args(a))
 
 
