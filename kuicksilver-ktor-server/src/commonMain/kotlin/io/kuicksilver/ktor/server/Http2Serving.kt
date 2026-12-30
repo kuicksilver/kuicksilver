@@ -381,6 +381,7 @@ private suspend fun KuicksilverApplicationEngine.handleH2(
     sendTimeout: Duration,
     scheme: String,
 ) {
+    configuration.h2BeforeRequestForTest?.invoke(r)
     val job = currentCoroutineContext().job
     val beforeCancel = configuration.h2BeforeFailureCancelsForTest
     r.invokeOnFailure {
