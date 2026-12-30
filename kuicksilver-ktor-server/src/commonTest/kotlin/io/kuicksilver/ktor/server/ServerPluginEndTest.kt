@@ -1199,8 +1199,10 @@ class ServerPluginEndTest {
                         st.output.writeFully(rawHeadersFrame(rawFieldSection(post)))
                         st.output.flush()
                         heard.awaitStarted(1)
-                        st.output.writeFully(rawHeadersFrame(rawFieldSection(trailers)))
-                        st.output.flush()
+                        serverStops(Http3ErrorCode.QPACK_DECOMPRESSION_FAILED) {
+                            st.output.writeFully(rawHeadersFrame(rawFieldSection(trailers)))
+                            st.output.flush()
+                        }
                         heard.awaitEnded(1)
                         c.close()
                     } finally {

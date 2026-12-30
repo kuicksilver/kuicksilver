@@ -116,6 +116,35 @@ internal suspend fun QuicStream.sendRawRequest(block: ByteArray) {
     }
 }
 
+/**
+ * Runs a raw client's write of wrong bytes, which the server answers by closing the connection with [code]: only that close
+ * may end the write (a write sends by itself, so the flush after it can meet the close already).
+ */
+internal suspend fun serverCloses(
+    code: Long,
+    write: suspend () -> Unit,
+) {
+    try {
+        write()
+    } catch (e: Throwable) {
+        val close = generateSequence(e) { it.cause }.filterIsInstance<QuicException.ConnectionLost.ApplicationClosed>().firstOrNull()
+        if (close?.initiator != Initiator.Peer || close.code != code) throw e
+    }
+}
+
+/** [serverCloses] for a write the server answers with STOP_SENDING [code] on its stream. */
+internal suspend fun serverStops(
+    code: Long,
+    write: suspend () -> Unit,
+) {
+    try {
+        write()
+    } catch (e: Throwable) {
+        val stop = generateSequence(e) { it.cause }.filterIsInstance<QuicException.StreamError.Stopped>().firstOrNull()
+        if (stop?.initiator != Initiator.Peer || stop.code != code) throw e
+    }
+}
+
 /** The frames of an HTTP/3 request stream's bytes, as (type, payload) pairs. */
 internal fun rawFrames(bytes: ByteArray): List<Pair<Long, ByteArray>> {
     val frames = ArrayList<Pair<Long, ByteArray>>()

@@ -99,20 +99,26 @@ class ServerH3AbandonedCallTest {
 
         /** SETTINGS on a request stream: a connection error (RFC 9114 section 7.2.4), which the server closes the connection with. */
         ByMistake(Http3ErrorCode.FRAME_UNEXPECTED, Initiator.Local, { _, st ->
-            st.output.writeFully(byteArrayOf(0x04, 0x00))
-            st.output.flush()
+            serverCloses(Http3ErrorCode.FRAME_UNEXPECTED) {
+                st.output.writeFully(byteArrayOf(0x04, 0x00))
+                st.output.flush()
+            }
         }),
 
         /** Ends the request inside a DATA frame, a connection error too (section 7.1). */
         ByCut(Http3ErrorCode.FRAME_ERROR, Initiator.Local, { _, st ->
-            st.output.writeFully(byteArrayOf(0x00, 0x05))
-            st.output.flushAndClose()
+            serverCloses(Http3ErrorCode.FRAME_ERROR) {
+                st.output.writeFully(byteArrayOf(0x00, 0x05))
+                st.output.flushAndClose()
+            }
         }),
 
         /** Trailers with a static table entry there is not: index 99 (RFC 9204 section 3.1). */
         ByBadTrailers(Http3ErrorCode.QPACK_DECOMPRESSION_FAILED, Initiator.Local, { _, st ->
-            st.output.writeFully(byteArrayOf(0x01, 0x04, 0x00, 0x00, 0xFF.toByte(), 0x24))
-            st.output.flush()
+            serverCloses(Http3ErrorCode.QPACK_DECOMPRESSION_FAILED) {
+                st.output.writeFully(byteArrayOf(0x01, 0x04, 0x00, 0x00, 0xFF.toByte(), 0x24))
+                st.output.flush()
+            }
         }),
     }
 
@@ -305,16 +311,20 @@ class ServerH3AbandonedCallTest {
 
     private fun ownFailure(afterAWrite: Boolean) =
         h3ServerTest {
+            // the client has the bytes before the writer's flush returned: a stop then would fail that flush
+            val flushed = CompletableDeferred<Unit>()
             withServer(passes = false, {
                 it.respondBytesWriter {
                     writeFully(ByteArray(3))
                     flush()
+                    flushed.complete(Unit)
                     awaitFailed()
                     if (afterAWrite) assertNotNull(runCatching { writeUntilItFails() }.exceptionOrNull())
                     throw IOException("the writer's own")
                 }
             }) { _, st ->
                 assertTrue(withTimeout(10.seconds) { st.input.readAvailable(ByteArray(1)) } > 0)
+                withTimeout(10.seconds) { flushed.await() }
                 st.stopSending(Http3ErrorCode.REQUEST_CANCELLED)
                 assertEquals("the writer's own", withTimeout(10.seconds) { thrown.await() }.first?.message)
                 assertEquals("the writer's own", assertNotNull(ended.await(1).single()).message)

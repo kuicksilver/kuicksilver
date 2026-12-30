@@ -24,6 +24,7 @@ import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.readLine
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
+import io.kuicksilver.http3.Http3ErrorCode
 import io.kuicksilver.ktor.network.WebSocketPongs
 import io.kuicksilver.ktor.network.connectTcp
 import io.kuicksilver.ktor.network.guardWebSocketInput
@@ -315,7 +316,10 @@ class ServerWebSocketStopTest {
     @Test fun aStopClosesAnOpenSessionWithGoingAway() =
         atStop("/ws") {
             assertEquals(goingAway, frame(peer.input), protocol)
-            peer.send(byteArrayOf(0x88.toByte(), 0x82.toByte(), 0, 0, 0, 0, 0x03, 0xE9.toByte()))
+            // over HTTP/3 the server is done with the request then, and its stop can come before the write returned
+            serverStops(Http3ErrorCode.NO_ERROR) {
+                peer.send(byteArrayOf(0x88.toByte(), 0x82.toByte(), 0, 0, 0, 0, 0x03, 0xE9.toByte()))
+            }
             endsInOrder(protocol, peer.input) // the session's own answer to that Close is no second one
         }
 

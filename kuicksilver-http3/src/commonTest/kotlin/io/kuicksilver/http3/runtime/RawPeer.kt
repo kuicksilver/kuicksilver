@@ -116,6 +116,22 @@ internal suspend fun peerStopped(
     }
 }
 
+/**
+ * [peerMayHaveClosed] for wrong bytes the peer answers by closing the connection with [code]: only that close, the peer's own,
+ * may end the write (a write sends by itself, so the flush after it can meet the close already).
+ */
+internal suspend fun peerClosed(
+    code: Long,
+    write: suspend () -> Unit,
+) {
+    try {
+        write()
+    } catch (e: Throwable) {
+        val close = generateSequence(e) { it.cause }.filterIsInstance<QuicException.ConnectionLost.ApplicationClosed>().firstOrNull()
+        if (close?.initiator != Initiator.Peer || close.code != code) throw e
+    }
+}
+
 internal suspend fun QuicStream.readVarInt(): Long {
     val first = input.readByte()
     val n = VarInt.encodedLength(first)
