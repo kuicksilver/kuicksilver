@@ -281,6 +281,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC client: a handshake no longer stalls until its timeout when part of the ClientHello is lost and the server sends PINGs (seen
+  with neqo's server on a path that corrupts 30 % of the packets). The client's answers, Initial packets that only acknowledge, are
+  filled to 1200 bytes and so count in flight, but nobody acknowledges them: they filled the congestion window, so the lost data
+  could not go again, and each put the probe timeout off. Now the lost data goes in the place of the padding, the probe timeout
+  counts from the last packet that asks for an acknowledgment, and an occasional PING among them gets them acknowledged
+- QUIC server: with its handshake data waiting for the congestion window, an Initial packet that only acknowledges is no longer
+  padded to 1200 bytes, which counted against the window and the limit for an address not validated yet
 - Ktor server, HTTP/2: a client that resets its request ends the call as cancelled whatever the handler does at that moment. A
   handler that sent or read right then could get `Http2Exception.StreamReset` while its call was still active; the engine then tried
   an error response, and a request whose body the client cut could reach `requestEnded` without a cause. Now nothing of the reset

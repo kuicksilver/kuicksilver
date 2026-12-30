@@ -426,6 +426,38 @@ class LossDetectionTest {
         assertEquals(TimeMark.NEVER, ld.timeout(), "once the server validated the address, 0-RTT alone arms nothing before confirmation")
     }
 
+    /**
+     * RFC 9002 section 6.2.2.1: "the client MUST set the PTO timer". What put it off for ever, a packet that is in flight for its
+     * padding alone, and the acknowledgment of one, leave it where it is; so does 0-RTT, which arms no timer of its own.
+     */
+    @Test fun negative_paddedAcksDoNotPutTheAntiDeadlockPtoOff() {
+        val (ld, _) = ld(TlsRole.Client)
+        send(ld, SpaceId.Initial, 0, t0)
+        ld.onAck(SpaceId.Initial, ack(0L to 0L), t0 + 50.milliseconds)
+        val due = ld.timeout()
+        assertTrue(due > t0 + 50.milliseconds)
+        for (pn in 1L..20L) send(ld, SpaceId.Initial, pn, t0 + (50 + 5 * pn.toInt()).milliseconds, ackEliciting = false, inFlight = true)
+        assertEquals(due, ld.timeout(), "sent")
+        ld.onAck(SpaceId.Initial, ack(3L to 20L), t0 + 151.milliseconds)
+        assertEquals(due, ld.timeout(), "acknowledged")
+        send(ld, SpaceId.Application, 0, t0 + 152.milliseconds)
+        assertEquals(due, ld.timeout(), "0-RTT")
+        assertEquals(SpaceId.Initial, assertNotNull(ld.onTimeout(due)).space)
+        assertTrue(ld.timeout() >= due + (due - (t0 + 50.milliseconds)) * 2, "the backoff doubled, from the PTO on")
+    }
+
+    /** RFC 9002 section 6.2.2: "When Initial or Handshake keys are discarded, the PTO and loss detection timers MUST be reset". */
+    @Test fun discardedInitialKeysStartTheAntiDeadlockPtoAfresh() {
+        val (ld, _) = ld(TlsRole.Client)
+        send(ld, SpaceId.Initial, 0, t0)
+        ld.onAck(SpaceId.Initial, ack(0L to 0L), t0 + 50.milliseconds)
+        val pto = ld.timeout() - (t0 + 50.milliseconds)
+        ld.handshakeKeysAvailable = true
+        send(ld, SpaceId.Handshake, 0, t0 + 5.seconds, ackEliciting = false, inFlight = true)
+        ld.discard(SpaceId.Initial, t0 + 5.seconds)
+        assertEquals(t0 + 5.seconds + pto, ld.timeout())
+    }
+
     @Test fun persistentCongestionDuration975ms() {
         val (ld, _) = ld()
         sample(ld, 100.milliseconds)
@@ -1502,11 +1534,13 @@ class LossDetectionTest {
         assertEquals(listOf("0:false"), l.lossByPath, "a span of exactly $d")
     }
 
-    /** RFC 9002 section 6.2.2.1 (anti-deadlock): the client's PTO with nothing ack-eliciting in flight is armed a PTO after the last send. */
+    /** RFC 9002 section 6.2.2.1 (anti-deadlock): the client's PTO with nothing ack-eliciting in flight is armed a PTO after the last ack-eliciting one. */
     @Test fun antiDeadlockPtoIsArmedInTheFuture() {
         val (ld, _) = ld()
-        send(ld, SpaceId.Initial, 0, t0, ackEliciting = false, inFlight = true)
-        assertEquals(t0 + ld.rtt.smoothed + ld.rtt.rttVar * 4, ld.timeout())
+        send(ld, SpaceId.Initial, 0, t0)
+        ld.onAck(SpaceId.Initial, ack(0L to 0L), t0 + 50.milliseconds)
+        send(ld, SpaceId.Initial, 1, t0 + 60.milliseconds, ackEliciting = false, inFlight = true)
+        assertEquals(t0 + 50.milliseconds + ld.rtt.smoothed + ld.rtt.rttVar * 4, ld.timeout())
     }
 
     /** RFC 9002 appendix A.8, GetPtoTimeAndSpace(): "if (no ack-eliciting packets in flight in space): continue;". */
