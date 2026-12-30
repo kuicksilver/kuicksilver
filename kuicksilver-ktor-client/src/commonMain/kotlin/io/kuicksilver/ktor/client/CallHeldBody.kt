@@ -23,8 +23,10 @@ import kotlin.coroutines.CoroutineContext
  * the call's job stays completing, its stream open, until the body is done. Cancelling the call cancels [hold] with it,
  * and the stream is reset as before (RST_STREAM CANCEL, STOP_SENDING H3_REQUEST_CANCELLED).
  *
- * [isRead] tells that the reader has all of the content though its end has not come (HTTP/3: `content-length` bytes, the FIN
- * still on its way). Such a body reads as closed: Ktor cancels a call whose body is not, as one "abandoned" by its reader.
+ * The body is closed at its real end only: a server may send more than its `content-length`, or a reset, where the end was
+ * due, and a reader that waits for the end must see that (RFC 9114 section 4.1.2, RFC 9113 section 8.1.1). Ktor cancels a call
+ * whose body is not closed as one "abandoned", also when its reader took all of the content and only not the end, so the
+ * call's cause does not tell whether anything was given up: the attempt asks its response instead.
  *
  * [hold] always completes normally: a body that failed fails its reader, not the call's job.
  */
@@ -32,11 +34,10 @@ import kotlin.coroutines.CoroutineContext
 internal class CallHeldBody private constructor(
     private val inner: ByteReadChannel,
     private val hold: CompletableJob,
-    private val isRead: () -> Boolean,
 ) : ByteReadChannel {
     override val closedCause: Throwable? get() = inner.closedCause.also { if (it != null) hold.complete() }
 
-    override val isClosedForRead: Boolean get() = (inner.isClosedForRead || isRead()).also { if (it) hold.complete() }
+    override val isClosedForRead: Boolean get() = inner.isClosedForRead.also { if (it) hold.complete() }
 
     override val readBuffer: Source get() = inner.readBuffer
 
@@ -62,11 +63,10 @@ internal class CallHeldBody private constructor(
         fun of(
             body: ByteReadChannel,
             callContext: CoroutineContext,
-            isRead: () -> Boolean = { false },
         ): ByteReadChannel {
             val call = callContext[Job] ?: return body
             if (body === ByteReadChannel.Empty) return body
-            return CallHeldBody(body, Job(call), isRead)
+            return CallHeldBody(body, Job(call))
         }
     }
 }

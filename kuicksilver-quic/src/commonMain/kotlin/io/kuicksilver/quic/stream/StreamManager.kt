@@ -309,6 +309,9 @@ internal class StreamManager(
      */
     fun finHandedOver(id: Long): Boolean = streams[id]?.send?.finQueued ?: true
 
+    /** The peer acknowledged all of our half of [id], its FIN included ("Data Recvd"). Also true for a stream that is gone. */
+    fun sendAcknowledged(id: Long): Boolean = streams[id]?.send?.let { it.state == SendState.DataRecvd } ?: true
+
     /** The receiving part of [id] holds or held every byte up to the FIN ("Data Recvd" or "Data Read", RFC 9000 section 3.2). */
     fun receivedAll(id: Long): Boolean = streams[id]?.recv?.state.let { it == RecvState.DataRecvd || it == RecvState.DataRead }
 

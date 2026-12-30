@@ -146,6 +146,11 @@ internal class StreamRt(
 
     val body = H2BodyChannel(this)
 
+    /** Under the runtime's lock: all of the message's content came and was taken off the stream, its END_STREAM or not. */
+    fun contentTaken(): Boolean =
+        failure == null && headReceived && content.isEmpty() &&
+            (remoteEnded || noContent || (contentLength >= 0 && received >= contentLength))
+
     fun responseHasNoContent(status: Int): Boolean = headRequest || status == 204 || status == 304
 }
 

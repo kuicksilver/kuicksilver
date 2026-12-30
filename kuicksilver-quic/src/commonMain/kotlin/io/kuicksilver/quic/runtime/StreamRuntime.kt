@@ -26,6 +26,7 @@ import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * One stream of the core as two ktor-io channels. The input pulls from the core only when the application
@@ -677,9 +678,9 @@ internal class StreamRuntime(
 
     /**
      * [stopSendingAndReset], unless our half was handed over whole, its FIN included: then both halves go on to their ends,
-     * what is still to leave of ours and what the peer still owes of its own. What has not come to its end once nothing of
-     * our half moved for [stall] ([sendMovedAt]; at least [DRAIN_STALL_PTOS] probe timeouts) is stopped, or reset, with
-     * [code]. Decided in one turn of the loop, as [abandonUnlessSent] is, so both frames leave in one packet where both go.
+     * what is still to leave of ours and what the peer still owes of its own. What has not come to its end in time
+     * ([awaitEnds]) is stopped, or reset, with [code]. Decided in one turn of the loop, as [abandonUnlessSent] is, so both
+     * frames leave in one packet where both go.
      */
     internal fun stopSendingAndDrain(
         code: Long,
@@ -698,18 +699,22 @@ internal class StreamRuntime(
     }
 
     /**
-     * On the loop: true once all of our half left and all of the peer's came, or the stream is gone; false when nothing of ours
-     * has moved for [stall] before that.
+     * On the loop: true once all of our half left and all of the peer's came, or the stream is gone. False when that takes too
+     * long: nothing of our half has moved for [stall] ([sendMovedAt]), or, once the peer has acknowledged all of it and only its
+     * own end is awaited, for [PEER_END_WAIT]; at least `DRAIN_STALL_PTOS` probe timeouts either way.
      */
     private suspend fun awaitEnds(stall: Duration): Boolean {
         val from = loop.now()
         while (live() && !(conn.core.streamSentAll(id) && conn.core.streamReceivedAll(id))) {
             val moved = conn.core.streamSendMovedAt(id)
-            val left = conn.stallBound(stall) - (loop.now() - (if (moved > from) moved else from))
+            val still = loop.now() - (if (moved > from) moved else from)
+            val end = conn.stallBound(minOf(stall, PEER_END_WAIT))
+            val left = (if (conn.core.streamSendAcknowledged(id)) end else conn.stallBound(stall)) - still
             if (left <= Duration.ZERO) return false
             // woken by the stream's end, so an exchange that ended keeps nothing here for the rest of the bound; the core has
-            // forgotten the stream then, and tells no more what came of it
-            if (withTimeoutOrNull(left.coerceAtLeast(1.milliseconds)) { done.await() } != null) return true
+            // forgotten the stream then, and tells no more what came of it. Nothing wakes this at the last acknowledgement: it
+            // looks again before the shorter bound from there can have passed
+            if (withTimeoutOrNull(minOf(left, end).coerceAtLeast(1.milliseconds)) { done.await() } != null) return true
         }
         return true
     }
@@ -743,6 +748,8 @@ internal class StreamRuntime(
     internal val finWritten: Boolean get() = outChannel?.finWritten == true
 
     internal companion object {
+        /** How long the peer's end is awaited once nothing of ours is outstanding: a stream of its limit is held meanwhile. */
+        val PEER_END_WAIT = 1.seconds
         const val HANDED_OUT = 0
         const val QUEUED = 1
         const val RESET_UNREAD = 2
@@ -785,11 +792,11 @@ public fun QuicStream.abandonUnlessSent(code: Long) {
  * stream, nothing is sent for it. Our half still goes out and is sent again as needed, and the peer's goes on to its FIN: a
  * STOP_SENDING may end the very work the peer does with our half. Unlike [abandonUnlessSent] it does not matter whether
  * our FIN has left: what the congestion window or more urgent streams hold back drains. That is bounded: once nothing of
- * our half has moved for [stall], or for eight probe timeouts when that is longer (three probes and their answers, RFC
- * 9002 section 6.2.1), a half of the peer's without its FIN is stopped with [code] and one of ours that has not all left
- * is reset with it. When our half was not handed over whole, both go at once, in one packet. The caller keeps reading the
- * peer's half, or it does not come to its FIN. On a stream of another implementation, which does not tell, it is
- * [stopSendingAndReset]. Returns at once.
+ * our half has moved for [stall], or the peer has acknowledged all of it and not ended its own for a second, or for eight
+ * probe timeouts when that is longer (three probes and their answers, RFC 9002 section 6.2.1), a half of the peer's
+ * without its FIN is stopped with [code] and one of ours that has not all left is reset with it. When our half was not
+ * handed over whole, both go at once, in one packet. The caller keeps reading the peer's half, or it does not come to its
+ * FIN. On a stream of another implementation, which does not tell, it is [stopSendingAndReset]. Returns at once.
  */
 @io.kuicksilver.annotations.InternalKuicksilverApi
 public fun QuicStream.stopSendingAndDrain(

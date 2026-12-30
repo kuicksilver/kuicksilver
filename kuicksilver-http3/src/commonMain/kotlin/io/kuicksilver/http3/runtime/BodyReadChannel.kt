@@ -65,6 +65,7 @@ internal class BodyReadChannel(
     override fun cancel(cause: Throwable?) {
         val read = readWhole
         cancelledRead = read // the body has a cause from here on, and tells no more
+        if (read) (inner as? BodyChannel)?.readerDone = true // before the cause: the pump may be between two bytes of it
         inner.cancel(keptCause(cause)) // a call's or a job's own cancellation too (keptCause)
         if (!read) onCancel()
     }

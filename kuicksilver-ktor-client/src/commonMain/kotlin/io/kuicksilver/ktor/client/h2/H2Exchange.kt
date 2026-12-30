@@ -44,7 +44,6 @@ import io.kuicksilver.ktor.client.TransportProgress
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
 import io.kuicksilver.ktor.client.bodyGoesAgain
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
-import io.kuicksilver.ktor.client.cancelledByCaller
 import io.kuicksilver.ktor.client.claimSentRepeat
 import io.kuicksilver.ktor.client.connectTimeoutException
 import io.kuicksilver.ktor.client.connectTimeoutMillis
@@ -301,9 +300,6 @@ internal suspend fun h2Exchange(
     val released = kotlin.concurrent.atomics.AtomicBoolean(false)
     var sender: Job? = null
 
-    // the response came and has no content (HEAD, 204, 304)
-    var contentless = false
-
     // the channel this attempt's body is read from: the attempt ends it whenever it stops reading it, however that came
     // (its stream refused or reset, an answer before the body was sent, a failed or stalled send, the call's end), as over
     // HTTP/1.1 and HTTP/3. Whoever fills it waits for room in it for ever otherwise: a writer (one per attempt, in the
@@ -339,10 +335,11 @@ internal suspend fun h2Exchange(
     // sees why the call ended (the request timeout, the caller's exception), not the stream's own cancellation, as over
     // HTTP/1.1 and HTTP/3 (found by the engine interop bench against Ktor's Netty server)
     job.invokeOnCompletion { cause ->
-        if (contentless && stream.onlyServerEndLeft && !cancelledByCaller(cause)) {
-            // no cancellation (RFC 9113 section 8.1 lets a server answer before it has read the request): a RST_STREAM now would
-            // drop the request's DATA still queued and may end the server's work with it. The server's END_STREAM comes in a
-            // frame of its own; the stream stays open until then, within a bound
+        if (stream.onlyServerEndLeft) {
+            // nothing is given up, whatever ended the call ([CallHeldBody]), and RFC 9113 section 8.1 lets a server answer before
+            // it has read the request: a RST_STREAM now would drop the request's DATA still queued and may end the server's
+            // work with it. The server's END_STREAM comes in a frame of its own; the stream stays open until then, within a bound
+            if (cause != null) stream.body.cancel(cause)
             GlobalScope.launch(config.ownDispatcher + CoroutineName("kuicksilver-h2-server-end"), CoroutineStart.ATOMIC) {
                 try {
                     awaitServerEnd(stream, maxOf(config.pool.drainStall(), MIN_DRAIN_STALL), config.time.markNow())
@@ -446,7 +443,6 @@ internal suspend fun h2Exchange(
         val headers = HeadersBuilder().apply { for ((n, v) in head.fields) append(n, v) }.build()
         if (head.neverIndexed.isNotEmpty()) data.attributes.put(NeverIndexedReceivedKey, head.neverIndexed)
         val noBody = data.method == HttpMethod.Head || status == HttpStatusCode.NoContent || status == HttpStatusCode.NotModified
-        contentless = noBody
         // the call goes on while its body is read, also when Ktor completed the call's job before (an SSE session): the
         // stream is released only then (CallHeldBody)
         val bodyChannel: ByteReadChannel =
@@ -519,7 +515,10 @@ internal suspend fun h2Exchange(
     }
 }
 
-/** Returns once the server ended [stream] (or it failed), or nothing of the request has moved for [stall] before that. */
+/**
+ * Returns once the server ended [stream] (or it failed), or nothing of the request has moved for [stall] before that, or for
+ * [SERVER_END_WAIT] when all of it is written.
+ */
 private suspend fun awaitServerEnd(
     stream: H2ClientStream,
     stall: Duration,
@@ -528,11 +527,18 @@ private suspend fun awaitServerEnd(
     while (true) {
         val moved = stream.sendMovedAt
         val sinceMoved = if (moved == Long.MIN_VALUE) Duration.INFINITE else stream.millisSince(moved).milliseconds
-        val left = stall - minOf(from.elapsedNow(), sinceMoved)
+        val left = (if (stream.allWritten) SERVER_END_WAIT else stall) - minOf(from.elapsedNow(), sinceMoved)
         if (left <= Duration.ZERO) return
-        if (withTimeoutOrNull(left) { stream.awaitServerEnd() } != null) return
+        // nothing wakes this at the last write: it looks again before the shorter bound from there can have passed
+        if (withTimeoutOrNull(minOf(left, SERVER_END_WAIT)) { stream.awaitServerEnd() } != null) return
     }
 }
 
-/** The least bound of [awaitServerEnd]: TCP's first two retransmissions at its least timeout (RFC 6298 section 2.4). */
+/** How long the server's END_STREAM is awaited once nothing of the request is left to write: a stream of its limit is held. */
+private val SERVER_END_WAIT = 1.seconds
+
+/**
+ * The least bound of [awaitServerEnd] for a request not all written: TCP's first two retransmissions at its least timeout
+ * (RFC 6298 section 2.4).
+ */
 private val MIN_DRAIN_STALL = 3.seconds

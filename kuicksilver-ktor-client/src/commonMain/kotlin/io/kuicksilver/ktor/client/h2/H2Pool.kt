@@ -383,6 +383,23 @@ internal class H2Pool(
         return true
     }
 
+    /**
+     * The connections not ended yet, on a route or [remove]d from it to finish their streams: [closeAll] gives both its bound.
+     * Under [lock].
+     */
+    private val open = HashSet<H2Conn>()
+
+    /** [c] was connected; [ended] follows once it is over. */
+    fun opened(c: H2Conn) {
+        lock.withLock { open += c }
+    }
+
+    /** [c] is over: it leaves its route, if it is still there, and [closeAll]. */
+    fun ended(c: H2Conn) {
+        lock.withLock { open -= c }
+        remove(c)
+    }
+
     /** Drops [c] from its route (closed, or retired: its streams finish but it takes no new ones). */
     fun remove(c: H2Conn) {
         lock.withLock {
@@ -491,7 +508,7 @@ internal class H2Pool(
     suspend fun closeAll(bound: kotlin.time.Duration) {
         val all =
             lock.withLock {
-                val l = routes.values.flatMap { it.conns }
+                val l = open + routes.values.flatMap { it.conns }
                 routes.values.forEach { it.conns.clear() }
                 routes.values.removeAll { it.watchers <= 0 }
                 l

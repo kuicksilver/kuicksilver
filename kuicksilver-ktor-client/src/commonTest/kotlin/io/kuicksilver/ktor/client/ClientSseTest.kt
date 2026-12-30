@@ -37,6 +37,7 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.readByteArray
+import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.http2.Http2ErrorCode
 import io.kuicksilver.http2.http2Settings
@@ -44,11 +45,13 @@ import io.kuicksilver.http2.runtime.Http2Exception
 import io.kuicksilver.http3.Http3Endpoint
 import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.afterRequestHeadersForTest
+import io.kuicksilver.http3.afterResponseFinForTest
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.quic.awaitReceivedAllForTest
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.tls.TlsRole
@@ -557,6 +560,15 @@ class ClientSseTest {
                                 }
                                 awaitCancellation()
                             }
+                            if (r.path == "/large") {
+                                // held once the FIN went: the server would stop the request it has not all of next
+                                conn.afterResponseFinForTest { awaitCancellation() }
+                                r.respond(413).apply {
+                                    output.writeFully(ByteArray(LARGE))
+                                    finish()
+                                }
+                                return@runCatching
+                            }
                             val w = r.respond(200, Http3Headers.of("content-type" to "text/event-stream"))
                             var i = 0
                             while (true) {
@@ -747,7 +759,11 @@ class ClientSseTest {
                 val conn = (c.engine as KuicksilverEngine).h3.connectionsForTest().single()
                 // the response is here before the FIN leaves: the server sends nothing while it holds the FIN
                 conn.afterRequestHeadersForTest { st ->
-                    if (path == "/exact") st.input.awaitArrived("no") else withTimeout(10.seconds) { st.input.awaitContent(1) }
+                    when (path) {
+                        "/exact" -> st.input.awaitArrived("no")
+                        "/large" -> withTimeout(10.seconds) { st.awaitReceivedAllForTest() }
+                        else -> withTimeout(10.seconds) { st.input.awaitContent(1) }
+                    }
                 }
                 call(c.prepareGet("https://127.0.0.1:$port$path"))
                 over.complete(Unit)
@@ -787,9 +803,12 @@ class ClientSseTest {
             }
         }
 
-    /** A caller that cancels with the whole response in hand still cancels the request (section 4.1.1). */
-    @Test fun h3ACallerThatCancelsWithItsWholeResponseInHandAbandonsBoth() =
-        h3CallEnd("/exact", listOf("stop", "reset")) {
+    /**
+     * Nor one whose caller cancels with the whole response in hand: the response decides, since Ktor's own end of a call whose
+     * reader did not wait for the FIN is a cancellation too.
+     */
+    @Test fun h3ACallerThatCancelsWithItsWholeResponseInHandAbandonsNothing() =
+        h3CallEnd("/exact", emptyList()) {
             coroutineScope {
                 launch {
                     it.execute { r ->
@@ -799,6 +818,12 @@ class ClientSseTest {
                     }
                 }
             }
+        }
+
+    /** Nor one that fails with a response unread that came whole, more of it than the body takes ahead of its reader. */
+    @Test fun h3ACallThatFailsWithItsWholeResponseUnreadAbandonsNothing() =
+        h3CallEnd("/large", emptyList()) {
+            assertFailsWith<IllegalStateException> { it.execute { r -> error("refused: ${r.status}") } }
         }
 
     /** A caller that leaves the response's body unread cancels the request (section 4.1.1): both directions are abandoned. */
@@ -1117,6 +1142,9 @@ class ClientSseTest {
     @Test fun knownKtorIssue_anOrphanedSessionHoldsItsCallOverH3() = orphanedSessionHoldsItsCall(Proto.H3)
 
     private companion object {
+        /** More than a response body holds for its reader (64 KiB, and one chunk), less than the stream may send without credit. */
+        const val LARGE = 200 * 1024
+
         val PTO = Regex("\"pto_count\":[1-9]")
         val PACKET = Regex("\"packet_type\":\"([^\"]+)\",\"packet_number\":(\\d+)")
         val STOP_OR_RESET =

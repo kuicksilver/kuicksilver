@@ -900,14 +900,14 @@ public val Http3Response.contentRead: Boolean
     get() = (this as? ResponseImpl)?.body?.readWhole == true
 
 /**
- * The end of a call whose response is all there ([contentRead], or its [Http3Response.bodyReceived] completed and its body was
- * cancelled). Not a cancellation (that is [Http3Response.cancel]): a server may answer before it has read the request, and
+ * The end of a call whose response is all there ([contentRead], or its [Http3Response.bodyReceived] completed). Not a
+ * cancellation (that is [Http3Response.cancel]): a server may answer before it has read the request, and
  * unless it aborts reading, RFC 9114 section 4.1 has it that "clients SHOULD continue sending the content of the request and
  * close the stream normally". So a request handed to the transport whole, its FIN included, is sent to its end, whether or
  * not all of it has left, and a response whose FIN is still on its way is read to it; the stream is abandoned only when the
- * request has stood still for [stall], or for eight probe timeouts when that is longer. A request whose body is still
- * being read or written is abandoned, as [Http3Response.cancel] does. A response this layer did not make is cancelled.
- * Returns at once.
+ * request has stood still for [stall], or the server has acknowledged all of it and not sent its own FIN for a second (eight
+ * probe timeouts, when longer). A request whose body is still being read or written is abandoned, as
+ * [Http3Response.cancel] does. A response this layer did not make is cancelled. Returns at once.
  */
 @io.kuicksilver.annotations.InternalKuicksilverApi
 public fun Http3Response.release(stall: Duration) {
