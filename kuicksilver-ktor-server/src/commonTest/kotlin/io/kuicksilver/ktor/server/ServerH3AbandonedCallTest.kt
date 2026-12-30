@@ -102,6 +102,18 @@ class ServerH3AbandonedCallTest {
             st.output.writeFully(byteArrayOf(0x04, 0x00))
             st.output.flush()
         }),
+
+        /** Ends the request inside a DATA frame, a connection error too (section 7.1). */
+        ByCut(Http3ErrorCode.FRAME_ERROR, Initiator.Local, { _, st ->
+            st.output.writeFully(byteArrayOf(0x00, 0x05))
+            st.output.flushAndClose()
+        }),
+
+        /** Trailers with a static table entry there is not: index 99 (RFC 9204 section 3.1). */
+        ByBadTrailers(Http3ErrorCode.QPACK_DECOMPRESSION_FAILED, Initiator.Local, { _, st ->
+            st.output.writeFully(byteArrayOf(0x01, 0x04, 0x00, 0x00, 0xFF.toByte(), 0x24))
+            st.output.flush()
+        }),
     }
 
     /**
@@ -131,8 +143,14 @@ class ServerH3AbandonedCallTest {
                 val byServer = "the server closed the request's connection"
                 assertEquals(if (leaves.from == Initiator.Local) byServer else "the client abandoned the request", cause.message, seen)
             }
-            val left = generateSequence<Throwable>(cause) { it.cause }.firstNotNullOfOrNull { it as? Http3Exception.Protocol }
-            assertEquals(leaves.code to leaves.from, left?.let { it.h3Code to it.initiator }, seen)
+            // the body's own QPACK failure does not tell whose it is
+            val left =
+                when (val how = generateSequence<Throwable>(cause) { it.cause }.firstNotNullOfOrNull { it as? Http3Exception }) {
+                    is Http3Exception.Protocol -> how.h3Code to how.initiator
+                    is Http3Exception.Qpack -> how.code to leaves.from
+                    else -> null
+                }
+            assertEquals(leaves.code to leaves.from, left, seen)
             assertTrue(log.debugs.none { "the error response failed" in it }, seen)
         }
         assertEquals(emptyList(), log.callLines) // the client's doing: neither a warning nor an error
@@ -239,6 +257,12 @@ class ServerH3AbandonedCallTest {
 
     @Test fun negative_aReaderThatWaitsAsTheClientErrsEndsTheCallAsCancelled() =
         abandonedUnder(Leaves.ByMistake, orFailure = true, handle = waiting)
+
+    @Test fun negative_aReaderThatWaitsAsTheRequestIsCutEndsTheCallAsCancelled() =
+        abandonedUnder(Leaves.ByCut, orFailure = true, handle = waiting)
+
+    @Test fun negative_aReaderThatWaitsAsBadTrailersComeEndsTheCallAsCancelled() =
+        abandonedUnder(Leaves.ByBadTrailers, orFailure = true, handle = waiting)
 
     /** The connection the server closed for the client's error is not said to be the client's doing. */
     @Test fun negative_aHeadSentAsTheClientErrsEndsTheCallAsCancelled() = abandonedUnder(Leaves.ByMistake, handle = head)

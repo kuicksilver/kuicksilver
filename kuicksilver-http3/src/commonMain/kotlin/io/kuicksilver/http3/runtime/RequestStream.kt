@@ -276,9 +276,8 @@ internal suspend fun H3Session.pumpBody(
     } catch (
         e: QpackError,
     ) {
-        val broken = Http3Exception.Qpack(e.code, e.message)
-        abandoned?.brokenConnection = broken
-        out.cancel(broken)
+        abandoned?.brokenConnection = Http3Exception.Protocol(e.code, Initiator.Local, null, e.message) // as `fail` tells it
+        out.cancel(Http3Exception.Qpack(e.code, e.message))
         settleFailed(trailers, e)
         fail(
             e.code,

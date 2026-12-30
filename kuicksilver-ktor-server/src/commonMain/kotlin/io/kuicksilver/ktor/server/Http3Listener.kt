@@ -433,10 +433,7 @@ internal suspend fun KuicksilverApplicationEngine.startHttp3(
     }
 }
 
-/**
- * What a request's handler is cancelled with once its client left or its connection ended, [left] saying how. A QPACK failure
- * does not say who found it.
- */
+/** What a request's handler is cancelled with once its client left, or this server closed the connection, [left] saying how. */
 private fun clientAbandoned(left: Throwable): CancellationException {
     val closedBy =
         when (left) {
@@ -444,12 +441,7 @@ private fun clientAbandoned(left: Throwable): CancellationException {
             is QuicException.ConnectionLost.TransportClosed -> left.initiator
             else -> null
         }
-    val how =
-        when {
-            closedBy == Initiator.Local -> "the server closed the request's connection"
-            left is Http3Exception.Qpack -> "the request's connection failed"
-            else -> "the client abandoned the request"
-        }
+    val how = if (closedBy == Initiator.Local) "the server closed the request's connection" else "the client abandoned the request"
     return CancellationException(how, left)
 }
 
