@@ -27,7 +27,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 
 ## <a id="s3-2"></a>3.2 Resource exhaustion
 
-<details><summary>163 controls in 57 test classes</summary>
+<details><summary>165 controls in 58 test classes</summary>
 
 - `AdmissionTest`: `negative_aConnectionThatCannotBeSetUpCostsOnlyItsInitial`, `negative_aFailedSetUpDoesNotStopTheBatch`, `negative_limitRefusalsAreRateLimited`, `negative_theHardLimitsRefuseStatelessly`, `negative_theLastPlacesKeepThePolicysRefusal`, `negative_unvalidatedHandshakesGiveTheirPlacesBack`, `negative_unvalidatedHandshakesNeverFillALimit`
 - `AppLimitedTest`: `negative_theControllersOfOneFrameAreFoundInLinearWork`
@@ -78,6 +78,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `ServerH3ContentTest`: `negative_aWriterDoesNotRunForAResponseWithoutContent`
 - `ServerQuicLimitsTest`: `negative_perIpLimitOfTwoRefusesTheThirdConnection`
 - `ServerWebSocketCloseOrderTest`: `negative_h3ClientWithoutFinIsStoppedWithNoErrorAfterTheCloseWait`
+- `SharedCountersConcurrencyTest`: `negative_connectionSlotsAreCountedExactlyAcrossThreads`, `negative_theSharedAcceptQueueIsCountedExactlyAcrossThreads`
 - `StreamManagerGapsTest`: `negative_closingOurStreamGrantsThePeerNoStreams`
 - `StreamStateTest`: `negative_repeatedResetRaisesOneEvent`, `negative_theRecordOfRetiredFinalSizesIsBounded`
 - `TlsIncompleteMessageTest`: `negative_aHeldCloseEndsWithTheTransport`, `negative_aHeldCloseIsBounded`, `negative_aShutdownOverAHeldWriteIsBounded`, `negative_aWriteAfterTheTransportEndedOnAnIncompleteMessageFails`, `negative_aWriteHeldAsTheTransportEndsFails`, `negative_aWriteWaitsForTheRestOfAMessageWithoutRetrying`, `negative_anAlertInsideTheMessageEndsAHeldWrite`, `negative_everyFurtherPieceIsOneMoreTryAtMost`
