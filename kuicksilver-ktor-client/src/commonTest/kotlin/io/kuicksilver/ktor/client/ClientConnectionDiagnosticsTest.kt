@@ -1025,7 +1025,7 @@ class ClientConnectionDiagnosticsTest {
                 val server =
                     launch {
                         while (true) {
-                            val conn = ep.accept()
+                            val conn = acceptUnlessCancelled { ep.accept() }
                             launch {
                                 runCatching {
                                     while (true) {

@@ -15,6 +15,7 @@ import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3Settings
 import io.kuicksilver.http3.MemoryNet
 import io.kuicksilver.http3.TestCerts
+import io.kuicksilver.http3.acceptUnlessCancelled
 import io.kuicksilver.http3.acceptWebTransport
 import io.kuicksilver.http3.frame.ControlFrames
 import io.kuicksilver.http3.frame.FrameType
@@ -146,7 +147,7 @@ class EarlyDataTest {
                 )
             scope.launch {
                 while (true) {
-                    val c = server.accept()
+                    val c = acceptUnlessCancelled { server.accept() }
                     accepted = accepted + c
                     scope.launch {
                         // each connection on its own: a closed one must not end the accept loop
@@ -362,7 +363,7 @@ class EarlyDataTest {
             for (srv in listOf(first, second)) {
                 scope.launch {
                     while (true) {
-                        val c = srv.accept()
+                        val c = acceptUnlessCancelled { srv.accept() }
                         if (srv === second) resumed.store(resumed.load() + c)
                         scope.launch {
                             while (true) {

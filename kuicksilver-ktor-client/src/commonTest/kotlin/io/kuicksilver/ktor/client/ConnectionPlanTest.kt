@@ -2726,7 +2726,7 @@ class ConnectionPlanTest {
                             serving.launch {
                                 coroutineScope {
                                     while (true) {
-                                        val conn = h.accept()
+                                        val conn = acceptUnlessCancelled { h.accept() }
                                         launch {
                                             runCatching {
                                                 while (true) {
@@ -3542,7 +3542,7 @@ class ConnectionPlanTest {
         wait: suspend () -> Unit = {},
     ) = coroutineScope {
         while (true) {
-            val conn = h.accept()
+            val conn = acceptUnlessCancelled { h.accept() }
             launch {
                 runCatching {
                     while (true) {
@@ -3566,7 +3566,7 @@ class ConnectionPlanTest {
         took: AtomicInt,
     ) = coroutineScope {
         while (true) {
-            val conn = h.accept()
+            val conn = acceptUnlessCancelled { h.accept() }
             launch {
                 runCatching {
                     conn.acceptRequest()
@@ -3629,7 +3629,7 @@ class ConnectionPlanTest {
         took: AtomicInt,
     ) = coroutineScope {
         while (true) {
-            val conn = h.accept()
+            val conn = acceptUnlessCancelled { h.accept() }
             launch {
                 runCatching {
                     conn.acceptRequest()
@@ -3673,7 +3673,7 @@ class ConnectionPlanTest {
     ) = coroutineScope {
         val first = AtomicInt(1)
         while (true) {
-            val conn = h.accept()
+            val conn = acceptUnlessCancelled { h.accept() }
             launch {
                 runCatching {
                     while (true) {
@@ -3703,7 +3703,7 @@ class ConnectionPlanTest {
         now: kotlinx.coroutines.Deferred<Unit>,
     ) = coroutineScope {
         while (true) {
-            val conn = h.accept()
+            val conn = acceptUnlessCancelled { h.accept() }
             launch {
                 runCatching {
                     val r = conn.acceptRequest()
@@ -3724,14 +3724,14 @@ class ConnectionPlanTest {
     private suspend fun holdEveryConnection(q: QuicEndpoint) =
         coroutineScope {
             val held = ArrayList<io.kuicksilver.quic.QuicConnection>()
-            while (true) held += q.accept()
+            while (true) held += acceptUnlessCancelled { q.accept() }
         }
 
     /** Resets every request stream on [q]'s connections with H3_REQUEST_REJECTED: nothing was processed. */
     private suspend fun rejectEveryRequest(q: QuicEndpoint) =
         coroutineScope {
             while (true) {
-                val conn = q.accept()
+                val conn = acceptUnlessCancelled { q.accept() }
                 launch {
                     runCatching {
                         while (true) {

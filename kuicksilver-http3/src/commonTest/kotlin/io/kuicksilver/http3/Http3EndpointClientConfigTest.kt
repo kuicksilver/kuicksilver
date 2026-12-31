@@ -79,7 +79,7 @@ class Http3EndpointClientConfigTest {
                     }.build(),
             )
         try {
-            scope.launch { while (true) server.accept() }
+            scope.launch { while (true) acceptUnlessCancelled { server.accept() } }
             block(server, client)
         } finally {
             scope.cancel()

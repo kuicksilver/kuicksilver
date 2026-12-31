@@ -64,7 +64,7 @@ class Http3EndpointAlpnTest {
                         }.build(),
                 )
             try {
-                scope.launch { while (true) server.accept() }
+                scope.launch { while (true) acceptUnlessCancelled { server.accept() } }
                 val tls =
                     tlsConfig(TlsRole.Client) {
                         alpn = listOf("h3", "h3-29")
