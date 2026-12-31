@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(InternalKuicksilverApi::class)
+@file:OptIn(InternalKuicksilverApi::class, kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
 
 package io.kuicksilver.quic
 
@@ -892,6 +892,9 @@ public class ConnectionCore internal constructor(
     /** Packets declared lost and acknowledged after all (RFC 9002 section 6.1). */
     internal var spuriousLosses = 0L
     internal var datagramsDropped = 0L
+
+    /** Datagrams the layer above took from the receive queue and dropped (from any thread). */
+    internal val datagramsDroppedAbove = kotlin.concurrent.atomics.AtomicLong(0)
     internal var packetsReceived = 0L
     internal var packetsSent = 0L
     internal var bytesReceived = 0L
@@ -1164,7 +1167,7 @@ public class ConnectionCore internal constructor(
             loss.ptoCount,
             path.mtu,
             path.id,
-            datagramsDropped,
+            datagramsDropped + datagramsDroppedAbove.load(),
             memoryCeiling(),
             packetsReceived,
             packetsSent,

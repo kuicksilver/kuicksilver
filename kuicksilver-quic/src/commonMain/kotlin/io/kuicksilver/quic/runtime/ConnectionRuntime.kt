@@ -760,6 +760,12 @@ internal class ConnectionRuntime(
         DatagramSendQueue(core.config.datagramSendQueue, core.config.datagramSendQueueBytes) { core.streams.isSendOpen(it) }
             .also { core.datagramSender = it }
 
+    internal val datagramReceiveQueue: Int get() = core.config.datagramReceiveQueue
+
+    internal fun countDatagramsDropped(n: Int) {
+        core.datagramsDroppedAbove.fetchAndAdd(n.toLong())
+    }
+
     /** Loop only: the send side of stream [id] ended (its reset queued, its FIN sent, the stream dropped): its datagrams go. */
     private fun datagramsEnd(id: Long) {
         sendQueue.endGroup(id)

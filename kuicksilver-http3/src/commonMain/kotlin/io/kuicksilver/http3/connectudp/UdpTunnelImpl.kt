@@ -16,10 +16,12 @@ import io.kuicksilver.http3.Http3Headers
 import io.kuicksilver.http3.Http3Stream
 import io.kuicksilver.http3.UdpProxyTemplate
 import io.kuicksilver.http3.UdpTunnel
+import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.message.DatagramFilter
 import io.kuicksilver.http3.message.DatagramVerdict
 import io.kuicksilver.http3.message.UdpHost
+import io.kuicksilver.http3.runtime.CapsuleStreamImpl
 import io.kuicksilver.http3.runtime.Http3StreamImpl
 import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.quic.DatagramSendResult
@@ -29,14 +31,12 @@ import io.kuicksilver.quic.PacketBatch
 import io.kuicksilver.tls.completedWithin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
@@ -52,11 +52,11 @@ private const val UDP_CONTEXT: Byte = 0
 /** The longest Context ID varint (RFC 9000 section 16): a full UDP payload may follow one of 8 bytes. */
 private const val MAX_CONTEXT_ID_LENGTH = 8
 
-/** Payloads from the target kept for a collector that lags (the newest win, as on a socket's receive buffer). */
-private const val RECEIVE_QUEUE = 64
-
 /** An HTTP datagram with Context ID 0 and [payload]. */
 internal fun udpDatagram(payload: ByteArray): ByteArray = ByteArray(payload.size + 1).also { payload.copyInto(it, 1) }
+
+/** The payload of a datagram the filter let through, so with Context ID 0: one byte, or up to eight when it is not minimal. */
+private fun payloadOf(datagram: ByteArray): ByteArray = datagram.copyOfRange(VarInt.encodedLength(datagram[0]), datagram.size)
 
 /** The capsule configuration of a CONNECT-UDP stream: no capsule types of its own, datagrams up to [maxDatagram]. */
 internal fun connectUdpCapsules(maxDatagram: Int): CapsuleConfig = CapsuleConfig(maxDatagramLength = maxDatagram)
@@ -134,11 +134,11 @@ internal suspend fun connectUdpTunnel(
             if (e !is CancellationException) impl.reset(Http3ErrorCode.REQUEST_CANCELLED)
             throw e
         }
-    return UdpTunnelImpl(capsules, impl, host, targetPort, dropped, closeTimeout).also { it.start() }
+    return UdpTunnelImpl(capsules, impl, host, targetPort, dropped, closeTimeout)
 }
 
 internal class UdpTunnelImpl(
-    override val stream: CapsuleStream,
+    override val stream: CapsuleStreamImpl,
     private val impl: Http3StreamImpl,
     host: UdpHost,
     override val targetPort: Int,
@@ -149,7 +149,6 @@ internal class UdpTunnelImpl(
 
     /** The target is an IPv6 literal: the socket of [asDatagramIo] says it is bound to `::`. */
     internal val ipv6: Boolean = host is UdpHost.Ipv6
-    private val incoming = Channel<ByteArray>(RECEIVE_QUEUE, BufferOverflow.DROP_OLDEST)
     private val closed = AtomicBoolean(false)
     private val ioTaken = AtomicBoolean(false)
 
@@ -159,21 +158,8 @@ internal class UdpTunnelImpl(
             else -> InetSocketAddress(host.text, targetPort)
         }
 
-    override val payloads: Flow<ByteArray> = incoming.receiveAsFlow()
+    override val payloads: Flow<ByteArray> = stream.datagrams.map(::payloadOf)
     override val droppedDatagrams: Long get() = dropped.load()
-
-    fun start() {
-        // the filter let only Context ID 0 through: strip its varint (one byte, or up to eight when not minimal)
-        impl.scope
-            .launch {
-                stream.datagrams.collect { d ->
-                    val n =
-                        io.kuicksilver.http3.frame.VarInt
-                            .encodedLength(d[0])
-                    incoming.trySend(d.copyOfRange(n, d.size))
-                }
-            }.invokeOnCompletion { incoming.close(it?.takeIf { e -> e !is CancellationException }) }
-    }
 
     override fun trySend(payload: ByteArray): DatagramSendResult {
         require(payload.size <= ConnectUdp.MAX_UDP_PAYLOAD) { "a UDP payload is at most 65527 bytes (RFC 9298 section 5)" }
@@ -200,7 +186,7 @@ internal class UdpTunnelImpl(
 
     /** Takes the next payload from the target; throws once the tunnel ended. */
     internal suspend fun receivePayload(): ByteArray =
-        incoming.receiveCatching().getOrNull() ?: throw IOException("the UDP tunnel to $targetHost:$targetPort ended")
+        stream.inbox.receive()?.let(::payloadOf) ?: throw IOException("the UDP tunnel to $targetHost:$targetPort ended")
 
     /** Closes the tunnel from a socket's non-suspending close(). */
     internal fun closeInBackground() {

@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-@file:OptIn(ExperimentalKuicksilverApi::class)
+@file:OptIn(ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
 
 package io.kuicksilver.interop
 
@@ -80,6 +80,9 @@ class WebTransportInteropTest {
     @Test fun unidirectionalTransfersBothWays() = transfer("unidirectional", streamSizes)
     @Test fun bidirectionalTransfersBothWays() = transfer("bidirectional", streamSizes + 0)
     @Test fun datagramTransfersBothWays() = transfer("datagram", List(200) { 600 + 2 * it })
+
+    /** The 200 requests of the runner may all be here before the session is read. */
+    @Test fun aSessionHoldsTheRunnersRequests() = assertTrue(WebTransportCase.quic.datagramReceiveQueue >= 200)
 
     @Test fun handshakeCaseSavesTheClientsFirstSharedProtocolOnBothSides() = runBlocking {
         val sides = Sides()

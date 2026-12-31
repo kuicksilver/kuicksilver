@@ -277,6 +277,17 @@ public fun QuicConnection.wakeDatagramSenders(group: Long) {
     (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.wakeDatagramSenders(group)
 }
 
+/** `datagrams { receiveQueue }` of [this] connection, which the layer above queues its own by; the default for other implementations. */
+@InternalKuicksilverApi
+public val QuicConnection.datagramReceiveQueue: Int
+    get() = (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.datagramReceiveQueue ?: QuicConfig.Default.datagramReceiveQueue
+
+/** The layer above dropped [n] datagrams it took from [QuicConnection.datagrams]: [ConnectionStats.datagramsDropped] counts them. Any thread. */
+@InternalKuicksilverApi
+public fun QuicConnection.countDatagramsDropped(n: Int) {
+    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.countDatagramsDropped(n)
+}
+
 /** The datagrams [this] connection accepted and has neither sent nor dropped, from any thread; 0 for other implementations (tests). */
 @InternalKuicksilverApi
 public val QuicConnection.queuedDatagrams: Int

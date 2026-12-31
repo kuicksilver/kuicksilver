@@ -21,25 +21,21 @@ import io.kuicksilver.http3.message.DatagramVerdict
 import io.kuicksilver.quic.DatagramSendResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.io.IOException
 import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
-import kotlin.concurrent.atomics.decrementAndFetch
 
 /**
- * The Capsule Protocol on an Extended CONNECT stream (RFC 9297 section 3). Three coroutines in the connection's scope:
+ * The Capsule Protocol on an Extended CONNECT stream (RFC 9297 section 3). Two coroutines in the connection's scope:
  * a reader that runs the stream's input through [CapsuleParser] into a bounded [HandOffQueue] (a full queue stops reading,
  * which holds the peer back through flow control; a collector cancelled while it waits, or while it handles a capsule,
- * leaves the next one queued), a forwarder of the stream's QUIC datagrams, and a single writer that
- * drains a bounded queue of encoded capsules, so capsules never interleave. DATAGRAM capsules and QUIC datagrams share
- * one drop-oldest queue. A parse error resets and stops the stream with H3_MESSAGE_ERROR and fails [capsules] with
+ * leaves the next one queued), and a single writer that drains a bounded queue of encoded capsules, so capsules never
+ * interleave. DATAGRAM capsules and QUIC datagrams share the stream's drop-oldest queue ([DatagramInbox]). A parse error
+ * resets and stops the stream with H3_MESSAGE_ERROR and fails [capsules] with
  * [Http3Exception.MessageError].
  */
 internal class CapsuleStreamImpl(
@@ -68,7 +64,9 @@ internal class CapsuleStreamImpl(
             filter = datagramFilter,
         )
     private val incoming = HandOffQueue<Capsule>(config.receiveQueue)
-    private val datagramQueue = Channel<ByteArray>(DatagramDemux.QUEUE, BufferOverflow.DROP_OLDEST)
+
+    /** The stream's received datagrams: QUIC datagrams come there from the connection, DATAGRAM capsules from the reader. */
+    internal val inbox: DatagramInbox get() = stream.inbox
     private val outgoing = Channel<ByteArray>(config.sendQueue)
     private val closing = AtomicBoolean(false)
 
@@ -76,8 +74,6 @@ internal class CapsuleStreamImpl(
     private val inputStopped = AtomicBoolean(false)
     private val failure = AtomicReference<Throwable?>(null)
 
-    /** The reader and the forwarder; the datagram queue closes when both ended. */
-    private val datagramSources = AtomicInt(2)
     private lateinit var reader: Job
     private lateinit var writer: Job
 
@@ -85,42 +81,35 @@ internal class CapsuleStreamImpl(
 
     /** Capsules received and not collected yet (tests). */
     internal val heldForTest: Int get() = incoming.size
-    override val datagrams: Flow<ByteArray> = datagramQueue.receiveAsFlow()
+    override val datagrams: Flow<ByteArray> = inbox.asFlow()
 
     /**
      * Starts the coroutines. Their cleanup is in completion handlers, which run even for a coroutine cancelled before it
      * started (a connection already closed), so no flow is left open forever.
      */
     fun start() {
+        inbox.openCapsules()
         writer = stream.scope.launch { writeLoop() }
         writer.invokeOnCompletion { fail(it?.let { e -> connectionClosed(e) } ?: return@invokeOnCompletion) }
         // read to the end of what the peer sent even when the connection is lost: its last capsule may come with its close
         reader = stream.drains(stream.scope.launch { readLoop() }, endsWithItsInput = collectedByRuntime)
         reader.invokeOnCompletion {
             incoming.close(IOException("the stream's input was stopped or the connection closed", it))
-            datagramSourceEnded()
+            inbox.endCapsules()
         }
         // the application asked the peer to stop sending: nobody reads the capsules any more
         stream.onStopSending = {
             inputStopped.store(true)
             reader.cancel()
         }
-        stream.scope
-            .launch {
-                stream.datagrams.collect { d ->
-                    when (judge(d)) {
-                        DatagramVerdict.Deliver -> {
-                            datagramQueue.trySend(d)
-                        }
+        if (datagramFilter != null) inbox.admitOnly(::admits)
+    }
 
-                        DatagramVerdict.Skip -> {}
-
-                        DatagramVerdict.Abort -> {
-                            malformed("HTTP datagram refused: ${d.size} bytes", Http3ErrorCode.DATAGRAM_ERROR)
-                        }
-                    }
-                }
-            }.invokeOnCompletion { datagramSourceEnded() }
+    /** Whether a QUIC datagram's payload goes to [datagrams]; one that the filter aborts for ends the stream. */
+    private fun admits(d: ByteArray): Boolean {
+        val verdict = judge(d)
+        if (verdict == DatagramVerdict.Abort) malformed("HTTP datagram refused: ${d.size} bytes", Http3ErrorCode.DATAGRAM_ERROR)
+        return verdict == DatagramVerdict.Deliver
     }
 
     /** [datagramFilter]'s verdict on a QUIC datagram's payload; one too short for its Context ID is skipped. */
@@ -146,7 +135,7 @@ internal class CapsuleStreamImpl(
                     p +=
                         parser.feedOne(buf, p, n - p) { type, value ->
                             stream.qlogCapsule(parsed = true, type = type, valueLength = value.size)
-                            if (type == CapsuleProtocol.DATAGRAM) datagramQueue.trySend(value) else got = Capsule(type, value)
+                            if (type == CapsuleProtocol.DATAGRAM) inbox.offerCapsule(value) else got = Capsule(type, value)
                         }
                     got?.let { incoming.send(it) } // waits for the collector: one capsule held at a time
                 }
@@ -212,10 +201,6 @@ internal class CapsuleStreamImpl(
 
     private fun connectionClosed(e: Throwable): Throwable =
         if (e is CancellationException) IOException("the connection closed before the capsules were written", e) else e
-
-    private fun datagramSourceEnded() {
-        if (datagramSources.decrementAndFetch() == 0) datagramQueue.close()
-    }
 
     override suspend fun send(capsule: Capsule) {
         requireNotClosing()

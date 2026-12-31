@@ -603,7 +603,11 @@ public class QuicConfig private constructor(
              */
             public var maxFrameSize: Long? = 65_535
 
-            /** Default 128, at least 1: received datagrams the core holds for the application; a full queue drops the oldest. */
+            /**
+             * Default 128, at least 1: received datagrams the core holds for the application; a full queue drops the oldest.
+             * HTTP/3 holds as many again per stream, WebTransport session or CONNECT-UDP tunnel, and at most four times as
+             * many for all streams of the connection together, where the newest one of each stream always stays.
+             */
             public var receiveQueue: Int = 128
 
             /**

@@ -356,7 +356,13 @@ stream.datagrams.collect { println(it.size) }
 datagrams on. A peer that announces it without QUIC datagram support keeps its connection (RFC 9297 section 2.1.1 makes
 only a value other than 0 or 1 an error), but no datagram is sent to it: `trySendDatagram` answers `Unsupported`.
 Datagrams for streams nobody registered are dropped silently; a datagram whose quarter stream ID cannot be parsed
-closes the connection with `H3_DATAGRAM_ERROR`. Each stream keeps the newest 32 datagrams nobody has collected.
+closes the connection with `H3_DATAGRAM_ERROR`. Each stream keeps the newest 128 datagrams nobody has collected, at most 1 MiB
+of them (`quicConfig { datagrams { receiveQueue } }` sets the number, and above 512 it raises the bytes with it, 2 KiB each),
+whether a `Http3Stream`, a `CapsuleStream`, a WebTransport session or a
+CONNECT-UDP tunnel reads them; all streams of the connection together keep at most four times that, and beyond it the
+stream that holds the most gives up its oldest. `stats.datagramsDropped` of the QUIC connection counts each datagram dropped so, and
+each that came for a stream that had ended or is unknown. If it grows, start the reader before the peer sends, read
+without doing the work in between, or raise `receiveQueue`.
 
 ### Capsules (experimental)
 
@@ -639,7 +645,7 @@ println(session.protocol)                          // "chat-v1" when the server 
 
 A session opens and accepts streams (`openBidi`, `openUni`, `acceptBidi`, `acceptUni`) whose `input` and `output`
 are plain byte channels, and sends and receives datagrams (`trySendDatagram`, `sendDatagram`, `receiveDatagram`, the
-newest 32 kept), which may be lost like any QUIC datagram; `sendDatagram` waits for room where `trySendDatagram` drops
+newest 128 kept, `datagrams { receiveQueue }`), which may be lost like any QUIC datagram; `sendDatagram` waits for room where `trySendDatagram` drops
 the oldest waiting one. Application error codes are 0..2^32-1, for streams
 (`reset`, `stopSending`, reported as `WebTransportException.StreamReset` and `StreamStopped`) and for the session;
 on the wire they travel mapped into the HTTP/3 code space (section 4.4). Browser sessions currently negotiate draft-02

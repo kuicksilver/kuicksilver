@@ -98,7 +98,9 @@ internal class WebTransportCase private constructor(val handshake: Boolean, val 
         fun isName(s: String): Boolean = Regex("[A-Za-z0-9._-]+").matches(s) && s.any { it != '.' }
 
         val settings: Http3Settings = http3Settings { enableConnectProtocol = true; webTransport { enabled = true } }
-        val quic: QuicConfig get() = quicConfig { handshakeTimeout = 30.seconds }
+        val quic: QuicConfig get() = quicConfig { handshakeTimeout = 30.seconds; datagrams { receiveQueue = DATAGRAMS_AT_ONCE } }
+        /** The runner asks for 200 files; some peers send all requests in one burst, which may be here before the session is handed out. */
+        const val DATAGRAMS_AT_ONCE = 256
         const val PROTOCOL_FILE = "negotiated_protocol.txt"
     }
 }
@@ -149,7 +151,7 @@ internal class WebTransportFiles(private val session: WebTransportSession, priva
             val message = readAll(st.input, MAX_FILE)
             if (!pushed(message, WebTransportCase.By.Unidirectional)) requested(message)?.let { (file, content) -> val out = session.openUni().output; out.writeFully(push(file, content)); out.flushAndClose() }
         } } } }
-        // read without a pause: the session keeps the newest 32 datagrams only
+        // read without a pause: the session keeps the newest DATAGRAMS_AT_ONCE only
         val seen = HashSet<String>()   // of this one coroutine
         scope.launch { untilTheEnd { val message = session.receiveDatagram(); countRequest(message, seen); scope.launch { attempt("a datagram") {
             if (!pushed(message, WebTransportCase.By.Datagram)) requested(message)?.let { (file, content) -> session.sendDatagram(push(file, content)) }

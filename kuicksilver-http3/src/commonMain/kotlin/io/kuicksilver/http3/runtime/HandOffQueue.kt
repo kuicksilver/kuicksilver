@@ -145,30 +145,38 @@ internal class HandOffQueue<T : Any>(
     /** Elements held now (tests). */
     val size: Int get() = locked { items.size }
 
-    /**
-     * The elements as a flow, each taken only when the collector is about to get it. Not a `flow {}` builder: its `emit`
-     * checks the collector's job after the element was taken, so a collector cancelled while it handled the element
-     * before would drop the next one. Here the check comes first, before anything is taken.
-     */
-    fun asFlow(): Flow<T> =
-        object : Flow<T> {
-            override suspend fun collect(collector: FlowCollector<T>) {
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    collector.emit(receive() ?: break)
-                }
+    /** The elements as a flow ([handOffFlow]). */
+    fun asFlow(): Flow<T> = handOffFlow(::receive)
+
+    private suspend fun await(ch: Channel<Unit>) = awaitSignal(ch) { locked { closed } }
+}
+
+/** Waits for a signal of [ch]; a waiter cancelled meanwhile passes on a signal it may have consumed. */
+internal suspend fun awaitSignal(
+    ch: Channel<Unit>,
+    closed: () -> Boolean,
+) {
+    try {
+        ch.receive()
+    } catch (e: CancellationException) {
+        ch.trySend(Unit)
+        throw e
+    }
+    // a closed queue keeps every waiter going: the next one finds the state itself
+    if (closed()) ch.trySend(Unit)
+}
+
+/**
+ * What [receive] gives, until it answers null, as a flow, each element taken only when the collector is about to get it. Not a
+ * `flow {}` builder: its `emit` checks the collector's job after the element was taken, so a collector cancelled while it
+ * handled the element before would drop the next one. Here the check comes first, before anything is taken.
+ */
+internal fun <T : Any> handOffFlow(receive: suspend () -> T?): Flow<T> =
+    object : Flow<T> {
+        override suspend fun collect(collector: FlowCollector<T>) {
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                collector.emit(receive() ?: break)
             }
         }
-
-    /** Waits for a signal of [ch]; a waiter cancelled meanwhile passes on a signal it may have consumed. */
-    private suspend fun await(ch: Channel<Unit>) {
-        try {
-            ch.receive()
-        } catch (e: CancellationException) {
-            ch.trySend(Unit)
-            throw e
-        }
-        // a closed queue keeps every waiter going: the next one finds the state itself
-        if (locked { closed }) ch.trySend(Unit)
     }
-}
