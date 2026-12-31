@@ -4,6 +4,7 @@
 # Cases for wide-peers.py (a planted fault for each of its checks, refresh on a stub docker) and for run-local.sh --wide
 # with a stub runner, git, tshark and docker (no Docker, no network; needs python3). Usage: wide-peers-test.sh
 set -uo pipefail
+export GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 GITHUB_RUN_ID=5   # as in CI, wherever this runs: images.txt says them
 here="$(cd "$(dirname "$0")" && pwd)"; root="$(cd "$here/../.." && pwd)"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fails=0
@@ -169,7 +170,7 @@ v = [json.load(open(f"{sys.argv[1]}/aioquic-client{x}.json"))["results"][0][-1][
 assert v == ["failed", "succeeded", "succeeded", "failed"], v' "$T/build/run1"
 check "  the runner was given the image by digest"              0 "" -- grep -qF "$pin" "$T/runs.log"
 check "  the images are recorded with the digests docker has"  0 "" -- bash -c '
-  [ "$(cut -f1,2 "$1" | tr "\t\n" " |")" = "image sim|image kuicksilver|image aioquic|" ] && [ "$(cut -f4 "$1" | grep -cE "^sha256:[0-9a-f]{64}$")" = 3 ] && grep -qF "$2" "$1"' _ "$T/build/run1/images.txt" "$pin"
+  [ "$(cut -f1,2 "$1" | tr "\t\n" " |")" = "commit $GITHUB_SHA|run $GITHUB_RUN_ID|image sim|image kuicksilver|image aioquic|" ] && [ "$(cut -f4 "$1" | grep -cE "^sha256:[0-9a-f]{64}$")" = 3 ] && grep -qF "$2" "$1"' _ "$T/build/run1/images.txt" "$pin"
 check "  and the image was looked for by digest before the run" 0 "" -- grep -qF "image inspect $pin" "$T/docker.log"
 n=2; check "wide: a role a server-only peer lacks is not run"   0 "not applicable, nginx has no client" -- wide --wide -t handshake nginx
 check "  the other one is"                                      0 "" -- runs "nginx kuicksilver handshake|"
