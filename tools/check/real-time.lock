@@ -12,7 +12,6 @@ clock kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/Co
 clock kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtReliableResetTest.kt	1
 clock kuicksilver-http3/src/jvmTest/kotlin/io/kuicksilver/http3/fuzz/FuzzCase.kt	2
 clock kuicksilver-http3/src/jvmTest/kotlin/io/kuicksilver/http3/runtime/BodyReadChannelCancelRaceTest.kt	2
-clock kuicksilver-http3/src/jvmTest/kotlin/io/kuicksilver/http3/runtime/SectionDeadlineRaceTest.kt	2
 clock kuicksilver-interop/src/jvmTest/kotlin/io/kuicksilver/interop/HandshakeHoldRelay.kt	2
 clock kuicksilver-interop/src/jvmTest/kotlin/io/kuicksilver/interop/HqInteropTest.kt	2
 clock kuicksilver-ktor-client/src/androidDeviceTest/kotlin/io/kuicksilver/ktor/client/FileAltSvcStoreAndroidTest.kt	1
