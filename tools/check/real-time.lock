@@ -74,10 +74,7 @@ clock kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/brow
 clock kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/browser/ManualWebTransportServer.kt	3
 clock kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/browser/WtCodesProbe.kt	2
 clock kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/fuzz/FuzzCase.kt	2
-clock kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/h1/BodyDeadlineRaceTest.kt	1
 clock kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/h1/H1CloseUnderWriteTest.kt	1
-clock kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/h1/H1PipelineDeadlineRaceTest.kt	1
-clock kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/h2/H2PrefaceDeadlineRaceTest.kt	1
 clock kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/h2/H2PrefaceDrainRaceTest.kt	1
 clock kuicksilver-ktor-server/src/linuxTest/kotlin/io/kuicksilver/ktor/server/ThreadLatch.linux.kt	1
 clock kuicksilver-ktor-server/src/mingwTest/kotlin/io/kuicksilver/ktor/server/ThreadLatch.mingw.kt	1
