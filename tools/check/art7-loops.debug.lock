@@ -163,6 +163,7 @@ io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.Comp
 io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.CompletableDeferred.isCompleted | 1
 io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.Deferred.getOnAwait | 1
 io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.Deferred.isCompleted | 1
+io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.channels.Channel.trySend-JP2dKIU | 1
 io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.channels.ReceiveChannel.getOnReceive | 1
 io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.selects.SelectBuilder.invoke | 1
 io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.selects.SelectClause1.getClauseObject | 1
