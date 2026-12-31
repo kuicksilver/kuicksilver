@@ -229,7 +229,9 @@ public fun QuicStream.setSchedulingGroup(group: Long) {
  * [QuicConnection.trySendDatagram] of a datagram of flow [group] (an HTTP request stream's id, so a WebTransport session):
  * the flows of one urgency take turns in the send queue, one datagram each, and when the queue is full a datagram evicts
  * its own flow's oldest first, so one flow's burst does not push another's datagrams out (draft-ietf-webtrans-http3-16
- * sections 3.4 and 8, unchanged in -17 per the project's notes). For connections of other implementations: the plain call.
+ * sections 3.4 and 8, unchanged in -17 per the project's notes). [group] is the id of a stream of this connection, and its
+ * datagrams leave only while that stream's send side is open (RFC 9297 section 2.1): what waits when its reset is queued or
+ * its FIN went out is dropped, and counted. For connections of other implementations: the plain call.
  */
 @InternalKuicksilverApi
 @ExperimentalKuicksilverApi
@@ -248,13 +250,43 @@ public fun QuicConnection.startDatagramGroup(group: Long) {
     (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.startDatagramGroup(group)
 }
 
-/** Flow [group] ended (its HTTP request stream closed): the send queue lets go of its state once its last datagram left. */
+/**
+ * Flow [group] ended (its HTTP exchange is over): the send queue drops what it still has of it and its state. The end of the
+ * stream's send side does the same by itself.
+ */
 @InternalKuicksilverApi
 public fun QuicConnection.endDatagramGroup(group: Long) {
     (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.endDatagramGroup(group)
 }
 
-/** [QuicConnection.sendDatagram] of a datagram of flow [group]; see the [trySendDatagram] with a group. */
+/**
+ * Suspends until no datagram of flow [group] waits on this side any more: each left, was dropped, or the connection ended.
+ * After [bound] those that still wait are dropped, and counted: more urgent streams may keep them here for ever.
+ */
+@InternalKuicksilverApi
+public suspend fun QuicConnection.awaitDatagramsLeft(
+    group: Long,
+    bound: Duration,
+) {
+    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.awaitDatagramsLeft(group, bound)
+}
+
+/** Flow [group]'s senders that wait for room ask their `admissible` again now: what it answers has changed. Any thread. */
+@InternalKuicksilverApi
+public fun QuicConnection.wakeDatagramSenders(group: Long) {
+    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.wakeDatagramSenders(group)
+}
+
+/** The datagrams [this] connection accepted and has neither sent nor dropped, from any thread; 0 for other implementations (tests). */
+@InternalKuicksilverApi
+public val QuicConnection.queuedDatagrams: Int
+    get() = (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.datagramsQueuedForTest ?: 0
+
+/**
+ * [QuicConnection.sendDatagram] of a datagram of flow [group]; see the [trySendDatagram] with a group. While it waits for
+ * room under [DatagramPolicy.Reject], [admissible] is asked before each look at the room, also when the flow ends: it throws
+ * once the flow takes no more datagrams, and nothing is sent then.
+ */
 @InternalKuicksilverApi
 @ExperimentalKuicksilverApi
 public suspend fun QuicConnection.sendDatagram(
@@ -262,9 +294,10 @@ public suspend fun QuicConnection.sendDatagram(
     policy: DatagramPolicy,
     priority: StreamPriority,
     group: Long,
+    admissible: () -> Unit,
 ) {
     val rt = this as? io.kuicksilver.quic.runtime.ConnectionRuntime
-    if (rt != null) rt.sendGrouped(data, policy, priority, group) else sendDatagram(data, policy, priority)
+    if (rt != null) rt.sendGrouped(data, policy, priority, group, admissible) else sendDatagram(data, policy, priority)
 }
 
 /**

@@ -35,6 +35,7 @@ import io.kuicksilver.quic.seams
 import io.kuicksilver.quic.sendDatagram
 import io.kuicksilver.quic.startDatagramGroup
 import io.kuicksilver.quic.trySendDatagram
+import io.kuicksilver.quic.wakeDatagramSenders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -188,9 +189,15 @@ internal class DatagramDemux(
     /** When the oldest waiting datagram's hold ends (test hook; session dispatcher only). */
     fun pendingDeadlineForTest(): TimeMark? = pending.firstOrNull()?.expires
 
+    /** The exchange of stream [streamId] is over, in both directions: [unregister], and nothing more is sent for it. */
+    fun end(streamId: Long) {
+        unregister(streamId)
+        session.quic.endDatagramGroup(streamId)
+    }
+
+    /** Nothing more is received for stream [streamId]: its receive side ended. What we send goes on (RFC 9297 section 2.1). */
     fun unregister(streamId: Long) {
         streams.remove(streamId)?.close()
-        session.quic.endDatagramGroup(streamId) // its send flow's state goes once its last datagram left
         leakIds?.let { LeakRegistry.close(it.remove(streamId) ?: 0L) }
     }
 
@@ -199,7 +206,7 @@ internal class DatagramDemux(
 
     /** The connection is gone: every registered channel closes (session dispatcher only). */
     fun unregisterAll() {
-        for (id in streams.keys.toList()) unregister(id)
+        for (id in streams.keys.toList()) end(id)
     }
 
     /** Streams with a registered datagram channel (test hook; session dispatcher only). */
@@ -249,11 +256,16 @@ internal class DatagramDemux(
         }
     }
 
-    /** [trySend] that waits for room. */
+    /**
+     * [trySend] that waits for room instead of dropping: its room is the request stream's own, so it waits for datagrams of
+     * that stream only. [admissible] throws once the stream takes no more; it is asked before each look at the room, also
+     * when our send side ended (the transport's group ends with it) or the session on it.
+     */
     suspend fun send(
         streamId: Long,
         payload: ByteArray,
         priority: StreamPriority,
+        admissible: () -> Unit,
     ) {
         when (val u = unsupported()) {
             is DatagramSendResult.Unsupported -> {
@@ -264,7 +276,10 @@ internal class DatagramDemux(
         }
         val prefix = VarInt.encode(streamId / 4)
         try {
-            session.quic.sendDatagram(prefix + payload, DatagramPolicy.DropOldest, priority, streamId)
+            session.quic.sendDatagram(prefix + payload, DatagramPolicy.Reject, priority, streamId) {
+                unsupported()?.let { throw QuicException.DatagramUnsupported(it.reason) }
+                admissible()
+            }
         } catch (
             e: QuicException.DatagramTooLarge,
         ) {
@@ -465,13 +480,36 @@ internal class Http3StreamImpl(
     override fun trySendDatagram(payload: ByteArray): DatagramSendResult =
         if (!datagramsAllowed || !sendOpen) DatagramSendResult.Closed else session.datagrams.trySend(st.id, payload, st.priority)
 
-    override suspend fun sendDatagram(payload: ByteArray) {
+    override suspend fun sendDatagram(payload: ByteArray) = sendDatagram(payload) {}
+
+    /**
+     * [sendDatagram] of what runs on top of this stream (the Capsule Protocol, a WebTransport session): [admissible] throws once
+     * it sends no more, and is asked again when our send side ends or its owner reports its end (`endDatagramGroup`).
+     */
+    internal suspend fun sendDatagram(
+        payload: ByteArray,
+        admissible: () -> Unit,
+    ) {
         check(datagramsAllowed) {
             "stream ${st.id} is a CONNECT whose protocol has no HTTP datagrams (classic CONNECT, websocket): none are sent (RFC 9297 section 2)"
         }
-        check(sendOpen) { "the send side of stream ${st.id} is closed: HTTP datagrams are no longer sent (RFC 9297 section 2.1)" }
-        session.datagrams.send(st.id, payload, st.priority)
+        requireSendOpen()
+        session.datagrams.send(
+            st.id,
+            payload,
+            st.priority,
+        ) {
+            admissible()
+            requireSendOpen()
+        }
     }
+
+    /** The owner on top of this stream ended: its waiting [sendDatagram] calls ask their `admissible` again now. */
+    internal fun wakeDatagramSenders() = session.quic.wakeDatagramSenders(st.id)
+
+    private fun requireSendOpen() = check(sendOpen) { sendClosed() }
+
+    private fun sendClosed() = "the send side of stream ${st.id} is closed: HTTP datagrams are no longer sent (RFC 9297 section 2.1)"
 
     override fun reset(code: Long) {
         resetSent = true

@@ -25,6 +25,7 @@ import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.receiveAborted
 import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.runtime.EndpointLoop
+import io.kuicksilver.quic.startDatagramGroup
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.CompletableDeferred
@@ -710,6 +711,10 @@ class ZeroRttApiTest {
                         val second = p.client.connectEarly(server.localAddress, clientConfig())
                         val early = second.openBidi()
 
+                        // its datagram group, as HTTP/3 reports one
+                        @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+                        second.startDatagramGroup(early.id)
+
                         // asked for before the rejection: the drop completes it (ReceiveAbortedTest has the reset and the FIN)
                         @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
                         val aborted = early.receiveAborted!!
@@ -720,6 +725,12 @@ class ZeroRttApiTest {
                         val e = assertFailsWith<QuicException.StreamError.EarlyDataRejected> { early.input.readAll() }
                         assertEquals(early.id, assertIs<QuicException.StreamError.EarlyDataRejected>(aborted.await()).streamId)
                         assertEquals(early.id, e.streamId)
+                        val rt = second as ConnectionRuntime
+                        assertEquals(
+                            listOf(0, 0, 0),
+                            withContext(rt.loopDispatcherForTest) { rt.datagramGroupsForTest },
+                            "its datagram group is left",
+                        )
                         // negative: the FIN left in 0-RTT, but the rejection dropped the stream, so its size never stood
                         @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
                         assertFailsWith<QuicException.StreamError.EarlyDataRejected> { early.sentFinalSize!!.await() }

@@ -6542,8 +6542,8 @@ are the endpoint's ([`quicEndpointConfig { }`](#quicendpointconfig--)). Guide: [
 |---|---|---|---|---|---|---|
 | `maxFrameSize` | `Long?` | 65 535 | 0.3.0 | stable | | our `max_datagram_frame_size`, 1..65 535; `null` does not advertise it and refuses DATAGRAM frames (no datagrams; 0.2: `maxDatagramFrameSize = 0`) |
 | `receiveQueue` | `Int` | 128 | 0.3.0 | stable | | received datagrams held for the application, at least 1; a full queue drops the oldest |
-| `sendQueue` | `Int` | 32 | 0.3.0 | stable | | datagrams queued for sending, at least 1 |
-| `sendQueueBytes` | `Long` (bytes) | 1 048 576 (1 MiB) | 0.3.0 | stable | | byte ceiling of the same queue; whichever limit is reached first applies the `DatagramPolicy` |
+| `sendQueue` | `Int` | 32 | 0.3.0 | stable | | datagrams queued for sending, at least 1; as many again, per HTTP/3 stream or session, for senders that wait instead of dropping, and at most 4 × as many of those for all streams together (one per stream is always possible) |
+| `sendQueueBytes` | `Long` (bytes) | 1 048 576 (1 MiB) | 0.3.0 | stable | | byte ceiling of the same queue, and again, per HTTP/3 stream or session, of what waits instead of being dropped, 4 × that for all streams together; whichever limit is reached first applies the `DatagramPolicy` |
 
 #### `quicConfig { migration { } }`
 
@@ -8667,7 +8667,7 @@ A socket error inside the endpoint loop ends the endpoint: every connection fail
 `accept()` and `connect()` throw `EndpointClosing`. A send that the socket refuses (a packet filter answering EPERM, an
 unreachable route) only loses that batch of datagrams; loss detection resends what mattered. `close()` closes the socket
 first, waits for a receive that is still inside the socket call, and frees the packet buffers only then. On a closed
-connection `trySendDatagram` throws the connection's `ConnectionLost` instead of answering `QueueFull`, and a write on a
+connection `trySendDatagram` answers `Closed` instead of `QueueFull`, and a write on a
 stream the peer stopped with `STOP_SENDING` fails with `ClosedWriteChannelException` whose cause is
 `StreamError.Stopped`, including `flushAndClose()`.
 
@@ -9696,8 +9696,13 @@ peer.datagrams.collect { d -> handle(d.data) }   // on the receiving end (the ot
 sendQueueBytes }`). `DropOldest` (the default) and `LatestWins` never wait: a full queue drops its oldest entry, or
 the entry with the same key. The hand-over to the loop is bounded too (at most another `sendQueue` datagrams), so
 a burst that outruns the loop drops its oldest datagrams even on an idle network; send a burst you cannot lose under
-`Reject`. `Reject` makes `trySendDatagram` answer `QueueFull` and `sendDatagram` suspend until room
-returns. `trySendDatagram` never enters the loop and allocates only the copy plus a small wrapper. A payload above
+`Reject`. `stats.datagramsDroppedSend` counts every datagram dropped on this side once, wherever it was: in the hand-over,
+in the queue, replaced under its key, grown too large for the path, or left by an HTTP/3 stream whose send side ended. `Reject` makes `trySendDatagram` answer
+`QueueFull` and `sendDatagram` suspend until room returns; what it accepted is never dropped for room, also not by a flood
+under the other policies, as it has room of its own (as much again; HTTP/3 gives each stream so much, and all of them
+together at most four times that). Waiting callers are served in order; the wait ends with an
+exception when the connection ends, the datagram no longer fits or the caller is cancelled, and nothing was sent
+then. `trySendDatagram` never enters the loop and allocates only the copy plus a small wrapper. A payload above
 `maxDatagramSize` (a `StateFlow`, following the path MTU) gives `TooLarge` / `DatagramTooLarge`; without datagram support
 on either side you get `Unsupported` / `DatagramUnsupported`. `datagrams` reads the core's 128-entry queue directly, so
 what nobody collected in time is dropped there and counted in `stats.datagramsDropped` (beside the UDP datagrams the
@@ -9756,7 +9761,7 @@ From then on everything that waits on the connection fails with that
 same reason (on the JVM a copy may carry the receiving stack): `openBidi`, `acceptStream`, `sendDatagram`, `keyUpdate`, `addPath`, `migrate`, `QuicPath.probe`, `exportKeyingMaterial`, the stream
 channels (a writer waiting for send-buffer room gets `ClosedWriteChannelException` with it as the cause) and the
 `datagrams` flow, which throws it even after a local `close`; `incomingStreams()` completes instead. `trySendDatagram`
-throws it too rather than answering `QueueFull`, so a caller retrying on `QueueFull` cannot spin on a dead connection.
+answers `Closed` rather than `QueueFull`, so a caller retrying on `QueueFull` cannot spin on a dead connection.
 Cancelling your own coroutine is never turned into a `QuicException`; a cancelled `connect` closes the connection it
 started (CONNECTION_CLOSE, then the closing period). After `QuicEndpoint.close()`, `accept()` throws `EndpointClosing`
 even for connections that had completed their handshake and were still waiting in the accept queue.
@@ -11194,6 +11199,17 @@ follow the stream's state (RFC 9297 section 2.1): the `datagrams` flow ends when
 datagrams for the stream are dropped; once our send side is closed (`output` closed, or `reset`) `trySendDatagram`
 answers `Closed` and `sendDatagram` throws `IllegalStateException`.
 
+`trySendDatagram` never waits: when the queue of 32 is full it drops the oldest datagram sent this way
+(`stats.datagramsDroppedSend` of the QUIC connection counts it), which suits media, games and proxies, where a late datagram is worth
+less than the next one. `sendDatagram` waits for room and drops nothing on this side: a burst of any length leaves whole, at the
+pace of the congestion window. Its room is the stream's own, so another stream's burst does not hold it up. The FIN of
+a closed `output` (or `CapsuleStream`, or tunnel) leaves behind the datagrams accepted before it, and waits for them for at most 2 s;
+what waits longer, for instance behind more urgent streams, is dropped. A `reset`, or a session's `close`, drops those that wait
+at once (RFC 9297 section 2.1 allows none after it). Do not call it where
+nothing may wait, such as a loop that also reads. The wait ends when the connection or our send side ends, or on
+cancellation; the datagram was not sent then. With the idle timeout off a silent peer ends nothing: use `withTimeout`. The same holds for a WebTransport session and a CONNECT-UDP tunnel
+(`trySend`, `send`). Neither makes datagrams reliable: the network and a receiver that does not collect still lose them.
+
 ```kotlin
 // guide:http3:connect (server)
 val request = connection.acceptRequest()
@@ -11222,7 +11238,7 @@ stream's `input`, `output` and `datagrams` belong to it. Only an Extended CONNEC
 speaks capsules: the Capsule Protocol "only applies to definitions of new HTTP upgrade tokens" (RFC 9297 section 3.2), so
 on a `websocket` stream or a classic CONNECT `useCapsuleProtocol` throws `IllegalStateException`. `capsules` delivers the capsule types listed in
 `CapsuleConfig.knownTypes` (64 KiB each at most by default) and skips every other type as its bytes arrive; `send`
-writes one capsule whole, never interleaved with another; `close()` writes what is queued and then sends FIN, while
+writes one capsule whole, never interleaved with another; `close()` writes what is queued, gives waiting datagrams up to 2 s and then sends FIN, while
 `capsules` keeps reading the peer's side.
 
 ```kotlin
@@ -11495,7 +11511,8 @@ println(session.protocol)                          // "chat-v1" when the server 
 
 A session opens and accepts streams (`openBidi`, `openUni`, `acceptBidi`, `acceptUni`) whose `input` and `output`
 are plain byte channels, and sends and receives datagrams (`trySendDatagram`, `sendDatagram`, `receiveDatagram`, the
-newest 32 kept), which may be lost like any QUIC datagram. Application error codes are 0..2^32-1, for streams
+newest 32 kept), which may be lost like any QUIC datagram; `sendDatagram` waits for room where `trySendDatagram` drops
+the oldest waiting one. Application error codes are 0..2^32-1, for streams
 (`reset`, `stopSending`, reported as `WebTransportException.StreamReset` and `StreamStopped`) and for the session;
 on the wire they travel mapped into the HTTP/3 code space (section 4.4). Browser sessions currently negotiate draft-02
 (Chrome and Firefox), whose stream codes are 0..255 (draft-02 section 4.3 limits them to 8 bits), so an application

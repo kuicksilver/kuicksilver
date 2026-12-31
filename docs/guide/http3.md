@@ -327,6 +327,17 @@ follow the stream's state (RFC 9297 section 2.1): the `datagrams` flow ends when
 datagrams for the stream are dropped; once our send side is closed (`output` closed, or `reset`) `trySendDatagram`
 answers `Closed` and `sendDatagram` throws `IllegalStateException`.
 
+`trySendDatagram` never waits: when the queue of 32 is full it drops the oldest datagram sent this way
+(`stats.datagramsDroppedSend` of the QUIC connection counts it), which suits media, games and proxies, where a late datagram is worth
+less than the next one. `sendDatagram` waits for room and drops nothing on this side: a burst of any length leaves whole, at the
+pace of the congestion window. Its room is the stream's own, so another stream's burst does not hold it up. The FIN of
+a closed `output` (or `CapsuleStream`, or tunnel) leaves behind the datagrams accepted before it, and waits for them for at most 2 s;
+what waits longer, for instance behind more urgent streams, is dropped. A `reset`, or a session's `close`, drops those that wait
+at once (RFC 9297 section 2.1 allows none after it). Do not call it where
+nothing may wait, such as a loop that also reads. The wait ends when the connection or our send side ends, or on
+cancellation; the datagram was not sent then. With the idle timeout off a silent peer ends nothing: use `withTimeout`. The same holds for a WebTransport session and a CONNECT-UDP tunnel
+(`trySend`, `send`). Neither makes datagrams reliable: the network and a receiver that does not collect still lose them.
+
 ```kotlin
 // guide:http3:connect (server)
 val request = connection.acceptRequest()
@@ -355,7 +366,7 @@ stream's `input`, `output` and `datagrams` belong to it. Only an Extended CONNEC
 speaks capsules: the Capsule Protocol "only applies to definitions of new HTTP upgrade tokens" (RFC 9297 section 3.2), so
 on a `websocket` stream or a classic CONNECT `useCapsuleProtocol` throws `IllegalStateException`. `capsules` delivers the capsule types listed in
 `CapsuleConfig.knownTypes` (64 KiB each at most by default) and skips every other type as its bytes arrive; `send`
-writes one capsule whole, never interleaved with another; `close()` writes what is queued and then sends FIN, while
+writes one capsule whole, never interleaved with another; `close()` writes what is queued, gives waiting datagrams up to 2 s and then sends FIN, while
 `capsules` keeps reading the peer's side.
 
 ```kotlin
@@ -628,7 +639,8 @@ println(session.protocol)                          // "chat-v1" when the server 
 
 A session opens and accepts streams (`openBidi`, `openUni`, `acceptBidi`, `acceptUni`) whose `input` and `output`
 are plain byte channels, and sends and receives datagrams (`trySendDatagram`, `sendDatagram`, `receiveDatagram`, the
-newest 32 kept), which may be lost like any QUIC datagram. Application error codes are 0..2^32-1, for streams
+newest 32 kept), which may be lost like any QUIC datagram; `sendDatagram` waits for room where `trySendDatagram` drops
+the oldest waiting one. Application error codes are 0..2^32-1, for streams
 (`reset`, `stopSending`, reported as `WebTransportException.StreamReset` and `StreamStopped`) and for the session;
 on the wire they travel mapped into the HTTP/3 code space (section 4.4). Browser sessions currently negotiate draft-02
 (Chrome and Firefox), whose stream codes are 0..255 (draft-02 section 4.3 limits them to 8 bits), so an application

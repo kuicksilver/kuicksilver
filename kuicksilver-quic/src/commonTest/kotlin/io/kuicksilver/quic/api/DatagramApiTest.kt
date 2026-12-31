@@ -14,15 +14,19 @@ import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.DatagramUnsupportedReason
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.awaitDatagramsLeft
 import io.kuicksilver.quic.core.MIN_WINDOW_DATAGRAM
 import io.kuicksilver.quic.endDatagramGroup
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.ConnectionRuntime
+import io.kuicksilver.quic.sendDatagram
 import io.kuicksilver.quic.startDatagramGroup
+import io.kuicksilver.quic.trySendDatagram
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +45,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -649,6 +654,47 @@ class DatagramApiTest {
         }
 
     /**
+     * The path MTU shrinks on a live connection: a sender that waits with a datagram that no longer fits
+     * fails at once, although nothing left the queue; one whose datagram still fits waits on.
+     */
+    @Test fun aWaitingDatagramThatNoLongerFitsFailsAtOnce() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    val scope = this
+                    c as ConnectionRuntime
+                    // all in one step of the loop, so nothing leaves meanwhile
+                    val (large, small) =
+                        withContext(c.loopDispatcherForTest) {
+                            repeat(32) { c.sendDatagram(payload(it), DatagramPolicy.Reject) }
+                            val waiting =
+                                listOf(1100, 10).map { size ->
+                                    scope.async(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
+                                        runCatching { c.sendDatagram(ByteArray(size), DatagramPolicy.Reject) }.exceptionOrNull()
+                                    }
+                                }
+                            assertTrue(waiting.none { it.isCompleted }, "the queue is full")
+                            val mtu = c.core.path.mtu
+                            c.core.path.mtu = 1000
+                            c.drainEvents()
+                            assertTrue(waiting[0].isCompleted, "not told of the new limit")
+                            assertFalse(waiting[1].isCompleted, "it still fits")
+                            assertEquals(32, c.datagramsQueuedForTest)
+                            c.core.path.mtu = mtu
+                            c.drainEvents()
+                            waiting
+                        }
+                    val e = assertIs<QuicException.DatagramTooLarge>(large.await())
+                    assertTrue(e.max < 1000, "${e.max}")
+                    assertEquals(null, small.await())
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /**
      * Reject never drops a datagram of its own: a sender over the 32-datagram queue waits for room, and all 33 arrive. Room comes
      * as a queued datagram leaves: in a PTO probe, which may leave before the server's late ACKs ([congest]) and beyond the window
      * (RFC 9002 section 6.2.4; run 45958310638, JDK 25 Linux, the 33rd got in on a probe 30-330 ms after it began to wait), or on
@@ -703,6 +749,54 @@ class DatagramApiTest {
             }
         }
 
+    /** A sender that waits for room behind a full window ends with the connection's reason, as do those in line behind it. */
+    @Test fun waitingSendersEndWithTheConnection() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    p.net.hold(p.clientIo.localAddress) // nothing is acknowledged: the window fills, then the queue
+                    val ends = List(3) { async { runCatching { while (true) c.sendDatagram(payload(1, 1000), DatagramPolicy.Reject) } } }
+                    awaitStats(
+                        c as ConnectionRuntime,
+                    ) { it.cwnd - it.bytesInFlight < MIN_WINDOW_DATAGRAM && c.datagramsQueuedForTest >= 32 }
+                    c.close()
+                    for (e in ends) assertIs<QuicException.ConnectionLost>(e.await().exceptionOrNull())
+                    s.close()
+                }
+            }
+        }
+
+    /**
+     * [io.kuicksilver.quic.ConnectionStats.datagramsDroppedSend] counts every datagram a dropping call lost on this side, the
+     * ones that never got past the hand-over to the loop included: what was sent is what arrived plus what is counted.
+     */
+    @Test fun everyDroppedDatagramIsCounted() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    // from the loop's own thread, so it takes none meanwhile: the hand-over keeps the newest 32
+                    withContext((c as ConnectionRuntime).loopDispatcherForTest) {
+                        repeat(500) { assertEquals(DatagramSendResult.Sent, c.trySendDatagram(payload(it))) }
+                    }
+                    assertEquals(
+                        (468 until 500).map { it and 0xff },
+                        s.datagrams
+                            .take(32)
+                            .toList()
+                            .map { key(it) },
+                    )
+                    assertEquals(
+                        468,
+                        awaitStats(c) { c.datagramsQueuedForTest == 0 && it.datagramsDroppedSend >= 468 }.datagramsDroppedSend,
+                    )
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
     /** What a connection's send queue keeps for datagram groups is bounded by the datagrams that wait in it. */
     @Test fun negative_endedGroupsLeaveNothingOnTheConnection() =
         runBlocking {
@@ -717,6 +811,59 @@ class DatagramApiTest {
                     // the ends were handed to the loop before this
                     assertEquals(listOf(0, 0, 0), withContext(rt.loopDispatcherForTest) { rt.datagramGroupsForTest })
                     c.close()
+                }
+            }
+        }
+
+    /**
+     * A datagram of a stream whose reset is queued, handed over after its group ended: it never leaves, and it is counted by
+     * the pass that dropped it, though that pass sends nothing.
+     */
+    @Test fun negative_aDatagramOfAResetStreamIsDroppedAndCountedAtOnce() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    c as ConnectionRuntime
+                    val st = c.openBidi()
+                    st.output.writeFully(payload(1))
+                    st.output.flush()
+                    c.sendDatagram(payload(0), DatagramPolicy.Reject)
+                    assertEquals(0, key(s.datagrams.first())) // the drainer runs
+                    st.reset(7)
+                    st.sentFinalSize!!.await()
+                    withContext(c.loopDispatcherForTest) {
+                        assertEquals(DatagramSendResult.Sent, c.trySendDatagram(payload(2), DatagramPolicy.DropOldest, st.priority, st.id))
+                        yield() // the drainer's pass
+                        assertEquals(0, c.datagramsQueuedForTest)
+                        assertEquals(1, c.stats.datagramsDroppedSend)
+                    }
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /** Who waits for a group's datagrams to leave is told when the group's end drops them, with no packet in between. */
+    @Test fun aWaitForAGroupsDatagramsEndsWithTheGroup() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    c as ConnectionRuntime
+                    val st = c.openBidi()
+                    withContext(c.loopDispatcherForTest) {
+                        // a task of the loop, ahead of the one that would send the datagram
+                        c.endDatagramGroup(st.id)
+                        c.sendDatagram(payload(1), DatagramPolicy.Reject, st.priority, st.id) {}
+                        val left = async(start = CoroutineStart.UNDISPATCHED) { c.awaitDatagramsLeft(st.id, 15.seconds) }
+                        assertFalse(left.isCompleted, "nothing was sent or dropped yet")
+                        repeat(5) { yield() }
+                        assertTrue(left.isCompleted, "not told")
+                    }
+                    assertEquals(1, c.stats.datagramsDroppedSend)
+                    c.close()
+                    s.close()
                 }
             }
         }

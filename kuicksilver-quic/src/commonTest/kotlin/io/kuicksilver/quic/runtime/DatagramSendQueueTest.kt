@@ -164,10 +164,9 @@ class DatagramSendQueueTest {
     }
 
     /**
-     * The reviewer's interleaving, replayed on channels: a producer that looked its group's admission up when the group
-     * ended sends to a closed channel and goes to a new admission; the ended one's commands are still drained. The drainer
-     * never waits for a producer: it returns with nothing admitted left (before, a producer lapped by its own ring between
-     * its ticket and its write left a slot that was never written, and the drainer spun on it).
+     * A producer that looked its group's admission up when the group ended sends to a closed channel and goes to a new
+     * admission. The drainer never waits for a producer: it returns with nothing admitted left (before, a producer lapped by
+     * its own ring between its ticket and its write left a slot that was never written, and the drainer spun on it).
      */
     @Test fun negative_aProducerRacingTheGroupsEndStallsNothing() {
         val n = 4
@@ -177,20 +176,14 @@ class DatagramSendQueueTest {
         repeat(n + 2) { q.offer(dg(7, it, 10), DatagramPolicy.DropOldest, 3, 7) } // lapped: its own oldest two go
         q.endGroup(7)
         assertTrue(before.channel.trySend(DatagramSendQueue.Cmd(dg(7, 99, 10), DatagramPolicy.DropOldest, 3, 7)).isFailure)
+        assertEquals(n + 2L, q.dropped)
         q.offer(dg(7, 9, 10), DatagramPolicy.DropOldest, 3, 7) // the late producer: a new admission
         assertNotSame(before, q.admissionForTest(7))
         var flushes = 0
         assertFalse(q.drain { flushes++ }, "nothing admitted is left")
         assertFalse(q.hasPendingCommands)
-        assertEquals(n, q.queuedForTest(7))
-        assertEquals(n, q.count.load())
-        val sink = Sink(Int.MAX_VALUE)
-        q.onTransmit(sink)
-        // the ended admission's newest four came first, the late one last; the full queue dropped the group's oldest
-        assertEquals(listOf(3, 4, 5, 9), sink.tags().map { it.second }, "order kept within the group")
-        assertEquals(0, q.count.load())
-        assertTrue(flushes >= 1)
-        assertEquals(0, q.groupCountForTest, "the ended group left no state")
+        assertEquals(1, q.count.load())
+        assertEquals(1, flushes)
     }
 
     /**
@@ -238,23 +231,29 @@ class DatagramSendQueueTest {
         assertFalse(q.hasPendingCommands)
     }
 
-    /**
-     * A group that ends while a datagram of its is still in admission leaves no state once that datagram left (review 6:
-     * it came back as a fresh group, never marked ended).
-     */
+    /** A datagram sent as its stream's send side ended makes no group of the ended one again: it is dropped, and counted. */
     @Test fun negative_anEndedGroupsLateAdmissionLeavesNoGroupBehind() {
-        val q = DatagramSendQueue(8, 1_048_576)
-        q.startGroup(4)
-        q.offer(dg(4, 0, 10), DatagramPolicy.DropOldest, 3, 4)
-        q.endGroup(4) // its datagram is still in admission
-        q.applyCommands()
-        val sink = Sink(Int.MAX_VALUE)
-        q.onTransmit(sink)
-        assertEquals(1, sink.out.size)
-        assertEquals(0, q.groupCountForTest, "an ended group's state lingers")
-        q.applyCommands() // its drained admission goes too
-        assertEquals(0, q.admissionCountForTest)
-        assertEquals(0, q.count.load())
+        for (policy in listOf(DatagramPolicy.DropOldest, DatagramPolicy.LatestWins("k"), DatagramPolicy.Reject)) {
+            var open = true
+            val q = DatagramSendQueue(8, 1_048_576) { open }
+            q.startGroup(4)
+            open = false
+            q.endGroup(4)
+            assertTrue(q.offer(dg(4, 0, 10), policy, 3, 4))
+            assertFalse(q.drain {}, "it goes although the network takes nothing")
+            assertEquals(1, q.dropped)
+            assertNothingHeld(q, "$policy")
+        }
+    }
+
+    private fun assertNothingHeld(
+        q: DatagramSendQueue,
+        what: String,
+    ) {
+        val held = listOf(q.count.load(), q.groupCountForTest, q.admissionCountForTest, q.closingCountForTest)
+        assertEquals(listOf(0, 0, 0, 0), held, what)
+        assertEquals(0L, q.bytes.load(), what)
+        assertEquals(0L to 0L, q.keptForTest, what)
     }
 
     /** A group whose start was reported is never swept while idle, however many groups there are; made ones are. */
@@ -317,19 +316,16 @@ class DatagramSendQueueTest {
         assertEquals(2, sink.out.size)
     }
 
-    /** A group's state stays while it is in use and goes once its stream ended and its last datagram left. */
+    /** A group's state stays while it is in use and goes with its stream's send side. */
     @Test fun endedGroupsLeaveNoState() {
         val q = DatagramSendQueue(32, 1_048_576)
         q.offer(dg(4, 0), DatagramPolicy.DropOldest, 3, 4)
         q.applyCommands()
         q.onTransmit(Sink(Int.MAX_VALUE))
         assertEquals(1, q.groupCountForTest, "kept for its next datagram: no allocation per datagram")
-        q.offer(dg(4, 1), DatagramPolicy.DropOldest, 3, 4)
-        q.applyCommands()
         q.endGroup(4)
-        assertEquals(1, q.groupCountForTest, "a datagram still queued")
-        q.onTransmit(Sink(Int.MAX_VALUE))
-        assertEquals(0, q.groupCountForTest)
+        assertNothingHeld(q, "ended")
+        assertEquals(0, q.dropped)
     }
 
     /** What the queue keeps for groups is bounded by the datagrams that wait in it: an ended group with none leaves nothing. */
@@ -346,103 +342,40 @@ class DatagramSendQueueTest {
         assertFalse(q.hasPendingCommands)
     }
 
-    /** What a group's admission holds at its end is still sent, before what the same group admits anew; then nothing is left. */
-    @Test fun anEndedGroupsAdmittedDatagramsAreStillSent() {
-        val q = DatagramSendQueue(32, 1_048_576)
-        q.startGroup(4)
-        q.offer(dg(4, 0), DatagramPolicy.DropOldest, 3, 4)
-        q.offer(dg(4, 1), DatagramPolicy.DropOldest, 3, 4)
-        q.endGroup(4)
-        assertEquals(1, q.closingCountForTest, "its admission holds two datagrams")
-        assertEquals(2, q.admittedNow())
-        q.offer(dg(4, 2), DatagramPolicy.DropOldest, 3, 4) // a late send: a new admission
-        q.endGroup(4)
-        q.startGroup(8)
-        q.endGroup(8)
-        assertEquals(2, q.closingCountForTest, "group 8 held nothing")
-        val sink = Sink(Int.MAX_VALUE)
-        assertFalse(q.drain { q.onTransmit(sink) })
-        assertEquals(listOf(4 to 0, 4 to 1, 4 to 2), sink.tags())
-        assertEquals(0, q.closingCountForTest)
-        assertEquals(0, q.groupCountForTest)
-        assertEquals(0, q.count.load())
-    }
-
-    /** A datagram that waits for room when its group ends is still sent, and the group's state goes with it. */
-    @Test fun negative_aDatagramWaitingForRoomAtItsGroupsEndLeavesNoState() {
-        for (own in listOf(true, false)) { // the queue is full with the group's own datagram, or with another group's
-            val q = DatagramSendQueue(1, 1_048_576)
-            val first = if (own) 4 else 8
-            q.offer(dg(first, 0), DatagramPolicy.DropOldest, 3, first.toLong())
+    /** The end of a group takes its datagrams wherever they wait, each counted once; another group's stay as they were. */
+    @Test fun negative_anEndedGroupsDatagramsGoWhereverTheyWait() {
+        for (policy in listOf(DatagramPolicy.DropOldest, DatagramPolicy.LatestWins("k"), DatagramPolicy.Reject)) {
+            val q = DatagramSendQueue(2, 1_048_576)
+            q.offer(dg(8, 0), DatagramPolicy.DropOldest, 3, 8)
+            q.offer(dg(4, 0), DatagramPolicy.DropOldest, 3, 4)
+            q.offer(dg(4, 1), DatagramPolicy.Reject, 5, 4)
             q.applyCommands()
-            q.offer(dg(4, 1), DatagramPolicy.DropOldest, 3, 4)
+            q.offer(dg(4, 2), DatagramPolicy.DropOldest, 3, 4)
             q.applyCommands()
-            assertTrue(q.waiting)
+            assertTrue(q.waiting, "the third waits for room")
+            q.offer(dg(4, 3), policy, 3, 4)
             q.endGroup(4)
-            if (!own) q.endGroup(8)
+            assertEquals(4, q.dropped, "$policy")
+            assertEquals(1, q.count.load())
+            q.offer(dg(8, 1), DatagramPolicy.DropOldest, 3, 8)
             val sink = Sink(Int.MAX_VALUE)
             assertFalse(q.drain { q.onTransmit(sink) })
-            assertFalse(q.drain { q.onTransmit(sink) })
-            assertEquals(listOf(first to 0, 4 to 1), sink.tags())
-            assertEquals(0, q.groupCountForTest, "own=$own")
-            assertEquals(0, q.closingCountForTest)
-            assertEquals(0, q.count.load())
+            assertEquals(listOf(8 to 0, 8 to 1), sink.tags(), "$policy")
+            q.endGroup(8)
+            assertNothingHeld(q, "$policy")
         }
     }
 
-    /** The state of an ended group goes with its last datagram, wherever each one was at the end and whichever left first. */
-    @Test fun negative_anEndedGroupsStateGoesWithItsLastDatagram() {
-        val policies = listOf(DatagramPolicy.DropOldest, DatagramPolicy.LatestWins("k"))
-        for (policy in policies) {
-            for (sentBefore in listOf(true, false)) {
-                val q = DatagramSendQueue(8, 1_048_576)
-                val sink = Sink(Int.MAX_VALUE)
-                q.startGroup(4)
-                q.offer(dg(4, 0), policy, 3, 4)
-                q.applyCommands()
-                q.offer(dg(4, 1), policy, 3, 4)
-                q.endGroup(4) // one queued, one in admission
-                if (sentBefore) q.onTransmit(sink)
-                assertFalse(q.drain { q.onTransmit(sink) })
-                assertEquals(4 to 1, sink.tags().last())
-                assertFalse(q.drain { q.onTransmit(sink) })
-                assertEquals(0, q.groupCountForTest, "$policy, sentBefore=$sentBefore")
-                assertEquals(0, q.closingCountForTest)
-                assertEquals(0, q.count.load())
-            }
-        }
-    }
-
-    /** A send that comes just after its group's end joins what the group still has queued, or replaces it, and goes with it. */
-    @Test fun negative_aSendRightAfterItsGroupsEndLeavesNoState() {
-        for (policy in listOf(DatagramPolicy.DropOldest, DatagramPolicy.LatestWins("k"))) {
-            val q = DatagramSendQueue(8, 1_048_576)
-            q.offer(dg(4, 0), policy, 3, 4)
-            q.applyCommands()
-            q.endGroup(4)
-            q.offer(dg(4, 1), policy, 3, 4)
-            val sink = Sink(Int.MAX_VALUE)
-            assertFalse(q.drain { q.onTransmit(sink) })
-            assertEquals(4 to 1, sink.tags().last())
-            assertEquals(0, q.groupCountForTest, "$policy")
-            assertEquals(0, q.count.load())
-        }
-    }
-
-    /** An ended group's waiting datagram that the eviction rules drop leaves no state either. */
-    @Test fun negative_anEndedGroupsDroppedDatagramLeavesNoState() {
-        val q = DatagramSendQueue(1, 1_048_576)
-        q.offer(dg(4, 0), DatagramPolicy.DropOldest, 0, 4)
-        q.applyCommands()
-        q.offer(dg(4, 1), DatagramPolicy.DropOldest, 7, 4)
-        q.applyCommands()
-        q.endGroup(4)
-        q.evictForPending() // less urgent than what its group has queued: it goes itself
-        val sink = Sink(Int.MAX_VALUE)
-        q.onTransmit(sink)
-        assertEquals(listOf(4 to 0), sink.tags())
-        assertEquals(0, q.groupCountForTest)
-        assertEquals(0, q.count.load())
+    /** What an eviction looks at does not grow with the groups that hold nothing it could drop. */
+    @Test fun evictionLooksOnlyAtGroupsItCanDropFrom() {
+        val q = DatagramSendQueue(4, 1_048_576)
+        for (g in 1L..100L) q.offer(dg(1, 0, 10), DatagramPolicy.Reject, 3, 1000 + g)
+        repeat(50) { q.offer(dg(1, it, 10), DatagramPolicy.DropOldest, 3, it.toLong()) }
+        q.applyCommands(evict = true)
+        assertEquals(104, q.count.load())
+        assertEquals(4, q.evictableGroupsForTest)
+        q.onTransmit(Sink(Int.MAX_VALUE))
+        assertEquals(0, q.evictableGroupsForTest)
     }
 
     /** A swept idle group (its end never reported) held nothing: its admission goes at once too. */
@@ -522,7 +455,6 @@ class DatagramSendQueueTest {
     @Test fun negative_datagramQueueCap() {
         val q = DatagramSendQueue(32, 1_048_576)
         fill(q, 1000)
-        assertFalse(q.hasRoom(1000), "1000 offered: Reject callers see no room")
         assertEquals(32, q.count.load(), "the command channel keeps the newest 32 (runtime review I6)")
         assertTrue(q.applyCommands())
         fill(q, 1000)
@@ -548,7 +480,6 @@ class DatagramSendQueueTest {
             "the newest 32 survive",
         )
         assertEquals(0, q.count.load())
-        assertTrue(q.hasRoom(1000))
         assertTrue(q.isEmpty)
         val big = DatagramSendQueue(32, 10_000)
         fill(big, 20, 1000)

@@ -606,11 +606,18 @@ public class QuicConfig private constructor(
             /** Default 128, at least 1: received datagrams the core holds for the application; a full queue drops the oldest. */
             public var receiveQueue: Int = 128
 
-            /** Default 32, at least 1: datagrams the coroutine API queues for sending. */
+            /**
+             * Default 32, at least 1: datagrams the coroutine API queues for sending. As many again, per HTTP/3 stream or
+             * WebTransport session, are kept for the senders that wait instead of dropping (`DatagramPolicy.Reject`, HTTP/3's
+             * `sendDatagram`), and at most four times as many for all streams of the connection together: near that total each
+             * stream gets an equal part, and always at least one datagram, so no stream can keep another from sending. What
+             * a stream still has here goes with the end of its send side.
+             */
             public var sendQueue: Int = 32
 
             /**
-             * Default 1 MiB, at least 1: the byte ceiling of the same send queue; whichever of the two limits is reached first
+             * Default 1 MiB, at least 1: the byte ceiling of the same send queue, and again of what each stream keeps for the
+             * senders that wait, four times that for all streams together; whichever of the two limits is reached first
              * applies the [DatagramPolicy].
              */
             public var sendQueueBytes: Long = 1_048_576

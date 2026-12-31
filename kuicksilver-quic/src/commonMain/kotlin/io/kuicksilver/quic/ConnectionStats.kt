@@ -84,7 +84,13 @@ public class ConnectionStats internal constructor(
     /** CE marks counted on received datagrams over all packet number spaces; congestion events those marks caused on our sending (one per recovery period). */
     public val ecnCeReceived: Long,
     public val ecnCeEvents: Long,
-    /** Datagrams the send queue dropped because they no longer fit the path MTU (after a black hole), because the server that refused the 0-RTT they were queued in takes none, or by policy. */
+    /**
+     * Datagrams accepted for sending (`Sent`, or `sendDatagram` returned) that never left, each counted once: dropped by
+     * policy, on the way to the connection's loop or in its queue (DropOldest, LatestWins, a datagram replaced under its key
+     * included), no longer fitting the path MTU (after a black hole), of an HTTP/3 stream whose
+     * send side ended first (RFC 9297 section 2.1), or taken by no one, as the server that refused the
+     * 0-RTT they were queued in takes none. Not what still waited when the connection ended.
+     */
     public val datagramsDroppedSend: Long,
     /**
      * UDP datagrams of this connection the socket did not take: a send that failed, a datagram the system refused (a filter, an

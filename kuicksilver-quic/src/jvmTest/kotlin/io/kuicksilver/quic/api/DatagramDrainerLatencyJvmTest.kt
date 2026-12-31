@@ -35,6 +35,7 @@ class DatagramDrainerLatencyJvmTest {
         runBlocking {
             ApiPair.open().use { p ->
                 val (c, s) = p.connect()
+                val streams = List(threads) { c.openBidi().id }
                 val stop = AtomicBoolean(false)
                 val floods =
                     List(threads) { k ->
@@ -42,7 +43,7 @@ class DatagramDrainerLatencyJvmTest {
                             val a = ByteArray(200)
                             while (!stop.get()) {
                                 if (grouped) {
-                                    c.trySendDatagram(a, DatagramPolicy.DropOldest, StreamPriority.Default, 1L + k)
+                                    c.trySendDatagram(a, DatagramPolicy.DropOldest, StreamPriority.Default, streams[k])
                                 } else {
                                     c.trySendDatagram(a, DatagramPolicy.DropOldest)
                                 }

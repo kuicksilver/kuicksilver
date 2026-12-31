@@ -107,7 +107,7 @@ private suspend fun H3Session.connectOnDispatcher(
             failure: Throwable,
         ): Nothing {
             resp.cancel(code)
-            datagrams.unregister(resp.streamId)
+            datagrams.end(resp.streamId)
             clientRequestsWithoutDatagrams.remove(resp.streamId)
             exchangeEnded()
             throw failure
@@ -128,6 +128,7 @@ private suspend fun H3Session.connectOnDispatcher(
                 resp.pump.join()
                 writer.pump.join()
             } finally {
+                datagrams.end(resp.streamId)
                 clientRequestsWithoutDatagrams.remove(resp.streamId)
                 exchangeEnded()
                 ended?.complete(Unit) // both directions of the tunnel are over (a WebTransport session ends here)
@@ -148,7 +149,7 @@ private suspend fun H3Session.connectOnDispatcher(
             status = resp.status,
             localHeaders = r.headers,
             isClient = true,
-            onReset = { scope.launch { datagrams.unregister(resp.streamId) } },
+            onReset = { scope.launch { datagrams.end(resp.streamId) } },
             endInput = { resp.endBody(it) },
             datagramsAllowed = resp.datagramChannel != null,
         ).also { made(it) }
@@ -343,7 +344,7 @@ private suspend fun H3Session.requestOnDispatcher(
         } catch (e: Throwable) {
             exchangeEnded()
             clientRequestsWithoutDatagrams.remove(st.id)
-            if (dgrams != null) datagrams.unregister(st.id)
+            if (dgrams != null) datagrams.end(st.id)
             // a GOAWAY that did not cover this stream aborted it: the server never processed it (RFC 9114 section 5.2)
             if (st.id in rejectedByGoAway && e !is CancellationException) throw Http3Exception.RequestNotProcessed(true)
             throw e

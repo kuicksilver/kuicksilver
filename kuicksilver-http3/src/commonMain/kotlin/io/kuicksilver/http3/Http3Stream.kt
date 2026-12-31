@@ -54,7 +54,9 @@ public interface Http3Stream {
     public val datagrams: Flow<ByteArray>
 
     /**
-     * Sends an HTTP datagram on this stream; `Unsupported` until both sides sent `SETTINGS_H3_DATAGRAM=1` (RFC 9297 section
+     * Sends an HTTP datagram on this stream without waiting: when the transport's queue is full, the oldest one in it that was
+     * sent this way is dropped (`ConnectionStats.datagramsDroppedSend`), which suits real-time data; [sendDatagram] waits
+     * instead. `Unsupported` until both sides sent `SETTINGS_H3_DATAGRAM=1` (RFC 9297 section
      * 2.1.1), `Closed` once our send side is closed — [output] closed (FIN) or failed, or [reset] — since datagrams must
      * not be sent then (RFC 9297 section 2.1); `TooLarge` with `max` 0 when the peer's `max_datagram_frame_size` leaves
      * no room for the Quarter Stream ID, so not even an empty HTTP datagram fits; and always `Closed` on a stream whose
@@ -65,8 +67,19 @@ public interface Http3Stream {
     public fun trySendDatagram(payload: ByteArray): DatagramSendResult
 
     /**
-     * [trySendDatagram] that waits for room in the transport's queue and throws on unsupported or oversized payloads, and
-     * IllegalStateException once our send side is closed or on a stream without datagram semantics.
+     * [trySendDatagram] that waits for room in the transport's queue instead of dropping: nothing it accepted is dropped for
+     * room, though a datagram may be lost on the network like any other. The room is this stream's own, so another stream's
+     * datagrams do not hold it up (QuicConfig's `datagrams { sendQueue }` says how much it is); callers that wait are served in
+     * the order they came. It throws on unsupported or
+     * oversized payloads, and IllegalStateException once our send side is closed or on a stream without datagram semantics.
+     * The wait ends the same way: with the connection, with our send side, when the payload no longer fits (noticed once
+     * those that waited before it are through), or when the caller is cancelled. A call that threw has sent nothing. A peer
+     * that went silent ends the wait through the idle timeout; without one (`idleTimeout` off) the call may wait for ever:
+     * put it into `withTimeout`.
+     *
+     * Returning means queued, not sent. RFC 9297 section 2.1 allows no datagram once our send side is closed: the FIN of a
+     * closed [output] leaves behind the datagrams accepted before it, waiting for them for at most 2 s. Those that still wait
+     * then, at a [reset], or when the peer stops the stream, are dropped, and counted in `ConnectionStats.datagramsDroppedSend`.
      */
     public suspend fun sendDatagram(payload: ByteArray)
 
