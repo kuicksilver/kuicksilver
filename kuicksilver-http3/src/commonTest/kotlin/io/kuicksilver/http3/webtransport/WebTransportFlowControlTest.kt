@@ -22,18 +22,22 @@ import io.kuicksilver.http3.frame.SettingsId
 import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.readAllBytes
+import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.StoredSettings
 import io.kuicksilver.http3.runtime.atMost
 import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.awaitNoEndedDrainer
+import io.kuicksilver.http3.runtime.forEachCancelledRun
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
+import io.kuicksilver.http3.runtime.underCancellation
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -47,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -57,6 +62,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** [wtOn] with WebTransport flow-control limits of our own. */
@@ -769,7 +776,20 @@ class WebTransportFlowControlTest {
         clientSettings: List<Pair<Long, Long>> = wtClientFlowSettings(),
         connectToken: String = WtTokens.H3,
         block: suspend CoroutineScope.(c: QuicConnection, raw: RawPeer, connect: QuicStream, session: WebTransportSession) -> Unit,
-    ) = h3Test {
+    ) = h3Test { rawFlow(serverSettings, clientSettings, connectToken, block) }
+
+    /** [rawFlowTest] in virtual time. */
+    private fun virtualFlowTest(
+        clientSettings: List<Pair<Long, Long>> = wtClientFlowSettings(),
+        block: suspend CoroutineScope.(c: QuicConnection, raw: RawPeer, connect: QuicStream, session: WebTransportSession) -> Unit,
+    ) = virtualTest { rawFlow(wtOn, clientSettings, WtTokens.H3, block) }
+
+    private suspend fun rawFlow(
+        serverSettings: Http3Settings,
+        clientSettings: List<Pair<Long, Long>>,
+        connectToken: String,
+        block: suspend CoroutineScope.(c: QuicConnection, raw: RawPeer, connect: QuicStream, session: WebTransportSession) -> Unit,
+    ) {
         QuicPair.open(H3Fixtures.quic).useScoped { q ->
             val (c, s) = q.connect(H3Fixtures.quic)
             val server = Http3Connection.server(s, serverSettings)
@@ -1079,59 +1099,64 @@ class WebTransportFlowControlTest {
      * That loss is the caller's, whatever the channel; a test that took the null as "nothing read" saw 1500 bytes (one
      * buffer) missing on a loaded host ("byte 155648 ==> expected: <28> but was: <22>": 22 is the byte at 155648 + 1500).
      */
-    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    @Test
-    fun negative_cancelledReadsLoseNoBytes() =
-        h3Test {
-            for (style in 0 until 2) {
-                H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
-                    val serverSide = CompletableDeferred<WebTransportSession>()
-                    launch { serverSide.complete(p.server.acceptRequest().acceptWebTransport()) }
-                    val session = p.client.webTransport(wtReq())
-                    val s = withTimeout(5.seconds) { serverSide.await() }
-                    val total = 400_000
-                    val st = session.openUni()
-                    launch {
-                        st.output.writeFully(ByteArray(total) { (it % 251).toByte() })
-                        st.output.flushAndClose()
-                    }
-                    val r = s.acceptUni().input
-                    val b = ByteArray(1500)
-                    var got = 0
-                    var gaveUp = 0
-                    withTimeout(20.seconds) {
-                        while (true) {
-                            // set as the read returns, inside the block the timeout cancels
-                            val done = kotlin.concurrent.atomics.AtomicInt(-2)
-                            if (style == 0) {
-                                kotlinx.coroutines.withTimeoutOrNull(kotlin.time.Duration.parse("50us")) {
-                                    done.store(r.readAvailable(b, 0, b.size))
-                                }
-                            } else {
-                                // a select with a timeout, the read cancelled and retried when the timeout wins
-                                val read = async { done.store(r.readAvailable(b, 0, b.size)) }
-                                kotlinx.coroutines.selects.select<Unit> {
-                                    read.onAwait {}
-                                    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-                                    onTimeout(1) {}
-                                }
-                                read.cancel()
-                                read.join()
-                            }
-                            val n = done.load().takeIf { it != -2 }
-                            if (n == null) {
-                                gaveUp++
-                                continue
-                            }
-                            if (n < 0) break
-                            for (i in 0 until n) assertEquals(((got + i) % 251).toByte(), b[i], "byte ${got + i}")
-                            got += n
-                        }
-                    }
-                    assertEquals(total, got)
+    @Test fun negative_cancelledReadsLoseNoBytes() {
+        virtualTest {
+            assertCancelledReadsLoseNothing("a timeout") { read -> withTimeoutOrNull(Duration.parse("50us")) { read() } }
+            assertCancelledReadsLoseNothing("a select") { read ->
+                // the read is cancelled and retried when the timeout wins
+                val reading = async { read() }
+                kotlinx.coroutines.selects.select<Unit> {
+                    reading.onAwait {}
+                    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+                    onTimeout(1) {}
                 }
+                reading.cancel()
+                reading.join()
             }
         }
+        // the cancellation meets the read as it resumes too, with the chunk it waited for
+        forEachCancelledRun { d -> assertCancelledReadsLoseNothing("$d") { read -> underCancellation(d) { read() } } }
+    }
+
+    /** [readOnce] runs the read it is given and may cancel it; the bytes of a real stream arrive whole all the same. */
+    @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
+    private suspend fun assertCancelledReadsLoseNothing(
+        how: String,
+        readOnce: suspend CoroutineScope.(read: suspend () -> Unit) -> Unit,
+    ) = H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
+        val serverSide = CompletableDeferred<WebTransportSession>()
+        launch { serverSide.complete(p.server.acceptRequest().acceptWebTransport()) }
+        val session = p.client.webTransport(wtReq())
+        val s = withTimeout(PROMPT) { serverSide.await() }
+        p.quic.net.delay = 5.milliseconds // so the reader is often ahead of the data, and waits
+        val total = 400_000
+        val st = session.openUni()
+        launch {
+            st.output.writeFully(ByteArray(total) { (it % 251).toByte() })
+            st.output.flushAndClose()
+        }
+        val r = s.acceptUni().input
+        val b = ByteArray(1500)
+        var got = 0
+        var gaveUp = 0
+        withTimeout(60.seconds) {
+            while (true) {
+                // set as the read returns, inside the block that is cancelled
+                val done = kotlin.concurrent.atomics.AtomicInt(-2)
+                readOnce { done.store(r.readAvailable(b, 0, b.size)) }
+                val n = done.load().takeIf { it != -2 }
+                if (n == null) {
+                    gaveUp++
+                    continue
+                }
+                if (n < 0) break
+                for (i in 0 until n) assertEquals(((got + i) % 251).toByte(), b[i], "$how: byte ${got + i}")
+                got += n
+            }
+        }
+        assertEquals(total, got, how)
+        assertTrue(gaveUp > 0, "$how: no read was cancelled")
+    }
 
     /**
      * A session that ends before it starts (its exchange over during the accept) never counted among the connection's
@@ -1233,7 +1258,7 @@ class WebTransportFlowControlTest {
 
     /** WT_MAX_STREAMS of exactly 2^60 is allowed (section 5.6.2: "This value cannot exceed 2^60"). */
     @Test fun wtMaxStreamsOf2To60IsAllowed() =
-        rawFlowTest { _, raw, connect, session ->
+        virtualFlowTest { _, raw, connect, session ->
             connect.capsule(WtFlow.MAX_STREAMS_BIDI, VarInt.encode(1L shl 60))
             connect.capsule(WtFlow.STREAMS_BLOCKED_UNI, VarInt.encode(1L shl 60))
             raw.uni(StreamType.WT_UNI, VarInt.encode(connect.id) + "ok".encodeToByteArray(), fin = true)
@@ -1245,6 +1270,8 @@ class WebTransportFlowControlTest {
                     .readAllBytes()
                     .decodeToString(),
             )
+            connect.capsule(WT_DRAIN_SESSION, ByteArray(0)) // the capsules came on another stream: one after them says that they were read
+            withTimeout(PROMPT) { session.drainRequested.first { it } }
             assertEquals(
                 1L shl 60,
                 withContext((session as WtSessionImpl).dispatcherForTest) {
@@ -1362,7 +1389,7 @@ class WebTransportFlowControlTest {
      * would close a session with flow control changes nothing here.
      */
     @Test fun flowControlCapsulesIgnoredWithoutFlowControl() =
-        rawFlowTest(clientSettings = wtClientSettings) { _, raw, connect, session ->
+        virtualFlowTest(clientSettings = wtClientSettings) { _, raw, connect, session ->
             assertNull(session.flow)
             connect.capsule(WtFlow.MAX_DATA, VarInt.encode(0))
             connect.capsule(WtFlow.MAX_STREAMS_UNI, VarInt.encode((1L shl 60) + 1))
@@ -1375,6 +1402,9 @@ class WebTransportFlowControlTest {
                     .readAllBytes()
                     .decodeToString(),
             )
+            // the capsules came on another stream: one after them says that they were read
+            connect.capsule(WT_DRAIN_SESSION, ByteArray(0))
+            withTimeout(PROMPT) { session.drainRequested.first { it } }
             assertFalse(session.closed.isCompleted)
         }
 
