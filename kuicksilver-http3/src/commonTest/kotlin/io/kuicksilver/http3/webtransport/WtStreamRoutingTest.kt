@@ -16,8 +16,10 @@ import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.runtime.DatagramDemux
 import io.kuicksilver.http3.runtime.GET
+import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.atMost
+import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.finishRequest
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
@@ -29,9 +31,9 @@ import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,7 +49,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TestTimeSource
 
 /** The settings a WebTransport client sends: Extended CONNECT is the server's, datagrams and WT both sides'. */
 internal val wtClientSettings: List<Pair<Long, Long>> =
@@ -104,9 +105,7 @@ class WtStreamRoutingTest {
 
     /** Waits until the server's session has received [n] HTTP/3 datagrams. */
     private suspend fun Http3Connection.awaitDatagrams(n: Int) =
-        withTimeout(5.seconds) {
-            while (withContext(session.dispatcher) { session.datagrams.receivedCount } < n) delay(5)
-        }
+        awaitCondition("HTTP/3 datagram $n") { withContext(session.dispatcher) { session.datagrams.receivedCount } >= n }
 
     private suspend fun Http3Connection.awaitBuffered(n: Int) = withTimeout(5.seconds) { session.wt.bufferedCount.first { it == n } }
 
@@ -216,10 +215,9 @@ class WtStreamRoutingTest {
         QuicPair.open(H3Fixtures.quic).useScoped { q ->
             val (c, s) = q.connect(H3Fixtures.quic)
             val server = Http3Connection.server(s, wtOn)
-            withContext(server.session.dispatcher) { server.session.datagrams.clock = TestTimeSource() }
             val raw = RawPeer(c)
             raw.openControl(wtClientSettings)
-            withTimeout(5.seconds) { server.peerSettings.first { it != null } }
+            withTimeout(PROMPT) { server.peerSettings.first { it != null } }
             repeat(count) { c.sendDatagram(VarInt.encode(0) + "d$it".encodeToByteArray()) } // stream 0, not opened yet
             server.awaitDatagrams(count) // the datagrams are in before the CONNECT
             val accepted = CompletableDeferred<WebTransportSession>()
@@ -227,14 +225,14 @@ class WtStreamRoutingTest {
             val st = c.openBidi()
             st.output.writeFully(raw.wtConnect(st))
             st.output.flush()
-            val wt = withTimeout(5.seconds) { accepted.await() }
+            val wt = withTimeout(PROMPT) { accepted.await() }
             val got = ArrayList<String>()
             while (true) got += (withTimeoutOrNull(500.milliseconds) { wt.receiveDatagram() } ?: break).decodeToString()
             got
         }
 
     @Test fun datagramBeforeConnectHeadersIsDelivered() =
-        h3Test {
+        virtualTest {
             assertEquals(listOf("d0"), datagramsBeforeConnect(1))
         }
 
@@ -244,15 +242,14 @@ class WtStreamRoutingTest {
      * opens later never sees it, only what came after.
      */
     @Test fun datagramKeptPastItsHoldIsDropped() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (c, s) = q.connect(H3Fixtures.quic)
                 val server = Http3Connection.server(s, wtOn)
-                val clock = TestTimeSource()
-                withContext(server.session.dispatcher) { server.session.datagrams.clock = clock }
                 val raw = RawPeer(c)
                 raw.openControl(wtClientSettings)
-                withTimeout(5.seconds) { server.peerSettings.first { it != null } }
+                withTimeout(PROMPT) { server.peerSettings.first { it != null } }
+                val sent = elapsed
                 c.sendDatagram(VarInt.encode(0) + "stale".encodeToByteArray()) // stream 0, not opened yet
                 server.awaitDatagrams(1)
                 // the hold stored with it (an RTT sample since would change what pendingHold() says now)
@@ -262,8 +259,9 @@ class WtStreamRoutingTest {
                             .pendingDeadlineForTest()!!
                             .elapsedNow()
                     }
-                assertTrue(left in DatagramDemux.MIN_HOLD..DatagramDemux.MAX_HOLD, "hold $left")
-                clock += left + 1.milliseconds
+                val hold = left + (elapsed - sent) // it arrived at the instant it was sent: the path has no delay
+                assertTrue(hold in DatagramDemux.MIN_HOLD..DatagramDemux.MAX_HOLD, "hold $hold")
+                pass(left + 1.milliseconds)
                 c.sendDatagram(VarInt.encode(0) + "fresh".encodeToByteArray())
                 server.awaitDatagrams(2)
                 assertEquals(1, withContext(server.session.dispatcher) { server.session.datagrams.pendingCount }) // "stale" went
@@ -272,22 +270,20 @@ class WtStreamRoutingTest {
                 val st = c.openBidi()
                 st.output.writeFully(raw.wtConnect(st))
                 st.output.flush()
-                val wt = withTimeout(5.seconds) { accepted.await() }
-                assertEquals("fresh", withTimeout(5.seconds) { wt.receiveDatagram() }.decodeToString())
+                val wt = withTimeout(PROMPT) { accepted.await() }
+                assertEquals("fresh", withTimeout(PROMPT) { wt.receiveDatagram() }.decodeToString())
             }
         }
 
     /** One within its hold is kept: the clock moves to just before the end of it. */
     @Test fun datagramWithinItsHoldIsKept() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (c, s) = q.connect(H3Fixtures.quic)
                 val server = Http3Connection.server(s, wtOn)
-                val clock = TestTimeSource()
-                withContext(server.session.dispatcher) { server.session.datagrams.clock = clock }
                 val raw = RawPeer(c)
                 raw.openControl(wtClientSettings)
-                withTimeout(5.seconds) { server.peerSettings.first { it != null } }
+                withTimeout(PROMPT) { server.peerSettings.first { it != null } }
                 c.sendDatagram(VarInt.encode(0) + "early".encodeToByteArray())
                 server.awaitDatagrams(1)
                 val left =
@@ -296,14 +292,14 @@ class WtStreamRoutingTest {
                             .pendingDeadlineForTest()!!
                             .elapsedNow()
                     }
-                clock += left - 1.milliseconds
+                pass(left - 1.milliseconds)
                 val accepted = CompletableDeferred<WebTransportSession>()
                 launch { accepted.complete(server.acceptRequest().acceptWebTransport()) }
                 val st = c.openBidi()
                 st.output.writeFully(raw.wtConnect(st))
                 st.output.flush()
-                val wt = withTimeout(5.seconds) { accepted.await() }
-                assertEquals("early", withTimeout(5.seconds) { wt.receiveDatagram() }.decodeToString())
+                val wt = withTimeout(PROMPT) { accepted.await() }
+                assertEquals("early", withTimeout(PROMPT) { wt.receiveDatagram() }.decodeToString())
             }
         }
 
@@ -320,7 +316,7 @@ class WtStreamRoutingTest {
     }
 
     @Test fun negative_pendingDatagramsBounded() =
-        h3Test {
+        virtualTest {
             assertEquals((0 until 16).map { "d$it" }, datagramsBeforeConnect(17)) // the 17th is dropped at the cap
         }
 
@@ -330,30 +326,22 @@ class WtStreamRoutingTest {
      * one of the 16 shared slots: datagrams for the open GET leave the slots to a real session's early datagram.
      */
     @Test fun datagramsForAnOpenGetLeaveTheSlotsToASession() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (c, s) = q.connect(H3Fixtures.quic)
                 val server = Http3Connection.server(s, wtOn)
-                // the buffer's clock stands still: this is about which streams keep datagrams, not how long
-                withContext(server.session.dispatcher) { server.session.datagrams.clock = TestTimeSource() }
                 val raw = RawPeer(c)
                 raw.openControl(wtClientSettings)
-                withTimeout(5.seconds) { server.peerSettings.first { it != null } }
+                withTimeout(PROMPT) { server.peerSettings.first { it != null } }
                 val get = c.openBidi()
                 get.output.writeFully(raw.headers(get.id, GET))
                 get.output.flush() // no FIN: the GET's handler is still running
-                withTimeout(5.seconds) { server.acceptRequest() }
+                withTimeout(PROMPT) { server.acceptRequest() }
                 repeat(DatagramDemux.MAX_PENDING) { c.sendDatagram(VarInt.encode(get.id / 4) + "g$it".encodeToByteArray()) }
                 assertEquals(Http3ErrorCode.DATAGRAM_ERROR, resetCode(get))
                 val sessionStream = 4L // the next stream, not opened yet
                 c.sendDatagram(VarInt.encode(sessionStream / 4) + "early".encodeToByteArray())
-                withTimeout(5.seconds) {
-                    while (withContext(server.session.dispatcher) { server.session.datagrams.receivedCount } <
-                        DatagramDemux.MAX_PENDING + 1
-                    ) {
-                        delay(5)
-                    }
-                }
+                server.awaitDatagrams(DatagramDemux.MAX_PENDING + 1)
                 assertEquals(1, withContext(server.session.dispatcher) { server.session.datagrams.pendingCount })
                 val accepted = CompletableDeferred<WebTransportSession>()
                 launch { accepted.complete(server.acceptRequest().acceptWebTransport()) }
@@ -361,27 +349,24 @@ class WtStreamRoutingTest {
                 assertEquals(sessionStream, st.id)
                 st.output.writeFully(raw.wtConnect(st))
                 st.output.flush()
-                val wt = withTimeout(5.seconds) { accepted.await() }
-                assertEquals("early", withTimeout(5.seconds) { wt.receiveDatagram() }.decodeToString())
+                val wt = withTimeout(PROMPT) { accepted.await() }
+                assertEquals("early", withTimeout(PROMPT) { wt.receiveDatagram() }.decodeToString())
                 assertFalse(server.closed.isCompleted)
             }
         }
 
     /** A datagram kept for a stream whose HEADERS then turn out to be a GET: the GET is aborted with H3_DATAGRAM_ERROR. */
     @Test fun datagramKeptForWhatBecomesAGetAbortsIt() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (c, s) = q.connect(H3Fixtures.quic)
                 val server = Http3Connection.server(s, wtOn)
-                // the buffer's clock stands still: this is about which streams keep datagrams, not how long
-                withContext(server.session.dispatcher) { server.session.datagrams.clock = TestTimeSource() }
                 val raw = RawPeer(c)
                 raw.openControl(wtClientSettings)
-                withTimeout(5.seconds) { server.peerSettings.first { it != null } }
+                withTimeout(PROMPT) { server.peerSettings.first { it != null } }
                 c.sendDatagram(VarInt.encode(0) + "d".encodeToByteArray()) // stream 0, not opened yet
-                withTimeout(5.seconds) {
-                    while (withContext(server.session.dispatcher) { server.session.datagrams.pendingCount } == 0) delay(5)
-                }
+                server.awaitDatagrams(1)
+                assertEquals(1, withContext(server.session.dispatcher) { server.session.datagrams.pendingCount })
                 val get = c.openBidi()
                 // the abort follows the HEADERS at once, so it can reach us while the flush still waits: then our side
                 // sees the STOP_SENDING, which must carry the same code as the RESET_STREAM
@@ -401,32 +386,30 @@ class WtStreamRoutingTest {
      * stream 0's 50 ms; 100 ms later stream 0 becomes a session, which gets only what came after its datagram's hold.
      */
     @Test fun aShortHoldBehindALongOneEndsOnTime() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (c, s) = q.connect(H3Fixtures.quic)
                 val server = Http3Connection.server(s, wtOn)
-                val clock = TestTimeSource()
                 withContext(server.session.dispatcher) {
-                    server.session.datagrams.clock = clock
                     server.session.datagrams.pendingHoldForTest = 1.seconds
                 }
                 val raw = RawPeer(c)
                 raw.openControl(wtClientSettings)
-                withTimeout(5.seconds) { server.peerSettings.first { it != null } }
+                withTimeout(PROMPT) { server.peerSettings.first { it != null } }
                 c.sendDatagram(VarInt.encode(1) + "long".encodeToByteArray()) // stream 4, not opened yet
                 server.awaitDatagrams(1)
                 withContext(server.session.dispatcher) { server.session.datagrams.pendingHoldForTest = 50.milliseconds }
                 c.sendDatagram(VarInt.encode(0) + "short".encodeToByteArray()) // stream 0, not opened yet
                 server.awaitDatagrams(2)
-                clock += 100.milliseconds
+                pass(100.milliseconds)
                 val accepted = CompletableDeferred<WebTransportSession>()
                 launch { accepted.complete(server.acceptRequest().acceptWebTransport()) }
                 val st = c.openBidi()
                 st.output.writeFully(raw.wtConnect(st))
                 st.output.flush()
-                val wt = withTimeout(5.seconds) { accepted.await() }
+                val wt = withTimeout(PROMPT) { accepted.await() }
                 c.sendDatagram(VarInt.encode(0) + "fresh".encodeToByteArray())
-                assertEquals("fresh", withTimeout(5.seconds) { wt.receiveDatagram() }.decodeToString(), "a datagram past its hold")
+                assertEquals("fresh", withTimeout(PROMPT) { wt.receiveDatagram() }.decodeToString(), "a datagram past its hold")
                 assertEquals(1, withContext(server.session.dispatcher) { server.session.datagrams.pendingCount }, "stream 4's is kept")
             }
         }
@@ -437,32 +420,30 @@ class WtStreamRoutingTest {
      * datagram for the stream is still delivered to the session a second later, past any round-trip hold.
      */
     @Test fun aDatagramForAStreamWhoseHeadersAreOnTheWayWaitsLonger() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (c, s) = q.connect(H3Fixtures.quic)
                 val server = Http3Connection.server(s, wtOn)
-                val clock = TestTimeSource()
-                withContext(server.session.dispatcher) { server.session.datagrams.clock = clock }
                 val raw = RawPeer(c)
                 raw.openControl(wtClientSettings)
-                withTimeout(5.seconds) { server.peerSettings.first { it != null } }
+                withTimeout(PROMPT) { server.peerSettings.first { it != null } }
                 val accepted = CompletableDeferred<WebTransportSession>()
                 launch { accepted.complete(server.acceptRequest().acceptWebTransport()) }
                 val st = c.openBidi()
                 val connect = raw.wtConnect(st)
                 st.output.writeFully(connect, 0, connect.size / 2)
                 st.output.flush()
-                io.kuicksilver.http3.runtime.awaitCondition("the server taking the stream whose HEADERS are half in") {
+                awaitCondition("the server taking the stream whose HEADERS are half in") {
                     withContext(server.session.dispatcher) { server.session.requestOpenWithoutHeaders(st.id) }
                 }
                 c.sendDatagram(VarInt.encode(st.id / 4) + "early".encodeToByteArray())
                 server.awaitDatagrams(1)
                 // past the round-trip hold of this loopback path (its 50 ms floor), within the 5 s an early stream gets
-                clock += 1.seconds
+                pass(1.seconds)
                 st.output.writeFully(connect, connect.size / 2, connect.size) // start and end index
                 st.output.flush()
-                val wt = withTimeout(5.seconds) { accepted.await() }
-                assertEquals("early", withTimeout(5.seconds) { wt.receiveDatagram() }.decodeToString())
+                val wt = withTimeout(PROMPT) { accepted.await() }
+                assertEquals("early", withTimeout(PROMPT) { wt.receiveDatagram() }.decodeToString())
             }
         }
 
@@ -471,18 +452,16 @@ class WtStreamRoutingTest {
      * 2026-10-28 H3R-3; nothing pruned the queue between the datagram and the GET's HEADERS).
      */
     @Test fun aGetAfterItsDatagramsHoldIsNotAborted() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (c, s) = q.connect(H3Fixtures.quic)
                 val server = Http3Connection.server(s, wtOn)
-                val clock = TestTimeSource()
-                withContext(server.session.dispatcher) { server.session.datagrams.clock = clock }
                 val raw = RawPeer(c)
                 raw.openControl(wtClientSettings)
-                withTimeout(5.seconds) { server.peerSettings.first { it != null } }
+                withTimeout(PROMPT) { server.peerSettings.first { it != null } }
                 c.sendDatagram(VarInt.encode(0) + "d".encodeToByteArray()) // stream 0, not opened yet
                 server.awaitDatagrams(1)
-                clock += DatagramDemux.MAX_HOLD + 1.milliseconds
+                pass(DatagramDemux.MAX_HOLD + 1.milliseconds)
                 launch {
                     val req = server.acceptRequest()
                     req.respond(204).finish()
@@ -491,7 +470,7 @@ class WtStreamRoutingTest {
                 get.output.writeFully(raw.headers(get.id, GET))
                 get.finishRequest()
                 val response = ByteArray(64)
-                val n = withTimeout(5.seconds) { get.input.readAvailable(response, 0, response.size) }
+                val n = withTimeout(PROMPT) { get.input.readAvailable(response, 0, response.size) }
                 assertTrue(n > 0, "the GET got no response")
                 assertFalse(server.closed.isCompleted)
             }
