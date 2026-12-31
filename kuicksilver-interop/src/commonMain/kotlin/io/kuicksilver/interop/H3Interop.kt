@@ -80,8 +80,9 @@ internal class H3InteropServer private constructor(private val endpoints: List<H
     override suspend fun closeAndJoin() { scope.cancel(); for (ep in endpoints) ep.closeAndJoin() }
 
     companion object {
-        suspend fun start(identity: TlsIdentity, port: Int, www: String, versions: List<VersionProfile>, host: String = "0.0.0.0", admission: ConnectionAdmission = ConnectionAdmission.default(), cipherSuites: CipherSuites = CipherSuites.Default, handshakeTimeout: Duration = 10.seconds, qlog: QlogSink? = null, ipv6: Boolean = true, congestionController: () -> CongestionController = { Cubic() }): H3InteropServer {
-            val tls = tlsConfig(TlsRole.Server) { alpn = listOf(Http3Endpoint.H3); this.identity = identity; this.cipherSuites = cipherSuites }
+        @OptIn(DelicateKuicksilverApi::class)
+        suspend fun start(identity: TlsIdentity, port: Int, www: String, versions: List<VersionProfile>, host: String = "0.0.0.0", admission: ConnectionAdmission = ConnectionAdmission.default(), cipherSuites: CipherSuites = CipherSuites.Default, handshakeTimeout: Duration = 10.seconds, qlog: QlogSink? = null, ipv6: Boolean = true, congestionController: () -> CongestionController = { Cubic() }, keylog: String? = null): H3InteropServer {
+            val tls = tlsConfig(TlsRole.Server) { alpn = listOf(Http3Endpoint.H3); this.identity = identity; this.cipherSuites = cipherSuites; keylog?.let { this.keylog = keylogFile(it) } }
             val quic = quicConfig { this.versions = versions; maxBidiStreams = 1000; this.handshakeTimeout = handshakeTimeout; this.congestionController = congestionController }
             val config = QuicEndpointConfig.Builder().apply { server = QuicServerConfig.Builder(tls).apply { this.quic = quic }.build(); this.admission = admission; observability { this.qlog = qlog } }.build()
             val endpoints = ArrayList<Http3Endpoint>(2); endpoints += Http3Endpoint.bind(InetSocketAddress(host, port), config)

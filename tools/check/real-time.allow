@@ -11,3 +11,5 @@ poll kuicksilver-ktor-client/src/jvmCommonTest/kotlin/io/kuicksilver/ktor/client
 clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/OrderlyEndTest.kt | 1 | the least bound on a server over a real socket, which has no other clock
 main kuicksilver-ktor-client/src/commonMain/kotlin/io/kuicksilver/ktor/client/h2/H2Exchange.kt | 1 | the wait for the server's end outlives its call and ends with the connection; it runs on the engine's dispatcher, a test's when there is one
 clock kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/data/MixedDataTest.kt | 1 | how long the long form runs, which only a run by hand asks for
+main kuicksilver-interop/src/commonMain/kotlin/io/kuicksilver/interop/Main.kt | 1 | the endpoint's process, no library: the client's streams and file writes run beside each other
+main kuicksilver-interop/src/commonMain/kotlin/io/kuicksilver/interop/WebTransportInterop.kt | 1 | the endpoint's process, no library: its server's connections, as those of its two other servers

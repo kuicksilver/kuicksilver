@@ -1,0 +1,170 @@
+{
+  "note": "The peers of the wide interop scope (tools/interop/run-local.sh --wide; interop_scope of .github/workflows/build.yml): the implementations of the QUIC Interop Runner's implementations_quic.json that the usual six leave out, with the role, URL and image the runner lists at quic-interop-runner@1458e18e271c (2026-12-12), each image pinned by digest. The runner itself stays at tools/interop/runner.lock, whose list has no rama and names an mvfst image that can no longer be pulled (ghcr.io/facebook/..., moved to ghcr.io/meta/...): run-local.sh --wide writes these entries over that list, so neither needs a newer runner. The peers wt-<name> are those of its webtransport suite (run.py -p webtransport, implementations_webtransport.json, where the name has no prefix): the prefix keeps the implementations both suites have apart. platforms: what the image has a manifest for. unsupported_basics: the only cells of handshake and transfer that may be unsupported (Chrome speaks HTTP/3 only, so of the QUIC suite it runs http3); any other one fails the interop table (merge-results.py). Refresh the digests with tools/interop/wide-peers.py refresh [peer...]; tools/interop/wide-peers.py check (lint) holds this file, KSL_INTEROP_WIDE_PEERS and the workflow's matrix together.",
+  "unsupported_basics": [
+    "kuicksilver->chrome:handshake",
+    "kuicksilver->chrome:transfer",
+    "kuicksilver-native->chrome:handshake",
+    "kuicksilver-native->chrome:transfer"
+  ],
+  "peers": {
+    "aioquic": {
+      "image": "aiortc/aioquic-qns:latest@sha256:1cc610a2f33acfbce3b7b962e6ee2aa8f05e2ed444d5dda57d5e336de4cb19f4",
+      "url": "https://github.com/aiortc/aioquic",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "neqo": {
+      "image": "ghcr.io/mozilla/neqo-qns:latest@sha256:0f66fdcd6cd45863f285e10020350c18eea580e7b5fbc0a4b70680fe41222ed8",
+      "url": "https://github.com/mozilla/neqo",
+      "role": "both",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "kwik": {
+      "image": "peterdoornbosch/kwik_n_flupke-interop:latest@sha256:4513dc767c4617518bf492865d6c26992379696d813ff3ee9df930c62b3285bf",
+      "url": "https://github.com/ptrd/kwik",
+      "role": "both",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "lsquic": {
+      "image": "litespeedtech/lsquic-qir:latest@sha256:7819190d3b19ac4f1a9b85d994fdc3a6de900973376d1c7dad345641c3fb28c8",
+      "url": "https://github.com/litespeedtech/lsquic",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "mvfst": {
+      "image": "ghcr.io/meta/proxygen/mvfst-interop:latest@sha256:37250775b541bff3441f376f266ef6b043353a636d94f903c7617c9d5653bf44",
+      "url": "https://github.com/facebookincubator/mvfst",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "s2n-quic": {
+      "image": "ghcr.io/aws/s2n-quic/s2n-quic-qns:latest@sha256:1350dd94ced1e48dc1e742459eb0fb68adb93e30fe7d955353937fee51be164f",
+      "url": "https://github.com/aws/s2n-quic",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "xquic": {
+      "image": "ghcr.io/alibaba/xquic/xquic-interop:latest@sha256:a077c91f9d26e034837bfe4ef6c4f8cea629ce19552ee71cd838cc705b7feb16",
+      "url": "https://github.com/alibaba/xquic",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "go-x-net": {
+      "image": "us-central1-docker.pkg.dev/golang-interop-testing/quic/go-x-net:latest@sha256:d18fa4cfbd84bd43768bce72af9569ad8e56c47a91e31a26f8ae283bab0536a2",
+      "url": "https://pkg.go.dev/golang.org/x/net/internal/quic",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "rama": {
+      "image": "glendc/rama-quic-interop:edge@sha256:ab16fe05b25a0c8dc2ec7d595e75023516d0bc66aa8c223a31f06da79fedb049",
+      "url": "https://github.com/plabayo/rama",
+      "role": "both",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "nginx": {
+      "image": "ghcr.io/nginx/nginx-quic-qns:latest@sha256:834b72250f10fca76288dbed38848f28f05056ea66e6aca85a8248d35b749048",
+      "url": "https://quic.nginx.org/",
+      "role": "server",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "haproxy": {
+      "image": "haproxytech/haproxy-qns:latest@sha256:ac955141927b813ba8386f13b63e28d77c7cfecfc17ff6b175ac143f0eebec64",
+      "url": "https://github.com/haproxy/haproxy",
+      "role": "server",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "chrome": {
+      "image": "martenseemann/chrome-quic-interop-runner:latest@sha256:5f0762811a21631d656a8e321e577538e1a0ef8541967f7db346a8eadbf1491a",
+      "url": "https://github.com/quic-interop/chrome-quic-interop-runner",
+      "role": "client",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "wt-webtransport-go": {
+      "image": "martenseemann/webtransport-go-interop:latest@sha256:07e95f0f1e80335fde9c181c6527b59f0114bb9d26817edb5ce4debf005fe3e8",
+      "url": "https://github.com/quic-go/webtransport-go",
+      "role": "both",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "wt-chrome": {
+      "image": "martenseemann/chrome-webtransport-interop-runner:latest@sha256:7a38233d250ecfc28022a3d2b3d40f2a075ea7e4b6e7f612a3445c2f24fc2a33",
+      "url": "https://github.com/quic-interop/browser-webtransport-interop-runner",
+      "role": "client",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "wt-firefox": {
+      "image": "martenseemann/firefox-webtransport-interop-runner:latest@sha256:8ec93fcd64e985f4b04fc019d0fd3edf8df4971df866e6cfb28a6fbfc9709347",
+      "url": "https://github.com/quic-interop/browser-webtransport-interop-runner",
+      "role": "client",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "wt-flupke-webtransport": {
+      "image": "peterdoornbosch/flupke-webtransport-interop:latest@sha256:fc148da011679e0ac08067d14899bb9ca756f7fbd1fb3af3035ec8b038fbba5c",
+      "url": "https://github.com/ptrd/flupke",
+      "role": "both",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "wt-ngtcp2": {
+      "image": "ghcr.io/ngtcp2/ngtcp2-interop-webtransport:latest@sha256:af6f1d7402275b9a9da44e011c54146d6ba8400ca238c624d29e242897d6cdf8",
+      "url": "https://github.com/ngtcp2/ngtcp2/tree/webtransport",
+      "role": "both",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "wt-xquic": {
+      "image": "ghcr.io/alibaba/xquic/xquic-webtransport-interop:latest@sha256:5029386a89a7f77025e74e2b38259f8c8e0f9087385519f6860dbad9e13e069b",
+      "url": "https://github.com/alibaba/xquic/tree/main",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    },
+    "wt-aiopquic": {
+      "image": "ghcr.io/gmarzot/aiopquic-wt-interop:latest@sha256:50f76b0b76f19aec30e284cfbd466c73a85b13db4a2a339c349d32e22a7deeaf",
+      "url": "https://github.com/gmarzot/aiopquic",
+      "role": "both",
+      "platforms": [
+        "linux/amd64"
+      ]
+    }
+  }
+}

@@ -10,6 +10,8 @@ import io.kuicksilver.quic.ConnectionAdmission
 import io.kuicksilver.tls.CipherSuites
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.TlsIdentity
+import io.kuicksilver.quic.PathEvent
+import io.kuicksilver.quic.PreferredAddress
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
@@ -20,12 +22,15 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.BeforeTest
@@ -111,7 +116,7 @@ class HqInteropTest {
         assertSame(lost, Interop.connectionLost(lost))
         assertEquals(null, Interop.connectionLost(io.ktor.utils.io.ClosedWriteChannelException(QuicException.StreamError.Reset(0, 1, Initiator.Peer))))
     }
-    @Test fun unknownTestcaseExits127() { assertEquals(127, Interop.run(mapOf("ROLE" to "client", "TESTCASE" to "connectionmigration", "REQUESTS" to ""))); assertEquals(127, Interop.run(mapOf("ROLE" to "server", "TESTCASE" to "foo"))) }
+    @Test fun unknownTestcaseExits127() { assertEquals(127, Interop.run(mapOf("ROLE" to "client", "TESTCASE" to "versionnegotiation", "REQUESTS" to ""))); assertEquals(127, Interop.run(mapOf("ROLE" to "server", "TESTCASE" to "foo"))) }
     @Test fun keylogWrittenWhenEnvSet() = runBlocking {
         val root = www("k" to ByteArray(100)); val downloads = Files.createTempDirectory("dl").toFile(); val keylog = File(downloads, "keys.log")
         HqInteropServer.start(identity(), port = 0, host = "127.0.0.1", www = root.path, versions = Interop.v1).use { srv ->
@@ -192,7 +197,7 @@ class HqInteropTest {
             assertEquals(0, Interop.run(mapOf("ROLE" to "client", "TESTCASE" to "transfer", "REQUESTS" to "https://127.0.0.1:${srv.port}/six.bin", "DOWNLOADS" to downloads.path)))
         }
     }
-    @Test fun unsupportedCasesExit127() { for (t in listOf("connectionmigration", "versionnegotiation", "foo")) { assertEquals(127, Interop.run(mapOf("ROLE" to "client", "TESTCASE" to t, "REQUESTS" to "")), t); assertEquals(127, Interop.run(mapOf("ROLE" to "server", "TESTCASE" to t)), t) } }
+    @Test fun unsupportedCasesExit127() { for (t in listOf("versionnegotiation", "foo")) { assertEquals(127, Interop.run(mapOf("ROLE" to "client", "TESTCASE" to t, "REQUESTS" to "")), t); assertEquals(127, Interop.run(mapOf("ROLE" to "server", "TESTCASE" to t)), t) } }
 
     // ---- the runner's `http3` case (an H3 transaction per file, one connection, ALPN h3)
     @Test fun http3CaseDownloadsOverH3() = runBlocking {
@@ -265,6 +270,42 @@ class HqInteropTest {
         assertTrue(closed, "the endpoints are still closed, without waiting")
     }
     @Test fun http3IsASupportedTestcase() { assertTrue("http3" in Testcases.supported); assertTrue(Testcases.client("http3")!!.http3); assertTrue(Testcases.server("http3")!!.http3); assertTrue(!Testcases.client("transfer")!!.http3) }
+
+    // ---- the runner's `connectionmigration` case: the server offers a preferred address, the client (which gets `transfer`) moves there
+    @Test fun onlyTheConnectionMigrationServerOffersAPreferredAddress() {
+        for (t in Testcases.supported - "connectionmigration") assertEquals(null, Testcases.server(t)!!.preferredAddress, t)
+        val offered = assertNotNull(Testcases.server("connectionmigration")!!.preferredAddress)
+        // the server's own addresses in the runner's network, as literals, on a port that is not the endpoint's 443
+        assertEquals(InetSocketAddress("193.167.100.100", 4433), offered.ipv4); assertEquals(InetSocketAddress("fd00:cafe:cafe:100::100", 4433), offered.ipv6)
+    }
+    @Test fun connectionMigrationCaseMovesTheTransferToThePreferredAddress() = runBlocking {
+        val data = ByteArray(2 shl 20) { (it * 17).toByte() }; val root = www("cm.bin" to data); val downloads = Files.createTempDirectory("dl").toFile()
+        val qlogDir = Files.createTempDirectory("qlog").toFile(); val plan = Testcases.server("connectionmigration")!!
+        // the plan's server with a loopback address in place of the runner's; a port the kernel just gave out and took back
+        val preferred = InetSocketAddress("127.0.0.1", java.net.DatagramSocket(0, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort })
+        val srv = HqInteropServer.start(identity(), port = 0, host = "127.0.0.1", www = root.path, versions = plan.versions, handshakeTimeout = plan.handshakeTimeout,
+            qlog = io.kuicksilver.quic.qlog.DirectoryQlogSink(qlogDir.path), preferredAddress = PreferredAddress(preferred, null))
+        try {
+            // on loopback the whole file could arrive before the client moved: the request waits for the move, so the file must come from there
+            HqInteropClient.beforeRequest = { conn ->
+                withTimeout(20.seconds) {
+                    // subscribed before the count is read: the events are not replayed. The count and not info.paths, which still
+                    // shows the old path for a moment after the event
+                    val moved = async(start = CoroutineStart.UNDISPATCHED) { conn.pathEvents.first { it is PathEvent.Changed } as PathEvent.Changed }
+                    if (conn.info!!.pathChanges > 0) moved.cancel() else assertEquals(preferred.port, moved.await().new.remoteAddress.port)
+                }
+                assertEquals(1, conn.info!!.pathChanges); assertTrue(conn.paths.any { it.remoteAddress.port == preferred.port })
+            }
+            val code = Interop.run(mapOf("ROLE" to "client", "TESTCASE" to "transfer", "REQUESTS" to "https://127.0.0.1:${srv.port}/cm.bin", "DOWNLOADS" to downloads.path))
+            assertEquals(0, code); assertContentEquals(data, File(downloads, "cm.bin").readBytes()); assertEquals(1, srv.connectionsAccepted)
+        } finally { HqInteropClient.beforeRequest = {}; srv.closeAndJoin() }
+        // the runner fails the case unless the server's first packet on the new path carries a PATH_CHALLENGE: the one that answers the
+        // client's challenge, the first the server may send there, has the server's own beside it
+        val sent = qlogDir.listFiles()!!.single { it.name.contains("_server_") }.readLines().filter { "packet_sent" in it }
+        val first = assertNotNull(sent.firstOrNull { "path_response" in it }, "the server answered the client's probe of the preferred address")
+        assertTrue("path_challenge" in first, first)
+        assertTrue(sent.takeWhile { it !== first }.none { "path_challenge" in it }, "no earlier challenge")
+    }
 
     // ---- 0.2.0: the runner's `resumption` and `zerortt` cases (ADR-0015; 0-RTT is opt-in, so only these two plans turn it on)
     @Test fun onlyResumptionAndZeroRttPlansEnableEarlyData() {

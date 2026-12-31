@@ -4,8 +4,10 @@
 
 package io.kuicksilver.interop
 
+import io.kuicksilver.annotations.DelicateKuicksilverApi
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.quic.ConnectionAdmission
+import io.kuicksilver.quic.PreferredAddress
 import io.kuicksilver.quic.QlogSink
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicEndpoint
@@ -19,6 +21,7 @@ import io.kuicksilver.quic.VersionProfile
 import io.kuicksilver.tls.CipherSuites
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
+import io.kuicksilver.tls.keylogFile
 import io.kuicksilver.tls.tlsConfig
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.utils.io.readAvailable
@@ -39,7 +42,9 @@ import kotlin.time.Duration.Companion.seconds
  * HTTP/0.9 over QUIC (`hq-interop`): `GET /path\r\n` on a bidirectional stream, the file, FIN. Listens on IPv4 and, when
  * the host has it, on IPv6 as a second endpoint on the same port (the runner's `ipv6` case talks to `server6`). With
  * `earlyData` (the `resumption` and `zerortt` cases) it issues session tickets and accepts 0-RTT: a GET only reads a file,
- * so a request that arrived early is answered at once (0.5-RTT), replay or not.
+ * so a request that arrived early is answered at once (0.5-RTT), replay or not. With `preferredAddress` (the
+ * `connectionmigration` case) it also listens there and asks its clients to move. With `keylog` the secrets of every connection go to
+ * that file: the runner reads the server's when the client leaves none, and without either judges only a part of its cases.
  */
 internal class HqInteropServer private constructor(private val endpoints: List<QuicEndpoint>, private val www: String) : InteropServer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -85,13 +90,15 @@ internal class HqInteropServer private constructor(private val endpoints: List<Q
     override suspend fun closeAndJoin() { scope.cancel(); for (ep in endpoints) ep.closeAndJoin() }
 
     companion object {
-        suspend fun start(identity: TlsIdentity, port: Int, www: String, versions: List<VersionProfile>, host: String = "0.0.0.0", admission: ConnectionAdmission = ConnectionAdmission.default(), cipherSuites: CipherSuites = CipherSuites.Default, handshakeTimeout: Duration = 10.seconds, qlog: QlogSink? = null, ipv6: Boolean = true, congestionController: () -> CongestionController = { Cubic() }, earlyData: Boolean = false): HqInteropServer {
-            val tls = tlsConfig(TlsRole.Server) { alpn = listOf("hq-interop"); this.identity = identity; this.cipherSuites = cipherSuites }
+        @OptIn(DelicateKuicksilverApi::class)
+        suspend fun start(identity: TlsIdentity, port: Int, www: String, versions: List<VersionProfile>, host: String = "0.0.0.0", admission: ConnectionAdmission = ConnectionAdmission.default(), cipherSuites: CipherSuites = CipherSuites.Default, handshakeTimeout: Duration = 10.seconds, qlog: QlogSink? = null, ipv6: Boolean = true, congestionController: () -> CongestionController = { Cubic() }, earlyData: Boolean = false, preferredAddress: PreferredAddress? = null, keylog: String? = null): HqInteropServer {
+            val tls = tlsConfig(TlsRole.Server) { alpn = listOf("hq-interop"); this.identity = identity; this.cipherSuites = cipherSuites; keylog?.let { this.keylog = keylogFile(it) } }
             val quic = quicConfig { this.versions = versions; maxBidiStreams = 1000; this.handshakeTimeout = handshakeTimeout; this.congestionController = congestionController }
-            val config = QuicEndpointConfig.Builder().apply { server = QuicServerConfig.Builder(tls).apply { this.quic = quic; acceptEarlyData = earlyData }.build(); this.admission = admission; observability { this.qlog = qlog } }.build()
+            val config = QuicEndpointConfig.Builder().apply { server = QuicServerConfig.Builder(tls).apply { this.quic = quic; acceptEarlyData = earlyData; this.preferredAddress = preferredAddress }.build(); this.admission = admission; observability { this.qlog = qlog } }.build()
             val v4 = QuicEndpoint.bind(InetSocketAddress(host, port), config)
             val endpoints = ArrayList<QuicEndpoint>(2); endpoints += v4
-            if (ipv6 && host == "0.0.0.0") try { endpoints += QuicEndpoint.bind(InetSocketAddress("::", port), config) } catch (e: Exception) { Files.log("IPv6 endpoint not bound: ${e.message}") }
+            // with a preferred address no second endpoint: `0.0.0.0` is a dual-stack socket, which has both families, and the preferred sockets are the first's
+            if (ipv6 && preferredAddress == null && host == "0.0.0.0") try { endpoints += QuicEndpoint.bind(InetSocketAddress("::", port), config) } catch (e: Exception) { Files.log("IPv6 endpoint not bound: ${e.message}") }
             return HqInteropServer(endpoints, www).also { it.run() }
         }
     }

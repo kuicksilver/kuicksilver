@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Copyright 2026 The Kuicksilver Authors
 # SPDX-License-Identifier: Apache-2.0
-"""Detects a rebind cell of the ngtcp2 server failed only because the simulator rebound the client to a source port the ngtcp2
-example server drops (an ENVIRONMENT verdict for run-local.sh).
+"""Detects a rebind cell of the ngtcp2 or the s2n-quic server failed only because the simulator rebound the client to a source
+port that server drops (an ENVIRONMENT verdict for run-local.sh).
 
 The rebind cases move the client's NAT binding every 5 s to a random port (and, in rebind-addr, a random address). The ngtcp2
 interop server drops every datagram whose source port is below 1024 or one of 1900, 5353, 11211, 20800, 27015
@@ -17,11 +17,19 @@ from a fixed seed, so its binding at 11 s in rebind-addr is always 193.167.0.155
 its transfer still runs at 11 s, which depends on the host's speed. msquic has a similar list (src/core/binding.c:1402-1435), but applies it only to packets that match no connection
 (binding.c:1523, before it would create one), so a rebound client of an existing connection is not dropped: no msquic rule.
 
-A cell has the signature when the server is ngtcp2, the case is rebind-addr or rebind-port, the client exited with a non-zero
+The s2n-quic server refuses a migration of an existing connection from a port of 1024 or more to one below it and drops the
+datagram, but only after it logged it: "datagram_dropped: ... remote_addr=[::ffff:193.167.0.155]:745 ...
+reason=RejectedConnectionMigration { reason: PortScopeChanged }" (run 52744197331, the same binding: seven packets from :745 at
+the server's link, seven such lines, none answered, idle timeout). So its log has to say that of every packet the client sent
+from there; without the log there is no verdict. The rest of the signature is ngtcp2's.
+No other server: lsquic, quiche, quinn, picoquic and msquic answer that binding. An lsquic cell went red there all the same (run
+52753221187): its one PATH_CHALLENGE to :745 was lost in the simulator, and it never sent another. That is not this signature.
+
+A cell has the signature when the server is ngtcp2 or s2n-quic, the case is rebind-addr or rebind-port, the client exited with a non-zero
 code, and for one rebind A -> B whose new port is prohibited, on the server-side capture, from the first packet that involves
 B onwards: that first packet came from the client at B; the server sent nothing to B; the server sent at least one packet,
 every one to A (it kept the old binding, no later path either); every client packet came from A or B (the client was silent on
-every later binding); and the server's own log, when it has one, never names B. The client's side has to show that it idled
+every later binding); and the ngtcp2 server's own log, when it has one, never names B. The client's side has to show that it idled
 out and did not crash: it exited with code 1 (our interop client's lost connection, kuicksilver-interop Main.kt), its log (its
 lines of the compose output and its log directory) holds the line Main.kt prints for an idle timeout, "connection lost:
 <...>Timeout: Idle timeout after <duration>", and no stack trace, uncaught exception or other exception or error line; and
@@ -50,6 +58,9 @@ SERVER_PORT = "443"
 CASES = {"rebind-addr", "rebind-port"}
 # ngtcp2 examples/util.cc:360-371 (prohibited_port)
 NGTCP2_PROHIBITED = {1900, 5353, 11211, 20800, 27015}
+# s2n-quic's line for a datagram of a connection whose new source port changed its scope (no colour codes in it)
+S2N_REFUSED = re.compile(r"datagram_dropped: .*\bremote_addr=\[(?:::ffff:)?([0-9a-fA-F.:]+)\]:(\d+) .*RejectedConnectionMigration \{ reason: PortScopeChanged \}")
+SERVERS = {"ngtcp2", "s2n-quic"}
 LOST_EXIT = 1  # kuicksilver-interop Main.kt: a lost connection (and only that, besides a failed transfer) exits with 1
 # Main.kt: Files.log("connection lost: $lost"), the Throwable's toString: "<class>: <message>", the class
 # io.kuicksilver.quic.QuicException$ConnectionLost$Timeout on the JVM (with dots on Kotlin/Native), the message
@@ -96,8 +107,9 @@ def dissect(pcap):
 
 
 def log_names(cell, targets):
-    """Whether the server left a non-empty log, and which of the targets ("ip:port") it names (ngtcp2: "remote=[ip]:port")."""
-    seen, any_log = set(), False
+    """Whether the server left a non-empty log, which of the targets ("ip:port") it names (ngtcp2: "remote=[ip]:port"), and of
+    how many datagrams from each it says, as s2n-quic does, that it dropped them for the port's scope."""
+    seen, refused, any_log = set(), {}, False
     for root, _, files in os.walk(os.path.join(cell, "server")):
         for name in files:
             path = os.path.join(root, name)
@@ -108,7 +120,10 @@ def log_names(cell, targets):
                     for t in targets:
                         ip, port = t.rsplit(":", 1)
                         if f"[{ip}]:{port}" in line or f"{ip}:{port} " in line: seen.add(t)
-    return any_log, sorted(seen)
+                    m = S2N_REFUSED.search(line)
+                    if m and f"{m.group(1)}:{m.group(2)}" in targets:
+                        t = f"{m.group(1)}:{m.group(2)}"; refused[t] = refused.get(t, 0) + 1
+    return any_log, sorted(seen), refused
 
 
 def client_lines(cell):
@@ -195,9 +210,9 @@ def decode(cell):
             first = next((i for i, x in enumerate(packets) if new in (x["src"], x["dst"])), None)
             r["after"] = [] if first is None else packets[first:]
         summary.append(r)
-    has_log, named = log_names(cell, targets)
+    has_log, named, refused = log_names(cell, targets)
     idle, crash = client_log(cell)
-    return {"pair": pair, "case": case, "client_exit": exit_code, "rebinds": summary, "server_log": has_log, "server_log_names": named,
+    return {"pair": pair, "case": case, "client_exit": exit_code, "rebinds": summary, "server_log": has_log, "server_log_names": named, "server_refused": refused,
             "client_idle_timeout": idle, "client_crash_lines": crash, "client_qlogs": client_qlogs(cell)}
 
 
@@ -219,7 +234,8 @@ def idled_out(d):
 
 def analyse(d):
     """The ENVIRONMENT explanation of the cell, or None."""
-    if d["pair"].split("_", 1)[0] != "ngtcp2" or d["case"] not in CASES: return None
+    server = d["pair"].split("_", 1)[0]
+    if server not in SERVERS or d["case"] not in CASES: return None
     if not isinstance(d["client_exit"], int) or d["client_exit"] == 0: return None
     # the client idled out: its log names the idle timeout and no crash, its qlog closed on the idle timer after its last packet
     if not idled_out(d): return None
@@ -231,9 +247,15 @@ def analyse(d):
         sent = [x for x in after if x["from_server"]]
         if not sent or any(x["dst"] != a for x in sent): continue
         if any(x["src"] not in (a, b) for x in after if not x["from_server"]): continue
-        if d["server_log"] and b in d["server_log_names"]: continue
         got = sum(1 for x in after if not x["from_server"] and x["src"] == b)
-        return (f"the sim rebound the client {a} -> {b}, a source port the ngtcp2 server drops (examples/util.cc prohibited_port): "
+        if server == "ngtcp2":
+            if d["server_log"] and b in d["server_log_names"]: continue
+            rule = "a source port the ngtcp2 server drops (examples/util.cc prohibited_port)"
+        else:
+            # the port's scope changed, and the server's log says of every packet from there that it was dropped for that
+            if int(b.rsplit(":", 1)[1]) >= 1024 or int(a.rsplit(":", 1)[1]) < 1024 or d["server_refused"].get(b, 0) < got: continue
+            rule = "a source port below 1024 the s2n-quic server drops (PortScopeChanged for each packet in its log)"
+        return (f"the sim rebound the client {a} -> {b}, {rule}: "
                 f"{got} client packets from {b} reached the server's link, the server never answered there and sent its {len(sent)} "
                 f"later packets to the old binding {a}, and the client, with nothing to send, was silent until its idle timeout of "
                 f"{d['client_idle_timeout']:g} s (its log and qlog, no crash) and exited with code {d['client_exit']}")

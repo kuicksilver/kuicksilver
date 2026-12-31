@@ -33,7 +33,7 @@ connect to 127.0.0.1). What is a wildcard bind:
                 initializer, or named like a port) and DatagramSocket(port, null); embeddedServer(..., port = ...) and
                 embeddedServer(factory, <port>) (the port by position: an integer or a variable that holds a port)
                 without host (Ktor's default 0.0.0.0)
-  interop       HqInteropServer.start / H3InteropServer.start without `host =` (kuicksilver-interop's default 0.0.0.0)
+  interop       HqInteropServer.start, H3InteropServer.start, WebTransportInteropServer.start without `host =` (kuicksilver-interop's default 0.0.0.0)
   ktor IPv6     in a test source set that runs on Kotlin/Native (any but jvm*Test and android*Test), a ktor-network
                 socket, aSocket(...).udp() or .tcp() (a .configure { } or .configure(...) before or after them included),
                 bound to an IPv6 address: a literal with two colons or more ("::1", "fe80::1", "[::1]", a zone such as
@@ -79,7 +79,7 @@ EMBEDDED = re.compile(r"\bembeddedServer\s*\(")
 SERVER_SOCKET = re.compile(r"\bServerSocket\s*\(\s*[^,()\s]+\s*(?:,\s*[^,()\s]+\s*)?(?:,\s*null\s*)?\)")
 DATAGRAM_SOCKET = re.compile(r"\bDatagramSocket\s*\(\s*([\w.]*)\s*(,\s*null\s*)?\)")
 JAVA_PORT_ONLY = re.compile(r"\bInetSocketAddress\s*\(\s*[\w.]+\s*\)")  # ktor's takes a host too: this is java.net's, on the wildcard
-INTEROP = re.compile(r"\b(?:HqInteropServer|H3InteropServer)\.start\s*\(")
+INTEROP = re.compile(r"\b(?:HqInteropServer|H3InteropServer|WebTransportInteropServer)\.start\s*\(")
 NATIVE_SET = re.compile(r"/src/(?!jvm|android)[A-Za-z0-9]*Test[A-Za-z0-9]*/")
 IPV6 = r'(?:"""|")\[?(?=[0-9A-Fa-f.]*:[0-9A-Fa-f.]*:)[0-9A-Fa-f:.]+(?:%[\w.-]+)?\]?(?:"""|")'
 KTOR_SOCKET = re.compile(r"\baSocket\s*\(")

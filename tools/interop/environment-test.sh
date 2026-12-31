@@ -304,6 +304,17 @@ check "port: another server (msquic: only packets of no connection)" 1 "" -- pyt
 check "port: our own server's cell"                               1 "" -- python3 "$pp" --decoded "$(pvar ours '.pair = "kuicksilver_ngtcp2"')"
 check "port: not a rebind test case"                              1 "" -- python3 "$pp" --decoded "$(pvar transfer '.case = "transfer"')"
 check "port: a malformed summary cannot be analysed"              2 "cannot analyse" -- python3 "$pp" --decoded "$(pvar broken "del($blocked.after[0].src)")"
+# the s2n-quic server drops the same binding, but logs each datagram it drops (PortScopeChanged): its log has to say so of all
+s2n='.pair = "s2n-quic_kuicksilver" | .server_log_names = ["193.167.0.155:745"]'
+got=$(jq "[$blocked.after[] | select(.src == $B)] | length" "$fp")
+check "port: s2n-quic, every packet from :745 dropped in its log" 0 "below 1024 the s2n-quic server drops" -- python3 "$pp" --decoded "$(pvar s2n "$s2n | .server_refused = {$B: $got}")"
+check "port:   one of them not"                                   1 "" -- python3 "$pp" --decoded "$(pvar s2nless "$s2n | .server_refused = {$B: ($got - 1)}")"
+check "port:   none of them"                                      1 "" -- python3 "$pp" --decoded "$(pvar s2nnone "$s2n | .server_refused = {}")"
+check "port:   a summary without the count cannot be analysed"    2 "cannot analyse" -- python3 "$pp" --decoded "$(pvar s2nold "$s2n")"
+check "port:   s2n-quic answered the new binding"                 1 "" -- python3 "$pp" --decoded "$(pvar s2nans "$s2n | .server_refused = {$B: $got} | $blocked.after += [$(pkt server "$B")]")"
+check "port:   s2n-quic has no list of reflection ports"          1 "" -- python3 "$pp" --decoded "$(pvar s2nmdns "$s2n | .server_refused = {\"193.167.0.155:5353\": $got} | walk(if . == $B then \"193.167.0.155:5353\" else . end)")"
+check "port:   the port was below 1024 before (no change of scope)" 1 "" -- python3 "$pp" --decoded "$(pvar s2nlow "$s2n | .server_refused = {$B: $got} | walk(if . == $A then \"193.167.0.229:800\" else . end)")"
+check "port:   the count without the s2n-quic server is nothing"  1 "" -- python3 "$pp" --decoded "$(pvar s2nother "$s2n | .pair = \"lsquic_kuicksilver\" | .server_refused = {$B: $got}")"
 # the client's side (decoded from the same cell: "connection lost: ...Timeout: Idle timeout after 30s" in its compose output,
 # its qlog closed with trigger idle_timeout at 39.148874 s, 30.000438 s after the last packet it received at 9.148436 s; its
 # last recovery update had bytes_in_flight 0, and every packet it sent after it was ACK-only)
@@ -394,6 +405,13 @@ rm -rf "$tmp/res/msquic-server/kuicksilver_msquic/zerortt/sim" "$tmp/res/msquic-
 mk ngtcp2-client/ngtcp2_kuicksilver rebind-addr "sim     | 11s:  rebinding: 193.167.0.229:18108 -> 193.167.0.155:745" "client exited with code 1"
 mk ngtcp2-client/ngtcp2_kuicksilver rebind-port "sim     | 11s:  rebinding: 193.167.0.100:57607 -> 193.167.0.100:59022" "client exited with code 1"
 check "port: a prohibited port without the capture cannot be analysed" 2 "cannot analyse" -- python3 "$pp" "$tmp/res/ngtcp2-client/ngtcp2_kuicksilver/rebind-addr"
+mk s2n-quic-client/s2n-quic_kuicksilver rebind-addr "sim     | 11s:  rebinding: 193.167.0.229:18108 -> 193.167.0.155:745" "client exited with code 1"
+sc="$tmp/res/s2n-quic-client/s2n-quic_kuicksilver/rebind-addr"; mkdir -p "$sc/server" "$sc/sim"; : > "$sc/sim/trace_node_right.pcap"
+{ line='s2n_quic:server:conn: datagram_dropped: local_addr=193.167.100.100:443 remote_addr=[::ffff:193.167.0.155]:745 destination_cid=0xce source_cid=None len=45 reason='
+  echo "${line}RejectedConnectionMigration { reason: PortScopeChanged } x"; echo "${line}RejectedConnectionMigration { reason: PortScopeChanged } x"
+  echo "${line}DecodingFailed x"; echo "${line/745/7450}RejectedConnectionMigration { reason: PortScopeChanged } x"; } > "$sc/server/logs.txt"
+mkdir -p "$tmp/notshark"; printf '#!/bin/sh\n' > "$tmp/notshark/tshark"; chmod +x "$tmp/notshark/tshark"
+check "port: s2n-quic's lines are counted by address and reason" 0 '^[{]"193.167.0.155:745":2[}]$' -- bash -c 'PATH="$1:$PATH" python3 "$2" --dump "$3" | jq -c .server_refused' _ "$tmp/notshark" "$pp" "$sc"
 check "port: no prohibited port in the rebinds"                    1 "" -- python3 "$pp" "$tmp/res/ngtcp2-client/ngtcp2_kuicksilver/rebind-port"
 
 # environment_cells: an unflushed capture (the earlier rule) is listed with its reason, a flushed one and the cells above are not

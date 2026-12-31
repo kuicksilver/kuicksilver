@@ -183,7 +183,8 @@ dependency bump brings before fixing them.
 Docker ones. Linux JVM tests against the manylinux library run with `tools/ci/docker-jvm.sh linux-x86_64`. The QUIC
 Interop Runner is driven by `tools/interop/build-image.sh` and `tools/interop/run-local.sh` (hours; needs the peers'
 images). `KSL_INTEROP_TAG=<tag>` makes both use `kuicksilver-interop[-native]:<tag>` instead of `:local`, so a branch's
-images can be built and run beside the ones of another checkout.
+images can be built and run beside the ones of another checkout. `run-local.sh --wide` runs the runner's other
+implementations ([the wide interop run](docs/process.md#the-wide-interop-run)).
 
 Throughput: `bash tools/interop/run-local.sh --perf` runs only the runner's `goodput` and `crosstraffic` measurements
 (5 repetitions each, both roles) against the peers listed in `tools/interop/perf-thresholds.json`, then

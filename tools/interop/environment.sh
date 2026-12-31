@@ -139,9 +139,9 @@ clienthello_lost() {
   done < <(find "$1" -mindepth 3 -maxdepth 3 -name output.txt \( -path '*/handshakeloss/*' -o -path '*/transferloss/*' \) 2>/dev/null | sort)
 }
 
-# Rebind cells of the ngtcp2 server failed only because the simulator rebound the client to a source port that server drops: below
+# Rebind cells of the ngtcp2 and s2n-quic servers failed only because the simulator rebound the client to a source port that server drops: below
 # 1024 or 1900, 5353, 11211, 20800, 27015 (ngtcp2 examples/util.cc:360-371, prohibited_port; examples/server.cc:1680-1684 drops
-# such a datagram before it logs or reads it). The server keeps sending to the old binding, which the sim has forgotten, and a
+# such a datagram before it logs or reads it); s2n-quic drops a move to a port below 1024 and logs each datagram. The server keeps sending to the old binding, which the sim has forgotten, and a
 # client that only downloads has nothing to send until its idle timeout (release/0.2.x run 40563746089: ngtcp2->kuicksilver:rebind-addr,
 # rebound to 193.167.0.155:745 at 11 s, the fixed-seed binding there, see sim-entrypoint.sh). tools/interop/prohibited-port-rebind.py proves it from the server-side capture and log:
 # the client's packets from the new binding reached the server's link, the server never answered there, kept to the old one, and
@@ -156,7 +156,8 @@ prohibited_port_rebind() {
     cell=$(dirname "$o")
     python3 "$interop_tools/prohibited-port-rebind.py" "$cell" > /dev/null || continue
     cell=${cell#"$1"/}; echo "${cell%%/*} ${cell#*/}"
-  done < <(find "$1" -mindepth 3 -maxdepth 3 -name output.txt \( -path '*/ngtcp2_*/rebind-addr/*' -o -path '*/ngtcp2_*/rebind-port/*' \) 2>/dev/null | sort)
+  done < <(find "$1" -mindepth 3 -maxdepth 3 -name output.txt \( -path '*/ngtcp2_*/rebind-addr/*' -o -path '*/ngtcp2_*/rebind-port/*' \
+    -o -path '*/s2n-quic_*/rebind-addr/*' -o -path '*/s2n-quic_*/rebind-port/*' \) 2>/dev/null | sort)
 }
 
 # zerortt cells of our server with the msquic client failed only on the runner's 1-RTT budget (5000 bytes of protected payload
@@ -181,7 +182,7 @@ msquic_probe_budget() {
 }
 
 # The reason environment_cells gives for a prohibited_port_rebind cell.
-prohibited_port_why='the sim rebound the client to a source port the ngtcp2 server drops (below 1024 or a reflection port): the server kept sending to the old binding and the downloading client had nothing to send until it idled out, no crash (prohibited-port-rebind.py)'
+prohibited_port_why='the sim rebound the client to a source port the server drops (ngtcp2: below 1024 or a reflection port; s2n-quic: below 1024): the server kept sending to the old binding and the downloading client had nothing to send until it idled out, no crash (prohibited-port-rebind.py)'
 
 # Cells of a result directory whose verdict rests on the environment, but for prohibited_port_rebind: "<server>_<client> <case> <why>".
 # run-local.sh reruns these, and one that stays red after its reruns fails the run.
