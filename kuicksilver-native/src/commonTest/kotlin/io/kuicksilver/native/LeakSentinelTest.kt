@@ -32,7 +32,11 @@ import kotlin.time.TimeSource
  * negative controls leak on purpose inside their own scope and close what they leaked before they end.
  */
 class LeakSentinelTest {
+    /** For a check that finds nothing open, or whose leak another thread may still close. */
     private val short = 200.milliseconds
+
+    /** For a leak that never closes before the check ends: the wait for it only has to run out. */
+    private val vain = 1.milliseconds
 
     /** The stepped tests run on a test clock ([LeakRegistry.clockForTest]); every test ends on the monotonic one. */
     @AfterTest fun monotonicClock() {
@@ -44,7 +48,7 @@ class LeakSentinelTest {
         val a = LeakRegistry.open("test.thing")
         val b = LeakRegistry.open("test.thing")
         try {
-            val leak = assertNotNull(LeakSentinel.end(scope, "C", "t", allow = emptyList(), wait = short))
+            val leak = assertNotNull(LeakSentinel.end(scope, "C", "t", allow = emptyList(), wait = vain))
             assertContains(leak, "leak sentinel: C.t left open")
             assertContains(leak, "test.thing x2")
         } finally {
@@ -59,7 +63,7 @@ class LeakSentinelTest {
         val scope = LeakSentinel.begin()
         val key = Ksl.keyRandom(KslConst.EKEY_TOKEN)
         try {
-            assertContains(assertNotNull(LeakSentinel.end(scope, "C", "t", allow = emptyList(), wait = short)), "ksl.key x1")
+            assertContains(assertNotNull(LeakSentinel.end(scope, "C", "t", allow = emptyList(), wait = vain)), "ksl.key x1")
         } finally {
             Ksl.keyFree(key)
         }
@@ -73,7 +77,7 @@ class LeakSentinelTest {
         val scope = LeakSentinel.Scope(LeakRegistry.mark(), native = null, sharedNative = LongArray(KslConst.LIVE_COUNT))
         val key = Ksl.keyRandom(KslConst.EKEY_TOKEN)
         try {
-            assertContains(assertNotNull(LeakSentinel.end(scope, "C", "t", allow = emptyList(), wait = short)), "ksl.key x1")
+            assertContains(assertNotNull(LeakSentinel.end(scope, "C", "t", allow = emptyList(), wait = vain)), "ksl.key x1")
         } finally {
             Ksl.keyFree(key)
         }
@@ -112,13 +116,13 @@ class LeakSentinelTest {
         val other = LeakRegistry.open("test.other")
         try {
             val allow = listOf(LeakAllowEntry("allow", "C.t", listOf("test.allowed")))
-            val leak = assertNotNull(LeakSentinel.end(scope, "C", "t", allow = allow, wait = short))
+            val leak = assertNotNull(LeakSentinel.end(scope, "C", "t", allow = allow, wait = vain))
             assertContains(leak, "test.other x1")
             assertEquals(false, "test.allowed" in leak)
             LeakRegistry.close(other)
             assertNull(LeakSentinel.end(scope, "C", "t", allow = allow, wait = short))
             // another test of the class is not covered by an entry naming one test; the class's own check is
-            assertNotNull(LeakSentinel.end(scope, "C", "u", allow = allow, wait = short))
+            assertNotNull(LeakSentinel.end(scope, "C", "u", allow = allow, wait = vain))
             assertNull(LeakSentinel.end(scope, "C", null, allow = allow, wait = short))
         } finally {
             LeakRegistry.close(allowed)
