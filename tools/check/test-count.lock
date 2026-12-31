@@ -3040,6 +3040,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigratio
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_aHookThatCancelsItselfIsReported
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_aLostSocketEndsAConnectionThatMayNotMigrate
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_aLostSocketEndsAConnectionWhoseNetworkIsUnknown
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_aSocketLostBeforeTheConfirmationEndsTheConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_noMigrationWithoutConfig
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_serverDisablesActiveMigration
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientMigrationTest.negative_silenceWithoutASocketMarksNoAlternative

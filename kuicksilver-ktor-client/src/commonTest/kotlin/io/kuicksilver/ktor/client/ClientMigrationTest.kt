@@ -44,6 +44,7 @@ import io.kuicksilver.quic.SocketDefunctException
 import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.activeSocketLost
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.quic.wasHandshakeConfirmed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
@@ -91,9 +92,13 @@ import io.ktor.server.websocket.webSocketRaw as serverWebSocketRaw
 class ClientMigrationTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    /** The engine endpoint's socket; once [gone], nothing it sends leaves and nothing it receives arrives. */
+    /**
+     * The engine endpoint's socket; once [gone], nothing it sends leaves and nothing it receives arrives. Without [confirms]
+     * no datagram that starts with a 1-RTT packet arrives: the handshake completes, HANDSHAKE_DONE never comes.
+     */
     private class CuttableIo(
         private val d: DatagramIo,
+        private val confirms: Boolean = true,
     ) : DatagramIo by d {
         @Volatile var gone = false
 
@@ -112,6 +117,12 @@ class ClientMigrationTest {
             while (true) {
                 val before = into.count
                 val n = receiveUntilTaken(d, into, taken)
+                if (!confirms) {
+                    for (i in before until into.count) {
+                        val longHeader = into.length(i) > 0 && into.buffer(i)[0].toInt() and 0x80 != 0
+                        if (!longHeader) into.setLength(i, 0)
+                    }
+                }
                 if (!gone) return n
                 into.count = before // dropped: the interface is gone
             }
@@ -244,6 +255,8 @@ class ClientMigrationTest {
         log: KuicksilverLogger? = null,
         // stall detection after this silence; null: off, so a call waits for its connection however long a move takes
         stall: Duration? = 2.seconds,
+        // false: the first connection's handshake is never confirmed ([CuttableIo])
+        confirms: Boolean = true,
         block: io.ktor.client.HttpClientConfig<KuicksilverEngineConfig>.() -> Unit = {},
     ): HttpClient =
         testClient(Http3Discovery.Preferred, block = block, engine = {
@@ -258,7 +271,9 @@ class ClientMigrationTest {
                     stall?.let { minSilence = it }
                 }
                 this.migration = migration
-                endpointIoForTest = { local -> CuttableIo(DatagramIo.open(local)).also { cut.complete(it) } }
+                endpointIoForTest = { local ->
+                    CuttableIo(DatagramIo.open(local), confirms || cut.isCompleted).also { cut.complete(it) }
+                }
             }
         })
 
@@ -276,6 +291,30 @@ class ClientMigrationTest {
     }
 
     private fun engineOf(c: HttpClient) = c.engine as KuicksilverEngine
+
+    /**
+     * Until [conn] would be moved off a socket it loses: its migrator knows the network, and the handshake is confirmed. The
+     * first comes with the completed handshake, a round trip before the second, and until then a client may not migrate
+     * (RFC 9000 section 9): a socket lost in between ends the connection.
+     */
+    private suspend fun awaitMovable(
+        c: HttpClient,
+        conn: Http3Connection,
+    ) {
+        awaitFollowed(c, conn)
+        awaitConfirmed(conn)
+    }
+
+    /** Until [conn]'s migrator knows the network. */
+    private suspend fun awaitFollowed(
+        c: HttpClient,
+        conn: Http3Connection,
+    ) = withTimeout(10.seconds) { while (!engineOf(c).h3.replacesSocketForTest(conn)) yield() }
+
+    private suspend fun awaitConfirmed(conn: Http3Connection) = withTimeout(10.seconds) { while (!confirmed(conn)) yield() }
+
+    @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
+    private fun confirmed(conn: Http3Connection): Boolean = conn.quic.wasHandshakeConfirmed() == true
 
     @Test fun downloadSurvivesNetworkSwitch() =
         h3Test {
@@ -661,6 +700,39 @@ class ClientMigrationTest {
             assertTrue(heard.marks.tryReceive().isFailure, "not marked broken")
         }
 
+    /**
+     * The socket goes after the handshake completed and before it is confirmed (HANDSHAKE_DONE is still on its way): no move is
+     * allowed yet (RFC 9000 section 9), whatever network the migrator knows, so the connection ends at once. The call on it
+     * goes over TCP and the next one over a new HTTP/3 connection, neither waiting for a timeout; no migration is reported.
+     */
+    @Test fun negative_aSocketLostBeforeTheConfirmationEndsTheConnection() =
+        h3Test {
+            val g = Gates()
+            val (server, port) = server(g)
+            val cut = CompletableDeferred<CuttableIo>()
+            val heard = Heard()
+            try {
+                client(cut, heard, Networks().hook, stall = null, confirms = false).use { c ->
+                    coroutineScope {
+                        val held = async { c.get("https://127.0.0.1:$port/hold").bodyAsText() }
+                        withTimeout(10.seconds) { g.held.await() }
+                        val conn = engineOf(c).h3.connectionsForTest().single()
+                        awaitFollowed(c, conn)
+                        assertFalse(confirmed(conn))
+                        cut.getCompleted().take()
+                        assertIs<QuicException.ConnectionLost.NoViablePath>(withTimeout(5.seconds) { conn.quic.closed.await() })
+                        assertEquals("HTTP/1.1", withTimeout(5.seconds) { held.await() })
+                        assertEquals("HTTP/3", withTimeout(5.seconds) { c.get("https://127.0.0.1:$port/small").bodyAsText() })
+                        assertTrue(heard.migrations.tryReceive().isFailure, "no migration")
+                        assertTrue(heard.marks.tryReceive().isFailure, "not marked broken")
+                    }
+                }
+            } finally {
+                g.release.complete(Unit)
+                server.stop(100, 500)
+            }
+        }
+
     /** A server that allows no migration: the connection cannot leave the socket it lost, so it ends with its calls. */
     @Test fun negative_aLostSocketEndsAConnectionThatMayNotMigrate() =
         h3Test {
@@ -675,7 +747,7 @@ class ClientMigrationTest {
                         val held = async { c.get("https://127.0.0.1:$port/hold").bodyAsText() }
                         withTimeout(10.seconds) { g.held.await() }
                         val conn = engineOf(c).h3.connectionsForTest().single()
-                        withTimeout(10.seconds) { while (!engineOf(c).h3.replacesSocketForTest(conn)) yield() }
+                        awaitMovable(c, conn)
                         cut.getCompleted().take()
                         assertIs<QuicException.ConnectionLost.NoViablePath>(withTimeout(5.seconds) { conn.quic.closed.await() })
                         assertEquals("HTTP/1.1", withTimeout(5.seconds) { held.await() }, "the fallback of a GET")
@@ -747,6 +819,7 @@ class ClientMigrationTest {
                         withTimeout(10.seconds) { g.held.await() }
                         assertIs<MigrationEvent.NetworkLost>(withTimeout(10.seconds) { heard.migrations.receive() }.second)
                         val conn = engineOf(c).h3.connectionsForTest().single()
+                        awaitConfirmed(conn) // else the loss ends it ([awaitMovable])
                         nets.current.value = 1
                         assertTrue(withTimeout(20.seconds) { lost.await() }, "the socket is gone")
                         val m = assertIs<MigrationEvent.Migrated<*>>(withTimeout(10.seconds) { heard.migrations.receive() }.second)
@@ -784,7 +857,7 @@ class ClientMigrationTest {
                     val held = async { c.get("https://127.0.0.1:$port/hold").bodyAsText() }
                     withTimeout(10.seconds) { g.held.await() }
                     val conn = engineOf(c).h3.connectionsForTest().single()
-                    withTimeout(10.seconds) { while (!engineOf(c).h3.replacesSocketForTest(conn)) yield() }
+                    awaitMovable(c, conn)
                     cut.getCompleted().take()
                     block(c, port, conn, held, heard, nets)
                     g.release.complete(Unit)
