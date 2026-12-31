@@ -29,6 +29,8 @@ import io.kuicksilver.quic.DatagramUnsupportedReason
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.StreamPriority
+import io.kuicksilver.quic.countDatagramsDropped
+import io.kuicksilver.quic.datagramReceiveQueue
 import io.kuicksilver.quic.endDatagramGroup
 import io.kuicksilver.quic.receivedAll
 import io.kuicksilver.quic.seams
@@ -39,10 +41,7 @@ import io.kuicksilver.quic.wakeDatagramSenders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -66,7 +65,18 @@ import kotlin.time.TimeSource
 internal class DatagramDemux(
     private val session: H3Session,
 ) {
-    private val streams = HashMap<Long, Channel<ByteArray>>()
+    /** What the connection holds for the applications: per stream as many datagrams as the transport's own receive queue. */
+    private val inboxes = DatagramInboxes(session.quic.datagramReceiveQueue)
+
+    /** The streams that still receive, by id. */
+    private val streams = HashMap<Long, DatagramInbox>()
+
+    /** The streams whose receive side ended and whose exchange goes on: what their readers left still counts for the connection. */
+    private val received = HashMap<Long, DatagramInbox>()
+
+    private fun dropped(n: Int = 1) {
+        if (n > 0) session.quic.countDatagramsDropped(n)
+    }
 
     private class Pending(
         val streamId: Long,
@@ -108,7 +118,7 @@ internal class DatagramDemux(
         val payload = b.copyOfRange(VarInt.encodedLength(b[0]), b.size)
         val ch = streams[streamId]
         if (ch != null) {
-            ch.trySend(payload)
+            ch.offer(payload)
             return
         }
         // RFC 9297 section 2.1: "maps to a stream that cannot be created due to client-initiated bidirectional stream
@@ -120,12 +130,13 @@ internal class DatagramDemux(
         if (session.abortRequestWithoutDatagrams(streamId)) return
         // draft-ietf-webtrans-http3-17 section 4.6: a session's datagrams may overtake its CONNECT; kept, 16 per connection
         // (as its streams, WtStreamRouter), each on the order of a round trip (RFC 9297 section 2.1). Others are dropped.
-        if (!session.isServer || !session.settings.webTransport || !session.requestMayStillOpen(streamId)) return
+        if (!session.isServer || !session.settings.webTransport || !session.requestMayStillOpen(streamId)) return dropped()
         // RFC 9297 section 2.1: after the stream's receive side is closed a datagram "MUST be silently dropped". A request
         // whose HEADERS and FIN have all arrived (its HEADERS still QPACK-blocked) can never take one (review S2)
-        if (session.pendingHeaders[streamId]?.first?.receivedAll == true) return
+        if (session.pendingHeaders[streamId]?.first?.receivedAll == true) return dropped()
         prunePending()
-        if (pending.size < MAX_PENDING) pending.addLast(Pending(streamId, payload, clock.markNow() + holdFor(streamId)))
+        if (pending.size >= MAX_PENDING) return dropped()
+        pending.addLast(Pending(streamId, payload, clock.markNow() + holdFor(streamId)))
     }
 
     /** How the hold of a kept datagram is measured; a test replaces it to move time by hand. Session dispatcher only. */
@@ -149,8 +160,8 @@ internal class DatagramDemux(
         return pendingHold(stats.smoothedRtt, stats.rttVar)
     }
 
-    fun register(streamId: Long): Channel<ByteArray> {
-        val ch = Channel<ByteArray>(QUEUE, BufferOverflow.DROP_OLDEST)
+    fun register(streamId: Long): DatagramInbox {
+        val ch = DatagramInbox(inboxes, ::dropped)
         streams[streamId] = ch
         session.quic.startDatagramGroup(streamId) // its datagrams' admission of their own in the send queue
         if (LeakRegistry.enabled) {
@@ -161,7 +172,7 @@ internal class DatagramDemux(
         if (pending.any { it.streamId == streamId }) {
             val mine = pending.filter { it.streamId == streamId }
             pending.removeAll { it.streamId == streamId }
-            for (p in mine) ch.trySend(p.payload)
+            for (p in mine) ch.offer(p.payload)
         }
         return ch
     }
@@ -172,7 +183,7 @@ internal class DatagramDemux(
      */
     fun dropPending(streamId: Long): Boolean {
         prunePending()
-        return pending.isNotEmpty() && pending.removeAll { it.streamId == streamId }
+        return pending.isNotEmpty() && dropPendingIf { it.streamId == streamId }
     }
 
     /**
@@ -180,7 +191,15 @@ internal class DatagramDemux(
      * expiry order: every entry is looked at (at most [MAX_PENDING]), not only the head (review 2026-10-28 H3R-3).
      */
     private fun prunePending() {
-        if (pending.isNotEmpty()) pending.removeAll { it.expires.hasPassedNow() }
+        if (pending.isNotEmpty()) dropPendingIf { it.expires.hasPassedNow() }
+    }
+
+    /** Drops, and counts, the waiting datagrams that [go]; whether there were any. */
+    private inline fun dropPendingIf(crossinline go: (Pending) -> Boolean): Boolean {
+        val before = pending.size
+        pending.removeAll { go(it) }
+        dropped(before - pending.size)
+        return pending.size < before
     }
 
     /** Datagrams waiting for their stream's CONNECT (test hook; session dispatcher only). */
@@ -192,12 +211,16 @@ internal class DatagramDemux(
     /** The exchange of stream [streamId] is over, in both directions: [unregister], and nothing more is sent for it. */
     fun end(streamId: Long) {
         unregister(streamId)
+        received.remove(streamId)?.release()
         session.quic.endDatagramGroup(streamId)
     }
 
     /** Nothing more is received for stream [streamId]: its receive side ended. What we send goes on (RFC 9297 section 2.1). */
     fun unregister(streamId: Long) {
-        streams.remove(streamId)?.close()
+        streams.remove(streamId)?.let {
+            it.endQuic()
+            received[streamId] = it
+        }
         leakIds?.let { LeakRegistry.close(it.remove(streamId) ?: 0L) }
     }
 
@@ -206,11 +229,14 @@ internal class DatagramDemux(
 
     /** The connection is gone: every registered channel closes (session dispatcher only). */
     fun unregisterAll() {
-        for (id in streams.keys.toList()) end(id)
+        for (id in streams.keys + received.keys) end(id)
     }
 
-    /** Streams with a registered datagram channel (test hook; session dispatcher only). */
+    /** Streams that take datagrams (test hook; session dispatcher only). */
     val registeredCount: Int get() = streams.size
+
+    /** Datagrams, and their bytes, that wait besides the newest of each stream and count for the connection (test hook). */
+    val spareForTest: Pair<Long, Long> get() = inboxes.spareForTest
 
     /**
      * Unsupported until both sides sent SETTINGS_H3_DATAGRAM=1 (section 2.1.1), and toward a peer whose transport takes no
@@ -291,8 +317,6 @@ internal class DatagramDemux(
     }
 
     companion object {
-        const val QUEUE = 32
-
         /** Datagrams per connection that may wait for their session's CONNECT: the bound of the streams that wait. */
         const val MAX_PENDING = WtStreamRouter.MAX_BUFFERED_STREAMS
 
@@ -361,7 +385,8 @@ internal class Http3StreamImpl(
     private val st: QuicStream,
     override val input: ByteReadChannel,
     private val writer: Http3ResponseWriter,
-    private val incoming: Channel<ByteArray>,
+    /** The received datagrams, for whatever runs on this stream. */
+    internal val inbox: DatagramInbox,
     override val headers: Http3Headers,
     internal val status: Int,
     internal val localHeaders: Http3Headers,
@@ -469,7 +494,7 @@ internal class Http3StreamImpl(
         set(v) {
             st.priority = v
         }
-    override val datagrams: Flow<ByteArray> = incoming.receiveAsFlow()
+    override val datagrams: Flow<ByteArray> = inbox.asFlow()
 
     /** Set by [reset]; a closed [output] (FIN sent or failed) closes the send side too. */
     private var resetSent = false

@@ -46,7 +46,10 @@ public interface Http3Stream {
     public val headers: Http3Headers
 
     /**
-     * HTTP datagrams received for this stream (newest 32 kept when nobody collects). The flow ends once [input]'s side of
+     * HTTP datagrams received for this stream. While nobody collects, the newest `datagrams { receiveQueue }` of the QUIC
+     * configuration are kept (128, at most 1 MiB; four times that for all streams of the connection besides the newest of each), and
+     * `ConnectionStats.datagramsDropped` counts those dropped for them. The bound of all streams is for those whose exchange
+     * goes on: of a stream that is over, what was not collected stays as long as the application holds the stream. The flow ends once [input]'s side of
      * the stream closed (the peer's FIN or reset, or our STOP_SENDING): datagrams arriving after that are dropped (RFC 9297
      * section 2.1); those received before are still delivered. A stream whose protocol has no datagram semantics (`websocket`,
      * RFC 9220; a classic CONNECT) gets none: a datagram for it aborts it with H3_DATAGRAM_ERROR (RFC 9297 section 2).

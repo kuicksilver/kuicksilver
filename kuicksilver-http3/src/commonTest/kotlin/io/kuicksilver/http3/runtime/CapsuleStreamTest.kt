@@ -44,7 +44,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -711,7 +710,7 @@ class CapsuleStreamTest {
         val none = Http3Headers.of()
         val writer = ResponseWriterImpl(session, st, request = null, tunnel = true)
         val stream =
-            Http3StreamImpl(session, st, ByteChannel(), writer, Channel(), none, 200, none, isClient = true)
+            Http3StreamImpl(session, st, ByteChannel(), writer, DatagramInbox.closed(), none, 200, none, isClient = true)
         val c = stream.useCapsuleProtocol(known)
         return runCatching {
             withTimeout(5.seconds) {

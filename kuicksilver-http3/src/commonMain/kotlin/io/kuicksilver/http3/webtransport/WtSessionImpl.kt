@@ -27,9 +27,10 @@ import io.kuicksilver.http3.frame.FrameType
 import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.http3.message.CapsuleRules
-import io.kuicksilver.http3.runtime.DatagramDemux
+import io.kuicksilver.http3.runtime.CapsuleStreamImpl
 import io.kuicksilver.http3.runtime.H3Session
 import io.kuicksilver.http3.runtime.HandOffQueue
+import io.kuicksilver.http3.runtime.Http3StreamImpl
 import io.kuicksilver.http3.runtime.close
 import io.kuicksilver.http3.runtime.connect
 import io.kuicksilver.http3.runtime.drains
@@ -53,8 +54,6 @@ import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -123,11 +122,10 @@ internal class WtSessionImpl(
     private val flowEnabled = WtFlow.enabled(h3, version)
 
     /** The CONNECT stream as capsules; built first, so a peer message that cannot carry capsules fails the accept. */
-    internal val capsules: CapsuleStream =
+    internal val capsules: CapsuleStreamImpl =
         capsuleConfig(flowEnabled, version).let { config ->
             // collected by [readCapsules], which never waits for the application: no deadline once the connection is lost
-            (stream as? io.kuicksilver.http3.runtime.Http3StreamImpl)?.useCapsuleProtocol(config, null, collectedByRuntime = true)
-                ?: stream.useCapsuleProtocol(config)
+            (stream as Http3StreamImpl).useCapsuleProtocol(config, null, collectedByRuntime = true)
         }
 
     /**
@@ -207,7 +205,6 @@ internal class WtSessionImpl(
     private val bidiIn = HandOffQueue<Incoming>()
     private val uniIn = HandOffQueue<Incoming>()
     private val streams = HashSet<WtStreamImpl>()
-    private val datagramsIn = Channel<ByteArray>(DatagramDemux.QUEUE, BufferOverflow.DROP_OLDEST)
     private val drainFlow = MutableStateFlow(false)
     private val closedInfo = CompletableDeferred<WebTransportCloseInfo>()
 
@@ -262,14 +259,6 @@ internal class WtSessionImpl(
                     }
                 }
         }
-        watchers +=
-            h3.scope.launch {
-                try {
-                    capsules.datagrams.collect { datagramsIn.trySend(it) }
-                } finally {
-                    datagramsIn.close()
-                }
-            }
         // the connection's end: the session is over with the connection's reason, unless the capsule reader, which reads on to
         // what the peer sent before (H3Session.drains), ends it with a WT_CLOSE_SESSION first
         val reader = watchers.first()
@@ -280,7 +269,7 @@ internal class WtSessionImpl(
                     if (h3.settle(closedInfo, WebTransportCloseInfo(0, "", cause ?: sessionClosed()))) {
                         bidiIn.close()
                         uniIn.close()
-                        datagramsIn.close()
+                        capsules.inbox.close()
                         // the streams nobody accepted end as at any other end of the session ([terminate]), on the
                         // session's dispatcher; the connection's scope may be over, so not as its child
                         h3.scope.launch(h3.dispatcher + NonCancellable) { drainIncoming() }
@@ -427,7 +416,7 @@ internal class WtSessionImpl(
                 capsulesOut.close()
                 for (s in streams.toList()) s.gone()
                 streams.clear()
-                datagramsIn.close()
+                capsules.inbox.close()
                 // the FIN that ends the CONNECT stream follows at once (draft-ietf-webtrans-http3-17 section 6): it waits for no
                 // datagram, and none may follow it (RFC 9297 section 2.1)
                 h3.quic.endDatagramGroup(sessionId)
@@ -565,7 +554,7 @@ internal class WtSessionImpl(
                 connectionEnd?.dispose()
                 bidiIn.close()
                 uniIn.close()
-                datagramsIn.close()
+                capsules.inbox.close()
                 h3.scope.launch(h3.dispatcher + NonCancellable) { drainIncoming() }
             }
         }
@@ -829,12 +818,11 @@ internal class WtSessionImpl(
 
     override suspend fun sendDatagram(payload: ByteArray) {
         if (closedInfo.isCompleted) throw sessionClosed()
-        val own = capsules as? io.kuicksilver.http3.runtime.CapsuleStreamImpl ?: return capsules.sendDatagram(payload)
         // the wait for room ends with the session, before its CONNECT stream does ([terminate] ends the stream's datagrams)
-        own.sendDatagram(payload) { if (closedInfo.isCompleted) throw sessionClosed() }
+        capsules.sendDatagram(payload) { if (closedInfo.isCompleted) throw sessionClosed() }
     }
 
-    override suspend fun receiveDatagram(): ByteArray = datagramsIn.receiveCatching().getOrNull() ?: throw sessionClosed()
+    override suspend fun receiveDatagram(): ByteArray = capsules.inbox.receive() ?: throw sessionClosed()
 
     override suspend fun drain() {
         if (closedInfo.isCompleted) throw sessionClosed()

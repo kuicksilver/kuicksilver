@@ -58,7 +58,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -886,7 +885,7 @@ internal class ServerRequestImpl(
         bodyChannel.cancel(Http3Exception.fromQuic(QuicException.StreamError.Stopped(st.id, code, Initiator.Local)))
     }
 
-    private val datagramChannel = if (hasDatagramSemantics(method, protocol)) session.datagrams.register(st.id) else null
+    private val datagramInbox = if (hasDatagramSemantics(method, protocol)) session.datagrams.register(st.id) else null
 
     /** The connection the request came on. */
     internal val quic: io.kuicksilver.quic.QuicConnection get() = session.quic
@@ -897,8 +896,7 @@ internal class ServerRequestImpl(
         get() = session.quic.ownAddresses
 
     /** Tests: datagrams for this request wait to be read (they arrived before its CONNECT was answered). */
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    internal val datagramsWaitingForTest: Boolean get() = datagramChannel?.isEmpty == false
+    internal val datagramsWaitingForTest: Boolean get() = (datagramInbox?.heldForTest ?: 0) > 0
 
     /** A CONNECT answered with 2xx: each direction ends on its own, the exchange is over when both did; only DATA may arrive (RFC 9114 section 4.4). */
     var tunnel = false
@@ -936,14 +934,14 @@ internal class ServerRequestImpl(
             st,
             body,
             writer,
-            datagramChannel ?: Channel<ByteArray>(0).also { it.close() },
+            datagramInbox ?: DatagramInbox.closed(),
             this.headers,
             status = 200,
             localHeaders = headers,
             isClient = false,
             onReset = { session.afterEnd.launch { done() } }, // as in reset(): also once the connection is gone
             endInput = { endBody(it) },
-            datagramsAllowed = datagramChannel != null,
+            datagramsAllowed = datagramInbox != null,
         )
     }
 

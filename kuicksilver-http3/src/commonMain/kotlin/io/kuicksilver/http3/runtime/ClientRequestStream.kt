@@ -45,7 +45,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -144,14 +143,14 @@ private suspend fun H3Session.connectOnDispatcher(
             resp.stream,
             resp.body,
             writer,
-            resp.datagramChannel ?: Channel<ByteArray>(0).also { it.close() },
+            resp.datagramInbox ?: DatagramInbox.closed(),
             resp.headers,
             status = resp.status,
             localHeaders = r.headers,
             isClient = true,
             onReset = { scope.launch { datagrams.end(resp.streamId) } },
             endInput = { resp.endBody(it) },
-            datagramsAllowed = resp.datagramChannel != null,
+            datagramsAllowed = resp.datagramInbox != null,
         ).also { made(it) }
     }
 
@@ -329,7 +328,7 @@ private suspend fun H3Session.requestOnDispatcher(
         val dgrams = if (keepOpen && semantics) datagrams.register(st.id) else null
         try {
             exchange(st, r, keepOpen, callbacks).also {
-                it.datagramChannel = dgrams
+                it.datagramInbox = dgrams
                 clientRequestsWithoutDatagrams[st.id]?.response = it
                 // a tunnel ends when both directions did: connect() reports it; a request when its body is out and its response in
                 if (!keepOpen) {
@@ -745,7 +744,7 @@ internal class ResponseImpl(
 ) : Http3Response {
     private val st get() = stream
     override val streamId: Long get() = st.id
-    internal var datagramChannel: kotlinx.coroutines.channels.Channel<ByteArray>? = null
+    internal var datagramInbox: DatagramInbox? = null
     private val bodyChannel = BodyChannel()
 
     override val body: BodyReadChannel =

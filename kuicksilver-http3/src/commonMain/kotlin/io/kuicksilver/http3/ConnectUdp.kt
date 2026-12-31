@@ -115,7 +115,7 @@ public interface UdpTunnel {
 
     /**
      * UDP payloads from the target, in the order they arrived; datagrams with another Context ID are dropped (RFC 9298
-     * section 4) and counted in [droppedDatagrams]. Keeps the newest 64 nobody collected. One collector at a time; it
+     * section 4) and counted in [droppedDatagrams]. Keeps as many nobody collected as [Http3Stream.datagrams]. One collector at a time; it
      * completes when the proxy ends the tunnel or the stream is gone.
      */
     public val payloads: Flow<ByteArray>

@@ -61,9 +61,10 @@ public object CapsuleProtocol {
  * How an Extended CONNECT stream speaks the Capsule Protocol ([Http3Stream.useCapsuleProtocol]); build it with the
  * constructor, [capsuleConfig] or [Builder].
  *
- * Memory per stream is bounded by `receiveQueue * maxCapsuleLength` for received capsules, 32 datagrams of at most
- * `maxDatagramLength` bytes, and `sendQueue` capsules of the application's own size: unknown and oversized DATAGRAM
- * capsules are skipped as their bytes arrive, never buffered.
+ * Memory per stream is bounded by `receiveQueue * maxCapsuleLength` for received capsules, 1 MiB of datagrams (more
+ * only when `datagrams { receiveQueue }` of the QUIC configuration is above 512; four times that for all streams of a
+ * connection whose exchange goes on, besides the newest datagram of each), and `sendQueue` capsules of the application's own size: unknown and oversized DATAGRAM capsules are
+ * skipped as their bytes arrive, never buffered.
  *
  * @property knownTypes capsule types delivered in [CapsuleStream.capsules]; any other type is skipped silently (RFC 9297
  *   section 3.2), except DATAGRAM, which always goes to [CapsuleStream.datagrams]. Each in 0..2^62-1; empty by default.
@@ -199,8 +200,9 @@ public interface CapsuleStream {
     public suspend fun send(capsule: Capsule)
 
     /**
-     * HTTP datagrams from the peer: QUIC DATAGRAM frames for this stream and DATAGRAM capsules, in one queue that keeps
-     * the newest 32 when nobody collects. One collector at a time; it ends when the stream's receive side ended.
+     * HTTP datagrams from the peer: QUIC DATAGRAM frames for this stream and DATAGRAM capsules, in one queue, which keeps
+     * as many as [Http3Stream.datagrams] says when nobody collects. One collector at a time; it ends when the stream's
+     * receive side ended.
      */
     public val datagrams: Flow<ByteArray>
 
