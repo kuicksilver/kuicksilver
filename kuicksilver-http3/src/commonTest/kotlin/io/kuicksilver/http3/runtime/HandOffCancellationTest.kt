@@ -11,6 +11,8 @@ import io.kuicksilver.http3.http3Settings
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.forEachSeed
+import io.kuicksilver.tls.RuntimeSeams
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +28,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -98,8 +103,7 @@ class HandOffCancellationTest {
      * in three: they arrive all, once each, in order.
      */
     @Test fun negative_capsulesSurviveRandomlyCancelledCollectors() =
-        h3Test {
-            val d = CancellingDispatcher(Random.nextLong())
+        forEachCancelledRun { d ->
             H3Pair.open(serverSettings = connectOn).useScoped { p ->
                 val server =
                     async {
@@ -109,7 +113,7 @@ class HandOffCancellationTest {
                             .useCapsuleProtocol(known)
                     }
                 val c = p.client.connect(connectReq(), "test-capsules").useCapsuleProtocol(known)
-                val s = withTimeout(5.seconds) { server.await() }
+                val s = withTimeout(PROMPT) { server.await() }
                 val n = 200
                 // each capsule goes once the one before it was taken: the collector is mostly waiting when one arrives
                 val taken = MutableStateFlow(0)
@@ -121,7 +125,7 @@ class HandOffCancellationTest {
                     c.close()
                 }
                 var next = 0
-                withTimeoutOrNull(15.seconds) {
+                withTimeoutOrNull(PROMPT) {
                     while (next < n) {
                         val got = underCancellation(d) { s.capsules.first() } ?: continue
                         assertEquals(next, got.value.decodeToString().toInt(), "$d: capsule $next was lost")
@@ -228,8 +232,7 @@ class HandOffCancellationTest {
 
     /** Requests taken by acceptRequest callers that an adversarial dispatcher cancels are all answered. */
     @Test fun negative_requestsSurviveRandomlyCancelledAcceptors() =
-        h3Test {
-            val d = CancellingDispatcher(Random.nextLong())
+        forEachCancelledRun { d ->
             H3Pair.open().useScoped { p ->
                 val n = 60
                 // each request goes once the one before it was taken: the acceptor is mostly waiting when one arrives
@@ -243,7 +246,7 @@ class HandOffCancellationTest {
                     }
                 var answered = 0
                 // bounded: with a request lost the loop would wait for it forever
-                withTimeoutOrNull(15.seconds) {
+                withTimeoutOrNull(PROMPT) {
                     while (answered < n) {
                         val r = underCancellation(d) { p.server.acceptRequest() } ?: continue
                         launch { r.respond(204).finish() }
@@ -253,19 +256,20 @@ class HandOffCancellationTest {
                 }
                 assertEquals(n, answered, "$d: requests were lost (${d.cancelled} cancelled)")
                 assertTrue(d.cancelled > 0, "$d cancelled no acceptor")
-                responses.forEachIndexed { i, r -> assertEquals(204, withTimeout(10.seconds) { r.await() }.status, "/$i") }
+                responses.forEachIndexed { i, r -> assertEquals(204, withTimeout(PROMPT) { r.await() }.status, "/$i") }
             }
         }
 }
 
 /**
- * Runs tasks on [Dispatchers.Default], but first cancels the coroutine a task resumes for about one task in [every]
+ * Runs tasks on [on], but first cancels the coroutine a task resumes for about one task in [every]
  * (decided from [seed], printed with the dispatcher): a receiver resumed with an element is cancelled before it runs.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class CancellingDispatcher(
     private val seed: Long,
     private val every: Int = 3,
+    private val on: CoroutineDispatcher = Dispatchers.Default,
 ) : CoroutineDispatcher() {
     private val tasks = AtomicLong(0)
     private val cancels = AtomicLong(0)
@@ -279,11 +283,26 @@ internal class CancellingDispatcher(
             cancels.incrementAndFetch()
             context[Job]?.cancel()
         }
-        Dispatchers.Default.dispatch(context, block)
+        on.dispatch(context, block)
     }
 
     override fun toString(): String = "CancellingDispatcher(seed $seed)"
 }
+
+/**
+ * [test] with each of the seeds 1 to [SEEDS], on one thread in virtual time: a seed gives the same run again. By `runTest`
+ * itself, as [io.kuicksilver.testkit.virtualTest] takes a dispatcher around its own for a stray one.
+ */
+internal fun forEachCancelledRun(test: suspend CoroutineScope.(CancellingDispatcher) -> Unit) =
+    forEachSeed(SEEDS) { seed ->
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val seams = RuntimeSeams(dispatcher, testScheduler.timeSource)
+            withContext(seams + dispatcher) { test(CancellingDispatcher(seed, on = dispatcher)) }
+        }
+    }
+
+private const val SEEDS = 5
 
 /** [block] in a child on [d], started undispatched; null when [d] cancelled it. */
 internal suspend fun <T> CoroutineScope.underCancellation(

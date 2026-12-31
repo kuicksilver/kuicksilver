@@ -7,8 +7,9 @@ package io.kuicksilver.http3.webtransport
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.http3.H3Pair
 import io.kuicksilver.http3.readAllBytes
-import io.kuicksilver.http3.runtime.CancellingDispatcher
+import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.StepDispatcher
+import io.kuicksilver.http3.runtime.forEachCancelledRun
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.underCancellation
 import io.kuicksilver.http3.useScoped
@@ -21,7 +22,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -98,8 +98,7 @@ class WtAcceptCancellationTest {
 
     /** Streams taken by acceptUni callers that an adversarial dispatcher cancels are all delivered, each once, with their data. */
     @Test fun negative_streamsSurviveRandomlyCancelledAcceptors() =
-        h3Test {
-            val d = CancellingDispatcher(Random.nextLong())
+        forEachCancelledRun { d ->
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
                 val (client, server) = sessions(p)
                 val n = 20
@@ -114,10 +113,10 @@ class WtAcceptCancellationTest {
                         st.output.flushAndClose()
                     }
                 }
-                withTimeoutOrNull(15.seconds) {
+                withTimeoutOrNull(PROMPT) {
                     while (got.size < n) {
                         val st = underCancellation(d) { server.acceptUni() } ?: continue
-                        val i = withTimeout(5.seconds) { st.input.readAllBytes() }.decodeToString().toInt()
+                        val i = withTimeout(PROMPT) { st.input.readAllBytes() }.decodeToString().toInt()
                         assertTrue(got.add(i), "$d: stream $i delivered twice")
                         taken.value = got.size
                     }
