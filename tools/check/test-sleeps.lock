@@ -6,12 +6,10 @@ kuicksilver-http2/src/commonTest/kotlin/io/kuicksilver/http2/runtime/H2SendTurnT
 kuicksilver-http2/src/jvmTest/kotlin/io/kuicksilver/http2/runtime/PriorityConcurrencyTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/H3Pair.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/TunnelCloseBoundTest.kt	2
-kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/ExtendedConnectTest.kt	4
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/HeaderLimitsTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RemoteAddressTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RequestTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/SendTurnTest.kt	5
-kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtStreamRoutingTest.kt	13
 kuicksilver-http3/src/jvmTest/kotlin/io/kuicksilver/http3/webtransport/WebTransportRetentionTest.kt	1
 kuicksilver-interop/src/jvmTest/kotlin/io/kuicksilver/interop/HqInteropTest.kt	1
 kuicksilver-ktor-client/src/androidDeviceTest/kotlin/io/kuicksilver/ktor/client/ClientMigrationAndroidTest.kt	3
@@ -32,7 +30,6 @@ kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientW
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientWebSocketCloseTest.kt	18
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientWebSocketConnectingTest.kt	1
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientWebSocketHeldEndTest.kt	9
-kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ClientWebTransportTest.kt	1
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/ConnectionPlanTest.kt	6
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/FaultyIo.kt	1
 kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/InactivityTest.kt	17
@@ -101,7 +98,6 @@ kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/contract/H
 kuicksilver-native/src/c/test/test_udp.c	9
 kuicksilver-native/src/c/test/test_udp_win.c	2
 kuicksilver-native/src/jvmTest/kotlin/io/kuicksilver/native/ChildUnloadMain.kt	1
-kuicksilver-native/src/jvmTest/kotlin/io/kuicksilver/native/KslLoaderTest.kt	1
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/DatagramApiTest.kt	7
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/EndpointLifecycleTest.kt	1
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/RuntimeRobustnessTest.kt	2

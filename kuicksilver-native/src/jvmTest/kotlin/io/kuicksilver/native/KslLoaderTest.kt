@@ -449,8 +449,9 @@ class LoaderInstallTest {
         val dir = Files.createTempDirectory("ksl-install").toFile().apply { deleteOnExit() }
         val out = File(dir, lib.name)
         JvmLoader.installLibrary(out, lib.readBytes(), manifest)
+        // an hour older than it is: a copy written now is told by its time
+        kotlin.test.assertTrue(out.setLastModified(out.lastModified() - 3_600_000))
         val mtime = out.lastModified()
-        Thread.sleep(1100)
         JvmLoader.installLibrary(out, lib.readBytes(), manifest)
         kotlin.test.assertEquals(mtime, out.lastModified(), "a verified identical copy is left alone (another JVM may have it mapped)")
         out.writeBytes(byteArrayOf(1, 2, 3))

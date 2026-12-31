@@ -8,69 +8,40 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.writeByte
 import io.kuicksilver.ktor.client.dns.DnsAnswer
 import io.kuicksilver.ktor.client.dns.HttpsRecords
+import io.kuicksilver.testkit.steppedTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.job
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
-import kotlin.concurrent.Volatile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.fail
-import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /**
  * Work done as its deadline fires is kept: the timeout lands on another thread after the bounded wait returned, before the
  * timeout's scope completed, and withTimeoutOrNull (or withTimeout) dropped what the wait returned. Each test's hook (per
- * instance) runs once the wait returned, through a resumption, and holds its thread until the deadline cancelled the wait;
- * a run whose wait did not return before the deadline (a cold JVM) is repeated with the deadline doubled.
+ * instance) runs once the wait returned and holds its thread until the deadline cancelled the wait ([asDeadlineFires]).
  */
 class ClientDeadlineRaceTest {
-    @Volatile private var reached = false
-
-    private suspend fun hold() {
-        yield() // returns through a resumption, as a wait for the network does; throws once the deadline fired
-        reached = true
-        val job = currentCoroutineContext().job
-        val giveUp = TimeSource.Monotonic.markNow() + 30.seconds
-        while (!job.isCancelled && giveUp.hasNotPassedNow()) Thread.onSpinWait() // the deadline fires meanwhile
-    }
-
-    /** Runs [attempt] with a deadline doubling until a run reaches the race, then checks its outcome. */
+    /** [attempt]'s outcome, its wait held by the hook it is given as the deadline fires. */
     private fun <T> race(
-        attempt: suspend (deadlineMillis: Long) -> T,
+        attempt: suspend (deadline: Duration, hold: suspend () -> Unit) -> T,
         check: (Result<T>) -> Unit,
-    ) = runBlocking {
-        var deadline = 200L
-        repeat(6) {
-            reached = false
-            val outcome = withContext(Dispatchers.Default) { runCatching { attempt(deadline) } }
-            if (reached) {
-                check(outcome)
-                return@runBlocking
-            }
-            deadline *= 2
-        }
-        fail("no run reached the race")
-    }
+    ) = steppedTest { check(asDeadlineFires(DEADLINE) { hold -> attempt(DEADLINE, hold) }) }
 
     /** The socket timeout of a response body: data that arrived as it fires is read, not a SocketTimeoutException. */
     @Test fun negative_responseDataThatArrivedAsTheSocketTimeoutFiresIsRead() =
-        race({ millis ->
+        race({ deadline, hold ->
             val socket = ByteChannel()
-            val body = SocketTimeoutChannel(socket, millis, HttpRequestBuilder().build(), contentForTest = { hold() })
+            val body = SocketTimeoutChannel(socket, deadline.inWholeMilliseconds, HttpRequestBuilder().build(), contentForTest = hold)
             coroutineScope {
                 val read = async(start = CoroutineStart.UNDISPATCHED) { body.awaitContent(1) }
                 socket.writeByte(1)
@@ -81,32 +52,36 @@ class ClientDeadlineRaceTest {
 
     /** A proxy answer that came as the connect timeout fires is the answer, not a ProxyException. */
     @Test fun negative_aProxyAnswerThatCameAsTheTimeoutFiresIsTheAnswer() =
-        race({ millis ->
+        race({ deadline, hold ->
             val config =
                 KuicksilverEngineConfig().apply {
                     proxies { resolver = ProxyResolver { null } } // DIRECT
-                    connectTimeout = millis.milliseconds
+                    connectTimeout = deadline
                 }
-            ProxyRouting(config, io.kuicksilver.quic.KuicksilverLogger.None, answeredForTest = { hold() })
+            ProxyRouting(config, io.kuicksilver.quic.KuicksilverLogger.None, answeredForTest = hold)
                 .lookup(Url("https://a.test/"))
         }) { assertNull(it.getOrThrow(), "the resolver's answer, DIRECT") }
 
     /** A Windows PAC answer that came as the bound fires is the answer, not Failed. */
     @Test fun negative_aWindowsPacAnswerThatCameAsTheBoundFiresIsTheAnswer() =
-        race({ millis -> BoundedPac(millis) { hold() }.run { WinPacAnswer.Direct } }) {
+        race({ deadline, hold -> BoundedPac(deadline.inWholeMilliseconds, answeredForTest = hold).run { WinPacAnswer.Direct } }) {
             assertEquals(WinPacAnswer.Direct, it.getOrThrow())
         }
 
     /** An HTTPS record answer that came as the query timeout fires is given out and stored, not a failed lookup. */
     @Test fun negative_anHttpsRecordAnswerThatCameAsTheTimeoutFiresIsTheAnswer() =
-        race({ millis ->
-            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        race({ deadline, hold ->
+            val scope = CoroutineScope(currentCoroutineContext().minusKey(Job) + SupervisorJob())
             try {
-                val records = HttpsRecords({ DnsAnswer(emptyList()) }, scope, millis.milliseconds, ExpiryClock())
-                records.answeredForTest = { hold() }
+                val records = HttpsRecords({ DnsAnswer(emptyList()) }, scope, deadline, ExpiryClock())
+                records.answeredForTest = hold
                 records.records("a.test")
             } finally {
                 scope.cancel()
             }
         }) { assertNotNull(it.getOrThrow(), "the answer, without records") }
+
+    private companion object {
+        val DEADLINE = 10.seconds
+    }
 }

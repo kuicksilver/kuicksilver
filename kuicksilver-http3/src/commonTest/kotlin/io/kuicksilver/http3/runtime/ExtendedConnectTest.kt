@@ -30,6 +30,7 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.receiveAborted
 import io.kuicksilver.quic.receivedAll
+import io.kuicksilver.testkit.beforeNextLook
 import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -124,7 +125,7 @@ class ExtendedConnectTest {
 
     /** A tunnel that ended cleanly both ways releases its datagram registration on both sides. */
     @Test fun cleanEndUnregistersDatagrams() =
-        h3Test {
+        virtualTest {
             H3Pair.open(serverSettings = connectOn).useScoped { p ->
                 launch {
                     val s = p.server.acceptRequest().acceptConnect()
@@ -136,20 +137,10 @@ class ExtendedConnectTest {
                 s.output.flushAndClose()
                 assertEquals("x", s.input.readAllBytes().decodeToString())
 
-                suspend fun registered(c: Http3Connection) =
-                    kotlinx.coroutines.withContext(c.session.dispatcher) { c.session.datagrams.registeredCount }
-                assertEquals(
-                    true,
-                    withTimeoutOrNull(3.seconds) {
-                        while (registered(p.client) + registered(p.server) >
-                            0
-                        ) {
-                            delay(10)
-                        }
-                        true
-                    },
-                    "client ${registered(p.client)}, server ${registered(p.server)} registrations left",
-                )
+                suspend fun registered(c: Http3Connection) = withContext(c.session.dispatcher) { c.session.datagrams.registeredCount }
+                // (one after the other: the message names what is left)
+                awaitCondition("the client's registration ending") { registered(p.client) == 0 }
+                awaitCondition("the server's registration ending") { registered(p.server) == 0 }
             }
         }
 
@@ -572,7 +563,7 @@ class H3DatagramTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     @Test fun datagramsPerStream() =
-        h3Test {
+        virtualTest {
             H3Pair.open(serverSettings = connectOn).useScoped { p ->
                 p.client.peerSettings
                     .filterNotNull()
@@ -590,7 +581,7 @@ class H3DatagramTest {
                 }
                 val a = p.client.connect(connectReq("/a"), "echo")
                 val b = p.client.connect(connectReq("/b"), "echo")
-                delay(100)
+                pass(PROMPT) // both server streams collect
                 val gotA =
                     async {
                         a.datagrams
@@ -609,8 +600,8 @@ class H3DatagramTest {
                     assertEquals(DatagramSendResult.Sent, a.trySendDatagram("x$it".encodeToByteArray()))
                     assertEquals(DatagramSendResult.Sent, b.trySendDatagram("y$it".encodeToByteArray()))
                 }
-                assertEquals(listOf("/ax0", "/ax1", "/ax2"), withTimeout(5.seconds) { gotA.await() }.sorted())
-                assertEquals(listOf("/by0", "/by1", "/by2"), withTimeout(5.seconds) { gotB.await() }.sorted())
+                assertEquals(listOf("/ax0", "/ax1", "/ax2"), withTimeout(PROMPT) { gotA.await() }.sorted())
+                assertEquals(listOf("/by0", "/by1", "/by2"), withTimeout(PROMPT) { gotB.await() }.sorted())
             }
         }
 
@@ -826,25 +817,25 @@ class H3DatagramTest {
      * corresponding stream's receive side is closed, the received datagrams MUST be silently dropped". The GET is answered.
      */
     @Test fun datagramForAWholeGetIsDropped() =
-        h3Test {
+        virtualTest {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, connectOn)
                 val raw = RawPeer(c)
                 raw.openControl(listOf(SettingsId.H3_DATAGRAM to 1L))
-                withTimeout(5.seconds) { server.peerSettings.filterNotNull().first() }
+                withTimeout(PROMPT) { server.peerSettings.filterNotNull().first() }
                 val st = c.openBidi()
                 st.output.writeFully(raw.headers(st.id, GET))
                 st.output.flushAndClose()
-                val req = withTimeout(5.seconds) { server.acceptRequest() }
-                withTimeout(5.seconds) { req.body.readAllBytes() } // the request's direction ended
+                val req = withTimeout(PROMPT) { server.acceptRequest() }
+                withTimeout(PROMPT) { req.body.readAllBytes() } // the request's direction ended
                 val seen = withContext(server.session.dispatcher) { server.session.datagrams.receivedCount }
                 c.sendDatagram(VarInt.encode(st.id / 4) + byteArrayOf(1))
-                withTimeout(5.seconds) {
-                    while (withContext(server.session.dispatcher) { server.session.datagrams.receivedCount } == seen) delay(5)
+                awaitCondition("the datagram arriving") {
+                    withContext(server.session.dispatcher) { server.session.datagrams.receivedCount } > seen
                 }
                 req.respond(204).output.flushAndClose()
-                val answer = withTimeout(5.seconds) { st.input.readAllBytes() }
+                val answer = withTimeout(PROMPT) { st.input.readAllBytes() }
                 assertTrue(answer.isNotEmpty(), "the response arrived, the stream was not reset")
                 assertFalse(server.closed.isCompleted)
             }
@@ -942,32 +933,32 @@ class H3DatagramTest {
 
     /** The client's mirror: a datagram on a GET's stream before its response ends aborts the request with H3_DATAGRAM_ERROR. */
     @Test fun negative_datagramForAGetAbortsItsStreamOnTheClient() =
-        h3Test {
+        virtualTest {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val raw = RawPeer(s)
                 raw.openControl(listOf(SettingsId.H3_DATAGRAM to 1L))
                 val client = Http3Connection.client(c)
-                withTimeout(5.seconds) { client.peerSettings.filterNotNull().first() }
+                withTimeout(PROMPT) { client.peerSettings.filterNotNull().first() }
                 val response = async { runCatching { client.request(get()) } }
-                val st = withTimeout(5.seconds) { s.acceptBidi() }
-                withTimeout(5.seconds) { st.input.readAllBytes() }
+                val st = withTimeout(PROMPT) { s.acceptBidi() }
+                withTimeout(PROMPT) { st.input.readAllBytes() }
                 s.sendDatagram(VarInt.encode(st.id / 4) + byteArrayOf(1))
                 // the request side is over (FIN sent), so what the server sees of the abort is its STOP_SENDING; the probe
                 // writes reserved (GREASE) frames, which a request stream must ignore (RFC 9114 section 7.2.8)
                 val stopped =
                     assertFailsWith<Throwable> {
-                        withTimeout(5.seconds) {
+                        withTimeout(PROMPT) {
                             while (true) {
                                 st.output.writeFully(raw.frame(0x21, ByteArray(0)))
                                 st.output.flush()
-                                delay(5)
+                                beforeNextLook()
                             }
                         }
                     }
                 val stop = generateSequence(stopped) { it.cause }.filterIsInstance<QuicException.StreamError.Stopped>().firstOrNull()
                 assertEquals(Http3ErrorCode.DATAGRAM_ERROR, stop?.code, "STOP_SENDING H3_DATAGRAM_ERROR, got $stopped")
-                assertTrue(withTimeout(5.seconds) { response.await() }.isFailure, "the request failed")
+                assertTrue(withTimeout(PROMPT) { response.await() }.isFailure, "the request failed")
                 assertFalse(client.closed.isCompleted)
             }
         }
