@@ -21,22 +21,26 @@ import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.SteppedClock
+import io.kuicksilver.testkit.steppedTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.Volatile
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * The receive loop shares its dispatcher with the timers and the application's commands: a socket that never runs dry must not
- * starve them. On real time: a virtual clock moves only when nothing is left to run, which the flood never allows.
+ * starve them. The loops run on threads of their own; the flood itself moves their clock, [PER_RECEIVE] with every datagram, as a
+ * virtual one would stand still: it moves only when nothing is left to run.
  */
 class ReceiveFairnessTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -44,6 +48,7 @@ class ReceiveFairnessTest {
     /** A socket that, once [busy], answers every receive at once with 30 bytes of junk from a stranger: a flood that never lets the receiver suspend. */
     private open class BusyIo(
         private val inner: MemoryDatagramIo,
+        private val clock: SteppedClock,
     ) : DatagramIo by inner {
         @Volatile protected var busy = false
         private val stranger = InetSocketAddress("10.0.0.99", 9999)
@@ -60,7 +65,13 @@ class ReceiveFairnessTest {
             return junkInto(into)
         }
 
+        /** Ends the flood: a starved loop gets its thread back. */
+        fun goQuiet() {
+            busy = false
+        }
+
         protected fun junkInto(into: PacketBatch): Int {
+            clock.advanceOverSeveral(PER_RECEIVE)
             if (into.count >= into.capacity) return 0
             val i = into.count
             into.buffer(i).copyFrom(junk, 0, 0, junk.size)
@@ -73,7 +84,8 @@ class ReceiveFairnessTest {
     /** The flood through the loop's direct path (BatchReceiver): every receive on the loop's thread answers at once too. */
     private class DirectBusyIo(
         inner: MemoryDatagramIo,
-    ) : BusyIo(inner),
+        clock: SteppedClock,
+    ) : BusyIo(inner, clock),
         DirectReceive {
         override fun receiveNow(
             into: PacketBatch,
@@ -81,16 +93,16 @@ class ReceiveFairnessTest {
         ): Int = if (busy) junkInto(into) else 0
     }
 
-    @Test fun timersFireUnderContinuousReceive() = timersFireUnderFlood { BusyIo(it) }
+    @Test fun timersFireUnderContinuousReceive() = timersFireUnderFlood { io, clock -> BusyIo(io, clock) }
 
-    @Test fun timersFireUnderContinuousDirectReceive() = timersFireUnderFlood { DirectBusyIo(it) }
+    @Test fun timersFireUnderContinuousDirectReceive() = timersFireUnderFlood { io, clock -> DirectBusyIo(io, clock) }
 
-    private fun timersFireUnderFlood(busy: (MemoryDatagramIo) -> BusyIo): Unit =
-        runBlocking {
-            withTimeout(30.seconds) {
+    private fun timersFireUnderFlood(busy: (MemoryDatagramIo, SteppedClock) -> BusyIo): Unit =
+        steppedTest {
+            withContext(seams) {
                 // a deaf server: only the client's idle timer can end the connection, and it fires only if the flooded receive loop yields
                 val net = MemoryNetwork()
-                val a = busy(net.open(InetSocketAddress("10.0.0.1", 1111)))
+                val a = busy(net.open(InetSocketAddress("10.0.0.1", 1111)), clock)
                 val b = net.open(InetSocketAddress("10.0.0.2", 2222), deaf = true)
                 val server =
                     QuicEndpoint.bind(
@@ -113,7 +125,7 @@ class ReceiveFairnessTest {
                                 runtime { io = { a } }
                             }.build(),
                     )
-                // not a child of runBlocking: a starved loop never runs the queued connect, and a cancelled command that was never dispatched cannot complete
+                // not a child of the test: a starved loop never runs the queued connect, and a cancelled command that was never dispatched cannot complete
                 val connects = CoroutineScope(Dispatchers.Default)
                 try {
                     val connectJob =
@@ -134,14 +146,19 @@ class ReceiveFairnessTest {
                             )
                         }
                     a.goBusy()
-                    // starvation never ends; the 10 s bound leaves room for timer slack on a loaded host (a background-QoS test JVM
-                    // on macOS saw each 1 s timer wait return 0.1-0.3 s late without any flood)
+                    // starvation never ends: 10 s of real time bound it, no deadline of the endpoints waits for that
                     assertFailsWith<QuicException.ConnectionLost.Timeout> { withTimeout(10.seconds) { connectJob.await() } }
                 } finally {
+                    a.goQuiet()
                     connects.cancel()
                     client.close()
                     server.close()
                 }
             }
         }
+
+    private companion object {
+        /** So small that the loop's yields come of its count of receives, as in a real flood, not of its 2 ms. */
+        val PER_RECEIVE = 10.microseconds
+    }
 }

@@ -106,7 +106,7 @@ class UncaughtExceptionTest {
         }
 
     @Test fun throwingVerifierFailsTheConnectionOnly() =
-        runBlocking {
+        virtualTest {
             val crypto = VerdictCounting()
             connectWith(crypto, { _, _, _ -> throw IllegalStateException("verifier bug") })
             assertEquals(1, crypto.taken.get(), "the failure is a verdict")

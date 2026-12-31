@@ -18,7 +18,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -183,20 +182,23 @@ class AsyncQlogSinkTest {
         }
 
     @Test fun recordsKeepTheirOrderAndCloseClosesLiveTraces(): Unit =
-        runBlocking {
+        virtualTest {
             val mem = MemorySink()
-            val sink = AsyncQlogSink(mem)
+            val writer = StalledThread()
+            val sink = AsyncQlogSink(mem, dispatcher = writer)
             val a = assertNotNull(sink.open("aa", TlsRole.Client))
             val b = assertNotNull(sink.open("bb", TlsRole.Client))
             repeat(100) { a.write("$it,") }
             b.write("x")
             a.close()
             a.write("after close") // ignored
+            assertEquals(0, mem.traces.size, "all of it waits for the writer")
+            writer.open() // from here on the writer runs inside the calls
             sink.flush()
             assertEquals((0 until 100).joinToString("") { "$it," }, mem.traces[0].toString())
             assertEquals(1, mem.closed.value)
             sink.close() // b is still open: closed with the sink, its record kept
-            withTimeout(10.seconds) { mem.closed.first { it == 2 } }
+            assertEquals(2, mem.closed.value)
             assertEquals("x", mem.traces[1].toString())
         }
 

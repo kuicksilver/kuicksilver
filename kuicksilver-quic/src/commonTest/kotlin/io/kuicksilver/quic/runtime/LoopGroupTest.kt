@@ -39,6 +39,7 @@ import io.kuicksilver.quic.endpoint.LbNullCrypto
 import io.kuicksilver.quic.endpoint.QuicLbFixtures
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.sleepForTest
+import io.kuicksilver.testkit.steppedTest
 import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.EarlyDataState
 import io.kuicksilver.tls.KslQuicCrypto
@@ -1392,11 +1393,11 @@ class LoopGroupTest {
 
     /**
      * Section 3.1: a loop that misses the group's fan-out (blocked past its timeout) moves its connections at its next
-     * receive batch, by the configuration's generation. On real time: loop 1's thread is held while the fan-out's timeout passes.
+     * receive batch, by the configuration's generation. Loop 1's thread is held while the clock passes the fan-out's timeout.
      */
     @Test fun quicLbLoopMissingTheFanOutMovesAtItsNextBatch() =
-        runBlocking {
-            withTimeout(30.seconds) {
+        steppedTest(timeout = 30.seconds) {
+            withContext(seams) {
                 val net = MemoryNetwork()
                 val group = lbGroup(net, QuicLbConfig(2, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key(), QuicLbFixtures.reservation()))
                 val client = QuicEndpoint.bind(clientAddr, client(net.open(clientAddr)))
@@ -1417,7 +1418,7 @@ class LoopGroupTest {
                             moved.complete(Unit)
                         }
                     }
-                    group.fanOutTimeout = kotlin.time.Duration.parse("50ms")
+                    group.fanOutTimeout = 57.milliseconds // like no other timer here
                     val blocked = kotlinx.coroutines.CompletableDeferred<Unit>()
                     // loop 1's thread busy past the fan-out's timeout
                     loop1.scope.launch {
@@ -1429,6 +1430,8 @@ class LoopGroupTest {
                     group.updateLoadBalancer(
                         QuicLbConfig(3, byteArrayOf(1, 2, 3, 4), 4, QuicLbFixtures.key(), QuicLbFixtures.reservation()),
                     )
+                    clock.awaitTimer(57.milliseconds)
+                    clock.advanceOverSeveral(57.milliseconds)
                     // the fan-out gives loop 1 up after its timeout, though loop 1 is still stuck (it waits off the loop)
                     assertNotNull(group.fanOutForTest).join()
                     assertTrue(!moved.isCompleted, "loop 1 has not moved yet")
