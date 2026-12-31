@@ -5535,6 +5535,7 @@ kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.a
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.cookieCrumbsAreJoined
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.ephemeralPortGivesUpHttp3AfterTheBudget
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.ephemeralPortRetriesWhenUdpTwinIsTaken
+kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.ephemeralPortServesHttp3WhenEveryNumberTheOsPicksIsRefused
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.ephemeralPortServesHttp3WhenEveryTcpTwinIsTaken
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.ephemeralPortUdpFirstPairWhoseTcpTwinIsTakenIsReleased
 kuicksilver-ktor-server/src/commonTest	io.kuicksilver.ktor.server.ServerH3Test.ephemeralPortWithSeveralUdpSocketsRetriesATakenTwin

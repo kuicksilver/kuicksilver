@@ -102,15 +102,22 @@ internal class TcpServer(
 internal const val EPHEMERAL_PAIR_ATTEMPTS = 16
 
 /**
+ * `port = 0`: the numbers the server chooses from when it picks a pair's itself. The dynamic ports of RFC 6335 section 6:
+ * no service is registered there, and Windows and macOS hand out theirs from the same range (Linux from 32768 to 60999 by
+ * default). 16384 numbers: a block of them the system keeps back (Windows reserves blocks of 100 or so) refuses few.
+ */
+internal val PAIR_PORTS: IntRange = 49_152..65_535
+
+/**
  * Binds the TCP socket of [l] and, with [h3], its HTTP/3 endpoint on the same port number. With `port = 0` the pair is
- * retried up to [EPHEMERAL_PAIR_ATTEMPTS] times when a side fails to bind ([mayBeTaken]; a refused configuration fails the
- * start at once), then HTTP/3 is skipped with a warning and HTTP/1.1 and HTTP/2 are served alone; with `http3 { required }`
- * every such skip fails the start instead ([http3RequiredFailure]). The
- * attempts alternate which side the OS picks: first the TCP port, whose UDP twin may be taken, then a free UDP port, whose
- * TCP twin may be taken, and so on. Retrying only the TCP side is not enough where the OS hands out TCP ports one after
- * the other (Windows does): every retry then lands on the next number, and a run of taken UDP ports (handed out one after
- * the other too) refuses them all. A fixed port whose UDP side cannot be bound fails the start, as before. A platform
- * without a QUIC server (UnsupportedOperationException) skips HTTP/3 at once.
+ * retried up to [EPHEMERAL_PAIR_ATTEMPTS] times when a side fails to bind ([mayBeTaken]; a refused configuration fails
+ * the start at once), then HTTP/3 is skipped with a warning and HTTP/1.1 and HTTP/2 are served alone; with
+ * `http3 { required }` every such skip fails the start instead ([http3RequiredFailure]). The attempts take turns at who
+ * picks the number: the OS a TCP port, whose UDP twin may be taken; the OS a free UDP port, whose TCP twin may be taken; the
+ * server itself, at random from [PAIR_PORTS]; and so on. What the OS picks is not enough where it hands out ports one
+ * after the other (Windows does, both kinds): every retry then lands on the next number, and a run of taken twins, or a
+ * block of ports reserved for one kind, refuses them all. A fixed port whose UDP side cannot be bound fails the start,
+ * as before. A platform without a QUIC server (UnsupportedOperationException) skips HTTP/3 at once.
  */
 private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
     selector: SelectorManager,
@@ -119,9 +126,9 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
 ): Pair<ServerSocket, Http3Endpoint?> {
     val ephemeral = l.config.port == 0
     if (h3 == null) return bindTcp(selector, l.config.host, l.config.port) to null
-    var last: Throwable? = null
+    val refusals = PairRefusals()
     repeat(if (ephemeral) EPHEMERAL_PAIR_ATTEMPTS else 1) { attempt ->
-        if (ephemeral && attempt % 2 == 1) {
+        if (ephemeral && attempt % 3 == 1) {
             // the UDP side first: the OS picks a UDP port that is free, then TCP takes the same number
             val endpoint =
                 try {
@@ -131,21 +138,21 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
                 } catch (e: UnsupportedOperationException) {
                     http3RequiredFailure(null, e)?.let { throw it }
                     log.warn("HTTP/3 is not served: ${e.message}")
-                    return bindTcp(selector, l.config.host, l.config.port).also { recordH3NotServed(it, l, e) } to null
+                    return configuration.tcpBind(selector, l.config.host, l.config.port).also { recordH3NotServed(it, l, e) } to null
                 } catch (e: QuicException.DontFragmentUnavailable) {
                     // no DF, no QUIC (RFC 9000 section 14): HTTP/1.1 and HTTP/2 only, as without a QUIC server
                     http3RequiredFailure(null, e)?.let { throw it }
                     log.warn("HTTP/3 is not served: ${e.message}")
-                    return bindTcp(selector, l.config.host, l.config.port).also { recordH3NotServed(it, l, e) } to null
+                    return configuration.tcpBind(selector, l.config.host, l.config.port).also { recordH3NotServed(it, l, e) } to null
                 } catch (e: Throwable) {
                     if (!mayBeTaken(e)) throw e
                     log.debug("no free UDP port ($e); trying another TCP + UDP pair")
-                    last = e
+                    refusals.add("UDP", 0, e)
                     return@repeat
                 }
             val port = endpoint.localAddress.port
             try {
-                return bindTcp(selector, l.config.host, port) to endpoint
+                return configuration.tcpBind(selector, l.config.host, port) to endpoint
             } catch (e: CancellationException) {
                 releaseUnserved(endpoint)
                 throw e
@@ -154,11 +161,22 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
                 releaseUnserved(endpoint)
                 if (!mayBeTaken(e)) throw e
                 log.debug("TCP port $port is taken ($e); trying another TCP + UDP pair")
-                last = e
+                refusals.add("TCP", port, e)
                 return@repeat
             }
         }
-        val server = bindTcp(selector, l.config.host, l.config.port)
+        val chosen = if (ephemeral && attempt % 3 == 2) configuration.pairPort() else null
+        val server =
+            try {
+                configuration.tcpBind(selector, l.config.host, chosen ?: l.config.port)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (chosen == null || !mayBeTaken(e)) throw e
+                log.debug("TCP port $chosen is taken ($e); trying another TCP + UDP pair")
+                refusals.add("TCP", chosen, e)
+                return@repeat
+            }
         val port = (server.localAddress as? InetSocketAddress)?.port ?: l.config.port
         try {
             return server to h3(port)
@@ -189,17 +207,35 @@ private suspend fun KuicksilverApplicationEngine.bindTcpAndUdp(
             }
             log.debug("UDP port $port is taken ($e); trying another TCP + UDP pair")
             releaseUnserved(server)
-            last = e
+            refusals.add("UDP", port, e)
         }
     }
-    http3RequiredFailure(
-        null,
-        IllegalStateException("no TCP + UDP pair free on one port number after $EPHEMERAL_PAIR_ATTEMPTS attempts", last),
-    )?.let { throw it }
-    log.warn(
-        "HTTP/3 is not served: no TCP + UDP pair free on one port number after $EPHEMERAL_PAIR_ATTEMPTS attempts ($last)",
-    )
-    return bindTcp(selector, l.config.host, l.config.port) to null
+    val why = "HTTP/3 is not served: no TCP + UDP pair free on one port number after $EPHEMERAL_PAIR_ATTEMPTS attempts ($refusals)"
+    http3RequiredFailure(null, IllegalStateException(why.substringAfter(": "), refusals.last))?.let { throw it }
+    log.warn(why)
+    return configuration.tcpBind(selector, l.config.host, l.config.port) to null
+}
+
+/** The binds that refused a pair's numbers, for the message when the attempts are used up: the numbers by side and error. */
+private class PairRefusals {
+    private val numbers = LinkedHashMap<String, LinkedHashMap<String, MutableList<Int>>>()
+    var last: Throwable? = null
+        private set
+
+    /** [side] of [port] (0: a port of the system's choice) was refused with [e]. */
+    fun add(
+        side: String,
+        port: Int,
+        e: Throwable,
+    ) {
+        numbers.getOrPut(side) { LinkedHashMap() }.getOrPut(e.toString()) { ArrayList() } += port
+        last = e
+    }
+
+    override fun toString(): String =
+        numbers.entries.joinToString("; ") { (side, byError) ->
+            byError.entries.joinToString("; ") { (error, ports) -> "$side ${ports.joinToString()}: $error" }
+        }
 }
 
 /**
@@ -230,11 +266,13 @@ internal val RELEASE_WAIT: Duration = 5.seconds
 internal val STOP_RELEASE_WAIT: Duration = 1.seconds
 
 /**
- * Whether [e], from binding one side of an ephemeral TCP + UDP pair, may come from a port that is in use, so that another
- * pair may succeed: anything but a refused configuration (an argument or state the endpoint rejects, a TLS identity it
- * cannot use, a failure of the native layer: loading, ABI, OpenSSL internals), which fails every attempt alike and so
- * fails the start at once, as with a fixed port (review 2026-10-28 last3 R2). The address-in-use failure itself has no common type (`java.net.BindException` on the JVM, ktor's
- * `PosixException` on Kotlin/Native, an `IOException` from ksl), so the refusals are what is named.
+ * Whether [e], from binding one side of an ephemeral TCP + UDP pair, may come from a port that is in use, so that
+ * another pair may succeed: anything but a refused configuration (an argument or state the endpoint rejects, a TLS
+ * identity it cannot use, a failure of the native layer: loading, ABI, OpenSSL internals), which fails every attempt
+ * alike and so fails the start at once, as with a fixed port (review 2026-10-28 last3 R2). A port the system keeps from
+ * us (Windows' WSAEACCES for a reserved block or a socket bound exclusively) counts as one in use. The address-in-use
+ * failure itself has no common type (`java.net.BindException` on the JVM, ktor's `PosixException` on Kotlin/Native, an
+ * `IOException` from ksl), so the refusals are what is named.
  */
 private fun mayBeTaken(e: Throwable): Boolean =
     e !is IllegalArgumentException && e !is IllegalStateException && e !is TlsException && e !is io.kuicksilver.native.KslException

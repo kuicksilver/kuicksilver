@@ -288,6 +288,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   counts from the last packet that asks for an acknowledgment, and an occasional PING among them gets them acknowledged
 - QUIC server: with its handshake data waiting for the congestion window, an Initial packet that only acknowledges is no longer
   padded to 1200 bytes, which counted against the window and the limit for an address not validated yet
+- Ktor server: with `port = 0` a TLS connector could still start without HTTP/3 where the OS hands out both TCP and UDP ports
+  one after the other (Windows): the twins of all 16 numbers it picked could be in use or in a reserved block. Every
+  third attempt now takes a random number from 49152 to 65535 for both sides. When all attempts fail, the warning names the
+  refused numbers and their errors.
 - Ktor server, HTTP/2: a client that resets its request ends the call as cancelled whatever the handler does at that moment. A
   handler that sent or read right then could get `Http2Exception.StreamReset` while its call was still active; the engine then tried
   an error response, and a request whose body the client cut could reach `requestEnded` without a cause. Now nothing of the reset
