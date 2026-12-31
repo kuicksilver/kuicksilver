@@ -846,7 +846,7 @@ internal suspend fun selectorIsClosed(selector: SelectorManager): Boolean {
     try {
         waker.configureBlocking(false)
         selectable.interestOp(SelectInterest.WRITE, true)
-        withTimeoutOrNull(SELECTOR_PROBE_TIMEOUT) { selector.select(selectable, SelectInterest.WRITE) }
+        withTimeoutOrNull(SELECTOR_PROBE_TIMEOUT) { selectWaker(selector, selectable) }
         return false
     } catch (e: IOException) {
         return false // the waker's own failure: not the selector's
@@ -899,11 +899,11 @@ private suspend fun selectOnce(
     try {
         waker.configureBlocking(false)
         selectable.interestOp(SelectInterest.WRITE, true)
-        withTimeoutOrNull(RELEASE_SELECTION_TIMEOUT) { selector.select(selectable, SelectInterest.WRITE) }
-    } catch (e: CancellationException) {
-        throw e
+        withTimeoutOrNull(RELEASE_SELECTION_TIMEOUT) { selectWaker(selector, selectable) }
     } catch (_: Throwable) {
-        // the selector is closed: it deregistered everything
+        // the caller's own cancellation passes. Anything else, ClosedSelectorCancellationException among it, is the
+        // selector's end: it deregisters everything
+        currentCoroutineContext().ensureActive()
     } finally {
         runCatching { waker.close() }
         state.wakersClosed.incrementAndGet()
@@ -913,6 +913,36 @@ private suspend fun selectOnce(
 
 /** How long a release round waits for its selection. */
 private val RELEASE_SELECTION_TIMEOUT: Duration = 5.seconds
+
+/**
+ * Waits until [selector] selected [waker] for WRITE, or fails with the selector's end; the caller bounds it. A wait without an
+ * answer is asked for again every [SELECTION_ASKED_AGAIN]: ktor-network 3.6.3's `ActorSelectorManager` can leave one
+ * unanswered for good when it closes at that moment. Its queue takes a slot first and fills it after
+ * (`LockFreeMPSCQueueCore.addLast`), and its loop, which fails what is still queued as it ends, takes a slot not yet
+ * filled for the end of the queue. A server's hard stop closes the selector just as its listener is released, so such a
+ * wait held the server's end for the whole bound. A closed selector refuses the next wait at once.
+ */
+private suspend fun selectWaker(
+    selector: SelectorManager,
+    waker: WakerSelectable,
+) {
+    do {
+        val selected = askForSelection(selector, waker)
+    } while (!selected)
+}
+
+/** One wait of [selectWaker]; false when it had no answer in time, its place among [waker]'s waits then free for the next. */
+private suspend fun askForSelection(
+    selector: SelectorManager,
+    waker: WakerSelectable,
+): Boolean {
+    val selected = withTimeoutOrNull(SELECTION_ASKED_AGAIN) { selector.select(waker, SelectInterest.WRITE) } != null
+    if (!selected) waker.suspensions.removeSuspension(SelectInterest.WRITE)
+    return selected
+}
+
+/** How long one wait for a waker's selection goes without an answer before it is asked for again ([selectWaker]). */
+private val SELECTION_ASKED_AGAIN: Duration = 100.milliseconds
 
 /** The channel [releaseClosedChannels] waits on, as ktor's selector wants a [Selectable]. */
 private class WakerSelectable(

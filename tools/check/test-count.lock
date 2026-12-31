@@ -4975,6 +4975,8 @@ kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJ
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJvmTest.negative_aFailureThatIsNotTheConnectionsIsThrownAndLeavesNoChannelOpen
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ListenerAcceptJvmTest.negative_aWaitingAcceptPassesOverAConnectionThatCannotBeSetUp
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.LocalhostResolutionJvmTest.negative_localhostHasNoIpv6AnswerOnAnIpv4OnlyJdk
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.NioListenerReleaseTest.negative_aSelectionTheClosingSelectorNeverAnswersIsAskedForAgain
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.NioListenerReleaseTest.negative_theClosingSelectorsCancellationDoesNotEndTheWaitForTheRelease
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.NioListenerReleaseTest.negative_theWaitDoesNotEndBeforeTheSelectionThatReleasesTheListener
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancellationTest.negative_aCancelledTcpReadLoopFailsTheReadSide
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.ReadLoopCancellationTest.negative_aCancelledTlsRelayFailsTheReadSide
@@ -4997,6 +4999,7 @@ kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedT
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedTest.negative_anAcceptWaitingWhenTheSelectorClosesFailsWithAnIOException
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedTest.negative_anAcceptWhoseOwnJobIsCancelledStaysACancellation
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedTest.negative_theProbeFindsAClosedEngineSelectorClosed
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedTest.negative_theProbeFindsASelectorClosedThatLostItsFirstWait
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedTest.negative_theWaitersOwnCancellationWinsOverEveryWayTheSelectorEndsAWait
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.SelectorClosedTest.theProbeFindsALiveEngineSelectorOpen
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.TcpWriterTest.closeAfterTheWriterFinishedReleasesTheSocket
@@ -6382,6 +6385,7 @@ kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.trustedGatewaySample
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.webSocketDeflateSample
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.GuideSamplesTest.webTransportSample
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.HardStopReleaseJvmTest.negative_aSelectionLostInTheStopDoesNotHoldTheServersEnd
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.IdentityWatcherStopJvmTest.stopCompletesWhileAWatcherReadIsBlocked
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.KeyFileSecretsJvmTest.negative_heapDumpNoKeyFromPemKeyFile
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.KtorArtifactsTest.buildKtorPasses

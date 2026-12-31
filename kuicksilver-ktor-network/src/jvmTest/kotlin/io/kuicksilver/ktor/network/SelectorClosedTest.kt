@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.coroutineScope
@@ -282,6 +283,24 @@ class SelectorClosedTest {
             } finally {
                 job.cancel()
             }
+        }
+
+    /** The closing selector never answered the probe's wait: the probe asks again and hears that it is closed. */
+    @Test fun negative_theProbeFindsASelectorClosedThatLostItsFirstWait(): Unit =
+        runBlocking {
+            val closed = FakeSelector(dead = true) { ClosedSelectorException() }
+            var asked = 0
+            val selector =
+                object : SelectorManager by closed {
+                    override suspend fun select(
+                        selectable: Selectable,
+                        interest: SelectInterest,
+                    ) {
+                        if (++asked == 1) awaitCancellation()
+                        closed.select(selectable, interest)
+                    }
+                }
+            assertTrue(selectorIsClosed(selector), "a closed selector taken for an open one")
         }
 
     @Test fun anIllegalArgumentFromAWaitIsNotTakenForAClosedSelector() {
