@@ -23,9 +23,10 @@ import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.virtualTest
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -294,17 +295,17 @@ class PriorityTest {
         }
 
     @Test fun clientUpdatePriorityReachesServer() =
-        h3Test {
+        virtualTest {
             H3Pair.open().useScoped { p ->
-                var served: Http3ServerRequest? = null
+                val served = CompletableDeferred<Http3ServerRequest>()
                 launch {
                     val r = p.server.acceptRequest()
-                    served = r
+                    served.complete(r)
                     r.respond(200).output.writeFully(ByteArray(10))
                 }
                 val resp = p.client.request(get())
                 resp.updatePriority(StreamPriority(2, true))
-                withTimeout(5.seconds) { while (served?.priority?.value != StreamPriority(2, true)) delay(10) }
+                withTimeout(PROMPT) { served.await().priority.first { it == StreamPriority(2, true) } }
                 resp.cancel()
             }
         }

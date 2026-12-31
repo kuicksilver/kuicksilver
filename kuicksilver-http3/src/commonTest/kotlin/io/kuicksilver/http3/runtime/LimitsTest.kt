@@ -20,6 +20,7 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
@@ -233,7 +234,7 @@ class LimitsTest {
 
     /** The response a raw client gets on [streamId]: status and the STOP_SENDING code if one came. */
     @Test fun negative_h3DecodedFieldSectionTooLarge() =
-        h3Test {
+        virtualTest {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s)
@@ -254,20 +255,7 @@ class LimitsTest {
                         ),
                     )
                 assertEquals(":status" to "431", (fields as io.kuicksilver.http3.qpack.DecodeResult.Decoded).fields.first())
-                val stopped =
-                    runCatching {
-                        repeat(200) {
-                            st.output.writeFully(ByteArray(1000))
-                            st.output.flush()
-                            kotlinx.coroutines.delay(5)
-                        }
-                    }.exceptionOrNull()
-                assertEquals(
-                    Http3ErrorCode.EXCESSIVE_LOAD,
-                    generateSequence(stopped) {
-                        it.cause
-                    }.filterIsInstance<QuicException.StreamError.Stopped>().first().code,
-                )
+                assertEquals(Http3ErrorCode.EXCESSIVE_LOAD, awaitOutputStopped(st))
                 assertTrue(!server.closed.isCompleted)
             }
         }

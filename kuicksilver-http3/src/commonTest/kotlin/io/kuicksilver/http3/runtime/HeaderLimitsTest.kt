@@ -540,7 +540,7 @@ class HeaderLimitsTest {
      * 12.5 MiB for one connection.
      */
     @Test fun negative_unfinishedRequestHeadsHoldNoMoreThanTheBudget() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s)
@@ -561,7 +561,7 @@ class HeaderLimitsTest {
                     }
                 val budget = server.session.headerBudget
                 // the heads that wait keep the connection's window full, so the client cannot even start the last streams
-                awaitCondition("the budget to fill and other heads to wait", 15.seconds) {
+                awaitCondition("the budget to fill and other heads to wait", 1.seconds) {
                     withContext(server.session.dispatcher) {
                         // four granted, each holding all it got but its QPACK prefix byte (read before the reservation)
                         budget.waiting > 0 && server.session.bufferedHeaderBytes == 4 * (131_000L - 1)
@@ -584,14 +584,14 @@ class HeaderLimitsTest {
                 // others' may have ended: an empty pendingHeaders before then said nothing about it, and the head showed up
                 // pending afterwards. Each reader ends its own direction too (RFC 9114 section 4.1.1), so a reset from the
                 // server on every stream is every reader done
-                withTimeout(3.seconds) {
+                withTimeout(1.seconds) {
                     for (st in opened) {
                         val end = runCatching { st.input.readAllBytes() }.exceptionOrNull()
                         val reset = generateSequence(end) { it.cause }.filterIsInstance<QuicException.StreamError.Reset>().firstOrNull()
                         assertEquals(Initiator.Peer, reset?.initiator, "stream ${st.id} reset by the server, not $end")
                     }
                 }
-                awaitCondition("the readers to end at the resets", 3.seconds) {
+                awaitCondition("the readers to end at the resets", PROMPT) {
                     withContext(server.session.dispatcher) { server.session.pendingHeaders.isEmpty() }
                 }
                 assertEquals(0, withContext(server.session.dispatcher) { server.session.headDeadlinesPassedForTest })
@@ -751,7 +751,7 @@ class HeaderLimitsTest {
      * (4 frames), the rest stays unread in the streams' windows, and losing the connection releases everything.
      */
     @Test fun negative_unfinishedResponseHeadsHoldNoMoreThanTheBudget() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val client = Http3Connection.client(c)
@@ -769,7 +769,7 @@ class HeaderLimitsTest {
                         }
                     }
                 val budget = client.session.headerBudget
-                awaitCondition("the client's budget to fill", 15.seconds) {
+                awaitCondition("the client's budget to fill", 1.seconds) {
                     withContext(client.session.dispatcher) {
                         budget.waiting > 0 && client.session.bufferedHeaderBytes == 4 * (131_000L - 1)
                     }
@@ -778,7 +778,7 @@ class HeaderLimitsTest {
                 writers.cancel()
                 s.close()
                 // every request fails with the connection's end, at once: the ones waiting in line too, not at their deadline
-                withTimeout(3.seconds) {
+                withTimeout(1.seconds) {
                     calls.forEach {
                         val e = it.await().exceptionOrNull()
                         assertTrue(e != null && (e !is Http3Exception.Protocol || e.h3Code != Http3ErrorCode.REQUEST_CANCELLED), "$e")

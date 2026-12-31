@@ -21,7 +21,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
 
-/** A request's `remoteAddress` is the client's address now, whatever path events the session saw. */
+/**
+ * A request's `remoteAddress` is the client's address now, whatever path events the session saw. On real
+ * time: a session on a connection wrapped as here runs on threads of its own, whatever clock the test has.
+ */
 class RemoteAddressTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 

@@ -14,6 +14,7 @@ import io.kuicksilver.http3.frame.FrameType
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
@@ -39,14 +40,16 @@ class SessionStartTest {
      * H3_GENERAL_PROTOCOL_ERROR once the critical streams could not be opened in time. It waited forever in `openUni`.
      */
     @Test fun negative_serverStartDoesNotWaitForUniStreamCredit() =
-        h3Test {
+        virtualTest {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect(clientQuic = quicConfig { expert { maxUniStreams = 2 } })
+                val began = elapsed
                 val server =
-                    withTimeout(10.seconds) {
+                    withTimeout(PROMPT) {
                         Http3Connection.start(s, Http3Role.Server, Http3Settings.Default, criticalStreamsDeadline = 100.milliseconds)
                     }
                 val local = assertIs<Http3Exception.Protocol>(server.closed.await())
+                assertEquals(100.milliseconds, elapsed - began, "the deadline of the critical streams")
                 assertEquals(Http3ErrorCode.GENERAL_PROTOCOL_ERROR, local.h3Code)
                 assertEquals(Http3ErrorCode.GENERAL_PROTOCOL_ERROR, peerSawClose(c))
             }
@@ -91,15 +94,17 @@ class SessionStartTest {
 
     /** The client side fails with the connection's error instead of hanging the caller of `connect`. */
     @Test fun negative_clientStartFailsWithoutUniStreamCredit() =
-        h3Test {
+        virtualTest {
             QuicPair.open(serverQuic = quicConfig { expert { maxUniStreams = 2 } }).use { q ->
                 val (c, s) = q.connect()
+                val began = elapsed
                 val e =
                     assertFailsWith<Http3Exception.Protocol> {
                         withTimeout(10.seconds) {
                             Http3Connection.start(c, Http3Role.Client, Http3Settings.Default, criticalStreamsDeadline = 100.milliseconds)
                         }
                     }
+                assertEquals(100.milliseconds, elapsed - began, "the deadline of the critical streams")
                 assertEquals(Http3ErrorCode.GENERAL_PROTOCOL_ERROR, e.h3Code)
                 assertEquals(Http3ErrorCode.GENERAL_PROTOCOL_ERROR, peerSawClose(s))
             }
