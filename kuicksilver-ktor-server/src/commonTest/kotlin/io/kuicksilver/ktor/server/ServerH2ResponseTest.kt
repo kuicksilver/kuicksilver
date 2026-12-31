@@ -507,7 +507,8 @@ private fun pattern(i: Int): Byte = (i % 251).toByte()
 
 /**
  * Serves a `respondBytes` of [size] bytes over [version] and reads it with the Kuicksilver client as it streams (nothing
- * kept), checking its length and every byte. Only the server's array is ever whole in memory.
+ * kept), checking its length and every byte. Only the server's array is ever whole in memory. The client's stream windows stay
+ * at 512 KiB: grown to their 6 MiB, as on a slow host, what waits for a reader that pauses needs 16 MiB more heap over HTTP/3.
  */
 @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class)
 internal suspend fun respondBytesOver(
@@ -522,10 +523,14 @@ internal suspend fun respondBytesOver(
         HttpClient(KuicksilverClient) {
             engine {
                 tls { trust = TrustConfig.AnchoredCa(listOf(Certificate(TestCerts.testCa))) }
-                http2 { enabled = version == HttpProtocolVersion.HTTP_2_0 }
+                http2 {
+                    enabled = version == HttpProtocolVersion.HTTP_2_0
+                    settings { maxStreamWindow = initialStreamWindow }
+                }
                 http3 {
                     enabled = version == HttpProtocolVersion.HTTP_3_0
                     if (enabled) discovery = Http3Discovery.H3Only
+                    quic { flowControl { maxStreamWindow = initialStreamWindow } }
                 }
             }
         }.use { c ->

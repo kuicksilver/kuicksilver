@@ -18,8 +18,8 @@ import kotlin.test.fail
  * heap (an Android 10 image ran the whole-array copy out of memory there; `ServerH2ResponseTest.largeBytesResponseGoesOutWhole`
  * runs on the device). The server's array takes 32 MiB and the engine as it is sends it a 16 KiB slice at a time; a
  * respondFromBytes that copies it whole (a `ByteReadChannel` over the array, as before 3cd5db6e5) needs a second 32 MiB.
- * With the flags below (measured on the JVM 21 host): the engine as it is needs more than 48 MiB of heap and passes from
- * 52 MiB, over HTTP/1.1 and HTTP/3 too; the whole-array copy fails up to 72 MiB. [HEAP] is 64 MiB, between the two.
+ * With the flags below (measured on the JVM 21 host): the engine as it is passes from 48 MiB of heap, however the reader
+ * pauses, and over HTTP/1.1 from 52 MiB; the whole-array copy fails up to 72 MiB. [HEAP] is 64 MiB, between the two.
  *
  * The forked JVM is the same on every host, whatever its ergonomics would pick: Parallel GC with an 8 MiB young
  * generation (the 32 MiB arrays live in the old generation, whose size is then the heap less 8 MiB), its GC overhead
@@ -102,7 +102,7 @@ class RespondBytesHeapJvmTest {
                 .defaultCharset()
 
     private companion object {
-        /** One copy of the 32 MiB content and the engine fit (from 52 MiB); a second copy does not (up to 72 MiB). */
+        /** One copy of the 32 MiB content and the engine fit (from 48 to 52 MiB); a second copy does not (up to 72 MiB). */
         const val HEAP = "64m"
 
         const val LIMIT_SECONDS = 120L
