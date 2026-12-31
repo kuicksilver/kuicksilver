@@ -9,7 +9,7 @@ name their own switches ([Without Ktor](#without-ktor)).
 - Words such as origin, alternative, route or race: the [glossary](glossary.md).
 - 0-RTT is experimental (`@ExperimentalKuicksilverApi`): the code on this page needs
   `@file:OptIn(ExperimentalKuicksilverApi::class)` ([stability](stability.md#stability-levels)). The design is in
-  [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/d1ab7368eec847b8f73dee3b79353fcfb0a04419/docs/adr/0015-0rtt-implementation.md).
+  [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965/docs/adr/0015-0rtt-implementation.md).
 - It exists only over HTTP/3 (QUIC). HTTP/2 and HTTP/1.1 over TCP never send or accept early data.
 
 ## What it buys and what it costs
@@ -159,7 +159,7 @@ sent to another instance gets no 0-RTT. With ticket keys shared between processe
 `tls { sessionTickets }` of the Ktor server engine or in a `TlsConfig` of the QUIC API), a replayed flight can be
 accepted once per process that runs at the time: a replayable request may then run once more on each. Keep that in mind
 before calling a request replayable on a multi-instance deployment ([Several servers behind one name](deployment.md#several-servers-behind-one-name))
-([threat model 3.8](https://github.com/kuicksilver/kuicksilver/blob/d1ab7368eec847b8f73dee3b79353fcfb0a04419/docs/spec/threat-model.md#38-0-rtt-and-replay)).
+([threat model 3.8](https://github.com/kuicksilver/kuicksilver/blob/1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965/docs/spec/threat-model.md#38-0-rtt-and-replay)).
 
 **After a start.** A server with explicit ticket keys refuses 0-RTT for the first 20 seconds after its first QUIC endpoint
 with 0-RTT started (RFC 9846 section 8.2), since a flight that the process before it accepted is not in its register.

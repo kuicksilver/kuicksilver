@@ -28,22 +28,22 @@
   {
    "host": "macOS arm64",
    "key": "alloc.bbr",
-   "value": 10872
+   "value": 6112
   },
   {
    "host": "macOS arm64",
    "key": "alloc.handshake",
-   "value": 102869
+   "value": 102920
   },
   {
    "host": "macOS arm64",
    "key": "idle.http3",
-   "value": 79720
+   "value": 79768
   },
   {
    "host": "macOS arm64",
    "key": "idle.core",
-   "value": 34136
+   "value": 34160
   }
  ],
  "benchmarks": {
@@ -341,10 +341,10 @@
    "variant": "client"
   },
   {
-   "failed": 44,
+   "failed": 43,
    "host": "Linux x64 (jvm)",
-   "passed": 473,
-   "recorded": 44,
+   "passed": 474,
+   "recorded": 43,
    "skipped": 0,
    "status": "pass",
    "suite": "Autobahn",
@@ -352,10 +352,10 @@
    "variant": "server"
   },
   {
-   "failed": 82,
+   "failed": 78,
    "host": "Linux x64 (jvm)",
-   "passed": 435,
-   "recorded": 82,
+   "passed": 439,
+   "recorded": 78,
    "skipped": 0,
    "status": "pass",
    "suite": "Autobahn",
@@ -367,20 +367,20 @@
  "fuzz": {
   "campaign": {
    "conclusion": "success",
-   "date": "2026-12-29T16:57:44Z",
-   "run_id": 52569310043,
-   "sha": "6124e64bb248c89f64e33c57c8b58d26a301bedd",
+   "date": "2026-12-31T06:31:58Z",
+   "run_id": 52916463265,
+   "sha": "918da4e6ba55e92403ca5877b604d50af4ba33a3",
    "targets": {
     "quic.connectionNull": {
-     "corpus": 2044,
-     "cov": 101286,
-     "execs": 311709,
+     "corpus": 2068,
+     "cov": 100604,
+     "execs": 239194,
      "finding": false,
-     "seconds": 16243,
+     "seconds": 16229,
      "slices": 14
     }
    },
-   "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/52569310043"
+   "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/52916463265"
   },
   "corpus": {
    "client.svcb": {
@@ -846,61 +846,61 @@
      "failed": 0,
      "host": "Linux arm64",
      "modules": 11,
-     "passed": 11204,
+     "passed": 11231,
      "problems": [],
      "skipped": 64,
      "status": "pass",
-     "tests": 11268
+     "tests": 11295
     },
     {
      "failed": 0,
      "host": "Linux x64",
      "modules": 11,
-     "passed": 11204,
+     "passed": 11231,
      "problems": [],
      "skipped": 64,
      "status": "pass",
-     "tests": 11268
+     "tests": 11295
     },
     {
      "failed": 0,
      "host": "Linux x64 (JDK 17)",
      "modules": 11,
-     "passed": 11204,
+     "passed": 11231,
      "problems": [],
      "skipped": 64,
      "status": "pass",
-     "tests": 11268
+     "tests": 11295
     },
     {
      "failed": 0,
      "host": "Linux x64 (JDK 25)",
      "modules": 11,
-     "passed": 11204,
+     "passed": 11231,
      "problems": [],
      "skipped": 64,
      "status": "pass",
-     "tests": 11268
+     "tests": 11295
     },
     {
      "failed": 0,
      "host": "Windows Server 2025, JVM",
      "modules": 8,
-     "passed": 10995,
+     "passed": 11020,
      "problems": [],
      "skipped": 85,
      "status": "pass",
-     "tests": 11080
+     "tests": 11105
     },
     {
      "failed": 0,
      "host": "macOS arm64",
      "modules": 12,
-     "passed": 11451,
+     "passed": 11478,
      "problems": [],
      "skipped": 64,
      "status": "pass",
-     "tests": 11515
+     "tests": 11542
     }
    ],
    "status": "pass",
@@ -913,21 +913,21 @@
      "failed": 0,
      "host": "Android API 24 (x86_64 emulator)",
      "modules": 10,
-     "passed": 9199,
+     "passed": 9222,
      "problems": [],
      "skipped": 17,
      "status": "pass",
-     "tests": 9216
+     "tests": 9239
     },
     {
      "failed": 0,
      "host": "Android API 35 (x86_64 emulator)",
      "modules": 10,
-     "passed": 9199,
+     "passed": 9222,
      "problems": [],
      "skipped": 17,
      "status": "pass",
-     "tests": 9216
+     "tests": 9239
     }
    ],
    "status": "pass",
@@ -952,11 +952,11 @@
      "failed": 0,
      "host": "macOS arm64 (Xcode 27)",
      "modules": 10,
-     "passed": 10306,
+     "passed": 10326,
      "problems": [],
      "skipped": 5,
      "status": "pass",
-     "tests": 10311
+     "tests": 10331
     }
    ],
    "status": "pass",
@@ -969,11 +969,11 @@
      "failed": 0,
      "host": "macOS arm64 (Xcode 27)",
      "modules": 10,
-     "passed": 10306,
+     "passed": 10331,
      "problems": [],
      "skipped": 5,
      "status": "pass",
-     "tests": 10311
+     "tests": 10336
     }
    ],
    "status": "pass",
@@ -986,11 +986,11 @@
      "failed": 0,
      "host": "Linux x64 (manylinux2014 container)",
      "modules": 10,
-     "passed": 10173,
+     "passed": 10198,
      "problems": [],
      "skipped": 5,
      "status": "pass",
-     "tests": 10178
+     "tests": 10203
     }
    ],
    "status": "pass",
@@ -1003,11 +1003,11 @@
      "failed": 0,
      "host": "Linux arm64 (Ubuntu 24.04 container)",
      "modules": 10,
-     "passed": 10173,
+     "passed": 10198,
      "problems": [],
      "skipped": 5,
      "status": "pass",
-     "tests": 10178
+     "tests": 10203
     }
    ],
    "status": "pass",
@@ -1020,11 +1020,11 @@
      "failed": 0,
      "host": "Windows Server 2025",
      "modules": 10,
-     "passed": 10193,
+     "passed": 10218,
      "problems": [],
      "skipped": 5,
      "status": "pass",
-     "tests": 10198
+     "tests": 10223
     }
    ],
    "status": "pass",
@@ -1200,7 +1200,7 @@
   "sha": "6124e64bb248c89f64e33c57c8b58d26a301bedd",
   "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/52747531660"
  },
- "ref": "d1ab7368eec847b8f73dee3b79353fcfb0a04419",
+ "ref": "1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965",
  "rfc": {
   "open": [
    {
@@ -1340,10 +1340,10 @@
   }
  },
  "run": {
-  "date": "2026-12-31T06:38:15Z",
+  "date": "2026-12-31T11:19:18Z",
   "event": "push",
-  "id": 52917245893,
-  "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/52917245893"
+  "id": 52955177163,
+  "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/52955177163"
  },
  "runner": [
   {
@@ -7001,7 +7001,7 @@
   "url": "https://github.com/kuicksilver/kuicksilver/actions/runs/50784102095"
  },
  "schema": 3,
- "sha": "d1ab7368eec847b8f73dee3b79353fcfb0a04419",
+ "sha": "1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965",
  "sizes": [
   {
    "bytes": 4447750,
@@ -7028,19 +7028,19 @@
    "target": "x86_64"
   },
   {
-   "bytes": 14865464,
+   "bytes": 14886712,
    "kind": "framework",
    "name": "Kuicksilver.framework",
    "target": "ios-arm64-simulator"
   },
   {
-   "bytes": 14864864,
+   "bytes": 14885944,
    "kind": "framework",
    "name": "Kuicksilver.framework",
    "target": "ios-arm64"
   },
   {
-   "bytes": 10754944,
+   "bytes": 10770235,
    "kind": "zip",
    "name": "Kuicksilver.xcframework.zip",
    "target": ""
@@ -7064,19 +7064,19 @@
    "target": "macosArm64"
   },
   {
-   "bytes": 2555592,
+   "bytes": 2596268,
    "kind": "klib",
    "name": "kuicksilver-http3",
    "target": "iosArm64"
   },
   {
-   "bytes": 2555602,
+   "bytes": 2596278,
    "kind": "klib",
    "name": "kuicksilver-http3",
    "target": "iosSimulatorArm64"
   },
   {
-   "bytes": 2555594,
+   "bytes": 2596270,
    "kind": "klib",
    "name": "kuicksilver-http3",
    "target": "macosArm64"
@@ -7100,19 +7100,19 @@
    "target": "macosArm64"
   },
   {
-   "bytes": 1025462,
+   "bytes": 1026077,
    "kind": "klib",
    "name": "kuicksilver-ktor-network",
    "target": "iosArm64"
   },
   {
-   "bytes": 1025472,
+   "bytes": 1026087,
    "kind": "klib",
    "name": "kuicksilver-ktor-network",
    "target": "iosSimulatorArm64"
   },
   {
-   "bytes": 1025464,
+   "bytes": 1026079,
    "kind": "klib",
    "name": "kuicksilver-ktor-network",
    "target": "macosArm64"
@@ -7154,19 +7154,19 @@
    "target": "macosArm64"
   },
   {
-   "bytes": 6232864,
+   "bytes": 6236932,
    "kind": "klib",
    "name": "kuicksilver-quic",
    "target": "iosArm64"
   },
   {
-   "bytes": 6232874,
+   "bytes": 6236942,
    "kind": "klib",
    "name": "kuicksilver-quic",
    "target": "iosSimulatorArm64"
   },
   {
-   "bytes": 6232866,
+   "bytes": 6236934,
    "kind": "klib",
    "name": "kuicksilver-quic",
    "target": "macosArm64"
@@ -7190,19 +7190,19 @@
    "target": "macosArm64"
   },
   {
-   "bytes": 1314453,
+   "bytes": 1318229,
    "kind": "klib",
    "name": "kuicksilver-tls",
    "target": "iosArm64"
   },
   {
-   "bytes": 1314463,
+   "bytes": 1318239,
    "kind": "klib",
    "name": "kuicksilver-tls",
    "target": "iosSimulatorArm64"
   },
   {
-   "bytes": 1314455,
+   "bytes": 1318231,
    "kind": "klib",
    "name": "kuicksilver-tls",
    "target": "macosArm64"
@@ -7256,7 +7256,7 @@
    "target": "windows_x86_64"
   },
   {
-   "bytes": 8558122,
+   "bytes": 8558121,
    "kind": "jar",
    "name": "kuicksilver-native-jvm-0.3.0-SNAPSHOT.jar",
    "target": ""
@@ -7280,19 +7280,19 @@
    "target": "mingwX64"
   },
   {
-   "bytes": 2555560,
+   "bytes": 2596236,
    "kind": "klib",
    "name": "kuicksilver-http3",
    "target": "linuxArm64"
   },
   {
-   "bytes": 2555558,
+   "bytes": 2596234,
    "kind": "klib",
    "name": "kuicksilver-http3",
    "target": "linuxX64"
   },
   {
-   "bytes": 2555516,
+   "bytes": 2596192,
    "kind": "klib",
    "name": "kuicksilver-http3",
    "target": "mingwX64"
@@ -7316,19 +7316,19 @@
    "target": "mingwX64"
   },
   {
-   "bytes": 1023627,
+   "bytes": 1024242,
    "kind": "klib",
    "name": "kuicksilver-ktor-network",
    "target": "linuxArm64"
   },
   {
-   "bytes": 1023625,
+   "bytes": 1024240,
    "kind": "klib",
    "name": "kuicksilver-ktor-network",
    "target": "linuxX64"
   },
   {
-   "bytes": 1022408,
+   "bytes": 1023023,
    "kind": "klib",
    "name": "kuicksilver-ktor-network",
    "target": "mingwX64"
@@ -7370,19 +7370,19 @@
    "target": "mingwX64"
   },
   {
-   "bytes": 6177549,
+   "bytes": 6181617,
    "kind": "klib",
    "name": "kuicksilver-quic",
    "target": "linuxArm64"
   },
   {
-   "bytes": 6177547,
+   "bytes": 6181615,
    "kind": "klib",
    "name": "kuicksilver-quic",
    "target": "linuxX64"
   },
   {
-   "bytes": 6177504,
+   "bytes": 6181572,
    "kind": "klib",
    "name": "kuicksilver-quic",
    "target": "mingwX64"
@@ -7412,19 +7412,19 @@
    "target": "mingwX64"
   },
   {
-   "bytes": 1284185,
+   "bytes": 1287961,
    "kind": "klib",
    "name": "kuicksilver-tls",
    "target": "linuxArm64"
   },
   {
-   "bytes": 1284178,
+   "bytes": 1287954,
    "kind": "klib",
    "name": "kuicksilver-tls",
    "target": "linuxX64"
   },
   {
-   "bytes": 1315981,
+   "bytes": 1319757,
    "kind": "klib",
    "name": "kuicksilver-tls",
    "target": "mingwX64"
@@ -7449,8 +7449,8 @@
   }
  ],
  "snapshot": {
-  "date": "2026-12-31T03:15:19Z",
-  "sha": "d1ab7368eec847b8f73dee3b79353fcfb0a04419"
+  "date": "2026-12-31T09:04:22Z",
+  "sha": "1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965"
  },
  "unmapped": [
   {

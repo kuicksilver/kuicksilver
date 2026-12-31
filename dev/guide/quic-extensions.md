@@ -76,7 +76,8 @@ then. `trySendDatagram` never enters the loop and allocates only the copy plus a
 `maxDatagramSize` (a `StateFlow`, following the path MTU) gives `TooLarge` / `DatagramTooLarge`; without datagram support
 on either side you get `Unsupported` / `DatagramUnsupported`. `datagrams` reads the core's 128-entry queue directly, so
 what nobody collected in time is dropped there and counted in `stats.datagramsDropped` (beside the UDP datagrams the
-connection discarded unprocessed). Datagrams go ahead of stream data; *experimental*: `sendDatagram(data, policy,
+connection discarded unprocessed). HTTP/3 reads that queue at once and keeps a queue of the same length for each stream, whose
+drops count there too. Datagrams go ahead of stream data; *experimental*: `sendDatagram(data, policy,
 priority)` and `trySendDatagram(data, policy, priority)` schedule one by RFC 9218 urgency instead, so it does not go
 ahead of strictly more urgent streams' data (the sans-IO hook is `DatagramSender.nextUrgency`). The urgency is strict
 both ways: more urgent bulk streams hold such datagrams back, and the datagrams go ahead of streams of the same or a

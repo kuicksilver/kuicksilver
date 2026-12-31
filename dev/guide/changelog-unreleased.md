@@ -295,6 +295,13 @@ Part of [Changelog](changelog.md).
 - HTTP/3 and WebTransport: datagrams that were still queued when a stream was reset or ended were sent after its RESET_STREAM or
   FIN, which RFC 9297 section 2.1 forbids. A stream's FIN now leaves behind them, after at most 2 s; a reset, or a session's `close`, drops them, and
   `stats.datagramsDroppedSend` counts them.
+- HTTP/3, WebTransport and CONNECT-UDP: each stream, session or tunnel keeps as many received datagrams for a reader that is late as
+  `quicConfig { datagrams { receiveQueue } }` says, 128 by default. It kept 32 (a tunnel 64) whatever the setting was, so of a
+  burst of 200 a session that was slow to start lost most. All streams of a connection together keep at most four times that
+  besides the newest datagram of each; the oldest one of the stream that holds the most goes first.
+- HTTP/3 and WebTransport: `stats.datagramsDropped` also counts, once each, the received datagrams that HTTP/3 drops for want of room, or
+  since their stream had ended, is unknown or did not come in time. Before, only the connection's own queue counted. Not counted are datagrams
+  nobody read, those still waiting when the connection ends, and those that end a stream or the connection with an error.
 - QUIC guide and KDoc: `trySendDatagram` on a closed connection answers `Closed`; the text still said that it throws.
 - Ktor server, HTTP/2: a client that resets its request ends the call as cancelled whatever the handler does at that moment. A
   handler that sent or read right then could get `Http2Exception.StreamReset` while its call was still active; the engine then tried
@@ -326,7 +333,8 @@ Part of [Changelog](changelog.md).
   from bytes did.
 - Android 7.0 and 7.1, a debug build: a GC abort ("Tried to mark 0xebadde09") under the read loop of an HTTP/2 connection. It
   is a fault of that Android version's runtime, seen once in the device tests; its likely cause, calls in that loop, is
-  out of it. By the audit in `docs/spec/art7-deopt-loops.md` a release build has no such place there.
+  out of it. By the audit in `docs/spec/art7-deopt-loops.md` a release build has no such place there. The same abort, seen
+  once under the write loop of a TCP socket: that loop and the one that relays a TLS socket's input make no such calls now.
 - QUIC: a stream that the peer opens in the datagram that ends the connection is accepted, and its bytes are read, like a stream of
   the datagram before: in the packet of the CONNECTION_CLOSE, in one that ends in an error, or in a packet handled together with
   such a one. Until now `acceptStream` failed with the connection's error, and an event loop of your own on `ConnectionCore` got

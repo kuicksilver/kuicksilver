@@ -263,7 +263,7 @@ connection with `H3_EXCESSIVE_LOAD`. `http3Settings { expert { glitchProtection 
 
 A connection whose QUIC configuration has a qlog sink ([QUIC: qlog](quic-operations.md#qlog)) gets its HTTP/3 events in the same
 trace as the transport's, in the schema of that trace: qlog 0.3 with the events of draft-ietf-quic-qlog-h3-events-04
-([ADR-0021](https://github.com/kuicksilver/kuicksilver/blob/d1ab7368eec847b8f73dee3b79353fcfb0a04419/docs/adr/0021-qlog-http3-events.md)). Every frame sent and read is there as `http:frame_created` or
+([ADR-0021](https://github.com/kuicksilver/kuicksilver/blob/1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965/docs/adr/0021-qlog-http3-events.md)). Every frame sent and read is there as `http:frame_created` or
 `http:frame_parsed` with its stream, its length and its contents (the fields of a HEADERS frame, the settings of a
 SETTINGS frame, the identifier of a GOAWAY); unidirectional streams as `http:stream_type_set`; SETTINGS also as
 `http:parameters_set` and, for a 0-RTT client, the remembered ones as `http:parameters_restored`; the QPACK dynamic
@@ -344,7 +344,14 @@ stream.datagrams.collect { println(it.size) }
 datagrams on. A peer that announces it without QUIC datagram support keeps its connection (RFC 9297 section 2.1.1 makes
 only a value other than 0 or 1 an error), but no datagram is sent to it: `trySendDatagram` answers `Unsupported`.
 Datagrams for streams nobody registered are dropped silently; a datagram whose quarter stream ID cannot be parsed
-closes the connection with `H3_DATAGRAM_ERROR`. Each stream keeps the newest 32 datagrams nobody has collected.
+closes the connection with `H3_DATAGRAM_ERROR`. Each stream keeps the newest 128 datagrams nobody has collected, at most 1 MiB
+of them (`quicConfig { datagrams { receiveQueue } }` sets the number, and above 512 it raises the bytes with it, 2 KiB each),
+whether a `Http3Stream`, a `CapsuleStream`, a WebTransport session or a
+CONNECT-UDP tunnel reads them; all streams of the connection together keep at most four times that besides the newest
+datagram of each, and beyond it the stream that holds the most gives up its oldest. `stats.datagramsDropped` of the QUIC connection
+counts each datagram dropped so, and each that came for a stream that had ended or is unknown; what nobody read before the
+stream or the connection ended is not in it, nor what a tunnel drops for its Context ID (`UdpTunnel.droppedDatagrams`). If it grows, start the reader before the peer sends, read
+without doing the work in between, or raise `receiveQueue`.
 
 ### Capsules (experimental)
 
@@ -516,7 +523,7 @@ name a draft), and after 0-RTT a client takes a draft-17 server's
 WebTransport settings as the new connection sends them, while it holds a draft-16 or draft-14 server to those it kept
 (their section 3.2).
 Interop note: Safari 27.2 speaks draft-14 and sends `reset_stream_at`, which draft-14 needs
-([interop](https://github.com/kuicksilver/kuicksilver/blob/d1ab7368eec847b8f73dee3b79353fcfb0a04419/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)). The client waits
+([interop](https://github.com/kuicksilver/kuicksilver/blob/1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)). The client waits
 ten seconds for the server's SETTINGS and ten more for the answer to its CONNECT (`WebTransportException.Timeout`). Check the `origin` field before accepting a browser's session. The client offers application
 protocols in `WT-Available-Protocols` and the server picks one of `availableProtocols`; a choice the client did not
 offer fails `webTransport` with `WebTransportException.Alpn` (a `WT-Protocol` that is not a valid Structured Field
@@ -620,7 +627,7 @@ println(session.protocol)                          // "chat-v1" when the server 
 
 A session opens and accepts streams (`openBidi`, `openUni`, `acceptBidi`, `acceptUni`) whose `input` and `output`
 are plain byte channels, and sends and receives datagrams (`trySendDatagram`, `sendDatagram`, `receiveDatagram`, the
-newest 32 kept), which may be lost like any QUIC datagram; `sendDatagram` waits for room where `trySendDatagram` drops
+newest 128 kept, `datagrams { receiveQueue }`), which may be lost like any QUIC datagram; `sendDatagram` waits for room where `trySendDatagram` drops
 the oldest waiting one. Application error codes are 0..2^32-1, for streams
 (`reset`, `stopSending`, reported as `WebTransportException.StreamReset` and `StreamStopped`) and for the session;
 on the wire they travel mapped into the HTTP/3 code space (section 4.4). Browser sessions currently negotiate draft-02
