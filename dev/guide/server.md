@@ -206,8 +206,9 @@ the descriptors in use can briefly exceed the limit).
 Every TLS connector also serves HTTP/3 on UDP on the same port number; the two sockets are bound as a pair, so with
 `port = 0` both share the resolved port (`resolvedConnectors()` lists the TCP connectors). The OS
 picks the TCP port first, so its UDP twin may be taken: the pair is then bound again on a new port, up to 16 times,
-every other time with the UDP port picked first and TCP taking the same number, after which the connector serves
-HTTP/1.1 alone with a warning. A fixed port whose UDP side is taken fails the start. HTTP/1.1
+taking turns: the OS picks the TCP port, the OS picks the UDP port and TCP takes the same number, the server picks a random
+number from 49152 to 65535 for both. After that the connector serves HTTP/1.1 and HTTP/2 alone with a warning that names the
+refused numbers and why. A fixed port whose UDP side is taken fails the start. HTTP/1.1
 responses then carry `Alt-Svc: h3=":<port>"; ma=86400` so clients can switch (RFC 7838) — unless the application set
 its own `Alt-Svc`, or the response is a 421; HTTP/2 responses carry it too, with an ALTSVC frame besides (see
 [HTTP/2 on the server](#http2-on-the-server)); `http3 { altSvc = false }` turns both off. At the start the engine logs
@@ -307,14 +308,15 @@ connection (TLS included), else GOAWAY and close; each field block must arrive w
 ENHANCE_YOUR_CALM); a request body that sends no byte for `tcp { idleTimeout }` fails the handler's read and is
 answered 408 when nothing else answered; a connection without requests for that long gets GOAWAY and closes; a
 response that gets no window from the client for the longer of that and 5 minutes resets its stream. Request content is
-credited to the client only as the handler reads it. A client's RST_STREAM cancels the handler of that request; a
+credited to the client only as the handler reads it. A client's RST_STREAM cancels the handler of that request,
+unless its whole response went to the transport ([a client that goes away](#a-client-that-goes-away)); a
 request still arriving when its handler is done with a complete response is stopped with RST_STREAM NO_ERROR (RFC 9113
 section 8.1). `eventListener` reports these connections and calls with `HTTP_2_0`.
 
 Flood defences (threat model, section 3.23): each connection is held to the core's limits (`http2 { settings {
 floodLimits { } } }`: the reset budget `resets` against Rapid Reset, the glitch budget `glitches` against MadeYouReset and PING, SETTINGS or PRIORITY floods, 8 CONTINUATION
 frames per field block, 10 000 queued control frames), and a broken limit ends it with GOAWAY ENHANCE_YOUR_CALM. A
-stream the client reset cancels its handler and counts toward SETTINGS_MAX_CONCURRENT_STREAMS until the handler
+stream the client reset cancels its handler (until its whole response went out) and counts toward SETTINGS_MAX_CONCURRENT_STREAMS until the handler
 returns, so no more handlers run at once than that limit. A connection that is over gets what it still has to write
 sent for as long as the client takes it; after the send-stall deadline without progress its socket is aborted (3
 seconds when it ended in an error, such as a broken flood limit: only its GOAWAY is left to deliver). These
@@ -335,7 +337,7 @@ configuration. HTTP/2 is on by default since 0.3.0; its tuning API is experiment
 
 ## h2c on the server
 
-HTTP/2 over cleartext TCP with prior knowledge (h2c, RFC 9113 section 3.3; experimental, off by default; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/adr/0018-h2c-and-coalescing-in-030.md))
+HTTP/2 over cleartext TCP with prior knowledge (h2c, RFC 9113 section 3.3; experimental, off by default; [ADR-0018](https://github.com/kuicksilver/kuicksilver/blob/d1ab7368eec847b8f73dee3b79353fcfb0a04419/docs/adr/0018-h2c-and-coalescing-in-030.md))
 is for a server behind a TLS-terminating proxy or load balancer, inside a service mesh whose sidecar does the TLS, and
 for gRPC between services: the hop from the proxy to the server keeps HTTP/2's multiplexing instead of falling back to
 HTTP/1.1. It is turned on per plain connector:
@@ -387,7 +389,7 @@ SM
 **Cleartext.** Nothing authenticates the client or protects the bytes (CWE-319): serve h2c only behind a trusted network
 or proxy (a loopback hop, a private network, a sidecar that does mTLS), never on a port the internet reaches. When the
 front is an HTTP/1.1 proxy that turns requests into h2c, the server's HTTP/2 message checks (connection-specific fields,
-`content-length` against the content) reject what would smuggle a second request ([threat model 3.23.1](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/spec/threat-model.md#3-23-1-h2c)).
+`content-length` against the content) reject what would smuggle a second request ([threat model 3.23.1](https://github.com/kuicksilver/kuicksilver/blob/d1ab7368eec847b8f73dee3b79353fcfb0a04419/docs/spec/threat-model.md#3-23-1-h2c)).
 
 ## Turning HTTP/3 off on the server
 

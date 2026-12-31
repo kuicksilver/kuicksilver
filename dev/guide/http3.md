@@ -263,7 +263,7 @@ connection with `H3_EXCESSIVE_LOAD`. `http3Settings { expert { glitchProtection 
 
 A connection whose QUIC configuration has a qlog sink ([QUIC: qlog](quic-operations.md#qlog)) gets its HTTP/3 events in the same
 trace as the transport's, in the schema of that trace: qlog 0.3 with the events of draft-ietf-quic-qlog-h3-events-04
-([ADR-0021](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/adr/0021-qlog-http3-events.md)). Every frame sent and read is there as `http:frame_created` or
+([ADR-0021](https://github.com/kuicksilver/kuicksilver/blob/d1ab7368eec847b8f73dee3b79353fcfb0a04419/docs/adr/0021-qlog-http3-events.md)). Every frame sent and read is there as `http:frame_created` or
 `http:frame_parsed` with its stream, its length and its contents (the fields of a HEADERS frame, the settings of a
 SETTINGS frame, the identifier of a GOAWAY); unidirectional streams as `http:stream_type_set`; SETTINGS also as
 `http:parameters_set` and, for a 0-RTT client, the remembered ones as `http:parameters_restored`; the QPACK dynamic
@@ -317,6 +317,17 @@ follow the stream's state (RFC 9297 section 2.1): the `datagrams` flow ends when
 datagrams for the stream are dropped; once our send side is closed (`output` closed, or `reset`) `trySendDatagram`
 answers `Closed` and `sendDatagram` throws `IllegalStateException`.
 
+`trySendDatagram` never waits: when the queue of 32 is full it drops the oldest datagram sent this way
+(`stats.datagramsDroppedSend` of the QUIC connection counts it), which suits media, games and proxies, where a late datagram is worth
+less than the next one. `sendDatagram` waits for room and drops nothing on this side: a burst of any length leaves whole, at the
+pace of the congestion window. Its room is the stream's own, so another stream's burst does not hold it up. The FIN of
+a closed `output` (or `CapsuleStream`, or tunnel) leaves behind the datagrams accepted before it, and waits for them for at most 2 s;
+what waits longer, for instance behind more urgent streams, is dropped. A `reset`, or a session's `close`, drops those that wait
+at once (RFC 9297 section 2.1 allows none after it). Do not call it where
+nothing may wait, such as a loop that also reads. The wait ends when the connection or our send side ends, or on
+cancellation; the datagram was not sent then. With the idle timeout off a silent peer ends nothing: use `withTimeout`. The same holds for a WebTransport session and a CONNECT-UDP tunnel
+(`trySend`, `send`). Neither makes datagrams reliable: the network and a receiver that does not collect still lose them.
+
 ```kotlin
 val request = connection.acceptRequest()
 if (request.protocol == "echo") {
@@ -343,7 +354,7 @@ stream's `input`, `output` and `datagrams` belong to it. Only an Extended CONNEC
 speaks capsules: the Capsule Protocol "only applies to definitions of new HTTP upgrade tokens" (RFC 9297 section 3.2), so
 on a `websocket` stream or a classic CONNECT `useCapsuleProtocol` throws `IllegalStateException`. `capsules` delivers the capsule types listed in
 `CapsuleConfig.knownTypes` (64 KiB each at most by default) and skips every other type as its bytes arrive; `send`
-writes one capsule whole, never interleaved with another; `close()` writes what is queued and then sends FIN, while
+writes one capsule whole, never interleaved with another; `close()` writes what is queued, gives waiting datagrams up to 2 s and then sends FIN, while
 `capsules` keeps reading the peer's side.
 
 ```kotlin
@@ -505,7 +516,7 @@ name a draft), and after 0-RTT a client takes a draft-17 server's
 WebTransport settings as the new connection sends them, while it holds a draft-16 or draft-14 server to those it kept
 (their section 3.2).
 Interop note: Safari 27.2 speaks draft-14 and sends `reset_stream_at`, which draft-14 needs
-([interop](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)). The client waits
+([interop](https://github.com/kuicksilver/kuicksilver/blob/d1ab7368eec847b8f73dee3b79353fcfb0a04419/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)). The client waits
 ten seconds for the server's SETTINGS and ten more for the answer to its CONNECT (`WebTransportException.Timeout`). Check the `origin` field before accepting a browser's session. The client offers application
 protocols in `WT-Available-Protocols` and the server picks one of `availableProtocols`; a choice the client did not
 offer fails `webTransport` with `WebTransportException.Alpn` (a `WT-Protocol` that is not a valid Structured Field
@@ -609,7 +620,8 @@ println(session.protocol)                          // "chat-v1" when the server 
 
 A session opens and accepts streams (`openBidi`, `openUni`, `acceptBidi`, `acceptUni`) whose `input` and `output`
 are plain byte channels, and sends and receives datagrams (`trySendDatagram`, `sendDatagram`, `receiveDatagram`, the
-newest 32 kept), which may be lost like any QUIC datagram. Application error codes are 0..2^32-1, for streams
+newest 32 kept), which may be lost like any QUIC datagram; `sendDatagram` waits for room where `trySendDatagram` drops
+the oldest waiting one. Application error codes are 0..2^32-1, for streams
 (`reset`, `stopSending`, reported as `WebTransportException.StreamReset` and `StreamStopped`) and for the session;
 on the wire they travel mapped into the HTTP/3 code space (section 4.4). Browser sessions currently negotiate draft-02
 (Chrome and Firefox), whose stream codes are 0..255 (draft-02 section 4.3 limits them to 8 bits), so an application

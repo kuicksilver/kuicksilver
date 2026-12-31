@@ -124,7 +124,7 @@ them. The `kuicksilver-native` AAR carries these rules as `proguard.txt`, and R8
 copies the `proguard.txt` of every `io.kuicksilver` AAR into its own rules, verbatim. As of 0.3.0 they are the two
 blocks below (`kuicksilver-native`: the JNI names), the `ServiceLoader` rule further down (`kuicksilver-ktor-client`),
 and four blocks that keep helpers out of R8's inlining, so that no loop Android 7 (API 24 and 25) can deoptimize into
-a GC abort comes back ([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/spec/art7-deopt-loops.md); they matter only there, not on the JVM):
+a GC abort comes back ([ART 7 loops](https://github.com/kuicksilver/kuicksilver/blob/d1ab7368eec847b8f73dee3b79353fcfb0a04419/docs/spec/art7-deopt-loops.md); they matter only there, not on the JVM):
 
 ```proguard
 -keep,includedescriptorclasses class io.kuicksilver.native.KslNative {

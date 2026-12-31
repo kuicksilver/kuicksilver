@@ -482,8 +482,10 @@ for the rest.
 The server logs why:
 
 - "HTTP/3 is not served on port <port>: <reason>": the platform cannot run a QUIC server here.
-- "HTTP/3 is not served: no TCP + UDP pair free on one port number after 16 attempts (<cause>)": `port = 0`, and
-  neither the UDP twin of a TCP port nor the TCP twin of a UDP port the OS picked was free.
+- "HTTP/3 is not served: no TCP + UDP pair free on one port number after 16 attempts (<refusals>)": `port = 0`, and
+  neither the twins of the TCP and UDP ports the OS picked nor the numbers the server chose at random were free. The
+  refusals name each side's numbers and the system's error. On Windows an access refusal (WSAEACCES) may be a reserved block of ports:
+  `netsh int ipv4 show excludedportrange tcp` (or `udp`) lists them.
 - A fixed port whose UDP side is taken fails the start instead.
 
 Without HTTP/3 the server sends no `Alt-Svc`. Also check `http3 { enabled }` (on by default), that a firewall passes UDP to the port, and

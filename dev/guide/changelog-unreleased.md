@@ -271,6 +271,31 @@ Part of [Changelog](changelog.md).
 
 ### Fixed
 
+- QUIC client: a handshake no longer stalls until its timeout when part of the ClientHello is lost and the server sends PINGs (seen
+  with neqo's server on a path that corrupts 30 % of the packets). The client's answers, Initial packets that only acknowledge, are
+  filled to 1200 bytes and so count in flight, but nobody acknowledges them: they filled the congestion window, so the lost data
+  could not go again, and each put the probe timeout off. Now the lost data goes in the place of the padding, the probe timeout
+  counts from the last packet that asks for an acknowledgment, and an occasional PING among them gets them acknowledged
+- QUIC server: with its handshake data waiting for the congestion window, an Initial packet that only acknowledges is no longer
+  padded to 1200 bytes, which counted against the window and the limit for an address not validated yet
+- Ktor server: with `port = 0` a TLS connector could still start without HTTP/3 where the OS hands out both TCP and UDP ports
+  one after the other (Windows): the twins of all 16 numbers it picked could be in use or in a reserved block. Every
+  third attempt now takes a random number from 49152 to 65535 for both sides. When all attempts fail, the warning names the
+  refused numbers and their errors.
+- HTTP/3 and WebTransport: `sendDatagram` (of `Http3Stream`, `CapsuleStream`, `WebTransportSession`, and `send` of a
+  CONNECT-UDP tunnel) waits for room, as its documentation says. It dropped the oldest waiting datagram instead: of 200 sent
+  in a burst some 150 never left, and nothing told so. **A call may now suspend** until earlier datagrams of the same stream
+  or session left. A loop that must not wait, such as one that also reads, uses `trySendDatagram`, which drops as before.
+- QUIC: `stats.datagramsDroppedSend` counts every datagram dropped on the sending side, once. Before, it missed those dropped
+  because a queue was full or because `LatestWins` replaced them, so it stayed at 0 under a burst.
+- QUIC: a datagram accepted under `DatagramPolicy.Reject` is no longer dropped by datagrams sent under another policy or by
+  several senders waiting at once, and a flood of one stream no longer keeps another stream's sender waiting.
+  Such datagrams have room of their own (`datagrams { sendQueue, sendQueueBytes }` again, per stream or session, and at most
+  four times that for a connection).
+- HTTP/3 and WebTransport: datagrams that were still queued when a stream was reset or ended were sent after its RESET_STREAM or
+  FIN, which RFC 9297 section 2.1 forbids. A stream's FIN now leaves behind them, after at most 2 s; a reset, or a session's `close`, drops them, and
+  `stats.datagramsDroppedSend` counts them.
+- QUIC guide and KDoc: `trySendDatagram` on a closed connection answers `Closed`; the text still said that it throws.
 - Ktor server, HTTP/2: a client that resets its request ends the call as cancelled whatever the handler does at that moment. A
   handler that sent or read right then could get `Http2Exception.StreamReset` while its call was still active; the engine then tried
   an error response, and a request whose body the client cut could reach `requestEnded` without a cause. Now nothing of the reset
@@ -288,6 +313,17 @@ Part of [Changelog](changelog.md).
   client's code as its cause, which it had not; it says so when the server closed the connection itself. A read of the body may
   still end with the `Http3Exception`, the call being cancelled by then. A failure of the response's own (its source, its
   length) is reported as before.
+- Server, HTTP/2: a client that has the whole response no longer cancels a handler that goes on after its `respond` when it resets
+  a request it had not finished (the client of this library resets such an upload) or closes the connection, as over HTTP/3 and
+  HTTP/1.1. A read of the rest of the request's body still fails. The response is whole once the transport has taken its end; a
+  client that leaves while the server is still handing it over cancels the handler if that fails or stalls for the send-stall
+  deadline. `H2ServerStream.invokeOnFailure` and `failed` leave such a failure out; `failure` has it.
+- Ktor server, HTTP/2: an `IOException` of the application's own in `respondBytesWriter`, thrown after the client's reset has cancelled
+  the call, stays the call's failure, as over HTTP/3. It was replaced by the reset, as one still is that has the failed write or the
+  cancellation among its causes; over HTTP/1.1 an `IOException` that wraps the cancellation stays the call's failure.
+- Server, HTTP/3: a client that closed the connection the moment it had the whole of a response whose content the application
+  streamed (`respondBytesWriter`, a channel) could cancel the call as abandoned. The response counts as complete, as one sent
+  from bytes did.
 - Android 7.0 and 7.1, a debug build: a GC abort ("Tried to mark 0xebadde09") under the read loop of an HTTP/2 connection. It
   is a fault of that Android version's runtime, seen once in the device tests; its likely cause, calls in that loop, is
   out of it. By the audit in `docs/spec/art7-deopt-loops.md` a release build has no such place there.

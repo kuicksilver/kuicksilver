@@ -66,8 +66,13 @@ peer.datagrams.collect { d -> handle(d.data) }   // on the receiving end (the ot
 sendQueueBytes }`). `DropOldest` (the default) and `LatestWins` never wait: a full queue drops its oldest entry, or
 the entry with the same key. The hand-over to the loop is bounded too (at most another `sendQueue` datagrams), so
 a burst that outruns the loop drops its oldest datagrams even on an idle network; send a burst you cannot lose under
-`Reject`. `Reject` makes `trySendDatagram` answer `QueueFull` and `sendDatagram` suspend until room
-returns. `trySendDatagram` never enters the loop and allocates only the copy plus a small wrapper. A payload above
+`Reject`. `stats.datagramsDroppedSend` counts every datagram dropped on this side once, wherever it was: in the hand-over,
+in the queue, replaced under its key, grown too large for the path, or left by an HTTP/3 stream whose send side ended. `Reject` makes `trySendDatagram` answer
+`QueueFull` and `sendDatagram` suspend until room returns; what it accepted is never dropped for room, also not by a flood
+under the other policies, as it has room of its own (as much again; HTTP/3 gives each stream so much, and all of them
+together at most four times that). Waiting callers are served in order; the wait ends with an
+exception when the connection ends, the datagram no longer fits or the caller is cancelled, and nothing was sent
+then. `trySendDatagram` never enters the loop and allocates only the copy plus a small wrapper. A payload above
 `maxDatagramSize` (a `StateFlow`, following the path MTU) gives `TooLarge` / `DatagramTooLarge`; without datagram support
 on either side you get `Unsupported` / `DatagramUnsupported`. `datagrams` reads the core's 128-entry queue directly, so
 what nobody collected in time is dropped there and counted in `stats.datagramsDropped` (beside the UDP datagrams the

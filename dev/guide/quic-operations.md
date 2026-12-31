@@ -47,7 +47,7 @@ From then on everything that waits on the connection fails with that
 same reason (on the JVM a copy may carry the receiving stack): `openBidi`, `acceptStream`, `sendDatagram`, `keyUpdate`, `addPath`, `migrate`, `QuicPath.probe`, `exportKeyingMaterial`, the stream
 channels (a writer waiting for send-buffer room gets `ClosedWriteChannelException` with it as the cause) and the
 `datagrams` flow, which throws it even after a local `close`; `incomingStreams()` completes instead. `trySendDatagram`
-throws it too rather than answering `QueueFull`, so a caller retrying on `QueueFull` cannot spin on a dead connection.
+answers `Closed` rather than `QueueFull`, so a caller retrying on `QueueFull` cannot spin on a dead connection.
 Cancelling your own coroutine is never turned into a `QuicException`; a cancelled `connect` closes the connection it
 started (CONNECTION_CLOSE, then the closing period). After `QuicEndpoint.close()`, `accept()` throws `EndpointClosing`
 even for connections that had completed their handshake and were still waiting in the accept queue.

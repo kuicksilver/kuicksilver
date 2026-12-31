@@ -8,7 +8,7 @@ A socket error inside the endpoint loop ends the endpoint: every connection fail
 `accept()` and `connect()` throw `EndpointClosing`. A send that the socket refuses (a packet filter answering EPERM, an
 unreachable route) only loses that batch of datagrams; loss detection resends what mattered. `close()` closes the socket
 first, waits for a receive that is still inside the socket call, and frees the packet buffers only then. On a closed
-connection `trySendDatagram` throws the connection's `ConnectionLost` instead of answering `QueueFull`, and a write on a
+connection `trySendDatagram` answers `Closed` instead of `QueueFull`, and a write on a
 stream the peer stopped with `STOP_SENDING` fails with `ClosedWriteChannelException` whose cause is
 `StreamError.Stopped`, including `flushAndClose()`.
 
@@ -97,7 +97,7 @@ admission policy act before any TLS session exists, so they are the same with or
 ## 0-RTT (opt-in, experimental)
 
 0-RTT lets a returning client send data with its first flight instead of one round trip later (RFC 9001 section 4.6;
-design in [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/adr/0015-0rtt-implementation.md)). It is off on both sides by default.
+design in [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/d1ab7368eec847b8f73dee3b79353fcfb0a04419/docs/adr/0015-0rtt-implementation.md)). It is off on both sides by default.
 
 > **Replay warning.** An attacker who sees the client's first flight can send it to the server again. Write early only
 > what is safe to execute twice, and act on anything else only after `awaitHandshake()`. When 0-RTT helps, what must
