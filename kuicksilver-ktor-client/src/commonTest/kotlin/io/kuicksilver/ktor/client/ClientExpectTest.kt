@@ -5,6 +5,7 @@ package io.kuicksilver.ktor.client
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
@@ -148,6 +149,8 @@ class ClientExpectTest {
         seen: Seen,
         always417: Boolean = false,
         teInto: AtomicReference<List<String>>? = null,
+        // a 100 and the head of a 200 at once to every request, then its content's length
+        continues: Boolean = false,
     ): Http3Endpoint {
         val tls =
             tlsConfig(TlsRole.Server) {
@@ -181,6 +184,14 @@ class ClientExpectTest {
                                             r.headers.fields
                                                 .filter { it.first == "expect" }
                                                 .map { it.second }
+                                        if (continues) {
+                                            r.sendInformational(100)
+                                            val w = r.respond(200, Http3Headers.Empty)
+                                            w.output.flush()
+                                            w.output.writeStringUtf8("${r.body.length()}")
+                                            w.finish()
+                                            return@runCatching
+                                        }
                                         val refuse = always417 || expect.isNotEmpty()
                                         // a refused request is answered before its body is read (the client does not wait)
                                         seen.add(r.method, expect, if (refuse) -1 else r.body.length())
@@ -242,6 +253,37 @@ class ClientExpectTest {
                     }
                     val post = listOf("POST expect=[100-continue] body=-1", "POST expect=[] body=5")
                     assertEquals(post + post + "GET expect=[] body=0" + "POST expect=[100-continue] body=-1", seen.list())
+                } finally {
+                    ep.close()
+                    coroutineContext.job.children.forEach { it.cancel() }
+                }
+            }
+        }
+
+    /**
+     * HTTP/3, the 100 and the final head before the body: the call has its response while the sender still stands at its
+     * gate, and the whole body goes after that (the 100 asked for it, RFC 9110 section 10.1.1).
+     */
+    @Test fun h3AFinalAnswerBehindA100LeavesTheBodyToBeSent() =
+        h3Test {
+            coroutineScope {
+                val ep = expectingH3(Seen(), continues = true)
+                try {
+                    testClient(Http3Discovery.H3Only).use { c ->
+                        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+                        (c.engine as KuicksilverEngine).h3.beforeTakeForTest = { gate.await() }
+                        val length =
+                            c
+                                .preparePost("https://127.0.0.1:${ep.localAddress.port}/") {
+                                    header(HttpHeaders.Expect, "100-continue")
+                                    setBody(streamed("hello"))
+                                }.execute { r ->
+                                    assertEquals(200, r.status.value)
+                                    gate.complete(Unit)
+                                    r.bodyAsText()
+                                }
+                        assertEquals("5", length)
+                    }
                 } finally {
                     ep.close()
                     coroutineContext.job.children.forEach { it.cancel() }

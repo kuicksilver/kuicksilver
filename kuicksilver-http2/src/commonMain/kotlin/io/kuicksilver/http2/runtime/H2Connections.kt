@@ -288,6 +288,12 @@ public class H2ClientStream internal constructor(
     public val hasResponse: Boolean get() = s.head.isCompleted
 
     /**
+     * Whether the server sent 100 (Continue): it wants the content (RFC 9110 section 10.1.1), also when its final response
+     * head is here by now ([hasResponse], which is never true before this is for a 100 that came first).
+     */
+    public val hasContinue: Boolean get() = s.continued
+
+    /**
      * Tests: runs [handler] synchronously at the moment the stream is answered (interim or final response) or fails, so a
      * test observes what a waiter woken by the answer sees at that instant, not after its own dispatch.
      */

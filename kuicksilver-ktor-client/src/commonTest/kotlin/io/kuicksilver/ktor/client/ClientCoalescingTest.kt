@@ -393,6 +393,30 @@ class ClientCoalescingTest {
         }
 
     /**
+     * The same without an expectation: the 421 to the head overtook the start of the streamed body. The repeat needs the body
+     * whole, so none of it goes to the server that refused the request.
+     */
+    @Test fun h2MisdirectedThatOvertookTheStreamedBodySendsItInFull() =
+        clientTest {
+            val (server, port) = h2Server(sni = true)
+            try {
+                client().use { c ->
+                    c.text("https://a.wild.test:$port/")
+                    val first = kotlin.concurrent.atomics.AtomicBoolean(true)
+                    engine(c).h1.h2.beforeBodyForTest = { s ->
+                        if (first.compareAndSet(true, false)) withTimeout(10.seconds) { s.awaitAnswer(Long.MAX_VALUE) }
+                    }
+                    val r = c.post("https://b.wild.test:$port/") { setBody(ByteReadChannel("streamed".encodeToByteArray())) }
+                    assertEquals(HttpStatusCode.OK, r.status)
+                    assertEquals(2, r.kuicksilverDiagnostics!!.attempts, "the 421 and the repeat")
+                    assertEquals("streamed", r.bodyAsText().split('|')[2])
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
+
+    /**
      * ADR-0018: "Connections through a proxy ... are never shared". `b.wild.test` goes through a CONNECT proxy, `a.wild.test`
      * directly: b's request takes the tunnel, never a's direct connection (another route, the application's privacy choice).
      */
