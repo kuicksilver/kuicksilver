@@ -349,39 +349,49 @@ internal class KslNioSocket(
         return job
     }
 
+    /**
+     * One turn of [writeLoop]: waits for bytes, writes what the kernel takes, and waits for room when it took none; false at the
+     * channel's end. A method of its own, as Android 7's runtime can abort in a garbage collection under a loop with these
+     * calls in a debug build (docs/spec/art7-deopt-loops.md); it did, in this one.
+     */
+    private suspend fun writeOnce(channel: ByteReadChannel): Boolean {
+        if (channel.availableForRead == 0 && !channel.awaitContent()) return false
+        var blocked = false
+        var refused: Throwable? = null
+        sendFailures.send({ it === refused }) {
+            channel.read { buffer ->
+                writesInFlight.incrementAndGet()
+                val n =
+                    try {
+                        calls.call { nio.write(buffer) }
+                    } catch (e: IOException) {
+                        // the system's verdict on the connection (a reset, a timeout), not this socket's own close
+                        if (e !is ClosedChannelException) refused = e
+                        throw e
+                    } finally {
+                        writesInFlight.decrementAndGet()
+                    }
+                if (n == 0) blocked = true else bytesWritten.addAndGet(n.toLong())
+            }
+        }
+        if (blocked) {
+            writeWaits.incrementAndGet()
+            selectable.interestOp(SelectInterest.WRITE, true)
+            try {
+                selectorClosedAsIo(selector) { selector.select(selectable, SelectInterest.WRITE) }
+            } finally {
+                selectable.interestOp(SelectInterest.WRITE, false) // writable again: no wake-ups until the next 0
+            }
+        }
+        return true
+    }
+
     private suspend fun writeLoop(channel: ByteReadChannel) {
         selectable.interestOp(SelectInterest.WRITE, false)
         try {
-            while (true) {
-                if (channel.availableForRead == 0 && !channel.awaitContent()) break
-                var blocked = false
-                var refused: Throwable? = null
-                sendFailures.send({ it === refused }) {
-                    channel.read { buffer ->
-                        writesInFlight.incrementAndGet()
-                        val n =
-                            try {
-                                calls.call { nio.write(buffer) }
-                            } catch (e: IOException) {
-                                // the system's verdict on the connection (a reset, a timeout), not this socket's own close
-                                if (e !is ClosedChannelException) refused = e
-                                throw e
-                            } finally {
-                                writesInFlight.decrementAndGet()
-                            }
-                        if (n == 0) blocked = true else bytesWritten.addAndGet(n.toLong())
-                    }
-                }
-                if (blocked) {
-                    writeWaits.incrementAndGet()
-                    selectable.interestOp(SelectInterest.WRITE, true)
-                    try {
-                        selectorClosedAsIo(selector) { selector.select(selectable, SelectInterest.WRITE) }
-                    } finally {
-                        selectable.interestOp(SelectInterest.WRITE, false) // writable again: no wake-ups until the next 0
-                    }
-                }
-            }
+            do {
+                val more = writeOnce(channel)
+            } while (more)
             outputEnded = true
             // an aborted socket ends with the reset of its close: a FIN first would reach the peer as a clean end
             if (!aborted) {

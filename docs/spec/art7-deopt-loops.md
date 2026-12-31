@@ -149,7 +149,7 @@ published.
 | D8 `--debug`, after (2026-12-01) | 191 | 886 | 84 | 15 | 787 |
 
 The "after" rows are as of 2026-12-01. As of 2026-12-30 neither R8's nor D8's release output has a site, and
-`tools/check/art7-loops.debug.lock` lists 972 sites in 207 methods (1732 call instructions).
+`tools/check/art7-loops.debug.lock` lists 959 sites in 205 methods (1713 call instructions).
 
 "Before" is the tree this audit started from (`4214a86e1`), scanned by the final check without the app stub; with the
 stub R8 also keeps the listener's calls, which the fixes below take out of the loops.
@@ -205,6 +205,9 @@ of the three aborts; of the calls fixed here for the debug dex:
 * `pumpBody` (HTTP/3 request and response bodies): the loop called `tunnel()`, a lambda of the client's class on a client
   stream and of the server's on a server stream, both in one process in the device tests. It reads the client's `tunnel`
   flag and the server request's `tunnel` field now.
+* `KslNioSocket.writeLoop` (every TCP socket's writer): the device tests aborted in it on 2026-12-31, the collection running
+  inside its `ByteReadChannel.awaitContent`. One turn of it is a method without a loop now (`writeOnce`), and so is one of
+  `TlsSocket.relay` (`relayOnce`), which had the same calls.
 * The engine's event listener and logger, the request attributes in `H3Pool.execute`, and the qlog writer: fixed with the
   release dex.
 

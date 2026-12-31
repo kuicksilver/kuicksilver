@@ -336,7 +336,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   from bytes did.
 - Android 7.0 and 7.1, a debug build: a GC abort ("Tried to mark 0xebadde09") under the read loop of an HTTP/2 connection. It
   is a fault of that Android version's runtime, seen once in the device tests; its likely cause, calls in that loop, is
-  out of it. By the audit in `docs/spec/art7-deopt-loops.md` a release build has no such place there.
+  out of it. By the audit in `docs/spec/art7-deopt-loops.md` a release build has no such place there. The same abort, seen
+  once under the write loop of a TCP socket: that loop and the one that relays a TLS socket's input make no such calls now.
 - QUIC: a stream that the peer opens in the datagram that ends the connection is accepted, and its bytes are read, like a stream of
   the datagram before: in the packet of the CONNECTION_CLOSE, in one that ends in an error, or in a packet handled together with
   such a one. Until now `acceptStream` failed with the connection's error, and an event loop of your own on `ConnectionCore` got

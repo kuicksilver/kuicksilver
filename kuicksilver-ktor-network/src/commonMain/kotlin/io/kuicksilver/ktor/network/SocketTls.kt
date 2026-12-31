@@ -417,6 +417,26 @@ public class TlsSocket private constructor(
         return relay
     }
 
+    /** One turn of [relay], false at the source's end; a method of its own for Android 7 (docs/spec/art7-deopt-loops.md). */
+    @OptIn(InternalAPI::class)
+    private suspend fun relayOnce(
+        source: ByteReadChannel,
+        channel: ByteChannel,
+        room: Job,
+    ): Boolean {
+        if (source.readBuffer.exhausted() && !source.awaitContent()) return false
+        source.readBuffer.transferTo(channel.writeBuffer)
+        channel.flushWriteBuffer()
+        try {
+            withContext(room) { channel.flush() }
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (!room.isCancelled) throw e
+            // the transport failed: the rest is taken without waiting for the application to read
+        }
+        return true
+    }
+
     @OptIn(InternalAPI::class)
     private suspend fun relay(channel: ByteChannel) {
         val source = relaySourceForTest ?: tls.input
@@ -424,18 +444,9 @@ public class TlsSocket private constructor(
         val room = Job(currentCoroutineContext()[Job])
         val link = noWaitForRoom.invokeOnCompletion { room.cancel() }
         try {
-            while (true) {
-                if (source.readBuffer.exhausted() && !source.awaitContent()) break
-                source.readBuffer.transferTo(channel.writeBuffer)
-                channel.flushWriteBuffer()
-                try {
-                    withContext(room) { channel.flush() }
-                } catch (e: CancellationException) {
-                    currentCoroutineContext().ensureActive()
-                    if (!room.isCancelled) throw e
-                    // the transport failed: the rest is taken without waiting for the application to read
-                }
-            }
+            do {
+                val more = relayOnce(source, channel, room)
+            } while (more)
             source.closedCause?.let { throw it }
         } catch (e: CancellationException) {
             // the close cancels the session's input under a relay that came after it (TlsConnection.cancelInput), and the
