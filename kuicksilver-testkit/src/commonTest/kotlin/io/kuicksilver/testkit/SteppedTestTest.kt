@@ -7,14 +7,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,7 +63,10 @@ class SteppedTestTest {
             val waits = listOf(1.seconds, 2.seconds).map { component.launch { delay(it) } }
             for (t in listOf(1.seconds, 2.seconds)) clock.awaitTimer(t)
             val e = assertFailsWith<AssertionError> { clock.advance(2.seconds) }
-            assertTrue("[1s, 2s]" in e.message.orEmpty(), e.message)
+            val message = e.message.orEmpty()
+            assertTrue("[1s, 2s]" in message, message)
+            // and who waits
+            assertEquals(2, message.lines().count { "armed 0s ago (" in it && "SteppedTestTest" in it }, message)
             assertEquals(listOf(1.seconds, 2.seconds), clock.armed())
             clock.advanceOverSeveral(2.seconds)
             waits.joinAll()
@@ -240,6 +246,7 @@ class SteppedTestTest {
         val e =
             assertFailsWith<AssertionError> {
                 steppedTest(timeout = 200.milliseconds) {
+                    clock.cleanUpWait = 100.milliseconds
                     val component = CoroutineScope(Job() + seams.dispatcher)
                     val waits = component.launch { delay(7.seconds) }
                     clock.awaitTimer(7.seconds)
@@ -253,5 +260,46 @@ class SteppedTestTest {
         val message = e.message.orEmpty()
         assertTrue("timers armed: [7s]" in message, message)
         assertTrue(message.lines().any { it.startsWith("  7s, armed 0s ago (") && "SteppedTestTest" in it }, message)
+    }
+
+    /** The scope an assertion fails in waits for its other coroutine, and that one for a timer: the clock goes on for them. */
+    @Test fun negative_aFailedAssertionIsReportedThoughItsScopeWaitsForATimer() {
+        val e =
+            assertFailsWith<AssertionError> {
+                steppedTest(timeout = 20.seconds) {
+                    coroutineScope {
+                        launch { withContext(seams.dispatcher + NonCancellable) { delay(300.milliseconds) } }
+                        clock.awaitTimer(300.milliseconds)
+                        throw AssertionError("the first failure")
+                    }
+                }
+            }
+        assertEquals("the first failure", e.message)
+    }
+
+    /** A failure on its way out through a `finally` that waits for a timer is no scope's yet: the hang is told with it. */
+    @Test fun negative_aHungTestTellsWhatItEndsWithOnceTheClockGoesOn() {
+        val e =
+            assertFailsWith<AssertionError> {
+                steppedTest(timeout = 1.seconds) {
+                    try {
+                        error("the first failure")
+                    } finally {
+                        withContext(seams.dispatcher) { delay(50.milliseconds) }
+                    }
+                }
+            }
+        val message = e.message.orEmpty()
+        assertTrue("timers armed: [50ms]" in message, message)
+        assertTrue("the first failure" in message, message)
+        assertTrue(e.cause is IllegalStateException, "${e.cause}")
+    }
+
+    @Test fun negative_aHungTestFailsThoughItEndsWellOnceTheClockGoesOn() {
+        val e =
+            assertFailsWith<AssertionError> {
+                steppedTest(timeout = 1.seconds) { withContext(seams.dispatcher) { delay(50.milliseconds) } }
+            }
+        assertTrue("did not end within 1s; timers armed: [50ms]" in e.message.orEmpty(), e.message)
     }
 }

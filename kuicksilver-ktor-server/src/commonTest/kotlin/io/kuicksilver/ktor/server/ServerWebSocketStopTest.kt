@@ -133,7 +133,7 @@ class ServerWebSocketStopTest {
             val reader =
                 launch {
                     while (true) {
-                        val f = raw.await(within = 20.seconds) { it.stream == 1 && it.type != RawFrame.WINDOW_UPDATE }
+                        val f = raw.await(within = Duration.INFINITE) { it.stream == 1 && it.type != RawFrame.WINDOW_UPDATE }
                         if (f == null || f.type == RawFrame.RST_STREAM) {
                             data.cancel(IOException("no end of the stream: $f"))
                             break
@@ -241,10 +241,13 @@ class ServerWebSocketStopTest {
         /** How long before the end of the grace period the Close goes. */
         val goodbye: Duration,
     ) {
-        /** Halfway from the Close to the end of the grace period: the engine ends the session's input. */
+        /**
+         * Halfway from the Close to the end of the grace period: the engine ends the session's input. The release of the closed
+         * listener may still wait for its selector then, which it asks again every 100 ms: another deadline on the way.
+         */
         suspend fun inputEnds() {
             clock.awaitTimer(goodbye / 2)
-            clock.advance(goodbye / 2)
+            clock.advanceOverSeveral(goodbye / 2)
         }
     }
 
@@ -281,7 +284,11 @@ class ServerWebSocketStopTest {
                         clock.awaitTimer(grace, count = if (quic) 2 else 1) // the stop's own, and its HTTP/3 endpoint's
                         clock.awaitTimer(grace - stopping.goodbye) // no Close before that
                         clock.advanceOverSeveral(grace - stopping.goodbye)
-                        stopping.block()
+                        try {
+                            stopping.block()
+                        } catch (e: IOException) {
+                            throw AssertionError("$protocol: the client did not see the session end in order", e)
+                        }
                         peer.input.cancel()
                         clock.advanceOverSeveral(grace - asked.elapsedNow())
                         pollsPass { stop.join() }
