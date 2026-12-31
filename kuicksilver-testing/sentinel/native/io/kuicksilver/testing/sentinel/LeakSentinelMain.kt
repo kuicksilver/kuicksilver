@@ -28,6 +28,9 @@ fun leakSentinelTestMain(args: Array<String>) {
         slowMs = getenv("KUICKSILVER_LEAK_SLOW_MS")?.toKString()?.toLongOrNull(),
         strict = getenv("KUICKSILVER_LEAK_STRICT")?.toKString().let { it != null && it != "0" && it != "false" },
     )
+    // The first stack trace of a process loads the executable's debug information: on macOS that takes 1 s and, on a busy
+    // machine, over 3 s. A test whose server logs the first failure would have it counted as slow teardown.
+    Throwable().stackTraceToString()
     val suites = GeneratedSuites.suites
     val wrapped = suites.map { SentinelSuite(it) }
     suites.clear()
