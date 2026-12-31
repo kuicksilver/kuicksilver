@@ -7,11 +7,14 @@ Usage, in the runner's checkout: run-with-notes.py <arguments of run.py, with -j
 Writes FILE.notes.txt beside the result file, a line per fact, its fields separated by tabs:
   <case>  exit127  <client|server|unknown>   who ended with 127, which the runner reports as "unsupported" for the pair without
                                              saying whose it is, and keeps no log of; a line for each of the two that did
+  <case>  nokeylog                           the runner said "unsupported" itself: neither side left a key log it can read, so it
+                                             could not judge the case
   <case>  again    <client|server> <n> <of>  what our endpoint printed at the end of a datagram case: of <of> files asked for
                                              by datagram, <n> requests more were sent, or came (WebTransportFiles.datagramNote)
 The runner is not changed: its InteropRunner is wrapped before run.py starts. A runner without the wrapped methods is an
 error, not a run without notes.
 """
+import logging
 import os
 import re
 import runpy
@@ -20,6 +23,7 @@ import sys
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 PRINTED = re.compile(r"^(client|server|sim)\s*\| ?(.*)")   # compose: what a container printed
 EXITED = re.compile(r"^(client|server|sim) exited with code 127\s*$")
+NO_KEYLOG = "Can't check test result. SSLKEYLOG required."   # what the runner logs as it returns UNSUPPORTED for that
 AGAIN = re.compile(r"datagram requests: (\d{1,9}) files, (\d{1,9}) (?:sent|came) again\s*$")
 
 
@@ -43,17 +47,31 @@ def notes(case, lines, unsupported):
     return ([(case, "exit127", s) for s in sides] if unsupported else []) + again
 
 
+class KeylogWatch(logging.Handler):
+    """Sees whether the runner missed a key log. Not a peer's output with these words: that is one long debug record."""
+    missed = False
+
+    def emit(self, record):
+        self.missed = self.missed or record.msg == NO_KEYLOG
+
+
 def install(runner, path):
     """Wraps the class, so that each case leaves its notes in the file."""
     run_testcase, is_unsupported = runner._run_testcase, runner._is_unsupported
     current = [None]   # the compliance probes, outside a case, ask _is_unsupported too
 
     def wrapped_run(self, server, client, test):
-        current[0] = test.name()
+        current[0], watch = test.name(), KeylogWatch()
+        logging.getLogger().addHandler(watch)
         try:
-            return run_testcase(self, server, client, test)
+            status = run_testcase(self, server, client, test)
         finally:
             current[0] = None
+            logging.getLogger().removeHandler(watch)
+        if watch.missed and getattr(status, "value", None) == "unsupported":
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(f"{test.name()}\tnokeylog\n")
+        return status
 
     def wrapped_unsupported(self, lines):
         result = is_unsupported(self, lines)

@@ -63,7 +63,7 @@ PY
 }
 
 fresh
-check "every job green: exit 0"                                  0 "$W green, 0 red, 0 flaky, 0 unsupported, 0 our exit 127, 0 not compliant, 0 MISSING; 0 refused" -- table
+check "every job green: exit 0"                                  0 "$W green, 0 red, 0 flaky, 0 unsupported, 0 our exit 127, 0 not judged, 0 not compliant, 0 MISSING; 0 refused" -- table
 check "  a cell"                                                 0 "status green" -- cell aioquic client transfer "✓"
 check "  a role a peer lacks is n/a in the table"                0 "" -- bash -c 'sed -n "/^### kuicksilver as server/,/^### kuicksilver as client/p" "$1" | grep -E "^\| handshake \|.*\| n/a \| n/a \| ✓ \|$"' _ "$tmp/t.md"
 check "  and no cell of the JSON"                                0 "" -- python3 -I -c '
@@ -113,9 +113,12 @@ no_result() {   # name reason: the run fails, and the table says why at its top
 }
 note $'v2\texit127\tclient';                          no_result "our own exit 127 is no 'unsupported'" "aioquic->kuicksilver:v2.: 1/1 our exit 127"
 note $'v2\texit127\tclient' $'v2\texit127\tserver';  no_result "  nor when the peer did too" "1/1 our exit 127"
-note $'v2\texit127\tunknown';                         no_result "  nor when nobody is known to have" "1/1 exit 127, side unknown"
-rm "$tmp/in/$A/aioquic-client.notes.txt";              no_result "  nor without notes" "1/1 exit 127, side unknown"
-note $'v2\texit127\tserver' '<b>';                    no_result "  nor with notes that are none" "side unknown"
+note $'v2\texit127\tunknown';                         no_result "  nor when nobody is known to have" "1/1 unsupported, reason unknown"
+rm "$tmp/in/$A/aioquic-client.notes.txt";              no_result "  nor without notes" "1/1 unsupported, reason unknown"
+note $'v2\texit127\tserver' '<b>';                    no_result "  nor with notes that are none" "reason unknown"
+note $'v2\tnokeylog';                                 no_result "a case the runner could not judge without a key log" "aioquic->kuicksilver:v2.: 1/1 not judged: no key log"
+check "  has a status of its own"                                1 "1 not judged, 0 not compliant" -- table
+note $'v2\tnokeylog' $'v2\texit127\tclient';           no_result "  which hides no exit 127 of ours" "1/1 our exit 127"
 fresh; set_ transfer '"unsupported"'; note $'transfer\texit127\tserver'
 no_result "a peer that does not do transfer" "aioquic->kuicksilver:transfer. is unsupported, which wide-peers.json does not expect"
 unsupported() {   # file side case...: the peer has none of these cases

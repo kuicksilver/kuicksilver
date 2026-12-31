@@ -207,12 +207,18 @@ check "  with the runner's own list"                            1 "" -- grep -q 
 # run-with-notes.py around a stub of the runner: the real class's names, a case per line of $N/out.<case>
 N="$tmp/notes"; mkdir -p "$N"
 cat > "$N/interop.py" <<'PY'
-import os
+import enum, logging
+logging.getLogger().setLevel(logging.DEBUG)
+class R(enum.Enum): GREEN = "succeeded"; UNSUPPORTED = "unsupported"
 class InteropRunner:
     def _is_unsupported(self, lines):
         return any("exited with code 127" in str(l) for l in lines) or any("exit status 127" in str(l) for l in lines)
     def _run_testcase(self, server, client, test):
-        return self._is_unsupported(open("out." + test.name(), "rb").read().splitlines())
+        out = open("out." + test.name(), "rb").read(); logging.debug("%s", out.decode())
+        if self._is_unsupported(out.splitlines()): return R.UNSUPPORTED
+        if test.name() not in ("rebind-port", "printed"): return R.GREEN
+        logging.info("Can't check test result. SSLKEYLOG required." if test.name() == "rebind-port" else "another reason")
+        return R.UNSUPPORTED
 PY
 cat > "$N/run.py" <<'PY'
 import sys
@@ -228,11 +234,12 @@ printf 'client exited with code 127\nserver exited with code 127\n' > "$N/out.ec
 printf 'server  | main: exit status 127\r\nclient exited with code 1\n' > "$N/out.http3"
 printf 'exit status 127 of something\n' > "$N/out.ipv6"
 printf 'client  | datagram requests: 200 files, 7 sent again\r\nserver  | datagram requests: 200 files, 7 came again\nclient exited with code 0\n' > "$N/out.dg"
-printf 'client exited with code 0\n' > "$N/out.transfer"
+printf 'client exited with code 0\n' > "$N/out.transfer"; cp "$N/out.transfer" "$N/out.rebind-port"
+echo "Can't check test result. SSLKEYLOG required." > "$N/out.printed"   # a peer's words are not the runner's
 notes() { (cd "$N" && echo old > r.notes.txt && python3 "$here/run-with-notes.py" -t "$1" -j r.json); }
-check "run-with-notes keeps the runner's exit code"             3 "" -- notes retry,v2,ecn,http3,ipv6,dg,transfer
+check "run-with-notes keeps the runner's exit code"             3 "" -- notes retry,v2,ecn,http3,ipv6,dg,rebind-port,printed,transfer
 check "  and notes whose exit 127 it was, and what was sent again" 0 "" -- bash -c '[ "$(tr "\t\n" " |" < "$1")" = "$2" ]' _ "$N/r.notes.txt" \
-  "retry exit127 client|v2 exit127 server|ecn exit127 client|ecn exit127 server|http3 exit127 server|ipv6 exit127 unknown|dg again client 7 200|dg again server 7 200|"
+  "retry exit127 client|v2 exit127 server|ecn exit127 client|ecn exit127 server|http3 exit127 server|ipv6 exit127 unknown|dg again client 7 200|dg again server 7 200|rebind-port nokeylog|"
 sed -i.bak 's/_run_testcase/_run_case/g' "$N/interop.py"
 check "  a runner without the methods is an error"              1 "AttributeError" -- notes retry
 check "  as is a run without a result file"                     2 "Usage" -- python3 "$here/run-with-notes.py" -t retry

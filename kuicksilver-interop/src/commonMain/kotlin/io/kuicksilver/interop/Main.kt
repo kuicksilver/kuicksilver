@@ -39,13 +39,7 @@ internal object Interop {
         KslLoader.ensureLoaded()
         return when (role) {
             "server" -> {
-                untilStopped { stop ->
-                    val plan = Testcases.server(testcase, cc)!!; val identity = identity(env)
-                    val www = env["WWW"] ?: "/www"; val qlog = env["QLOGDIR"]?.let { DirectoryQlogSink(it) }
-                    val server = if (plan.http3) H3InteropServer.start(identity, 443, www, plan.versions, admission = plan.admission, cipherSuites = plan.cipherSuites, handshakeTimeout = plan.handshakeTimeout, qlog = qlog, congestionController = plan.congestionController)
-                        else HqInteropServer.start(identity, 443, www, plan.versions, admission = plan.admission, cipherSuites = plan.cipherSuites, handshakeTimeout = plan.handshakeTimeout, qlog = qlog, congestionController = plan.congestionController, earlyData = plan.earlyData, preferredAddress = plan.preferredAddress)
-                    serveUntilStopped(server, stop)
-                }
+                untilStopped { stop -> serveUntilStopped(server(Testcases.server(testcase, cc)!!, env), stop) }
                 0
             }
             "client" -> runBlocking {
@@ -68,6 +62,16 @@ internal object Interop {
         }
     }
 
+    /** The server of a QUIC case as the environment says it: its files, certificate, qlog and key log. */
+    internal suspend fun server(plan: Testcases.ServerPlan, env: Map<String, String>, host: String = "0.0.0.0", port: Int = 443): InteropServer {
+        val identity = identity(env); val www = env["WWW"] ?: "/www"; val qlog = env["QLOGDIR"]?.let { DirectoryQlogSink(it) }; val keylog = env["SSLKEYLOGFILE"]
+        return if (plan.http3) H3InteropServer.start(identity, port, www, plan.versions, host, admission = plan.admission, cipherSuites = plan.cipherSuites, handshakeTimeout = plan.handshakeTimeout, qlog = qlog, congestionController = plan.congestionController, keylog = keylog)
+            else HqInteropServer.start(identity, port, www, plan.versions, host, admission = plan.admission, cipherSuites = plan.cipherSuites, handshakeTimeout = plan.handshakeTimeout, qlog = qlog, congestionController = plan.congestionController, earlyData = plan.earlyData, preferredAddress = plan.preferredAddress, keylog = keylog)
+    }
+    /** The server of a case of the `webtransport` suite, likewise; null when REQUESTS names no files ([WebTransportCase.files]). */
+    internal suspend fun webTransportServer(case: WebTransportCase, protocols: List<String>, env: Map<String, String>, host: String = "0.0.0.0", port: Int = 443): WebTransportInteropServer? =
+        WebTransportInteropServer.start(identity(env), port, case, protocols, WebTransportCase.words(env["REQUESTS"]), env["WWW"] ?: "/www", env["DOWNLOADS"] ?: "/downloads", host, env["QLOGDIR"]?.let { DirectoryQlogSink(it) }, env["SSLKEYLOGFILE"])
+
     /**
      * Runs a server. The runner stops its container with SIGTERM, which completes the argument: the endpoints are then closed and
      * joined, so every qlog trace is closed and written (a DirectoryQlogSink trace buffers until then; the server qlogs were empty
@@ -88,12 +92,10 @@ internal object Interop {
         val side = when (role) { "server" -> WebTransportCase.Role.Server; "client" -> WebTransportCase.Role.Client; else -> return 127 }
         val case = WebTransportCase.of(testcase, side) ?: run { Files.log("unsupported WebTransport test case $testcase"); return 127 }
         KslLoader.ensureLoaded()
-        val requests = WebTransportCase.words(env["REQUESTS"]); val www = env["WWW"] ?: "/www"; val downloads = env["DOWNLOADS"] ?: "/downloads"
-        val qlog = env["QLOGDIR"]?.let { DirectoryQlogSink(it) }
-        if (side == WebTransportCase.Role.Client) return runBlocking(Dispatchers.Default) { if (WebTransportInteropClient.run(case, protocols, requests, www, downloads, InteropTrust.config(env), env["SSLKEYLOGFILE"], qlog)) 0 else 1 }
+        if (side == WebTransportCase.Role.Client) return runBlocking(Dispatchers.Default) { if (WebTransportInteropClient.run(case, protocols, WebTransportCase.words(env["REQUESTS"]), env["WWW"] ?: "/www", env["DOWNLOADS"] ?: "/downloads", InteropTrust.config(env), env["SSLKEYLOGFILE"], env["QLOGDIR"]?.let { DirectoryQlogSink(it) })) 0 else 1 }
         var code = 0
         untilStopped { stop ->
-            val server = WebTransportInteropServer.start(identity(env), 443, case, protocols, requests, www, downloads, qlog = qlog)
+            val server = webTransportServer(case, protocols, env)
             if (server == null) { code = 1; return@untilStopped }
             code = serveWebTransport(server, case.requestBy != null, stop)
         }

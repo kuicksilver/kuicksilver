@@ -278,7 +278,6 @@ class HqInteropTest {
         // the server's own addresses in the runner's network, as literals, on a port that is not the endpoint's 443
         assertEquals(InetSocketAddress("193.167.100.100", 4433), offered.ipv4); assertEquals(InetSocketAddress("fd00:cafe:cafe:100::100", 4433), offered.ipv6)
     }
-    private fun activePort(c: io.kuicksilver.quic.QuicConnection): Int? = c.info?.paths?.firstOrNull { it.active }?.remoteAddress?.port
     @Test fun connectionMigrationCaseMovesTheTransferToThePreferredAddress() = runBlocking {
         val data = ByteArray(2 shl 20) { (it * 17).toByte() }; val root = www("cm.bin" to data); val downloads = Files.createTempDirectory("dl").toFile()
         val qlogDir = Files.createTempDirectory("qlog").toFile(); val plan = Testcases.server("connectionmigration")!!
@@ -290,11 +289,12 @@ class HqInteropTest {
             // on loopback the whole file could arrive before the client moved: the request waits for the move, so the file must come from there
             HqInteropClient.beforeRequest = { conn ->
                 withTimeout(20.seconds) {
-                    // subscribed before the address is read: the events are not replayed
-                    val moved = async(start = CoroutineStart.UNDISPATCHED) { conn.pathEvents.first { it is PathEvent.Changed } }
-                    if (activePort(conn) == preferred.port) moved.cancel() else moved.await()
+                    // subscribed before the count is read: the events are not replayed. The count and not info.paths, which still
+                    // shows the old path for a moment after the event
+                    val moved = async(start = CoroutineStart.UNDISPATCHED) { conn.pathEvents.first { it is PathEvent.Changed } as PathEvent.Changed }
+                    if (conn.info!!.pathChanges > 0) moved.cancel() else assertEquals(preferred.port, moved.await().new.remoteAddress.port)
                 }
-                assertEquals(preferred.port, activePort(conn))
+                assertEquals(1, conn.info!!.pathChanges); assertTrue(conn.paths.any { it.remoteAddress.port == preferred.port })
             }
             val code = Interop.run(mapOf("ROLE" to "client", "TESTCASE" to "transfer", "REQUESTS" to "https://127.0.0.1:${srv.port}/cm.bin", "DOWNLOADS" to downloads.path))
             assertEquals(0, code); assertContentEquals(data, File(downloads, "cm.bin").readBytes()); assertEquals(1, srv.connectionsAccepted)

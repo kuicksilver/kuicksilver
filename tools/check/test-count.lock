@@ -1970,6 +1970,12 @@ kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.serverStrea
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.unknownTestcaseExits127
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.unsupportedCasesExit127
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.HqInteropTest.zerorttCaseSendsTheRemainingRequestsIn0Rtt
+kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.ServerKeylogTest.theH3ServerLogs
+kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.ServerKeylogTest.theHqServerLogsAResumedConnection
+kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.ServerKeylogTest.theHqServerLogsAfterARetry
+kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.ServerKeylogTest.theHqServerLogsEveryConnectionWhole
+kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.ServerKeylogTest.theHqServerLogsTheZeroRttSecret
+kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.ServerKeylogTest.theWebTransportServerLogs
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.WebTransportInteropTest.aCaseBelongsToTheSideThatAsks
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.WebTransportInteropTest.aDatagramRequestWithoutAnAnswerIsSentAgain
 kuicksilver-interop/src/jvmTest	io.kuicksilver.interop.WebTransportInteropTest.aSecondSessionOfOneEndpointDoesNotEndTheServer

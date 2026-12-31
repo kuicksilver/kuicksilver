@@ -641,8 +641,9 @@ gh workflow run build.yml --ref <branch> -f interop=true        # interop_scope=
   informs. What is no result fails the job and is named at the top of the table: a cell nobody left a verdict for
   (`MISSING`); a peer whose image the runner refused (`not compliant`), which fails that peer's job too; a case our own
   endpoint ended with 127 (`our exit 127`), which the runner reports as unsupported like the peer's and
-  [`run-with-notes.py`](../tools/interop/run-with-notes.py) tells apart; a `handshake` or `transfer` the peer does not
-  support, or a role with no supported case, but for the cells `unsupported_basics` of `wide-peers.json` names (Chrome
+  [`run-with-notes.py`](../tools/interop/run-with-notes.py) tells apart; a case the runner itself called unsupported
+  because neither side left the key log it needs (`not judged`); a `handshake` or `transfer` the peer does not support,
+  or a role with no supported case, but for the cells `unsupported_basics` of `wide-peers.json` names (Chrome
   speaks HTTP/3 only); results of different commits. In scope `all` the `interop` jobs still
   fail on a red required cell.
 - `9/200 asked again` beside a WebTransport datagram cell: that many requests more were sent for 200 files, because no

@@ -15,7 +15,7 @@ Usage: merge-results.py --scope wide|all --in DIR --json FILE --markdown FILE [-
          --commit and --run: whose results they are, for files without an images.txt that says it; otherwise GITHUB_SHA
          and GITHUB_RUN_ID, else what the images.txt files say.
          Exit 0; 1 when the table is no result (both files are written all the same): an expected cell is MISSING, not
-         compliant or refused by our own endpoint; a handshake or transfer is unsupported that wide-peers.json does not
+         compliant, not judged or refused by our own endpoint; a handshake or transfer is unsupported that wide-peers.json does not
          name in unsupported_basics, or every cell of a role is; the jobs ran different commits; the baseline or the public
          file cannot be used.
        merge-results.py --red-cases RESULT.json
@@ -28,7 +28,9 @@ job started again; none replaces another:
   ✓                every verdict green
   1/4 red          one red verdict of four; 4/4 red: red each time. "(2 lost)": two repeats left no verdict
   ?                unsupported by the peer: it ended with 127 (*.notes.txt of run-with-notes.py; the runner does not say who)
-  1/1 our exit 127 our endpoint did, or nobody is known to: no case of the lists is one it lacks, so its image is broken
+  1/1 our exit 127 our endpoint did: no case of the lists is one it lacks, so its image is broken. "unsupported, reason
+                   unknown": nobody is known to have
+  1/1 not judged: no key log   the runner said "unsupported" itself, as neither side left the key log it needs for the case
   ✓ (9/200 asked again)   datagram requests sent again for 200 files, shown above 1 %. The simulator's link loses nothing in
                    these cases (a queue of 25 packets, at most 16 requests in flight, half a second before one is sent again
                    against 30 ms of round trip), so none is expected; two in 200 are left to a host that stalled. More means
@@ -56,12 +58,12 @@ VERDICTS = ("succeeded", "failed", "unsupported")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 LIMIT = 4 << 20   # bytes of one file; the runner's are a few KB
 RESULT = re.compile(r"(?P<peer>.+?)-(?P<role>server|client)(?:-(?P<again>rerun|repeat)(?P<n>\d*)-(?P<case>.+))?\.json")
-STATUSES = ("green", "red", "flaky", "unsupported", "our exit 127", "not compliant", "MISSING")
-NO_RESULT = STATUSES[-3:]
-OURS_127, UNKNOWN_127 = "ours", "unknown"   # verdicts beside the runner's: an "unsupported" that is not the peer's
+STATUSES = ("green", "red", "flaky", "unsupported", "our exit 127", "not judged", "not compliant", "MISSING")
+NO_RESULT = STATUSES[-4:]
+OURS_127, UNKNOWN_127, NOT_JUDGED = "ours", "unknown", "not judged"   # verdicts beside the runner's: an "unsupported" that is not the peer's
 BASICS = ("handshake", "transfer")
 SHOW_AGAIN = 0.01   # the share of datagram requests sent again above which a cell shows it
-NOTE = re.compile(r"(?P<case>[a-z0-9-]+)\t(?:exit127\t(?P<who>client|server|unknown)|again\t(?P<side>client|server)\t(?P<n>\d{1,9})\t(?P<of>\d{1,9}))")
+NOTE = re.compile(r"(?P<case>[a-z0-9-]+)\t(?:exit127\t(?P<who>client|server|unknown)|(?P<nokeylog>nokeylog)|again\t(?P<side>client|server)\t(?P<n>\d{1,9})\t(?P<of>\d{1,9}))")
 IMAGE = re.compile(r"image\t(?P<name>[a-z0-9-]+)\t(?P<image>[A-Za-z0-9._/:@-]+)\t(?P<digest>sha256:[0-9a-f]{64}|unknown)")
 SIM = "sim"   # the simulator, in images.txt
 
@@ -138,14 +140,14 @@ def order(path):
 
 
 def read_notes(path, ours):
-    """({case: whether our endpoint, or nobody known, ended with 127}, {case: (requests sent again, files)}) of a notes file."""
+    """({case: who ended with 127, or "nokeylog"}, {case: (requests sent again, files)}) of a notes file."""
     who, again = {}, {}
     for line in (read_text(path) if os.path.isfile(path) else "").splitlines():
         m = NOTE.fullmatch(line)
         if not m:
             raise ValueError("a line that is no note")
-        if m["who"]:
-            who.setdefault(m["case"], set()).add(m["who"])
+        if m["who"] or m["nokeylog"]:
+            who.setdefault(m["case"], set()).add(m["who"] or m["nokeylog"])
         elif m["side"] == ours and int(m["of"]):
             again[m["case"]] = (int(m["n"]), int(m["of"]))
     return who, again
@@ -195,7 +197,7 @@ def collect(base):
             who, again = {}, {}; bad.append((os.path.relpath(side, base) + ".notes.txt", str(e)))
         for case, verdict in cells.items():
             if verdict == "unsupported" and who.get(case) != {"client" if m["role"] == "server" else "server"}:
-                verdict = OURS_127 if m["role"] in who.get(case, ()) else UNKNOWN_127
+                verdict = OURS_127 if m["role"] in who.get(case, ()) else NOT_JUDGED if who.get(case) == {"nokeylog"} else UNKNOWN_127
             found.setdefault(key, {}).setdefault(case, []).append((os.path.dirname(path), verdict))
             if case in again:
                 resent.setdefault(key + (case,), []).append(again[case])
@@ -224,7 +226,9 @@ def judge(seen, refused, expected_repeats):
         # a wide cell red at first was to run that often again
         lost += max(len(all_) - len(there), 1 + expected_repeats - len(there) if expected_repeats and "failed" in there else 0)
     if ours or unknown:
-        status, text = "our exit 127", f"{ours}/{total} our exit 127" if ours else f"{unknown}/{total} exit 127, side unknown"
+        status, text = "our exit 127", f"{ours}/{total} our exit 127" if ours else f"{unknown}/{total} unsupported, reason unknown"
+    elif NOT_JUDGED in got:
+        status, text = "not judged", f"{got.count(NOT_JUDGED)}/{total} not judged: no key log"
     elif not got:
         status = "not compliant" if refused else "MISSING"
         text = status
@@ -373,7 +377,7 @@ def markdown(t):
                 out.append(f"| {case} | " + " | ".join(row) + " |")
             out.append("")
     out += ["✓ green; `1/4 red`: one red verdict of four, none is dropped; ? unsupported by the peer; our exit 127: our own endpoint refused the case, "
-            "or nobody is known to; n/a: the peer has no such role; "
+            "or nobody is known to; not judged: neither side left the key log the runner needs; n/a: the peer has no such role; "
             "-: the case is not in this peer's list; not compliant: the runner refused the peer's image; `9/200 asked again`: datagram "
             "requests sent again for 200 files, shown above 1 %, none is expected on the simulator's link.", ""]
     if t["public"] and t["public"].get("error"):
@@ -425,7 +429,7 @@ def merge(args):
         runner = f.read().strip()
     sha, run = args.commit or os.environ.get("GITHUB_SHA", ""), args.run or os.environ.get("GITHUB_RUN_ID", "")
     sha, run = sha or (min(commits) if len(commits) == 1 else ""), run or (min(runs) if len(runs) == 1 else "")
-    faults = [f"`{name_of(c)}`: {c['text']}" for c in cells if c["status"] == "our exit 127"]
+    faults = [f"`{name_of(c)}`: {c['text']}" for c in cells if c["status"] in ("our exit 127", "not judged")]
     faults += [f"`{name_of(c)}` is unsupported, which wide-peers.json does not expect" for c in cells
                if c["status"] == "unsupported" and c["case"] in BASICS and name_of(c) not in basics]
     for (i, p, r), st in groups.items():

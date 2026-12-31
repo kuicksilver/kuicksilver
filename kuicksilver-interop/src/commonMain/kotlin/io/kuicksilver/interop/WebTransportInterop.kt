@@ -251,9 +251,10 @@ internal class WebTransportInteropServer private constructor(private val endpoin
 
     companion object {
         /** [requests]: `<endpoint>/<file>` paths to ask the client for; null when they are none ([WebTransportCase.files]). */
-        suspend fun start(identity: TlsIdentity, port: Int, case: WebTransportCase, protocols: List<String>, requests: List<String>, www: String, downloads: String, host: String = "0.0.0.0", qlog: QlogSink? = null): WebTransportInteropServer? {
+        @OptIn(DelicateKuicksilverApi::class)
+        suspend fun start(identity: TlsIdentity, port: Int, case: WebTransportCase, protocols: List<String>, requests: List<String>, www: String, downloads: String, host: String = "0.0.0.0", qlog: QlogSink? = null, keylog: String? = null): WebTransportInteropServer? {
             val files = WebTransportCase.files(requests) ?: return null
-            val tls = tlsConfig(TlsRole.Server) { alpn = listOf(Http3Endpoint.H3); this.identity = identity }
+            val tls = tlsConfig(TlsRole.Server) { alpn = listOf(Http3Endpoint.H3); this.identity = identity; keylog?.let { this.keylog = keylogFile(it) } }
             val config = QuicEndpointConfig.Builder().apply { server = QuicServerConfig.Builder(tls).apply { quic = WebTransportCase.quic }.build(); observability { this.qlog = qlog } }.build()
             return WebTransportInteropServer(Http3Endpoint.bind(InetSocketAddress(host, port), config, WebTransportCase.settings), case, protocols, files, www, downloads).also { it.run() }
         }
