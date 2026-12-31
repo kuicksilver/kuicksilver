@@ -2332,6 +2332,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - QUIC client: `connect` to an IPv6 link-local address (`fe80::/10`) on the accelerated socket, whose addresses carry no zone,
   fails at once with `QuicException.ConnectionLost.NoViablePath` that says why, not at the handshake timeout. A server counts
   the datagrams it drops from such addresses in `EndpointStats.datagramsDroppedStateless`.
+- Ktor server on the JVM and Android: a server stopped without grace could, rarely, take another 5 s to end (`start(wait = true)`
+  returned that much later), though its listeners and connections were closed. ktor-network's selector can close without an
+  answer to a wait that is just being queued, and the release of a TCP listener waits on it. It now asks again, and a closed
+  selector refuses at once.
+- Ktor server on the JVM and Android: a stop that met its closing TCP selector could return a moment before the listener's port
+  was free, as the selector's end was taken for the end of the release.
 
 ### Security
 
