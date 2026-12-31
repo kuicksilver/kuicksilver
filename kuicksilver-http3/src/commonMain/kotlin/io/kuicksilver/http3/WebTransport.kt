@@ -87,8 +87,8 @@ public interface WebTransportSession {
 
     /**
      * The next datagram from the peer. While nobody receives, the newest `datagrams { receiveQueue }` of the QUIC configuration
-     * are kept (128, at most 1 MiB; four times that for all sessions of the connection), and
-     * `ConnectionStats.datagramsDropped` counts the others. Throws
+     * are kept (128, at most 1 MiB; four times that for all sessions of the connection besides the newest of each), and
+     * `ConnectionStats.datagramsDropped` counts those dropped for them. Throws
      * [WebTransportException.SessionClosed] once the session is over and the received ones were taken.
      */
     public suspend fun receiveDatagram(): ByteArray

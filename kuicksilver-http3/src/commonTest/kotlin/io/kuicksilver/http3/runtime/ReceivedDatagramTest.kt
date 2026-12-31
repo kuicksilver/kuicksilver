@@ -167,11 +167,12 @@ class ReceivedDatagramTest {
             p.client.connect(wtReq(), "echo") to accepting.await()
         }
 
-    private fun held(c: Http3Connection) = c.session.datagrams.heldForTest.first
+    /** What the connection's total counts: datagrams besides the newest of each stream. */
+    private fun spare(c: Http3Connection) = c.session.datagrams.spareForTest.first
 
     /**
      * A client that opens many streams and sends to each, while the server's application reads none: the connection holds four
-     * times the queue, or the newest datagram of each stream when there are more streams than that.
+     * times the queue besides the newest datagram of each stream.
      */
     @Test fun negative_manyStreamsDoNotMultiplyWhatIsHeld() =
         virtualTest {
@@ -182,19 +183,21 @@ class ReceivedDatagramTest {
                     repeat(8) { e.first.sendDatagram("$i.$it".encodeToByteArray()) }
                     sent += 8
                     p.server.awaitDatagrams(sent)
-                    assertTrue(held(p.server) <= maxOf(32, i + 1), "${held(p.server)} held for ${i + 1} streams")
+                    assertTrue(spare(p.server) <= 32, "${spare(p.server)} for ${i + 1} streams")
                 }
-                assertEquals(40, held(p.server))
-                assertEquals(320L - 40, p.server.quic.stats.datagramsDropped)
+                assertEquals(32, spare(p.server))
+                assertEquals(320L - 40 - 32, p.server.quic.stats.datagramsDropped)
+                var read = 0
                 for ((i, e) in all.withIndex()) {
-                    assertEquals(
-                        "$i.7",
-                        e.second.datagrams
+                    do {
+                        read++
+                    } while (e.second.datagrams
                             .first()
-                            .decodeToString(),
+                            .decodeToString() != "$i.7"
                     )
                 }
-                assertEquals(0L to 0L, p.server.session.datagrams.heldForTest)
+                assertEquals(40 + 32, read)
+                assertEquals(0L to 0L, p.server.session.datagrams.spareForTest)
             }
         }
 
@@ -210,8 +213,8 @@ class ReceivedDatagramTest {
                     repeat(8) { e.first.sendDatagram(ByteArray(100)) }
                 }
                 p.server.awaitDatagrams(3 + 7 * 8)
-                assertEquals(32, held(p.server))
-                assertEquals(3 + 7 * 8 - 32L, p.server.quic.stats.datagramsDropped)
+                assertEquals(32, spare(p.server))
+                assertEquals(3 + 7 * 8 - 8 - 32L, p.server.quic.stats.datagramsDropped)
                 assertEquals(
                     listOf("q0", "q1", "q2"),
                     quiet.second.datagrams
@@ -241,12 +244,12 @@ class ReceivedDatagramTest {
                         } == 9 - n
                     }
                 }
-                assertEquals(32, held(p.server))
-                assertEquals(80L - 32, p.server.quic.stats.datagramsDropped)
+                assertEquals(32, spare(p.server))
+                assertEquals(80L - 10 - 32, p.server.quic.stats.datagramsDropped)
                 for (e in all) e.second.output.flushAndClose()
-                awaitCondition("the exchanges are over") { held(p.server) == 0L }
+                awaitCondition("the exchanges are over") { spare(p.server) == 0L }
                 assertEquals(
-                    32,
+                    10 + 32,
                     all.sumOf { e ->
                         e.second.datagrams
                             .toList()

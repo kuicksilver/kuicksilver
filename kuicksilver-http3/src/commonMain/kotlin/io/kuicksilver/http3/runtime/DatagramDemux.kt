@@ -235,8 +235,8 @@ internal class DatagramDemux(
     /** Streams that take datagrams (test hook; session dispatcher only). */
     val registeredCount: Int get() = streams.size
 
-    /** Datagrams, and their bytes, that wait for the readers of streams whose exchange goes on (test hook). */
-    val heldForTest: Pair<Long, Long> get() = inboxes.heldForTest
+    /** Datagrams, and their bytes, that wait besides the newest of each stream and count for the connection (test hook). */
+    val spareForTest: Pair<Long, Long> get() = inboxes.spareForTest
 
     /**
      * Unsupported until both sides sent SETTINGS_H3_DATAGRAM=1 (section 2.1.1), and toward a peer whose transport takes no

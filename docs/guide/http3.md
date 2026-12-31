@@ -359,9 +359,10 @@ Datagrams for streams nobody registered are dropped silently; a datagram whose q
 closes the connection with `H3_DATAGRAM_ERROR`. Each stream keeps the newest 128 datagrams nobody has collected, at most 1 MiB
 of them (`quicConfig { datagrams { receiveQueue } }` sets the number, and above 512 it raises the bytes with it, 2 KiB each),
 whether a `Http3Stream`, a `CapsuleStream`, a WebTransport session or a
-CONNECT-UDP tunnel reads them; all streams of the connection together keep at most four times that, and beyond it the
-stream that holds the most gives up its oldest. `stats.datagramsDropped` of the QUIC connection counts each datagram dropped so, and
-each that came for a stream that had ended or is unknown. If it grows, start the reader before the peer sends, read
+CONNECT-UDP tunnel reads them; all streams of the connection together keep at most four times that besides the newest
+datagram of each, and beyond it the stream that holds the most gives up its oldest. `stats.datagramsDropped` of the QUIC connection
+counts each datagram dropped so, and each that came for a stream that had ended or is unknown; what nobody read before the
+stream or the connection ended is not in it, nor what a tunnel drops for its Context ID (`UdpTunnel.droppedDatagrams`). If it grows, start the reader before the peer sends, read
 without doing the work in between, or raise `receiveQueue`.
 
 ### Capsules (experimental)

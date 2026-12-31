@@ -15,6 +15,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -38,7 +39,7 @@ class DatagramInboxTest {
             a.offerCapsule(ByteArray(2_000_000))
             assertEquals(40 - 16 + 1, dropped)
             assertEquals(listOf(2_000_000), a.sizes())
-            assertEquals(0L to 0L, all.heldForTest)
+            assertEquals(0L to 0L, all.spareForTest)
         }
 
     /** A queue configured longer than the 1 MiB takes at 2 KiB each has the bytes for it. */
@@ -50,17 +51,34 @@ class DatagramInboxTest {
             assertEquals(4096, a.heldForTest)
         }
 
-    /** All streams together hold four times the bytes of one, and the newest datagram of each. */
+    /** All streams together hold four times the bytes of one besides the newest datagram of each. */
     @Test fun negative_allStreamsHoldBoundedBytes() =
         virtualTest {
             val all = DatagramInboxes(128)
             val many = List(100) { inbox(all).also { i -> i.openCapsules() } }
             for ((n, i) in many.withIndex()) {
                 repeat(16) { i.offerCapsule(ByteArray(65_536)) }
-                assertTrue(all.heldForTest.second <= maxOf(4L * 1_048_576, (n + 1) * 65_536L), "stream $n")
+                assertTrue(all.spareForTest.second <= 4L * 1_048_576, "stream $n")
             }
-            assertEquals(100L to 100 * 65_536L, all.heldForTest)
-            assertEquals(1600 - 100, dropped)
+            assertEquals(64L to 4L * 1_048_576, all.spareForTest)
+            assertEquals(1600 - 100 - 64, dropped)
+            assertEquals(100 + 64, many.sumOf { it.heldForTest })
+        }
+
+    /** Streams that hold one datagram each, however many and long, leave the whole room to another's burst. */
+    @Test fun idleStreamsTakeNoRoom() =
+        virtualTest {
+            for (size in listOf(1, 65_536)) {
+                val all = DatagramInboxes(128)
+                repeat(512) {
+                    inbox(all).also { i -> i.openCapsules() }.offerCapsule(ByteArray(size))
+                }
+                val a = inbox(all)
+                repeat(100) { a.offer(ByteArray(1000)) }
+                assertEquals(0, dropped, "$size")
+                assertEquals(100, a.heldForTest)
+                assertEquals(99L to 99_000L, all.spareForTest)
+            }
         }
 
     /** A stream that is over leaves the total; its reader still gets what it has, and nothing is taken off twice. */
@@ -72,12 +90,30 @@ class DatagramInboxTest {
             repeat(3) { a.offer(byteArrayOf(1)) }
             repeat(2) { b.offer(byteArrayOf(2, 2)) }
             a.endQuic()
+            assertEquals(3L to 4L, all.spareForTest)
             a.release()
             a.release()
-            assertEquals(2L to 4L, all.heldForTest)
+            assertEquals(1L to 2L, all.spareForTest)
             assertEquals(listOf(1, 1, 1), a.sizes())
-            assertEquals(2L to 4L, all.heldForTest)
+            assertEquals(1L to 2L, all.spareForTest)
             assertNull(a.receive())
+        }
+
+    /** The capsules a stream's buffers hold when its exchange ends come later: they count until their reader ends. */
+    @Test fun aReleasedStreamCountsUntilItsCapsulesEnd() =
+        virtualTest {
+            val all = DatagramInboxes(4)
+            val many = List(10) { inbox(all).also { i -> i.openCapsules() } }
+            for (i in many) {
+                i.endQuic()
+                i.release()
+                repeat(4) { i.offerCapsule(byteArrayOf(1)) }
+            }
+            assertEquals(16L to 16L, all.spareForTest)
+            assertEquals(40 - 10 - 16, dropped)
+            many.forEach { it.endCapsules() }
+            assertEquals(0L to 0L, all.spareForTest)
+            assertEquals(10 + 16, many.sumOf { it.sizes().size })
         }
 
     /** A reader cancelled after a datagram woke it and before it ran leaves the datagram to the next one. */
@@ -130,9 +166,51 @@ class DatagramInboxTest {
             a.admitOnly { it[0] % 2 == 1 }
             a.offerCapsule(byteArrayOf(6)) // its parser judged it
             a.endCapsules()
-            assertEquals(4L to 4L, all.heldForTest)
+            assertEquals(3L to 3L, all.spareForTest)
             assertEquals(listOf<Byte>(1, 3, 5, 6), a.asFlow().toList().map { it[0] })
             assertEquals(0, dropped)
+        }
+
+    /** The test may be set after a datagram was found to need none and before it is in the queue: it is judged all the same, once. */
+    @Test fun negative_aDatagramThatCrossesTheTestIsJudged() =
+        virtualTest {
+            for (good in listOf(false, true)) {
+                val a = inbox(DatagramInboxes(8))
+                val judged = ArrayList<Int>()
+                a.judgedForTest = {
+                    a.judgedForTest = null
+                    a.admitOnly { judged.add(it.size) && good }
+                }
+                a.offer(ByteArray(3))
+                assertEquals(listOf(3), judged)
+                assertEquals(if (good) 1 else 0, a.heldForTest)
+                assertEquals(0, dropped)
+            }
+        }
+
+    /**
+     * While the test judges what waited, a datagram that comes does not overtake it, and a reader takes neither that one nor
+     * the queue for ended, though both sources end meanwhile.
+     */
+    @Test fun negative_whileTheTestJudgesReadersWaitForItsOutcome() =
+        virtualTest {
+            val a = inbox(DatagramInboxes(8))
+            a.openCapsules()
+            for (b in 1..3) a.offer(byteArrayOf(b.toByte()))
+            var reader: Deferred<ByteArray?>? = null
+            a.admitOnly {
+                if (it[0] == 1.toByte()) {
+                    a.offer(byteArrayOf(4))
+                    a.offerCapsule(byteArrayOf(5))
+                    a.endQuic()
+                    a.endCapsules()
+                    reader = async(start = CoroutineStart.UNDISPATCHED) { a.receive() }
+                    assertFalse(reader.isCompleted)
+                }
+                true
+            }
+            assertEquals(1, withTimeout(PROMPT) { reader!!.await() }!![0])
+            assertEquals(listOf<Byte>(2, 3, 4, 5), a.asFlow().toList().map { it[0] })
         }
 
     /** Two readers that begin to wait while the test judges are both woken by the one signal for what it let through. */
@@ -158,6 +236,6 @@ class DatagramInboxTest {
             repeat(20_000) { a.offer(ByteArray(3)) }
             a.endQuic()
             assertEquals(20_000, readers.awaitAll().sum() + lost)
-            assertEquals(0L to 0L, all.heldForTest)
+            assertEquals(0L to 0L, all.spareForTest)
         }
 }

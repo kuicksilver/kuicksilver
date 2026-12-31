@@ -1084,10 +1084,14 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.aLateTestWakesEveryReader
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.aLongQueueHoldsItsDatagrams
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.aReleasedStreamCountsNoMore
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.aReleasedStreamCountsUntilItsCapsulesEnd
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.idleStreamsTakeNoRoom
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.itEndsWithBothSources
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.negative_aCancelledReceiverLosesNothing
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.negative_aDatagramThatCrossesTheTestIsJudged
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.negative_aStreamHoldsBoundedBytes
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.negative_allStreamsHoldBoundedBytes
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.negative_whileTheTestJudgesReadersWaitForItsOutcome
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.readersOnThreadsShareWhatComes
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.DatagramInboxTest.theEndReachesEveryReader
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.EarlyDataTest.aControlWriteInTheRejectionWindowWaitsInsteadOfSpinning

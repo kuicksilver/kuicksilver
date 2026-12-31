@@ -63,7 +63,7 @@ public object CapsuleProtocol {
  *
  * Memory per stream is bounded by `receiveQueue * maxCapsuleLength` for received capsules, 1 MiB of datagrams (more
  * only when `datagrams { receiveQueue }` of the QUIC configuration is above 512; four times that for all streams of a
- * connection), and `sendQueue` capsules of the application's own size: unknown and oversized DATAGRAM capsules are
+ * connection whose exchange goes on, besides the newest datagram of each), and `sendQueue` capsules of the application's own size: unknown and oversized DATAGRAM capsules are
  * skipped as their bytes arrive, never buffered.
  *
  * @property knownTypes capsule types delivered in [CapsuleStream.capsules]; any other type is skipped silently (RFC 9297

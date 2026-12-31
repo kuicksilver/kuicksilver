@@ -23,7 +23,7 @@ import kotlin.time.Duration
  *   finds more (RFC 8899).
  * @property currentPath The path the connection sends on now.
  * @property datagramsDropped DATAGRAM payloads evicted from the full receive queue (RFC 9221), or dropped by HTTP/3 above it (a full
- *   queue of a stream or session, a stream that ended or is unknown; DATAGRAM capsules too), plus received UDP datagrams the
+ *   queue of a stream or session, a stream that ended, is unknown or did not come in time; DATAGRAM capsules too), plus received UDP datagrams the
  *   connection discarded before processing (from an unknown server address, a late Initial, a full undecryptable-packet buffer).
  * @property packetsReceived QUIC packets received and decrypted.
  * @property packetsSent QUIC packets sent.
