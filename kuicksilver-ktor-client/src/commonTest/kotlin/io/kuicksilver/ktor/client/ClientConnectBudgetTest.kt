@@ -45,6 +45,7 @@ import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 import kotlin.time.TimeSource
 
 /**
@@ -103,15 +104,16 @@ class ClientConnectBudgetTest {
     /**
      * The one conversion every setup timer of an endpoint's attempt reads (connectTimeoutMillis: the pool's setups and
      * a WebTransport session's deadline): never shorter than what the attempt has left when it is read. An attempt with
-     * 1499.9 ms left reads 1500 ms; truncated it read 1499 ms, 0.9 ms short, far more than the microseconds the reads take.
+     * 1499.9 ms left (on a clock that stands still) reads 1500 ms; truncated it read 1499 ms, 0.9 ms short.
      */
     @Test fun negative_anAttemptsTimerIsNeverShorterThanWhatItHasLeft() {
         val config = KuicksilverEngineConfig().apply { connectTimeout = 2.seconds }
         val data = HttpRequestBuilder().apply { url("https://server.test/") }.build()
-        val attempt = ConnectBudget.attempt(TimeSource.Monotonic, 2.seconds, 1499.milliseconds + 900.microseconds)
+        val attempt = ConnectBudget.attempt(TestTimeSource(), 2.seconds, 1499.milliseconds + 900.microseconds)
         data.attributes.put(ConnectBudgetKey, attempt)
         val millis = data.connectTimeoutMillis(config)
         val left = attempt.forWait()
+        assertEquals(1499.milliseconds + 900.microseconds, left)
         assertTrue(millis.milliseconds >= left, "a timer of $millis ms with $left of the attempt left")
         assertEquals(1500L, millis)
     }

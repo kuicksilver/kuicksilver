@@ -31,13 +31,20 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.testkit.steppedTest
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -345,34 +352,42 @@ class ClientWebTransportTest {
     }
 
     /**
-     * Sessions waiting for an extra connection another one is setting up share its failure: they all fail within one
-     * connect timeout (4 s), not one after the other with a timeout each (8 s for two in series); the bound of 6 s is
-     * 2 s from each.
+     * Sessions waiting for an extra connection another one is setting up share its failure: they all fail as its connect
+     * timeout fires, not one after the other with a timeout each. The clock stands still from then on, so a session that
+     * went on to a setup of its own would never end.
      */
-    @Test fun negative_sessionsWaitingForAFailedSetupFailWithinOneTimeout() =
-        h3Test {
+    @Test fun negative_sessionsWaitingForAFailedSetupFailWithinOneTimeout() {
+        if (!quicServerExpected) return skipTest("no QUIC server is declared for this platform (quicServerExpected)")
+        steppedTest {
             val (server, port) = testServer(configure = oneSessionServer) { routing { webTransport("/wt") { echo(it) } } }
             try {
-                testClient(Http3Discovery.Auto, engine = { connectTimeout = 4.seconds }).use { client ->
+                testClient(Http3Discovery.Auto, engine = {
+                    seamsForTest = seams
+                    connectTimeout = 4.seconds
+                }).use { client ->
                     val engine = client.engine as KuicksilverEngine
                     val a = client.webTransport("https://127.0.0.1:$port/wt")
-                    engine.h3.extraConnectForTest = { kotlinx.coroutines.awaitCancellation() } // the server takes no new connection
-                    val started =
-                        kotlin.time.TimeSource.Monotonic
-                            .markNow()
-                    val outcomes =
-                        coroutineScope {
-                            List(6) { async { runCatching { client.webTransport("https://127.0.0.1:$port/wt") } } }.map { it.await() }
-                        }
-                    val took = started.elapsedNow()
-                    assertTrue(outcomes.all { it.isFailure }, "$outcomes")
-                    assertTrue(took < 6.seconds, "six sessions waiting for failed setups took $took")
+                    val setups = MutableStateFlow(0)
+                    val waiters = engine.h3.extraWaitersForTest.value
+                    engine.h3.extraConnectForTest = {
+                        setups.update { it + 1 }
+                        awaitCancellation() // the server takes no new connection
+                    }
+                    val sessions = List(6) { async(seams.dispatcher) { runCatching { client.webTransport("https://127.0.0.1:$port/wt") } } }
+                    // a connection may take four of this client's sessions: two setups, the other four sessions wait for them
+                    combine(setups, engine.h3.extraWaitersForTest) { opened, joined -> opened to joined - waiters }.first { it == 2 to 4 }
+                    clock.awaitTimer(4.seconds, 6)
+                    clock.advanceOverSeveral(4.seconds)
+                    val outcomes = withTimeout(10.seconds) { sessions.awaitAll() }
+                    assertTrue(outcomes.all { it.exceptionOrNull()?.isSetupTimeout() == true }, "$outcomes")
+                    assertEquals(2, setups.value, "a session that waited set up a connection of its own")
                     a.close()
                 }
             } finally {
                 server.stopSuspend(100, 1000)
             }
         }
+    }
 
     /**
      * A connection that ends just as a session joins it (its last user had left, and it closed) is passed over: the
@@ -526,8 +541,8 @@ class ClientWebTransportTest {
         }
 
     /**
-     * The ended-connections bound at its limits (rv-plat14 MINOR-4): a server that never sends its SETTINGS and ends
-     * each connection 300 ms in ends it while the session's CONNECT waits for them, before it went out. Two such
+     * The ended-connections bound at its limits (rv-plat14 MINOR-4): a server that never sends its SETTINGS ends each
+     * connection once the session's CONNECT is due on it and waits for them, before it went out. Two such
      * connections are passed over; the third is the session's failure, with no fourth connection.
      */
     @Test fun negative_aThirdConnectionEndedBeforeTheServersSettingsIsTheFailure() =
@@ -549,6 +564,7 @@ class ClientWebTransportTest {
                         }.build(),
                 )
             val accepted = kotlinx.coroutines.flow.MutableStateFlow(0)
+            val due = Channel<Unit>(Channel.UNLIMITED) // a CONNECT each
             val serving = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
             serving.launch {
                 while (true) {
@@ -556,18 +572,27 @@ class ClientWebTransportTest {
                     accepted.value++
                     // no control stream, so no SETTINGS: the CONNECT waits, and the connection ends under it
                     launch {
-                        runCatching {
-                            kotlinx.coroutines.delay(300)
-                            c.close(0x100, "")
-                        }
+                        due.receive()
+                        runCatching { c.close(0x100, "") }
                     }
                 }
             }
             try {
                 testClient(Http3Discovery.H3Only).use { client ->
-                    val r = runCatching { client.webTransport("https://127.0.0.1:${ep.localAddress.port}/wt") }
+                    var connects = 0
+                    val r =
+                        coroutineScope {
+                            (client.engine as KuicksilverEngine).h3.webTransportStepForTest = { step ->
+                                if (step == "connection") {
+                                    connects++
+                                    launch { due.send(Unit) } // once this thread is free: the CONNECT waits
+                                }
+                            }
+                            runCatching { client.webTransport("https://127.0.0.1:${ep.localAddress.port}/wt") }
+                        }
                     r.getOrNull()?.close(0, "")
                     assertTrue(r.isFailure, "three ended connections: $r")
+                    assertEquals(3, connects, "the session's CONNECT was due on each")
                     assertEquals(3, accepted.value, "two passed over, the third the failure: ${r.exceptionOrNull()}")
                 }
             } finally {
