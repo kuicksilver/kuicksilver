@@ -6545,6 +6545,9 @@ kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.H1MalformedBod
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.H1MalformedBodyStopTest.negative_aHandlerFlushingInALoopEndsWhenTheMalformedBodyStopsIt
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.H1PipelineDeadlineRaceTest.negative_aFlushDoneAsTheStallDeadlineFiresIsProgress
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.H1PipelineDeadlineRaceTest.negative_aHeadParsedAsItsDeadlineFiresIsTheRequest
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.HeadSegmentReuseTest.theHeadCheckReturnsTheSegment
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.HeadSegmentReuseTest.thePrefaceCheckAtOnceReturnsTheSegment
+kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h1.HeadSegmentReuseTest.thePrefaceCheckReturnsTheSegment
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h2.ClientSignalConcurrencyTest.observedOrderIsMonotonic
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h2.H2PrefaceDeadlineRaceTest.negative_aPrefaceReadAsItsDeadlineFiresIsThePreface
 kuicksilver-ktor-server/src/jvmTest	io.kuicksilver.ktor.server.h2.H2PrefaceDrainRaceTest.negative_aNewConnectionsPrefaceThatComesAfterTheStopWinsTheCheckIsHttp2OverH2cWithHttp11

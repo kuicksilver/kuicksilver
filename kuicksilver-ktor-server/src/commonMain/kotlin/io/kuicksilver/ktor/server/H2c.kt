@@ -73,11 +73,13 @@ internal suspend fun ByteReadChannel.startsWithH2Preface(onOctet: (() -> Unit)? 
     while (matched < H2_CLIENT_PREFACE.size) {
         if (!awaitContent(matched + 1)) return false
         onOctet?.invoke()
-        val seen = readBuffer.peek()
-        seen.skip(matched.toLong())
-        while (matched < H2_CLIENT_PREFACE.size && !seen.exhausted()) {
-            if (seen.readByte() != H2_CLIENT_PREFACE[matched]) return false
-            matched++
+        // closed: a peek dropped inside a segment keeps the segment from kotlinx-io's pool
+        readBuffer.peek().use { seen ->
+            seen.skip(matched.toLong())
+            while (matched < H2_CLIENT_PREFACE.size && !seen.exhausted()) {
+                if (seen.readByte() != H2_CLIENT_PREFACE[matched]) return false
+                matched++
+            }
         }
     }
     return true
@@ -117,9 +119,10 @@ internal suspend fun ByteReadChannel.hasAtOnce(min: Int): Boolean =
 @OptIn(InternalAPI::class)
 internal suspend fun ByteReadChannel.h2PrefaceAtOnce(): Boolean {
     if (!hasAtOnce(H2_CLIENT_PREFACE.size)) return false
-    val seen = readBuffer.peek()
-    for (octet in H2_CLIENT_PREFACE) {
-        if (seen.exhausted() || seen.readByte() != octet) return false
+    readBuffer.peek().use { seen ->
+        for (octet in H2_CLIENT_PREFACE) {
+            if (seen.exhausted() || seen.readByte() != octet) return false
+        }
     }
     return true
 }
