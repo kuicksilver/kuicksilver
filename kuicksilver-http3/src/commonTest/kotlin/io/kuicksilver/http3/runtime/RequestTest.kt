@@ -26,6 +26,8 @@ import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.beforeNextLook
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -236,15 +238,17 @@ class RequestTest {
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     @Test
     fun postBodyBackpressure() =
-        h3Test {
+        virtualTest {
             val piece = ByteArray(64 * 1024) { (it % 251).toByte() }
             val pieces = 384 // 24 MiB
             val offered = kotlin.concurrent.atomics.AtomicLong(0)
             val read = kotlin.concurrent.atomics.AtomicLong(0)
             val mostOutstanding = kotlin.concurrent.atomics.AtomicLong(0)
             H3Pair.open().useScoped { p ->
+                val open = CompletableDeferred<Unit>()
                 launch {
                     val r = p.server.acceptRequest()
+                    open.await() // reads nothing until the writer is as far ahead as it gets
                     val buf = ByteArray(piece.size)
                     var total = 0L
                     var intact = true
@@ -266,12 +270,14 @@ class RequestTest {
                     }
                     body.flushAndClose()
                 }
-                val resp =
-                    p.client.request(
-                        http3Request("POST", "server.test", "/upload") {
-                            this.body = body
-                        },
-                    )
+                val response = async { p.client.request(http3Request("POST", "server.test", "/upload") { this.body = body }) }
+                pass(1.seconds)
+                val ahead = offered.load()
+                assertTrue(ahead in 1..16L * 1024 * 1024, "the writer was $ahead bytes ahead of a server that reads nothing")
+                pass(1.seconds)
+                assertEquals(ahead, offered.load(), "the writer went on")
+                open.complete(Unit)
+                val resp = response.await()
                 assertEquals((pieces.toLong() * piece.size).toString(), resp.headers["x-received"])
                 assertEquals("true", resp.headers["x-intact"])
                 // the stream's window (up to 6 MiB), the two body channels and the pumps' chunks: well under 16 MiB, and
@@ -681,7 +687,7 @@ class RequestTest {
     @Test fun dataIn304ResponseIsMessageError() = h3Test { dataOnBodilessResponseIsMessageError("GET", 304) }
 
     @Test fun cancelledRequestStopsStreamAndConnectionSurvives() =
-        h3Test {
+        virtualTest {
             H3Pair.open().useScoped { p ->
                 val streamGone = CompletableDeferred<Throwable>()
                 launch {
@@ -700,9 +706,10 @@ class RequestTest {
                     }
                 }
                 val resp = p.client.request(get("/stream"))
-                withTimeoutOrNull(100.milliseconds) { resp.body.readAllBytes() } // the caller times out mid-body
+                assertNull(withTimeoutOrNull(100.milliseconds) { resp.body.readAllBytes() }) // the caller times out mid-body
                 resp.cancel()
-                val e = withTimeout(5.seconds) { streamGone.await() }
+                // the handler writes every 5 ms: the stop may come during one pause and show at the write after the next
+                val e = withTimeout(10.milliseconds + PROMPT) { streamGone.await() }
                 assertEquals(
                     Http3ErrorCode.REQUEST_CANCELLED,
                     generateSequence(e) {
@@ -1212,7 +1219,7 @@ class RequestTest {
      * request stream before its HEADERS were read).
      */
     @Test fun invalidClientTrailersOnLostRequest() =
-        h3Test {
+        virtualTest {
             H3Pair.open().useScoped { p ->
                 // the control streams are through: only the request is lost
                 p.server.peerSettings
@@ -1278,7 +1285,7 @@ class RequestTest {
      * the request body is released with the stop.
      */
     @Test fun completeResponseSurvivesAnAbruptStopBeforeTheBody() =
-        h3Test {
+        virtualTest {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val client = Http3Connection.client(c)
@@ -1287,7 +1294,7 @@ class RequestTest {
                 raw.openControl()
                 client.peerSettings.filterNotNull().first()
                 launch {
-                    val st = withTimeout(5.seconds) { s.acceptBidi() }
+                    val st = withTimeout(PROMPT) { s.acceptBidi() }
                     st.output.writeFully(raw.headers(st.id, listOf(":status" to "413")) + raw.data("too large".encodeToByteArray()))
                     peerMayHaveClosed { st.output.flushAndClose() }
                     st.stopSending(Http3ErrorCode.REQUEST_CANCELLED)
@@ -1297,8 +1304,8 @@ class RequestTest {
                 assertEquals(413, resp.status)
                 assertEquals("too large", resp.body.readAllBytes().decodeToString())
                 val stopped =
-                    withTimeout(5.seconds) {
-                        while (body.closedCause == null) delay(10)
+                    withTimeout(PROMPT) {
+                        while (body.closedCause == null) beforeNextLook()
                         generateSequence(body.closedCause) { it.cause }.firstNotNullOfOrNull { it as? QuicException.StreamError.Stopped }
                     }
                 assertEquals(
@@ -1311,7 +1318,7 @@ class RequestTest {
 
     /** A request body the application never reads is stopped with H3_NO_ERROR once the response is complete (RFC 9114 section 4.1). */
     @Test fun unreadBodyIsStoppedAfterResponse() =
-        h3Test {
+        virtualTest {
             H3Pair.open().useScoped { p ->
                 val served = CompletableDeferred<io.kuicksilver.http3.Http3ServerRequest>()
                 launch {
@@ -1339,30 +1346,22 @@ class RequestTest {
                 val r = served.await()
                 assertEquals(
                     true,
-                    withTimeoutOrNull(3.seconds) {
-                        while (r.body.closedCause ==
-                            null
-                        ) {
-                            delay(10)
-                        }
+                    withTimeoutOrNull(PROMPT) {
+                        while (r.body.closedCause == null) beforeNextLook()
                         true
                     },
                     "the unread body is dropped once the response is complete",
                 )
                 // what the server read before dropping the body is bounded by the pump's buffer and the QUIC windows, not by the body size
-                delay(300)
+                pass(300.milliseconds)
                 assertTrue(
                     p.server.quic.stats.bytesReceived < 3L * 1024 * 1024,
                     "server read ${p.server.quic.stats.bytesReceived} bytes of an 8 MiB body it never consumed",
                 )
                 // The uploader is told to stop with H3_NO_ERROR (RFC 9114 section 4.1), not left blocked on flow control
                 val stopped =
-                    withTimeoutOrNull(3.seconds) {
-                        while (body.closedCause ==
-                            null
-                        ) {
-                            delay(10)
-                        }
+                    withTimeoutOrNull(PROMPT) {
+                        while (body.closedCause == null) beforeNextLook()
                         generateSequence(body.closedCause) { it.cause }.firstNotNullOfOrNull { it as? QuicException.StreamError.Stopped }
                     }
                 assertEquals(

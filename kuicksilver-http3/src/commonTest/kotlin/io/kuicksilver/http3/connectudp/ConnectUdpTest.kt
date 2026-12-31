@@ -760,7 +760,7 @@ class ConnectUdpTest {
 
     /** Section 4 on the client: a proxy's datagram with another Context ID never reaches the application. */
     @Test fun negative_unknownContextIdIsDroppedByTheClient() =
-        h3Test {
+        inVirtualTime {
             H3Pair.open(serverSettings = proxySettings).useScoped { p ->
                 launch {
                     val c =
@@ -777,8 +777,9 @@ class ConnectUdpTest {
                     c.close()
                 }
                 val t = p.client.connectUdp(template, "192.0.2.50", 5000)
-                assertContentEquals("udp".encodeToByteArray(), withTimeout(5.seconds) { t.payloads.first() })
-                assertTrue(t.droppedDatagrams >= 1, "dropped ${t.droppedDatagrams}")
+                assertContentEquals("udp".encodeToByteArray(), withTimeout(PROMPT) { t.payloads.first() })
+                pass(PROMPT)
+                assertEquals(2, t.droppedDatagrams, "the payloads of Context IDs 1 and 3")
                 t.close()
             }
         }
@@ -2000,7 +2001,7 @@ class ConnectUdpTest {
      * serves every tunnel, closed when the last one ends.
      */
     @Test fun negative_packetTooBigLimitsArePerTargetAndProxyWide() =
-        h3Test {
+        inVirtualTime {
             val rig = rig()
             val sink = RecordingSink()
             rig.proxy.impl.clock = TestTimeSource()
@@ -2018,10 +2019,11 @@ class ConnectUdpTest {
                 repeat(4) { a.stream.send(Capsule(CapsuleProtocol.DATAGRAM, byteArrayOf(0) + ByteArray(1400))) }
                 repeat(4) { b.stream.send(Capsule(CapsuleProtocol.DATAGRAM, byteArrayOf(0) + ByteArray(1400))) }
                 repeat(8) { got.receive() }
-                withTimeout(5.seconds) {
+                withTimeout(PROMPT) {
                     rig.proxy.impl.changes
                         .first { rig.proxy.stats.droppedTooLargeForClient == 8L }
                 }
+                pass(PROMPT)
                 assertEquals(5, rig.proxy.stats.packetTooBigSent, "the target's burst of 5 over both tunnels")
                 assertEquals(
                     1,
@@ -2031,7 +2033,7 @@ class ConnectUdpTest {
                 )
                 a.close()
                 b.close()
-                withTimeout(5.seconds) { rig.proxy.activeTunnels.first { it == 0 } }
+                withTimeout(PROMPT) { rig.proxy.activeTunnels.first { it == 0 } }
                 assertEquals(1, sink.closed, "closed with the last tunnel")
             }
             // the proxy-wide limit: two targets, each with a burst of 5 of its own, get 3 together
@@ -2056,10 +2058,11 @@ class ConnectUdpTest {
                 repeat(3) { b.stream.send(Capsule(CapsuleProtocol.DATAGRAM, byteArrayOf(0) + ByteArray(1400))) }
                 repeat(3) { got1.receive() }
                 repeat(3) { got2.receive() }
-                withTimeout(5.seconds) {
+                withTimeout(PROMPT) {
                     capped.proxy.impl.changes
                         .first { capped.proxy.stats.droppedTooLargeForClient == 6L }
                 }
+                pass(PROMPT)
                 assertEquals(3, capped.proxy.stats.packetTooBigSent, "the proxy's burst of 3 over both targets")
                 a.close()
                 b.close()
@@ -2255,8 +2258,8 @@ class ConnectUdpTest {
         }
 
     /** One client has at most 4 name lookups at once (a blocked one counts until it returns); a fifth is refused 503. */
-    @Test fun negative_oneClientCannotTakeEveryLookup() =
-        h3Test {
+    @Test fun negative_oneClientCannotTakeEveryLookup() {
+        inVirtualTime {
             val gate = CompletableDeferred<Unit>()
             val started = Channel<Unit>(Channel.UNLIMITED)
             val rig =
@@ -2285,13 +2288,16 @@ class ConnectUdpTest {
                             }
                         }
                     }
-                repeat(SystemResolver.MAX_PER_CLIENT) { withTimeout(5.seconds) { started.receive() } }
+                repeat(SystemResolver.MAX_PER_CLIENT) { withTimeout(PROMPT) { started.receive() } }
                 val e = assertFailsWith<Http3Exception.ConnectRejected> { p.client.connectUdp(template, "one-more.example", 5000) }
                 assertEquals(503, e.status)
                 gate.complete(Unit)
                 slow.forEach { it.await().close() }
             }
-            // the system resolver counts a client's lookups until they return, given up or not
+        }
+        // the system resolver counts a client's lookups until they return, given up or not; each blocks a real
+        // thread, and the callers' deadlines are on the test's clock
+        steppedTest {
             val owner = kotlin.concurrent.atomics.AtomicInt(0)
             val gate2 = CompletableDeferred<Unit>()
             try {
@@ -2300,26 +2306,28 @@ class ConnectUdpTest {
                         kotlinx.coroutines.runBlocking { gate2.await() }
                         listOf(byteArrayOf(192.toByte(), 0, 2, 1))
                     }
-                repeat(SystemResolver.MAX_PER_CLIENT) {
-                    assertEquals(
-                        null,
-                        kotlinx.coroutines.withTimeoutOrNull(20.milliseconds) { SystemResolver.resolveFor("x.example", owner) },
-                    )
-                }
+                val callers =
+                    List(SystemResolver.MAX_PER_CLIENT) {
+                        async(seams.dispatcher) { withTimeoutOrNull(20.milliseconds) { SystemResolver.resolveFor("x.example", owner) } }
+                    }
+                clock.awaitTimer(20.milliseconds, count = SystemResolver.MAX_PER_CLIENT)
+                clock.advance(20.milliseconds)
+                callers.forEach { assertEquals(null, it.await()) }
                 assertEquals(SystemResolver.MAX_PER_CLIENT, owner.load())
                 assertFailsWith<ResolverBusyException> { SystemResolver.resolveFor("y.example", owner) }
                 // another client is not held back by this one's cap
                 val owner2 = kotlin.concurrent.atomics.AtomicInt(0)
                 val other = async { SystemResolver.resolveFor("other-client.example", owner2) }
-                withTimeout(5.seconds) { while (owner2.load() != 1) kotlinx.coroutines.yield() }
+                awaitCondition("the other client's lookup") { owner2.load() == 1 }
                 gate2.complete(Unit)
                 assertEquals(1, other.await().size)
-                withTimeout(5.seconds) { while (owner.load() > 0) kotlinx.coroutines.yield() }
+                awaitCondition("the lookups to return") { owner.load() == 0 }
             } finally {
                 gate2.complete(Unit)
                 SystemResolver.lookupForTest = null
             }
         }
+    }
 
     /**
      * The proxy opens tunnel sockets on several threads at once (negative_oneClientCannotTakeEveryLookup releases four
@@ -2447,14 +2455,14 @@ class ConnectUdpTest {
      * host unreachable (often transient) are ignored and counted.
      */
     @Test fun negative_targetUnreachableClosesTheTunnel() =
-        h3Test {
+        inVirtualTime {
             rig().use { rig ->
                 val p = rig.pair
-                rig.proxy.impl.unreachablePoll = 20.milliseconds
+                val poll = rig.proxy.impl.unreachablePoll
                 rig.echo(echoAt)
                 val t = p.client.connectUdp(template, "192.0.2.50", 5000)
                 t.send("hello".encodeToByteArray())
-                assertContentEquals("echo:hello".encodeToByteArray(), withTimeout(5.seconds) { t.payloads.first() })
+                assertContentEquals("echo:hello".encodeToByteArray(), withTimeout(PROMPT) { t.payloads.first() })
                 val socket = rig.sockets.single()
 
                 fun report(
@@ -2469,16 +2477,16 @@ class ConnectUdpTest {
                 report(echoAt, true, "spoof") // a payload never sent
                 report(echoAt, true, "hello!") // longer than what was sent
                 report(echoAt, true, "hel") // part of a payload shorter than 8 bytes: a guess could do as well
-                withTimeout(5.seconds) {
+                withTimeout(poll + PROMPT) {
                     rig.proxy.impl.changes
                         .first { rig.proxy.stats.ignoredUnreachable == 7L }
                 }
                 assertEquals(1, rig.proxy.activeTunnels.value)
                 report(echoAt, true, "hello") // what was sent, whole
-                val e = assertFailsWith<Throwable> { withTimeout(5.seconds) { t.stream.capsules.toList() } }
+                val e = assertFailsWith<Throwable> { withTimeout(poll + PROMPT) { t.stream.capsules.toList() } }
                 assertEquals(Http3ErrorCode.CONNECT_ERROR, h3Code(e), "$e")
                 assertEquals(1, rig.proxy.stats.closedUnreachable)
-                withTimeout(5.seconds) { rig.proxy.activeTunnels.first { it == 0 } }
+                withTimeout(PROMPT) { rig.proxy.activeTunnels.first { it == 0 } }
             }
         }
 
@@ -2487,21 +2495,20 @@ class ConnectUdpTest {
      * (RFC 8085 section 5.2): it is ignored, and the tunnel stays.
      */
     @Test fun negative_anUnreachableQuotingARefusedPayloadIsIgnored() =
-        h3Test {
+        inVirtualTime {
             rig().use { rig ->
-                rig.proxy.impl.unreachablePoll = 20.milliseconds
                 rig.echo(echoAt)
                 val t = rig.pair.client.connectUdp(template, "192.0.2.50", 5000)
                 val socket = rig.sockets.single()
                 val refused = kotlin.concurrent.atomics.AtomicBoolean(false)
                 socket.onSend = { if (refused.compareAndSet(expectedValue = false, newValue = true)) throw IOException("Message too long") }
                 t.send("refused payload".encodeToByteArray())
-                withTimeout(5.seconds) {
+                withTimeout(PROMPT) {
                     rig.proxy.impl.changes
                         .first { rig.proxy.stats.droppedRefusedAsTooLarge == 1L }
                 }
                 socket.unreachable.trySend(io.kuicksilver.quic.Unreachable(echoAt, true, "refused payload".encodeToByteArray()))
-                withTimeout(5.seconds) {
+                withTimeout(rig.proxy.impl.unreachablePoll + PROMPT) {
                     rig.proxy.impl.changes
                         .first { rig.proxy.stats.ignoredUnreachable == 1L }
                 }
@@ -2779,7 +2786,7 @@ class ConnectUdpTest {
      * return even when their callers gave up, and one more is refused at once.
      */
     @Test fun negative_theSystemResolverBoundsItsBlockedLookups() =
-        h3Test {
+        steppedTest {
             val gate = CompletableDeferred<Unit>()
             try {
                 SystemResolver.lookupForTest =
@@ -2789,13 +2796,15 @@ class ConnectUdpTest {
                     }
                 val callers =
                     List(SystemResolver.MAX_IN_FLIGHT) {
-                        async { kotlinx.coroutines.withTimeoutOrNull(50.milliseconds) { SystemResolver.resolve("slow.example") } }
+                        async(seams.dispatcher) { withTimeoutOrNull(50.milliseconds) { SystemResolver.resolve("slow.example") } }
                     }
+                clock.awaitTimer(50.milliseconds, count = SystemResolver.MAX_IN_FLIGHT)
+                clock.advance(50.milliseconds)
                 callers.forEach { assertEquals(null, it.await(), "a caller's deadline ends its wait") }
                 assertEquals(SystemResolver.MAX_IN_FLIGHT, SystemResolver.inFlightNow, "abandoned lookups still count")
                 assertFailsWith<ResolverBusyException> { SystemResolver.resolve("one.more.example") }
                 gate.complete(Unit)
-                withTimeout(5.seconds) { while (SystemResolver.inFlightNow > 0) kotlinx.coroutines.yield() }
+                awaitCondition("the lookups to return") { SystemResolver.inFlightNow == 0 }
                 assertEquals(1, SystemResolver.resolve("fast.example").size)
             } finally {
                 gate.complete(Unit)

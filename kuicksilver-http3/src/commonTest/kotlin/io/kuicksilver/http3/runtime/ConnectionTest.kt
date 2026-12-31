@@ -23,7 +23,6 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -40,6 +39,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import io.kuicksilver.testkit.virtualTest as inVirtualTime
 
 internal fun h3Test(block: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(30.seconds) { block() } }
 
@@ -207,39 +207,18 @@ class ConnectionTest {
         }
 
     @Test fun unknownUniStreamStoppedNotFatal() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s)
                 val raw = RawPeer(c)
                 raw.openControl()
-                // the stream is stopped with H3_STREAM_CREATION_ERROR: writing more fails with Stopped. The stop can arrive
-                // before the first flush returns (seen on a Linux runner), so opening the stream is inside the same try.
-                val stopped =
-                    withTimeout(5.seconds) {
-                        try {
-                            val u = raw.uni(0x54, ByteArray(100))
-                            while (true) {
-                                u.output.writeFully(ByteArray(1000))
-                                u.output.flush()
-                                delay(20)
-                            }
-                        } catch (
-                            e: Throwable,
-                        ) {
-                            return@withTimeout e
-                        }
-                        @Suppress("UNREACHABLE_CODE")
-                        null
-                    }
-                assertEquals(
-                    Http3ErrorCode.STREAM_CREATION_ERROR,
-                    assertIs<QuicException.StreamError.Stopped>(
-                        generateSequence(stopped) {
-                            it.cause
-                        }.first { it is QuicException.StreamError.Stopped },
-                    ).code,
-                )
+                // the stream is stopped with H3_STREAM_CREATION_ERROR, and writing more fails with that stop
+                val u = raw.uni(0x54, ByteArray(100))
+                assertEquals(Http3ErrorCode.STREAM_CREATION_ERROR, awaitOutputStopped(u))
+                val failure = runCatching { u.output.writeFully(ByteArray(1000)) }.exceptionOrNull()
+                val stopped = generateSequence(failure) { it.cause }.filterIsInstance<QuicException.StreamError.Stopped>().firstOrNull()
+                assertEquals(Http3ErrorCode.STREAM_CREATION_ERROR, stopped?.code, "the write failed with $failure")
                 assertTrue(!server.closed.isCompleted)
                 server.close()
             }

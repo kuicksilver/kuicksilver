@@ -46,7 +46,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -68,6 +67,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import io.kuicksilver.testkit.virtualTest as inVirtualTime
 
 class QpackDynamicTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -598,7 +598,7 @@ class QpackDynamicTest {
     @OptIn(io.kuicksilver.annotations.InternalKuicksilverApi::class)
     @Test
     fun blockedTrailersAfterDataInPiecesStayUnread() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, dyn)
@@ -611,17 +611,17 @@ class QpackDynamicTest {
                 val head = FrameHeaders.frame(FrameType.HEADERS, static.encode(st.id, POST))
                 st.output.writeFully(head + data.copyOf(8_000))
                 st.output.flush()
-                val req = withTimeout(5.seconds) { server.acceptRequest() } as ServerRequestImpl
+                val req = withTimeout(PROMPT) { server.acceptRequest() } as ServerRequestImpl
                 // the body ends only with the trailers (they come before the FIN): its 20 000 bytes, not its end
                 val read = async { ByteArray(body.size).also { req.body.readFully(it, 0, it.size) } }
                 // the rest of the DATA once the server read part of it, then trailers that need an insert, and FIN
-                withTimeout(5.seconds) { while (req.stream.readAhead == Long.MAX_VALUE) delay(5) }
+                awaitCondition("the server reading part of the DATA") { req.stream.readAhead != Long.MAX_VALUE }
                 val trailers = dc.enc.encode(st.id, listOf("x-trailer" to "after-the-insert"))
                 val ins = dc.enc.drainEncoderStream()
                 val trailersFrame = FrameHeaders.frame(FrameType.HEADERS, trailers)
                 st.output.writeFully(data.copyOfRange(8_000, data.size) + trailersFrame)
                 st.output.flushAndClose()
-                assertContentEquals(body, withTimeout(5.seconds) { read.await() })
+                assertContentEquals(body, withTimeout(PROMPT) { read.await() })
                 // blocked on its prefix: nothing of the section beyond it was taken from the stream's window
                 awaitBlocked(server, 1)
                 assertTrue(!req.trailers.isCompleted, "the trailers wait for the insert")
@@ -631,12 +631,12 @@ class QpackDynamicTest {
                 val prefixEnd = head.size + data.size + (trailersFrame.size - trailers.size) + 1L
                 assertEquals(prefixEnd, req.stream.inputTakenForTest, "taken past the trailers' prefix")
                 dc.sendEncoder(ins)
-                assertEquals("after-the-insert", withTimeout(5.seconds) { req.trailers.await() }?.get("x-trailer"))
+                assertEquals("after-the-insert", withTimeout(PROMPT) { req.trailers.await() }?.get("x-trailer"))
             }
         }
 
     @Test fun blockedHeaderDecodedAfterLateInsert() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, dyn)
@@ -654,9 +654,9 @@ class QpackDynamicTest {
                 awaitBlocked(server, 1)
                 assertTrue(!accepted.isCompleted) // blocked: the entry is not there yet
                 dc.sendEncoder(ins)
-                assertEquals("late-insert-value", withTimeout(5.seconds) { accepted.await() })
+                assertEquals("late-insert-value", withTimeout(PROMPT) { accepted.await() })
                 // Section Acknowledgment
-                withTimeout(5.seconds) { while (!decoderBytes.value.contains((0x80 or st.id.toInt()).toByte())) delay(20) }
+                withTimeout(PROMPT) { decoderBytes.first { (0x80 or st.id.toInt()).toByte() in it } }
             }
         }
 
@@ -813,7 +813,7 @@ class QpackDynamicTest {
         }
 
     @Test fun resetBlockedStreamSendsCancellation() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, dyn)
@@ -825,7 +825,7 @@ class QpackDynamicTest {
                 awaitBlocked(server, 1) // reset while it is blocked, not before its HEADERS were read
                 st.reset(Http3ErrorCode.REQUEST_CANCELLED)
                 // Stream Cancellation
-                withTimeout(5.seconds) { while (!decoderBytes.value.contains((0x40 or st.id.toInt()).toByte())) delay(20) }
+                withTimeout(PROMPT) { decoderBytes.first { (0x40 or st.id.toInt()).toByte() in it } }
             }
         }
 
@@ -835,7 +835,7 @@ class QpackDynamicTest {
      * Stream Cancellation (section 4.4.2), not two.
      */
     @Test fun resetWhileTrailersBlockedFailsBodyWithTheReset() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, dyn)
@@ -850,12 +850,12 @@ class QpackDynamicTest {
                 val req = server.acceptRequest()
                 awaitBlocked(server, 1) // the trailers are blocked
                 st.reset(Http3ErrorCode.REQUEST_CANCELLED)
-                val failure = withTimeout(5.seconds) { runCatching { req.body.readAllBytes() }.exceptionOrNull() }
+                val failure = withTimeout(PROMPT) { runCatching { req.body.readAllBytes() }.exceptionOrNull() }
                 val chain = generateSequence(failure) { it.cause }.toList()
                 assertTrue(chain.none { it is StreamAbandoned }, "internal signal leaked: $chain")
                 assertTrue(chain.any { it is Http3Exception }, "no Http3Exception in $chain")
                 val cancellation = (0x40 or st.id.toInt()).toByte()
-                withTimeout(5.seconds) { while (!decoderBytes.value.contains(cancellation)) delay(20) }
+                withTimeout(PROMPT) { decoderBytes.first { cancellation in it } }
                 // one cancellation was made, and none is made after it: counted where they are made, with the stream over
                 // (unblocked) and the session's dispatcher run past the reset's handling, not after a fixed wait
                 awaitBlocked(server, 0)
@@ -870,7 +870,7 @@ class QpackDynamicTest {
      * is gone with the connection): the body fails with the connection's end instead of waiting forever.
      */
     @Test fun trailersBlockedWhenTheConnectionEndsFailTheBody() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, dyn)
@@ -881,10 +881,10 @@ class QpackDynamicTest {
                 st.output.writeFully(raw.headers(st.id, POST) + raw.data("x".encodeToByteArray()))
                 st.output.writeFully(FrameHeaders.frame(FrameType.HEADERS, blockedSection()))
                 st.output.flushAndClose()
-                val req = withTimeout(5.seconds) { server.acceptRequest() } as ServerRequestImpl
-                withTimeout(5.seconds) { while (!req.stream.receivedAll) delay(5) }
+                val req = withTimeout(PROMPT) { server.acceptRequest() } as ServerRequestImpl
+                awaitCondition("the whole request arriving") { req.stream.receivedAll }
                 c.close(Http3ErrorCode.NO_ERROR, "")
-                val failure = withTimeout(5.seconds) { runCatching { req.body.readAllBytes() }.exceptionOrNull() }
+                val failure = withTimeout(PROMPT) { runCatching { req.body.readAllBytes() }.exceptionOrNull() }
                 val chain = generateSequence(failure) { it.cause }.toList()
                 assertTrue(chain.none { it is StreamAbandoned }, "internal signal leaked: $chain")
                 assertTrue(chain.any { it is Http3Exception }, "no Http3Exception in $chain")
@@ -896,7 +896,7 @@ class QpackDynamicTest {
      * encoder) and then lost or discarded with the reset, so it gets a Stream Cancellation too (RFC 9204 section 4.4.2).
      */
     @Test fun resetBeforeHeadersSendsCancellation() =
-        h3Test {
+        inVirtualTime {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 Http3Connection.server(s, dyn)
@@ -905,7 +905,7 @@ class QpackDynamicTest {
                 val st = c.openBidi()
                 st.reset(Http3ErrorCode.REQUEST_CANCELLED)
                 // Stream Cancellation
-                withTimeout(5.seconds) { while (!decoderBytes.value.contains((0x40 or st.id.toInt()).toByte())) delay(20) }
+                withTimeout(PROMPT) { decoderBytes.first { (0x40 or st.id.toInt()).toByte() in it } }
             }
         }
 }

@@ -35,8 +35,7 @@ class HandOffQueueTest {
 
     /** One consumer whose every receive may be cancelled at its resumption: all elements, once each, in order. */
     @Test fun negative_aCancelledReceiverLosesNothingAndKeepsTheOrder() =
-        test {
-            val d = CancellingDispatcher(Random.nextLong())
+        forEachCancelledRun { d ->
             val q = HandOffQueue<Int>(4)
             val n = 1_000
             // every other element goes once the one before it was taken, so the consumer often waits for one (and is then

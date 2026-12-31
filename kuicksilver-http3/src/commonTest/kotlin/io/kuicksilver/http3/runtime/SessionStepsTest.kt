@@ -16,6 +16,7 @@ import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -44,6 +45,10 @@ import kotlin.time.Duration.Companion.seconds
  * application's or an engine's, can be cancelled at any suspension inside, and a step cut there left the state half
  * changed for good. Each test cancels the caller in the middle of a step and checks that the step still ended.
  */
+
+/** What a server waits between its two GOAWAYs, on a path whose round trip takes next to nothing. */
+private val BETWEEN_GOAWAYS = 50.milliseconds
+
 class SessionStepsTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -186,34 +191,41 @@ class SessionStepsTest {
 
     /**
      * RFC 9114 section 5.2: a server's graceful shutdown is GOAWAY(2^62-4), then GOAWAY with the last id it took, then
-     * the close once it is idle. A `goAway()` whose caller is cancelled after the first (a stop with a deadline) still
+     * the close once it is idle. A `goAway()` whose caller is cancelled as it begins or after the first (a stop with a deadline) still
      * goes through all of it, and a later call finds nothing left to do.
      */
     @Test fun negative_goAwayCancelledAfterItsFirstFrameStillFinishesTheShutdown() =
-        h3Test {
-            QuicPair.open().useScoped { q ->
-                val (c, s) = q.connect()
-                val server = Http3Connection.server(s)
-                val session = server.session
-                session.goAwayCloseFallback = 50.milliseconds
-                val raw = RawPeer(c)
-                raw.openControl()
-                val control = async { controlStreamOf(c) }
-                val caller = launch(start = CoroutineStart.LAZY) { server.goAway() }
-                session.goAwayContextForTest = { caller.cancel() } // as the sequence begins
-                caller.start()
-                val goAways = ArrayList<Long>()
-                withTimeout(5.seconds) {
-                    val st = control.await()
-                    while (goAways.size < 2) {
-                        val (t, p) = st.readControlFrame()
-                        if (t == FrameType.GOAWAY) goAways += ControlFrames.parseGoAway(p)
+        virtualTest {
+            for (afterTheFirst in listOf(false, true)) {
+                QuicPair.open().useScoped { q ->
+                    val (c, s) = q.connect()
+                    val server = Http3Connection.server(s)
+                    val session = server.session
+                    val raw = RawPeer(c)
+                    raw.openControl()
+                    val control = async { controlStreamOf(c) }
+                    val caller = launch(start = CoroutineStart.LAZY) { server.goAway() }
+                    if (!afterTheFirst) session.goAwayContextForTest = { caller.cancel() } // as the sequence begins
+                    caller.start()
+                    val goAways = ArrayList<Long>()
+                    withTimeout(BETWEEN_GOAWAYS + PROMPT) {
+                        val st = control.await()
+                        while (goAways.size < 2) {
+                            val (t, p) = st.readControlFrame()
+                            if (t != FrameType.GOAWAY) continue
+                            goAways += ControlFrames.parseGoAway(p)
+                            if (afterTheFirst && goAways.size == 1) {
+                                assertTrue(caller.isActive, "the shutdown is between its two frames")
+                                caller.cancel()
+                            }
+                        }
                     }
+                    assertEquals(listOf((1L shl 62) - 4, 0L), goAways)
+                    assertTrue(caller.isCancelled, "the caller was cancelled")
+                    withTimeout(PROMPT) { server.goAway() } // nothing more to send: returns
+                    val idleClose = withTimeoutOrNull(H3Session.GOAWAY_CLOSE_FALLBACK + PROMPT) { peerSawClose(c) }
+                    assertEquals(Http3ErrorCode.NO_ERROR, idleClose, "the idle close")
                 }
-                assertEquals(listOf((1L shl 62) - 4, 0L), goAways)
-                assertTrue(caller.isCancelled, "the caller was cancelled")
-                withTimeout(5.seconds) { server.goAway() } // nothing more to send: returns
-                assertEquals(Http3ErrorCode.NO_ERROR, withTimeoutOrNull(5.seconds) { peerSawClose(c) }, "the idle close")
             }
         }
 

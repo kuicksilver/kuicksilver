@@ -58,6 +58,7 @@ class GuideSamplesTest {
         }
     }
 
+    /** On real sockets and real time, as an application that copies the guide runs it. */
     @Test fun endpointsRequestAndServeSamples() =
         runBlocking {
             withTimeout(30.seconds) {

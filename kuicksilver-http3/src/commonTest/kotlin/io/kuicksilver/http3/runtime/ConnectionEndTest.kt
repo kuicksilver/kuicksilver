@@ -22,6 +22,7 @@ import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.awaitReceivedAllForTest
 import io.kuicksilver.quic.receivedAll
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -45,6 +46,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** What reads and writes of a request see when the connection ends under them. */
@@ -400,7 +402,7 @@ class ConnectionEndTest {
 
     /** A response nobody reads does not keep the lost connection's readers alive: they are cut after the drain grace. */
     @Test fun unreadBodyIsCutAfterTheGrace() =
-        h3Test {
+        virtualTest {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val client = Http3Connection.client(c)
@@ -412,7 +414,7 @@ class ConnectionEndTest {
                 st.input.readAllBytes()
                 st.output.writeFully(raw.headers(st.id, listOf(":status" to "200")))
                 st.output.flush()
-                val r = withTimeout(5.seconds) { response.await() } as ResponseImpl
+                val r = withTimeout(PROMPT) { response.await() } as ResponseImpl
                 // more than the body holds before its pump waits: the pump waits on a reader that never comes. In
                 // the background: a write takes no byte beyond the client's credit, so the flush waits for it (RFC 9000
                 // section 4.1), and the connection's end below ends it
@@ -424,11 +426,13 @@ class ConnectionEndTest {
                             st.output.flush()
                         }
                     }
-                awaitCondition("the client's pump waiting for room") { r.body.pumpWaitsForTest }
+                awaitCondition("the client's pump waiting for room", MAX_ACK_DELAY + PROMPT) { r.body.pumpWaitsForTest }
                 s.close(Http3ErrorCode.NO_ERROR, "")
-                withTimeout(5.seconds) { client.closed.await() }
-                withTimeout(H3Session.DRAIN_GRACE + 2.seconds) { r.pump.join() }
-                assertFailsWith<Http3Exception> { withTimeout(5.seconds) { r.body.readAllBytes() } }
+                withTimeout(PROMPT) { client.closed.await() }
+                pass(H3Session.DRAIN_GRACE - 1.milliseconds)
+                assertTrue(r.pump.isActive, "the pump was cut before the grace was over")
+                withTimeout(1.milliseconds + PROMPT) { r.pump.join() }
+                assertFailsWith<Http3Exception> { withTimeout(PROMPT) { r.body.readAllBytes() } }
                 writer.join()
             }
         }

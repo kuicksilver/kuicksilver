@@ -7,16 +7,17 @@ package io.kuicksilver.http3.webtransport
 import io.kuicksilver.http3.H3Pair
 import io.kuicksilver.http3.acceptWebTransport
 import io.kuicksilver.http3.runtime.H3Session
-import io.kuicksilver.http3.runtime.h3Test
+import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.webTransport
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.native.LeakRegistry
+import io.kuicksilver.testkit.beforeNextLook
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -42,7 +43,7 @@ class WtAcceptLostConnectionTest {
      * registration, a dispatch the cancellation skipped, never ran, so nothing ended it.
      */
     @Test fun negative_anAcceptCancelledBeforeTheRegistrationLeavesNoSession() =
-        h3Test {
+        virtualTest {
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
                 val mark = LeakRegistry.mark()
                 val reached = CompletableDeferred<Unit>()
@@ -72,7 +73,7 @@ class WtAcceptLostConnectionTest {
      * it otherwise (the connection's scope, where its end would run, is over by then).
      */
     @Test fun negative_aSessionMadeAfterTheConnectionIsGoneIsOver() =
-        h3Test {
+        virtualTest {
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
                 val mark = LeakRegistry.mark()
                 val reached = CompletableDeferred<Unit>()
@@ -106,7 +107,7 @@ class WtAcceptLostConnectionTest {
      * CONNECT stream, and the client kept a session the server did not have.
      */
     @Test fun negative_anAcceptCancelledOnALiveConnectionAbortsItsExchange() =
-        h3Test {
+        virtualTest {
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
                 val mark = LeakRegistry.mark()
                 val go = CompletableDeferred<Unit>()
@@ -131,7 +132,7 @@ class WtAcceptLostConnectionTest {
      * aborts the exchange as well: the client, which has the 200, has its session end.
      */
     @Test fun negative_anAcceptCancelledAsItsAnswerGoesOutAbortsItsExchange() =
-        h3Test {
+        virtualTest {
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
                 val mark = LeakRegistry.mark()
                 val accept = launch { p.server.acceptRequest().acceptWebTransport() }
@@ -144,8 +145,7 @@ class WtAcceptLostConnectionTest {
                     assertTrue(info?.cause != null, "the client's session was not aborted: $info")
                 }
                 assertFalse(p.client.session.quic.closed.isCompleted, "the connection ended")
-                val open = withTimeoutOrNull(10.seconds) { while (pending(p.server.session) > 0) delay(10) }
-                assertTrue(open != null, "the exchange is still open on the server")
+                awaitCondition("the exchange ending on the server", 10.seconds) { pending(p.server.session) == 0 }
                 assertNoSessionLeft(mark)
             }
         }
@@ -155,7 +155,7 @@ class WtAcceptLostConnectionTest {
      * that session as the application would (code 0): before, a started session sat on a CONNECT stream no handler owned.
      */
     @Test fun negative_anAcceptCancelledAsItsSessionStartsClosesIt() =
-        h3Test {
+        virtualTest {
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
                 val mark = LeakRegistry.mark()
                 val accept = launch { p.server.acceptRequest().acceptWebTransport() }
@@ -176,7 +176,7 @@ class WtAcceptLostConnectionTest {
     private suspend fun assertNoSessionLeft(mark: Long) {
         val left =
             withTimeoutOrNull(10.seconds) {
-                while (LeakRegistry.openSince(mark).any { it.kind == "h3.webTransport" }) delay(10)
+                while (LeakRegistry.openSince(mark).any { it.kind == "h3.webTransport" }) beforeNextLook()
             }
         assertEquals(
             emptyList(),

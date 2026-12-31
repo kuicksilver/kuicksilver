@@ -13,7 +13,9 @@ import io.kuicksilver.http3.WebTransportReceiveStream
 import io.kuicksilver.http3.frame.SettingsId
 import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.frame.VarInt
+import io.kuicksilver.http3.runtime.FIRST_PTO
 import io.kuicksilver.http3.runtime.H3Session
+import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.useScoped
@@ -24,6 +26,7 @@ import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.sendCredit
 import io.kuicksilver.quic.sentToConnection
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -129,7 +132,7 @@ class WtReliableResetTest {
      * plus the offset.
      */
     @Test fun theReliablePrefixReachesThePeerThroughLoss() =
-        h3Test {
+        virtualTest {
             val sizes = SentReliableSizes()
             H3Pair
                 .open(
@@ -142,13 +145,16 @@ class WtReliableResetTest {
                         p.client.quic.paths
                             .first()
                             .localAddress
-                    p.quic.net.drop = { from, _, _ -> from == clientAddr } // the header and the data are lost
+                    var lost = 0
+                    p.quic.net.drop = { from, _, _ -> (from == clientAddr).also { if (it) lost++ } } // the header and the data are lost
                     val out = client.openUni()
                     out.output.writeFully("hello world".encodeToByteArray())
                     out.output.flush()
                     out.reset(5, reliableOffset = 5)
+                    pass(PROMPT)
+                    assertTrue(lost > 0, "nothing was lost")
                     p.quic.net.drop = null
-                    val st = withTimeout(10.seconds) { server.acceptUni() }
+                    val st = withTimeout(FIRST_PTO) { server.acceptUni() }
                     val (got, code) = prefixAndReset(st)
                     assertEquals(5L, code)
                     assertTrue(3L + 5 in sizes.sizes, "${sizes.sizes}")

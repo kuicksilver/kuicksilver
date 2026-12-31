@@ -24,6 +24,8 @@ import io.kuicksilver.http3.frame.ControlFrames
 import io.kuicksilver.http3.frame.FrameType
 import io.kuicksilver.http3.http3Settings
 import io.kuicksilver.http3.readAllBytes
+import io.kuicksilver.http3.runtime.FIRST_PTO
+import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.atMost
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.useScoped
@@ -38,6 +40,7 @@ import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.awaitSendStopped
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.readAhead
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -523,7 +526,7 @@ class WebTransportStreamsTest {
      * the reliable size): a stream whose header was lost and then reset still reaches the peer's session, with the code.
      */
     @Test fun wtResetUsesResetStreamAtWhenNegotiated() =
-        h3Test {
+        virtualTest {
             val reliable = quicConfig { expert { resetStreamAt = true } }
             H3Pair.open(clientSettings = wtOn, serverSettings = wtOn, serverQuic = reliable, clientQuic = reliable).useScoped { p ->
                 val (client, server) = sessions(p)
@@ -531,13 +534,16 @@ class WebTransportStreamsTest {
                     p.client.quic.paths
                         .first()
                         .localAddress
-                p.quic.net.drop = { from, _, _ -> from == clientAddr } // the header is lost
+                var lost = 0
+                p.quic.net.drop = { from, _, _ -> (from == clientAddr).also { if (it) lost++ } } // the header is lost
                 val out = client.openUni()
                 out.reset(5)
+                pass(PROMPT)
+                assertTrue(lost > 0, "nothing was lost")
                 p.quic.net.drop = null
-                val st = withTimeout(10.seconds) { server.acceptUni() }
+                val st = withTimeout(FIRST_PTO) { server.acceptUni() }
                 assertEquals(out.streamId, st.streamId)
-                assertEquals(5L, causeOf<WebTransportException.StreamReset> { withTimeout(10.seconds) { st.input.readAllBytes() } }.code)
+                assertEquals(5L, causeOf<WebTransportException.StreamReset> { withTimeout(PROMPT) { st.input.readAllBytes() } }.code)
             }
         }
 }

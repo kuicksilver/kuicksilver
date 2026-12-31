@@ -11,6 +11,8 @@ import io.kuicksilver.http3.frame.StreamType
 import io.kuicksilver.http3.frame.VarInt
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.QuicConnection
+import io.kuicksilver.quic.QuicStream
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
@@ -40,6 +42,12 @@ class UniStreamResetTest {
             }
         }
 
+    /** The server read the first byte of [st]'s type and waits for the rest: a reset now comes inside the type. */
+    private suspend fun Http3Connection.awaitTypeByte(st: QuicStream) =
+        awaitCondition("the first byte of the type read") {
+            withContext(session.dispatcher) { session.uniTypesPending[st.id]?.prefix == listOf<Byte>(0x40) }
+        }
+
     private suspend fun withServer(block: suspend (client: QuicConnection, server: Http3Connection) -> Unit) =
         QuicPair.open().use { q ->
             val (c, s) = q.connect()
@@ -59,17 +67,19 @@ class UniStreamResetTest {
         }
 
     @Test fun negative_uniStreamResetInsideItsTypeIsTolerated() =
-        h3Test {
+        virtualTest {
             withServer { c, server ->
                 val u = c.openUni()
                 u.output.writeFully(byteArrayOf(0x40)) // the first byte of a two-byte varint
                 u.output.flush()
+                server.awaitTypeByte(u)
                 u.reset(Http3ErrorCode.REQUEST_CANCELLED)
                 server.awaitDiscarded(1)
                 // and again: each one is tolerated, not only the first
                 val v = c.openUni()
                 v.output.writeFully(byteArrayOf(0x40))
                 v.output.flush()
+                server.awaitTypeByte(v)
                 v.reset(Http3ErrorCode.REQUEST_CANCELLED)
                 server.awaitDiscarded(2)
             }

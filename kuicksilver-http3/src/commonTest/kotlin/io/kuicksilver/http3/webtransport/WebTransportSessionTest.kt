@@ -26,6 +26,7 @@ import io.kuicksilver.http3.qpack.DecodeResult
 import io.kuicksilver.http3.qpack.QpackDecoder
 import io.kuicksilver.http3.readAllBytes
 import io.kuicksilver.http3.runtime.H3Session
+import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.acceptBidi
 import io.kuicksilver.http3.runtime.awaitOutputStopped
@@ -42,6 +43,7 @@ import io.kuicksilver.quic.QlogTrace
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.TlsRole
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -61,7 +63,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 internal fun wtReq(
@@ -838,13 +839,15 @@ class WebTransportSessionTest {
      * connection, not with the connection's own error.
      */
     @Test fun negative_aConnectionThatEndsBeforeTheSettingsLeavesTheConnectNeverSent() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (c, _) = q.connect(H3Fixtures.quic)
                 val client = Http3Connection.client(c, wtOn)
                 val call = async { runCatching { client.webTransport(wtReq()) }.exceptionOrNull() }
+                pass(PROMPT)
+                assertFalse(call.isCompleted, "it waits for the server's SETTINGS")
                 client.close()
-                val e = assertIs<Http3Exception.RequestNotProcessed>(withTimeout(5.seconds) { call.await() })
+                val e = assertIs<Http3Exception.RequestNotProcessed>(withTimeout(PROMPT) { call.await() })
                 assertTrue(e.neverSent, "nothing of the CONNECT went out: $e")
             }
         }
@@ -880,13 +883,15 @@ class WebTransportSessionTest {
 
     /** The same for a bare Extended CONNECT (RFC 9220 section 3): a connection that ended before the SETTINGS sent none of it. */
     @Test fun negative_anExtendedConnectOnAConnectionThatEndsBeforeTheSettingsIsNeverSent() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (c, _) = q.connect(H3Fixtures.quic)
                 val client = Http3Connection.client(c, wtOn)
                 val call = async { runCatching { client.connect(wtReq(), "websocket") }.exceptionOrNull() }
+                pass(PROMPT)
+                assertFalse(call.isCompleted, "it waits for the server's SETTINGS")
                 client.close()
-                val e = assertIs<Http3Exception.RequestNotProcessed>(withTimeout(5.seconds) { call.await() })
+                val e = assertIs<Http3Exception.RequestNotProcessed>(withTimeout(PROMPT) { call.await() })
                 assertTrue(e.neverSent, "nothing of the CONNECT went out: $e")
                 // one asked once the end is known is never sent either
                 val late =
@@ -902,7 +907,7 @@ class WebTransportSessionTest {
      * at the closed connection before it, with the same failure.
      */
     @Test fun negative_aRequestWithAProtocolOnAConnectionThatEndsBeforeTheSettingsIsNeverSent() =
-        h3Test {
+        virtualTest {
             QuicPair.open(H3Fixtures.quic).useScoped { q ->
                 val (c, _) = q.connect(H3Fixtures.quic)
                 val client = Http3Connection.client(c, wtOn)
@@ -911,10 +916,10 @@ class WebTransportSessionTest {
                         runCatching { client.request(http3Request("CONNECT", "server.test", "/ws") { protocol = "websocket" }) }
                             .exceptionOrNull()
                     }
-                kotlinx.coroutines.delay(200.milliseconds)
+                pass(PROMPT)
                 assertFalse(call.isCompleted, "the request waits for the server's SETTINGS")
                 client.close(Http3ErrorCode.NO_ERROR, "")
-                val e = assertIs<Http3Exception.RequestNotProcessed>(withTimeout(5.seconds) { call.await() })
+                val e = assertIs<Http3Exception.RequestNotProcessed>(withTimeout(PROMPT) { call.await() })
                 assertTrue(e.neverSent, "nothing of the request went out: $e")
             }
         }

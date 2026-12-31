@@ -12,7 +12,6 @@ clock kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/Co
 clock kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtReliableResetTest.kt	1
 clock kuicksilver-http3/src/jvmTest/kotlin/io/kuicksilver/http3/fuzz/FuzzCase.kt	2
 clock kuicksilver-http3/src/jvmTest/kotlin/io/kuicksilver/http3/runtime/BodyReadChannelCancelRaceTest.kt	2
-clock kuicksilver-http3/src/jvmTest/kotlin/io/kuicksilver/http3/runtime/SectionDeadlineRaceTest.kt	2
 clock kuicksilver-interop/src/jvmTest/kotlin/io/kuicksilver/interop/HandshakeHoldRelay.kt	2
 clock kuicksilver-interop/src/jvmTest/kotlin/io/kuicksilver/interop/HqInteropTest.kt	2
 clock kuicksilver-ktor-client/src/androidDeviceTest/kotlin/io/kuicksilver/ktor/client/FileAltSvcStoreAndroidTest.kt	1
@@ -103,7 +102,7 @@ clock kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/KslUdpSocketTest.kt	
 clock kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/SharedServerContextStressJvmTest.kt	6
 clock kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/fuzz/FuzzCase.kt	2
 poll kuicksilver-http2/src/jvmTest/kotlin/io/kuicksilver/http2/runtime/H2CloseUnderWriteTest.kt	2
-poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/ConnectUdpTest.kt	5
+poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/ConnectUdpTest.kt	2
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/BodyCancelTest.kt	1
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/ConnectionEndTest.kt	3
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/ConnectionTest.kt	2
@@ -111,7 +110,6 @@ poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/EarlyD
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/HandOffCancellationTest.kt	1
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RawPeer.kt	1
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WebTransportFlowControlTest.kt	2
-poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtDraftVersionsTest.kt	2
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtReliableResetTest.kt	6
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/webtransport/WtTurnsTest.kt	1
 poll kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/AbandonedBodyTest.kt	1

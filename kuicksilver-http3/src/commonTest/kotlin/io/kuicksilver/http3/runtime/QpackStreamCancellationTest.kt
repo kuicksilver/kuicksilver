@@ -29,6 +29,7 @@ import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.receivedAll
 import io.kuicksilver.quic.sendCredit
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -36,7 +37,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -52,7 +52,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * RFC 9204 section 2.2.2.2: a stream reset by the peer before its end, or one whose reading we abandon, gets a Stream
@@ -62,7 +61,7 @@ class QpackStreamCancellationTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     @Test fun bodyEndedByResetOrConsumerCancelSendsCancellation() =
-        h3Test {
+        virtualTest {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val server = Http3Connection.server(s, http3Settings { qpack { enableDynamicTable() } })
@@ -91,7 +90,7 @@ class QpackStreamCancellationTest {
                 val ra = server.acceptRequest()
                 a.reset(Http3ErrorCode.REQUEST_CANCELLED)
                 runCatching { ra.body.readAllBytes() }
-                withTimeout(5.seconds) { while (!decoderBytes.value.contains((0x40 or a.id.toInt()).toByte())) delay(20) }
+                withTimeout(PROMPT) { decoderBytes.first { (0x40 or a.id.toInt()).toByte() in it } }
                 // the application abandons the body (the server stops reading)
                 val b = c.openBidi()
                 b.output.writeFully(raw.headers(b.id, post) + raw.data("y".encodeToByteArray()))
@@ -102,7 +101,7 @@ class QpackStreamCancellationTest {
                     b.output.writeFully(raw.data(ByteArray(100)))
                     b.output.flush()
                 }
-                withTimeout(5.seconds) { while (!decoderBytes.value.contains((0x40 or b.id.toInt()).toByte())) delay(20) }
+                withTimeout(PROMPT) { decoderBytes.first { (0x40 or b.id.toInt()).toByte() in it } }
                 c.close()
             }
         }
@@ -112,7 +111,7 @@ class QpackStreamCancellationTest {
      * a Stream Cancellation for the request's section, which its encoder would otherwise keep outstanding.
      */
     @Test fun responseResetBeforeHeadersSendsCancellation() =
-        h3Test {
+        virtualTest {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val client = Http3Connection.client(c, http3Settings { qpack { enableDynamicTable() } })
@@ -142,10 +141,10 @@ class QpackStreamCancellationTest {
                     }
                 }
                 val resp = async { runCatching { client.request(get()) } }
-                val st = withTimeout(5.seconds) { requests.receive() }
+                val st = withTimeout(PROMPT) { requests.receive() }
                 st.reset(Http3ErrorCode.REQUEST_CANCELLED)
-                assertTrue(withTimeout(5.seconds) { resp.await() }.isFailure)
-                withTimeout(5.seconds) { while (!decoderBytes.value.contains((0x40 or st.id.toInt()).toByte())) delay(20) }
+                assertTrue(withTimeout(PROMPT) { resp.await() }.isFailure)
+                withTimeout(PROMPT) { decoderBytes.first { (0x40 or st.id.toInt()).toByte() in it } }
                 c.close()
             }
         }
@@ -156,7 +155,7 @@ class QpackStreamCancellationTest {
      * Stream Cancellation, RFC 9204 section 4.4.2), so the blocked-stream slot comes back.
      */
     @Test fun refusedRequestTrailersCancelBlockedResponseTrailers() =
-        h3Test {
+        virtualTest {
             QuicPair.open().use { q ->
                 val (c, s) = q.connect()
                 val client = Http3Connection.client(c, http3Settings { qpack { enableDynamicTable() } })
@@ -186,7 +185,7 @@ class QpackStreamCancellationTest {
                         }
                     }
                 }
-                withTimeout(5.seconds) { client.peerSettings.first { it != null } }
+                withTimeout(PROMPT) { client.peerSettings.first { it != null } }
                 val go = CompletableDeferred<Unit>()
                 val post =
                     http3Request("POST", "server.test", "/") {
@@ -197,19 +196,19 @@ class QpackStreamCancellationTest {
                         }
                     }
                 val resp = async { client.request(post) }
-                val st = withTimeout(5.seconds) { requests.receive() }
+                val st = withTimeout(PROMPT) { requests.receive() }
                 // the response, then trailers that reference an insert the server never sends: blocked on the client
                 st.output.writeFully(
                     raw.headers(st.id, listOf(":status" to "200")) +
                         FrameHeaders.frame(FrameType.HEADERS, byteArrayOf(0x02, 0x00, 0x80.toByte())),
                 )
                 st.output.flush()
-                val r = withTimeout(5.seconds) { resp.await() }
+                val r = withTimeout(PROMPT) { resp.await() }
                 val qpack = client.session.qpack
-                withTimeout(5.seconds) { while (withContext(client.session.dispatcher) { qpack.blockedStreamsForTest } == 0) delay(5) }
+                awaitCondition("the trailers blocked") { withContext(client.session.dispatcher) { qpack.blockedStreamsForTest } == 1 }
                 go.complete(Unit)
                 assertTrue(runCatching { r.trailers.await() }.isFailure)
-                withTimeout(5.seconds) { while (!decoderBytes.value.contains((0x40 or st.id.toInt()).toByte())) delay(20) }
+                withTimeout(PROMPT) { decoderBytes.first { (0x40 or st.id.toInt()).toByte() in it } }
                 assertEquals(0, withContext(client.session.dispatcher) { qpack.blockedStreamsForTest }, "the blocked-stream slot came back")
                 c.close()
             }

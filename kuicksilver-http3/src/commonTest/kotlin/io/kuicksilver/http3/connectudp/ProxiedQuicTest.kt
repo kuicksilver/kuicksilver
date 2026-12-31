@@ -24,6 +24,7 @@ import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -47,9 +48,9 @@ class ProxiedQuicTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     @Test fun http3ThroughTheProxy() =
-        h3Test {
+        virtualTest {
             val pair = H3Pair.open(serverSettings = proxySettings, df = true)
-            ProxyRig(pair) { f -> allowAllConfig(f) }.use { rig ->
+            ProxyRig(pair, seams = seams) { f -> allowAllConfig(f) }.use { rig ->
                 rig.serveAll()
                 val targetAddress = InetSocketAddress("192.0.2.80", 443)
                 val targetIo = pair.quic.net.open(targetAddress)

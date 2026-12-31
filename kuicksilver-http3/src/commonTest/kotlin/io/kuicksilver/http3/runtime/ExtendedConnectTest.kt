@@ -61,7 +61,7 @@ class ExtendedConnectTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
     @Test fun connectWaitsForPeerSettings() =
-        h3Test {
+        virtualTest {
             QuicPair.open().useScoped { q ->
                 val (c, s) = q.connect()
                 val client = Http3Connection.client(c)
@@ -69,10 +69,10 @@ class ExtendedConnectTest {
                 val stream = async { client.connect(connectReq(), "echo") }
                 assertNull(withTimeoutOrNull(300.milliseconds) { s.acceptBidi() }) // nothing sent before the peer's SETTINGS
                 raw.openControl(listOf(SettingsId.ENABLE_CONNECT_PROTOCOL to 1L))
-                val st = withTimeout(5.seconds) { s.acceptBidi() }
+                val st = withTimeout(PROMPT) { s.acceptBidi() }
                 st.output.writeFully(raw.headers(st.id, listOf(":status" to "200")))
                 st.output.flush()
-                assertEquals(st.id, withTimeout(5.seconds) { stream.await() }.streamId)
+                assertEquals(st.id, withTimeout(PROMPT) { stream.await() }.streamId)
             }
         }
 
@@ -104,7 +104,7 @@ class ExtendedConnectTest {
 
     /** The server closing its direction (FIN) leaves the client's direction open (RFC 9114 section 4.4). */
     @Test fun serverHalfCloseKeepsClientDirection() =
-        h3Test {
+        virtualTest {
             H3Pair.open(serverSettings = connectOn).useScoped { p ->
                 val got =
                     async {
@@ -115,10 +115,10 @@ class ExtendedConnectTest {
                     }
                 val s = p.client.connect(connectReq(), "echo")
                 assertEquals("bye", s.input.readAllBytes().decodeToString())
-                delay(100) // the server's FIN has been processed before the client answers
+                pass(PROMPT) // the server's FIN has been processed before the client answers
                 s.output.writeFully("reply".encodeToByteArray())
                 s.output.flushAndClose()
-                assertEquals("reply", withTimeout(5.seconds) { got.await() })
+                assertEquals("reply", withTimeout(PROMPT) { got.await() })
             }
         }
 

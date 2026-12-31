@@ -24,6 +24,7 @@ import io.kuicksilver.http3.runtime.MAX_ACK_DELAY
 import io.kuicksilver.http3.runtime.PROMPT
 import io.kuicksilver.http3.runtime.RawPeer
 import io.kuicksilver.http3.runtime.acceptBidi
+import io.kuicksilver.http3.runtime.awaitCondition
 import io.kuicksilver.http3.runtime.h3Test
 import io.kuicksilver.http3.runtime.peerMayHaveClosed
 import io.kuicksilver.http3.runtime.peerSawClose
@@ -114,10 +115,10 @@ class WtDraftVersionsTest {
         }
         st.output.writeFully(RawPeer.dataFrame(capsuleBytes(WtCloseCapsule.TYPE, CLOSE_VALUE)))
         st.output.flushAndClose()
-        withTimeout(5.seconds) { while (held.load().none { it.contains(CLOSE_VALUE) }) kotlinx.coroutines.yield() }
+        awaitCondition("the capsule leaving") { held.load().any { it.contains(CLOSE_VALUE) } }
         val before = held.load().size
         then()
-        withTimeout(5.seconds) { while (held.load().size <= before) kotlinx.coroutines.yield() }
+        awaitCondition("what follows the capsule leaving") { held.load().size > before }
         q.net.drop = null
         for (b in held.load()) q.net.deliver(clientAddr, serverAddr, b)
     }
@@ -163,7 +164,7 @@ class WtDraftVersionsTest {
      * packet, and the session ended with code 0 as if the FIN had come without a capsule.
      */
     @Test fun negative_theClientsCloseCapsuleReachesTheServerAlsoWithTheConnectionsCloseBehindIt() =
-        h3Test {
+        virtualTest {
             for (d in drafts) {
                 for (closeConnection in listOf(false, true)) {
                     QuicPair.open(H3Fixtures.quic).useScoped { q ->
@@ -176,7 +177,7 @@ class WtDraftVersionsTest {
                         st.output.writeFully(raw.wtConnect(st, d.token, *d.fields.toTypedArray()))
                         st.output.flush()
                         assertEquals("200", readHeaders(st)[":status"], "$d")
-                        val session = withTimeout(5.seconds) { accepted.await() }
+                        val session = withTimeout(PROMPT) { accepted.await() }
                         // the capsule with the FIN, and the CONNECTION_CLOSE, reach the server's transport back to back (as
                         // Firefox's one packet does): the client's datagrams are held, then delivered together
                         if (closeConnection) {
@@ -185,7 +186,7 @@ class WtDraftVersionsTest {
                             st.output.writeFully(RawPeer.dataFrame(capsuleBytes(WtCloseCapsule.TYPE, CLOSE_VALUE)))
                             st.output.flushAndClose()
                         }
-                        val info = withTimeout(10.seconds) { session.closed.await() }
+                        val info = withTimeout(PROMPT) { session.closed.await() }
                         assertEquals(7L, info.code, "$d, connection closed behind: $closeConnection, cause ${info.cause}")
                         assertEquals("bye", info.reason, "$d, connection closed behind: $closeConnection")
                     }
@@ -201,7 +202,7 @@ class WtDraftVersionsTest {
      * 0): `closed` reports the client's code and reason, in every draft (before: code 0, no reason, in Safari's runs).
      */
     @Test fun negative_theClientsCloseCapsuleWinsOverItsStopSending() =
-        h3Test {
+        virtualTest {
             for (d in drafts) {
                 QuicPair.open(H3Fixtures.quic).useScoped { q ->
                     val (c, s) = q.connect(H3Fixtures.quic)
@@ -212,7 +213,7 @@ class WtDraftVersionsTest {
                     val st = c.openBidi()
                     st.output.writeFully(raw.wtConnect(st, d.token, *d.fields.toTypedArray()))
                     st.output.flush()
-                    val r = withTimeout(5.seconds) { request.await() }
+                    val r = withTimeout(PROMPT) { request.await() }
                     val session = r.acceptWebTransport()
                     assertEquals("200", readHeaders(st)[":status"], "$d")
                     // as the Ktor engine does: a request the client abandoned cancels its handler, and the WebTransport route
@@ -224,10 +225,11 @@ class WtDraftVersionsTest {
                         }
                     // the capsule, the FIN and the STOP_SENDING reach the server back to back, as in Safari's one packet
                     closeCapsuleThen(q, c, s, st) { st.stopSending(Http3ErrorCode.NO_ERROR) }
-                    val info = withTimeout(10.seconds) { session.closed.await() }
+                    val info = withTimeout(PROMPT) { session.closed.await() }
                     assertEquals(7L to "bye", info.code to info.reason, "$d, cause ${info.cause}")
                     assertEquals(null, info.cause, "$d: the capsule's clean end, not the stop's abrupt one")
                     // the request was not abandoned by the client's close: only the connection's end would
+                    pass(PROMPT)
                     assertTrue(engine.isActive, "$d")
                     engine.cancel()
                 }
