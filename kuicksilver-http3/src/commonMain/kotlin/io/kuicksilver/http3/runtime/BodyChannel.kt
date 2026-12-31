@@ -65,6 +65,12 @@ internal class BodyChannel : ByteReadChannel {
      */
     private fun signalOf(): Channel<Unit> = Channel<Unit>(Channel.CONFLATED).also { it.trySend(Unit) }
 
+    /**
+     * [filled], made by the first to wait. One for all who wait: two coroutines of an application may wait at once, and a
+     * signal that another replaced would never wake its waiter. The pump is one coroutine and needs no such care ([roomSignal]).
+     */
+    private fun fillSignal(): Channel<Unit> = filled ?: signalOf().let { made -> lock.withLock { filled ?: made.also { filled = it } } }
+
     /** [lose]'s cause: the reader gets it once it has read what waits here. */
     @Volatile private var lost: Throwable? = null
 
@@ -192,7 +198,7 @@ internal class BodyChannel : ByteReadChannel {
                 end.closedCause?.let { throw it }
                 return false
             }
-            (filled ?: signalOf().also { filled = it }).receive() // cancellable: nothing is lost, the bytes stay in the queue
+            fillSignal().receive() // cancellable: nothing is lost, the bytes stay in the queue
         }
     }
 
