@@ -1622,6 +1622,8 @@ class ConnectUdpTest {
         steppedTest {
             val openTimeout = 3.seconds
             val release = CompletableDeferred<Unit>()
+            // a call given up on before a thread took it never reaches the factory, and opens nothing
+            val blocked = CompletableDeferred<Unit>()
             val closeCalled = CompletableDeferred<Unit>()
             val calls = AtomicInt(0)
             val rig =
@@ -1631,6 +1633,7 @@ class ConnectUdpTest {
                         socketOpenTimeout = openTimeout,
                         socketFactory = { a ->
                             if (calls.incrementAndFetch() == 1) {
+                                blocked.complete(Unit)
                                 kotlinx.coroutines.runBlocking { release.await() } // blocks this thread until released
                                 ThrowingClose(f(a)) { closeCalled.complete(Unit) }
                             } else {
@@ -1646,6 +1649,7 @@ class ConnectUdpTest {
                             assertFailsWith<Http3Exception.ConnectRejected> { r.pair.client.connectUdp(template, "192.0.2.50", 5000) }
                         }
                     clock.awaitTimer(openTimeout)
+                    withTimeout(10.seconds) { blocked.await() }
                     clock.advance(openTimeout)
                     val e = withTimeout(10.seconds) { refused.await() }
                     assertEquals(502, e.status)
