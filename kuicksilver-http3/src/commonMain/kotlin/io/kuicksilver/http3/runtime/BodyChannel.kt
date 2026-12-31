@@ -49,13 +49,21 @@ internal class BodyChannel : ByteReadChannel {
     /** The reader's own: what it took from [queue]. */
     private val taken = Buffer()
 
-    /** A chunk was put, or the body ended: the reader looks again. */
-    private val filled = Channel<Unit>(Channel.CONFLATED)
+    /** A chunk was put, or the body ended: the reader looks again. Null until the reader first waits ([signalOf]). */
+    @Volatile private var filled: Channel<Unit>? = null
 
-    private val freed = Channel<Unit>(Channel.CONFLATED)
+    /** What the pump waits for; null until it first does ([signalOf]): most bodies fit in, or have none. */
+    @Volatile private var freed: Channel<Unit>? = null
 
     /** Pump: what waits here was taken, or the body was cancelled: [hasRoom] is worth asking again. */
-    val roomSignal: ReceiveChannel<Unit> get() = freed
+    val roomSignal: ReceiveChannel<Unit> get() = freed ?: signalOf().also { freed = it }
+
+    /**
+     * The signal of a side that waits for the first time (each side makes its own only). It comes with one wake-up: the
+     * other side changes the state first and looks for the signal after, so a change made before the signal was there is
+     * seen by the look that the wake-up asks for, and any later one finds the signal.
+     */
+    private fun signalOf(): Channel<Unit> = Channel<Unit>(Channel.CONFLATED).also { it.trySend(Unit) }
 
     /** [lose]'s cause: the reader gets it once it has read what waits here. */
     @Volatile private var lost: Throwable? = null
@@ -112,7 +120,7 @@ internal class BodyChannel : ByteReadChannel {
             arrived += n
         }
         if (end.isClosedForWrite) drop() // cancelled meanwhile: nobody takes the chunk
-        filled.trySend(Unit)
+        filled?.trySend(Unit)
     }
 
     /** Pump: whether it may go on to the next chunk; throws [BodyAbandoned] once the body was cancelled. */
@@ -124,7 +132,7 @@ internal class BodyChannel : ByteReadChannel {
     /** Pump: the message is complete; what was put is still read. No effect after [cancel]. */
     fun finish() {
         end.close()
-        filled.trySend(Unit)
+        filled?.trySend(Unit)
     }
 
     /**
@@ -135,7 +143,7 @@ internal class BodyChannel : ByteReadChannel {
      */
     fun lose(cause: Throwable) {
         lost = cause
-        filled.trySend(Unit)
+        filled?.trySend(Unit)
     }
 
     /** The reader came to the end of a [lose]d body: from here on its cause is the end. */
@@ -155,7 +163,7 @@ internal class BodyChannel : ByteReadChannel {
             queue.transferTo(taken)
             queued = 0
         }
-        freed.trySend(Unit)
+        freed?.trySend(Unit)
     }
 
     private fun drop() {
@@ -184,7 +192,7 @@ internal class BodyChannel : ByteReadChannel {
                 end.closedCause?.let { throw it }
                 return false
             }
-            filled.receive() // cancellable: nothing is lost, the bytes stay in the queue
+            (filled ?: signalOf().also { filled = it }).receive() // cancellable: nothing is lost, the bytes stay in the queue
         }
     }
 
@@ -193,8 +201,8 @@ internal class BodyChannel : ByteReadChannel {
         end.cancel(cause ?: IOException("the body was cancelled"))
         if (end.closedCause == null) return // complete before: what was put stays readable
         drop()
-        filled.trySend(Unit)
-        freed.trySend(Unit)
+        filled?.trySend(Unit)
+        freed?.trySend(Unit)
     }
 
     internal companion object {

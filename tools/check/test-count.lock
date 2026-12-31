@@ -966,6 +966,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.ne
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.negative_aPumpGoesOnBehindAReaderThatHadAllOfTheContent
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.negative_aWaitingReaderIsWokenByTheEndAndByACause
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.negative_noByteIsLostOrDoubledBetweenTheTwoSides
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.negative_roomMadeBeforeThePumpFirstWaitsWakesIt
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.negative_theReadersReasonIsNotThePumpsOwnFailure
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.aWholeResponseCannotBeGivenUp
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.bodyOfExactlyTheDeclaredLengthIsSent
