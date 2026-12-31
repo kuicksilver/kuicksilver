@@ -192,6 +192,7 @@ class HandOffCancellationTest {
                     for (i in 0 until n) {
                         // a few capsules ahead of the collector: some wait in the queue, some arrive at a waiting collector
                         taken.first { it >= i - 3 }
+                        if (i == n - 1) k.awaitKill()
                         c.send(Capsule(TYPE, i.toString().encodeToByteArray()))
                     }
                     c.close()
@@ -327,8 +328,13 @@ internal class Killer(
     private val seed: Long,
 ) {
     private val current = AtomicReference<Job?>(null)
-    private val killCount = AtomicLong(0)
-    val kills: Long get() = killCount.load()
+    private val killCount = MutableStateFlow(0)
+    val kills: Int get() = killCount.value
+
+    /** Returns once a run was cancelled: a producer that waits here before its last element leaves no run the end before that. */
+    suspend fun awaitKill() {
+        killCount.first { it > 0 }
+    }
 
     /** Runs [consume] until one run ends without being cancelled. */
     suspend fun run(
@@ -344,7 +350,7 @@ internal class Killer(
                         // a kill is a run cancelled while it ran: not one already over and only waiting to be cleared
                         val running = it.isActive
                         it.cancel()
-                        if (running && it.isCancelled) killCount.incrementAndFetch()
+                        if (running && it.isCancelled) killCount.value++
                     }
                 }
             }
