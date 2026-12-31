@@ -307,6 +307,21 @@ class HqInteropTest {
         assertTrue(sent.takeWhile { it !== first }.none { "path_challenge" in it }, "no earlier challenge")
     }
 
+    // ---- the runner's `amplificationlimit` case fails a server whose handshake data is under 7500 bytes: its long chain is not compressed
+    @Test fun aLongCertificateChainIsNotCompressed() = runBlocking {
+        val root = www("k" to ByteArray(100))
+        for ((length, compressed) in listOf(4 to true, 9 to false)) {
+            val chain = TlsIdentity.fromDer(List(length) { TestCerts.server }, TestCerts.serverKey.copyOf())
+            val srv = HqInteropServer.start(chain, port = 0, host = "127.0.0.1", www = root.path, versions = Interop.v1); var seen: Any? = null
+            HqInteropClient.beforeRequest = { conn -> seen = conn.peerCertificateCompression }
+            try {
+                val dl = Files.createTempDirectory("dl").toFile()
+                assertEquals(0, Interop.run(mapOf("ROLE" to "client", "TESTCASE" to "handshake", "REQUESTS" to "https://127.0.0.1:${srv.port}/k", "DOWNLOADS" to dl.path)))
+                assertEquals(compressed, seen != null, "$length certificates: $seen")
+            } finally { HqInteropClient.beforeRequest = {}; srv.closeAndJoin() }
+        }
+    }
+
     // ---- 0.2.0: the runner's `resumption` and `zerortt` cases (ADR-0015; 0-RTT is opt-in, so only these two plans turn it on)
     @Test fun onlyResumptionAndZeroRttPlansEnableEarlyData() {
         for (t in listOf("resumption", "zerortt")) { assertTrue(t in Testcases.supported, t); assertTrue(Testcases.server(t)!!.earlyData, t); assertEquals(EarlyDataState.Allowed, Testcases.client(t)!!.earlyData, t) }

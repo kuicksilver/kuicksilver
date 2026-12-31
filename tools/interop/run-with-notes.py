@@ -9,6 +9,7 @@ Writes FILE.notes.txt beside the result file, a line per fact, its fields separa
                                              saying whose it is, and keeps no log of; a line for each of the two that did
   <case>  nokeylog                           the runner said "unsupported" itself: neither side left a key log it can read, so it
                                              could not judge the case
+  <case>  silent   client                    of such a case: the client sent no QUIC packet at all, so there was nothing to log
   <case>  again    <client|server> <n> <of>  what our endpoint printed at the end of a datagram case: of <of> files asked for
                                              by datagram, <n> requests more were sent, or came (WebTransportFiles.datagramNote)
 The runner is not changed: its InteropRunner is wrapped before run.py starts. A runner without the wrapped methods is an
@@ -55,22 +56,42 @@ class KeylogWatch(logging.Handler):
         self.missed = self.missed or record.msg == NO_KEYLOG
 
 
+def silent(test):
+    """Whether the capture at the client's side holds no QUIC packet. False when that cannot be told."""
+    try:
+        return not test._client_trace().get_raw_packets()
+    except Exception as e:
+        logging.info("The client's capture cannot be read: %r", e)
+        return False
+
+
 def install(runner, path):
     """Wraps the class, so that each case leaves its notes in the file."""
     run_testcase, is_unsupported = runner._run_testcase, runner._is_unsupported
     current = [None]   # the compliance probes, outside a case, ask _is_unsupported too
 
     def wrapped_run(self, server, client, test):
-        current[0], watch = test.name(), KeylogWatch()
+        current[0], watch, quiet = test.name(), KeylogWatch(), []
+
+        def watched(*args, **kwargs):
+            t = test(*args, **kwargs); check = t.check
+
+            def checked():   # the runner deletes the captures of a case it calls unsupported, so they are looked at here
+                result = check()
+                if watch.missed and silent(t):
+                    quiet.append(True)
+                return result
+            t.check = checked
+            return t
         logging.getLogger().addHandler(watch)
         try:
-            status = run_testcase(self, server, client, test)
+            status = run_testcase(self, server, client, watched)
         finally:
             current[0] = None
             logging.getLogger().removeHandler(watch)
         if watch.missed and getattr(status, "value", None) == "unsupported":
             with open(path, "a", encoding="utf-8") as f:
-                f.write(f"{test.name()}\tnokeylog\n")
+                f.write(f"{test.name()}\tnokeylog\n" + (f"{test.name()}\tsilent\tclient\n" if quiet else ""))
         return status
 
     def wrapped_unsupported(self, lines):

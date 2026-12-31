@@ -31,6 +31,8 @@ job started again; none replaces another:
   1/1 our exit 127 our endpoint did: no case of the lists is one it lacks, so its image is broken. "unsupported, reason
                    unknown": nobody is known to have
   1/1 not judged: no key log   the runner said "unsupported" itself, as neither side left the key log it needs for the case
+  ? (sent no packet)   the same, and the peer's client sent no QUIC packet at all: it does not run the case, though it ended
+                   with 0. No result of ours is lost, so it fails nothing
   ✓ (9/200 asked again)   datagram requests sent again for 200 files, shown above 1 %. The simulator's link loses nothing in
                    these cases (a queue of 25 packets, at most 16 requests in flight, half a second before one is sent again
                    against 30 ms of round trip), so none is expected; two in 200 are left to a host that stalled. More means
@@ -60,10 +62,10 @@ LIMIT = 4 << 20   # bytes of one file; the runner's are a few KB
 RESULT = re.compile(r"(?P<peer>.+?)-(?P<role>server|client)(?:-(?P<again>rerun|repeat)(?P<n>\d*)-(?P<case>.+))?\.json")
 STATUSES = ("green", "red", "flaky", "unsupported", "our exit 127", "not judged", "not compliant", "MISSING")
 NO_RESULT = STATUSES[-4:]
-OURS_127, UNKNOWN_127, NOT_JUDGED = "ours", "unknown", "not judged"   # verdicts beside the runner's: an "unsupported" that is not the peer's
+OURS_127, UNKNOWN_127, NOT_JUDGED, SILENT = "ours", "unknown", "not judged", "silent"   # verdicts beside the runner's: an "unsupported" that is not the peer's
 BASICS = ("handshake", "transfer")
 SHOW_AGAIN = 0.01   # the share of datagram requests sent again above which a cell shows it
-NOTE = re.compile(r"(?P<case>[a-z0-9-]+)\t(?:exit127\t(?P<who>client|server|unknown)|(?P<nokeylog>nokeylog)|again\t(?P<side>client|server)\t(?P<n>\d{1,9})\t(?P<of>\d{1,9}))")
+NOTE = re.compile(r"(?P<case>[a-z0-9-]+)\t(?:exit127\t(?P<who>client|server|unknown)|(?P<nokeylog>nokeylog)|(?P<silent>silent)\tclient|again\t(?P<side>client|server)\t(?P<n>\d{1,9})\t(?P<of>\d{1,9}))")
 IMAGE = re.compile(r"image\t(?P<name>[a-z0-9-]+)\t(?P<image>[A-Za-z0-9._/:@-]+)\t(?P<digest>sha256:[0-9a-f]{64}|unknown)")
 SIM = "sim"   # the simulator, in images.txt
 
@@ -140,14 +142,14 @@ def order(path):
 
 
 def read_notes(path, ours):
-    """({case: who ended with 127, or "nokeylog"}, {case: (requests sent again, files)}) of a notes file."""
+    """({case: who ended with 127, or "nokeylog" and "silent"}, {case: (requests sent again, files)}) of a notes file."""
     who, again = {}, {}
     for line in (read_text(path) if os.path.isfile(path) else "").splitlines():
         m = NOTE.fullmatch(line)
         if not m:
             raise ValueError("a line that is no note")
-        if m["who"] or m["nokeylog"]:
-            who.setdefault(m["case"], set()).add(m["who"] or m["nokeylog"])
+        if m["who"] or m["nokeylog"] or m["silent"]:
+            who.setdefault(m["case"], set()).add(m["who"] or m["nokeylog"] or m["silent"])
         elif m["side"] == ours and int(m["of"]):
             again[m["case"]] = (int(m["n"]), int(m["of"]))
     return who, again
@@ -197,7 +199,9 @@ def collect(base):
             who, again = {}, {}; bad.append((os.path.relpath(side, base) + ".notes.txt", str(e)))
         for case, verdict in cells.items():
             if verdict == "unsupported" and who.get(case) != {"client" if m["role"] == "server" else "server"}:
-                verdict = OURS_127 if m["role"] in who.get(case, ()) else NOT_JUDGED if who.get(case) == {"nokeylog"} else UNKNOWN_127
+                said = who.get(case, set())
+                verdict = (OURS_127 if m["role"] in said else SILENT if said == {"nokeylog", "silent"} and m["role"] == "server"
+                           else NOT_JUDGED if said in ({"nokeylog"}, {"nokeylog", "silent"}) else UNKNOWN_127)
             found.setdefault(key, {}).setdefault(case, []).append((os.path.dirname(path), verdict))
             if case in again:
                 resent.setdefault(key + (case,), []).append(again[case])
@@ -239,7 +243,7 @@ def judge(seen, refused, expected_repeats):
     elif green:
         status, text = "flaky", f"{total - green}/{total} unsupported"
     else:
-        status, text = "unsupported", "?"
+        status, text = "unsupported", "? (sent no packet)" if SILENT in got else "?"
     if lost and got:
         text += f" ({lost} lost)"
     return {"status": status, "text": text, "red": red, "green": green, "verdicts": total, "lost": lost if got else 0}
@@ -377,7 +381,7 @@ def markdown(t):
                 out.append(f"| {case} | " + " | ".join(row) + " |")
             out.append("")
     out += ["✓ green; `1/4 red`: one red verdict of four, none is dropped; ? unsupported by the peer; our exit 127: our own endpoint refused the case, "
-            "or nobody is known to; not judged: neither side left the key log the runner needs; n/a: the peer has no such role; "
+            "or nobody is known to; not judged: neither side left the key log the runner needs; `? (sent no packet)`: nor did the peer's client send any QUIC packet; n/a: the peer has no such role; "
             "-: the case is not in this peer's list; not compliant: the runner refused the peer's image; `9/200 asked again`: datagram "
             "requests sent again for 200 files, shown above 1 %, none is expected on the simulator's link.", ""]
     if t["public"] and t["public"].get("error"):

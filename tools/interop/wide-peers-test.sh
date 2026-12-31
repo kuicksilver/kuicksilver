@@ -215,18 +215,27 @@ class InteropRunner:
     def _is_unsupported(self, lines):
         return any("exited with code 127" in str(l) for l in lines) or any("exit status 127" in str(l) for l in lines)
     def _run_testcase(self, server, client, test):
+        test = test()   # as the runner: the case is made from what it is given
         out = open("out." + test.name(), "rb").read(); logging.debug("%s", out.decode())
         if self._is_unsupported(out.splitlines()): return R.UNSUPPORTED
-        if test.name() not in ("rebind-port", "printed"): return R.GREEN
-        logging.info("Can't check test result. SSLKEYLOG required." if test.name() == "rebind-port" else "another reason")
-        return R.UNSUPPORTED
+        return test.check()
 PY
 cat > "$N/run.py" <<'PY'
 import sys
-from interop import InteropRunner
+import logging
+from interop import InteropRunner, R
+PACKETS = {"rebind-port": ["initial"], "resumption": []}   # of the client's capture, for the cases without a key log
+class Case:
+    def _client_trace(self):
+        if self.name() == "nocapture": raise OSError("no file")
+        return type("Trace", (), {"get_raw_packets": lambda _: PACKETS[self.name()]})()
+    def check(self):
+        if self.name() not in ("rebind-port", "resumption", "nocapture", "printed"): return R.GREEN
+        logging.info("another reason" if self.name() == "printed" else "Can't check test result. SSLKEYLOG required.")
+        return R.UNSUPPORTED
 r = InteropRunner(); r._is_unsupported([b"client exited with code 127"])   # the compliance probe: no case, no note
 for name in sys.argv[sys.argv.index("-t") + 1].split(","):
-    r._run_testcase("s", "c", type("T", (), {"name": staticmethod(lambda n=name: n)}))
+    r._run_testcase("s", "c", type("T", (Case,), {"name": staticmethod(lambda n=name: n)}))
 sys.exit(3)
 PY
 printf 'client  | x\n\033[Kclient exited with code 127\n\033[Kserver exited with code 137\n' > "$N/out.retry"
@@ -235,12 +244,12 @@ printf 'client exited with code 127\nserver exited with code 127\n' > "$N/out.ec
 printf 'server  | main: exit status 127\r\nclient exited with code 1\n' > "$N/out.http3"
 printf 'exit status 127 of something\n' > "$N/out.ipv6"
 printf 'client  | datagram requests: 200 files, 7 sent again\r\nserver  | datagram requests: 200 files, 7 came again\nclient exited with code 0\n' > "$N/out.dg"
-printf 'client exited with code 0\n' > "$N/out.transfer"; cp "$N/out.transfer" "$N/out.rebind-port"
+printf 'client exited with code 0\n' > "$N/out.transfer"; for c in rebind-port resumption nocapture; do cp "$N/out.transfer" "$N/out.$c"; done
 echo "Can't check test result. SSLKEYLOG required." > "$N/out.printed"   # a peer's words are not the runner's
 notes() { (cd "$N" && echo old > r.notes.txt && python3 "$here/run-with-notes.py" -t "$1" -j r.json); }
-check "run-with-notes keeps the runner's exit code"             3 "" -- notes retry,v2,ecn,http3,ipv6,dg,rebind-port,printed,transfer
+check "run-with-notes keeps the runner's exit code"             3 "" -- notes retry,v2,ecn,http3,ipv6,dg,rebind-port,resumption,nocapture,printed,transfer
 check "  and notes whose exit 127 it was, and what was sent again" 0 "" -- bash -c '[ "$(tr "\t\n" " |" < "$1")" = "$2" ]' _ "$N/r.notes.txt" \
-  "retry exit127 client|v2 exit127 server|ecn exit127 client|ecn exit127 server|http3 exit127 server|ipv6 exit127 unknown|dg again client 7 200|dg again server 7 200|rebind-port nokeylog|"
+  "retry exit127 client|v2 exit127 server|ecn exit127 client|ecn exit127 server|http3 exit127 server|ipv6 exit127 unknown|dg again client 7 200|dg again server 7 200|rebind-port nokeylog|resumption nokeylog|resumption silent client|nocapture nokeylog|"
 sed -i.bak 's/_run_testcase/_run_case/g' "$N/interop.py"
 check "  a runner without the methods is an error"              1 "AttributeError" -- notes retry
 check "  as is a run without a result file"                     2 "Usage" -- python3 "$here/run-with-notes.py" -t retry

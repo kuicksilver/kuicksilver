@@ -119,6 +119,14 @@ note $'v2\texit127\tserver' '<b>';                    no_result "  nor with note
 note $'v2\tnokeylog';                                 no_result "a case the runner could not judge without a key log" "aioquic->kuicksilver:v2.: 1/1 not judged: no key log"
 check "  has a status of its own"                                1 "1 not judged, 0 not compliant" -- table
 note $'v2\tnokeylog' $'v2\texit127\tclient';           no_result "  which hides no exit 127 of ours" "1/1 our exit 127"
+note $'v2\tnokeylog' $'v2\tsilent\tclient';            no_result "  a silent client of ours is no peer's lack" "1/1 not judged: no key log"
+note $'v2\tsilent\tclient';                           no_result "  nor is silence alone a reason" "1/1 unsupported, reason unknown"
+fresh; SA="$tmp/in/$A/aioquic-server"
+sed -i.bak 's/\("name": *"v2", *"result": *\)"[a-z]*"/\1"unsupported"/' "$SA.json"; rm "$SA.json.bak"
+printf 'v2\tnokeylog\nv2\tsilent\tclient\n' > "$SA.notes.txt"
+check "  a peer's client that sent no packet does not run the case" 0 "1 unsupported, 0 our exit 127, 0 not judged" -- table
+check "  and the table says so"                                 0 "status unsupported" -- cell aioquic server v2 "? (sent no packet)"
+printf 'v2\tsilent\tclient\n' > "$SA.notes.txt";          no_result "  but only a case the runner could not judge" "kuicksilver->aioquic:v2.: 1/1 unsupported, reason unknown"
 fresh; set_ transfer '"unsupported"'; note $'transfer\texit127\tserver'
 no_result "a peer that does not do transfer" "aioquic->kuicksilver:transfer. is unsupported, which wide-peers.json does not expect"
 unsupported() {   # file side case...: the peer has none of these cases
