@@ -65,14 +65,17 @@ import kotlin.time.TimeSource
 internal class DatagramDemux(
     private val session: H3Session,
 ) {
-    /** What the connection holds for the applications: per stream as many datagrams as the transport's own receive queue. */
-    private val inboxes = DatagramInboxes(session.quic.datagramReceiveQueue)
+    /**
+     * What the connection holds for the applications: per stream as many datagrams as the transport's own receive queue. Made for
+     * the first stream that takes datagrams: most connections never have one.
+     */
+    private var inboxes: DatagramInboxes? = null
 
     /** The streams that still receive, by id. */
     private val streams = HashMap<Long, DatagramInbox>()
 
     /** The streams whose receive side ended and whose exchange goes on: what their readers left still counts for the connection. */
-    private val received = HashMap<Long, DatagramInbox>()
+    private var received: HashMap<Long, DatagramInbox>? = null
 
     private fun dropped(n: Int = 1) {
         if (n > 0) session.quic.countDatagramsDropped(n)
@@ -161,7 +164,8 @@ internal class DatagramDemux(
     }
 
     fun register(streamId: Long): DatagramInbox {
-        val ch = DatagramInbox(inboxes, ::dropped)
+        val all = inboxes ?: DatagramInboxes(session.quic.datagramReceiveQueue).also { inboxes = it }
+        val ch = DatagramInbox(all, ::dropped)
         streams[streamId] = ch
         session.quic.startDatagramGroup(streamId) // its datagrams' admission of their own in the send queue
         if (LeakRegistry.enabled) {
@@ -211,7 +215,7 @@ internal class DatagramDemux(
     /** The exchange of stream [streamId] is over, in both directions: [unregister], and nothing more is sent for it. */
     fun end(streamId: Long) {
         unregister(streamId)
-        received.remove(streamId)?.release()
+        received?.remove(streamId)?.release()
         session.quic.endDatagramGroup(streamId)
     }
 
@@ -219,7 +223,7 @@ internal class DatagramDemux(
     fun unregister(streamId: Long) {
         streams.remove(streamId)?.let {
             it.endQuic()
-            received[streamId] = it
+            (received ?: HashMap<Long, DatagramInbox>().also { made -> received = made })[streamId] = it
         }
         leakIds?.let { LeakRegistry.close(it.remove(streamId) ?: 0L) }
     }
@@ -229,14 +233,14 @@ internal class DatagramDemux(
 
     /** The connection is gone: every registered channel closes (session dispatcher only). */
     fun unregisterAll() {
-        for (id in streams.keys + received.keys) end(id)
+        for (id in streams.keys + received?.keys.orEmpty()) end(id)
     }
 
     /** Streams that take datagrams (test hook; session dispatcher only). */
     val registeredCount: Int get() = streams.size
 
     /** Datagrams, and their bytes, that wait besides the newest of each stream and count for the connection (test hook). */
-    val spareForTest: Pair<Long, Long> get() = inboxes.spareForTest
+    val spareForTest: Pair<Long, Long> get() = inboxes?.spareForTest ?: (0L to 0L)
 
     /**
      * Unsupported until both sides sent SETTINGS_H3_DATAGRAM=1 (section 2.1.1), and toward a peer whose transport takes no

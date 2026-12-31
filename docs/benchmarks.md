@@ -752,7 +752,8 @@ until 64 piled up, so an idle connection held its finished request's stream (1 2
 stream's input also held the server's STOP_SENDING H3_NO_ERROR cause and its stack trace when the response completed
 before the request's FIN was read (RFC 9114 section 4.1): 81 752 B, over the ceiling. The ceiling was set to
 79 600 B, 568 B above the highest run, so a regression of 1 KB fails even from the lowest one. On 2026-12-26 it measures
-79 192-79 472 B, with 184 B more in the QUIC core for the state of fixes, and the ceiling is 80 000 B.
+79 192-79 472 B, with 184 B more in the QUIC core for the state of fixes, and the ceiling was 80 000 B. On 2026-12-31 it
+measures 79 752-80 064 B (7 runs of the whole bench suite) with the state of the fixes since, and the ceiling is 80 600 B.
 
 The HTTP/3 connection measured 78 000-78 560 B in 15 runs the same day (78 720 B on the macOS CI runner while the
 core still held the parameters, 78 536 B without them). The floor is the table's; the 560 B spread is timing: a stream

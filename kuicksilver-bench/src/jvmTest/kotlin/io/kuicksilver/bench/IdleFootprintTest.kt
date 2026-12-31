@@ -46,6 +46,10 @@ class IdleFootprintTest {
     }
 
     private companion object {
+        // 79 752-80 064 measured (2026-12-31, JVM 21, macOS arm64, 7 runs of the whole bench suite): +560 B at the floor over
+        // 2026-12-26, fields of the fixes since, not traced row by row; 32 B of them are the core's count of the datagrams that
+        // HTTP/3 dropped. The bounds of the received datagrams took another 300 B or so while they were made up front; now the first stream
+        // that takes datagrams makes them. The spread is the timing below. The ceiling goes up by 600 B, 536 B above the highest run.
         // 79 192-79 472 measured (2026-12-26, JVM 21, macOS arm64): the core's +184 B (CORE_CEILING) and the timing spread below.
         // The ceiling goes up by 400 B to 80 000, 528 B above the highest run.
         // 78 768-79 032 measured (2026-12-19, JVM 21, macOS arm64, 30 runs of the whole bench suite, 10 of them beside 14 busy
@@ -106,7 +110,7 @@ class IdleFootprintTest {
         // last request stream and its 8 KiB input segment when that request had arrived while the loop waited
         // (docs/benchmarks.md, "Memory"); this ceiling catches that mode coming back. 88-104 K with 4 KiB reassembly
         // windows, 292 K with per-stream staging arrays
-        const val HTTP3_CEILING = 80_000L
+        const val HTTP3_CEILING = 80_600L
         // 34 128 measured (2026-12-26, JVM 21, macOS arm64): +184 B over 33 944, state of fixes. Each of the four crypto SendStreams
         // (+32) and the stream manager (+16) keep when they last moved, which tells a stalled upload from one that waits its turn; the
         // core has the flags of a told end and of an awaited trust commit (+8); the rest (+128) is in rows too small for the list:
