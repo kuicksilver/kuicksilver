@@ -133,7 +133,7 @@ class ClientConnectionDiagnosticsTest {
                             output.flush()
                         }
                         s.close()
-                    }
+                    }.invokeOnCompletion { s.close() } // also one cancelled before it began
                 }
             }
         }

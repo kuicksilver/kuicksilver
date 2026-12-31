@@ -12,6 +12,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.Url
+import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.copyAndClose
@@ -3596,10 +3597,9 @@ class ConnectionPlanTest {
             val born = generation.load()
             launch {
                 runCatching {
-                    io.ktor.network.sockets
-                        .aSocket(selector)
-                        .tcp()
-                        .connect("127.0.0.1", port)
+                    // a write to a closed connection fails, where ktor-network's native socket raises SIGPIPE
+                    io.kuicksilver.ktor.network
+                        .connectTcp(selector, InetSocketAddress("127.0.0.1", port))
                         .use { o ->
                             coroutineScope {
                                 val back = launch { runCatching { o.openReadChannel().copyAndClose(s.openWriteChannel(autoFlush = true)) } }
@@ -3620,7 +3620,7 @@ class ConnectionPlanTest {
                         }
                 }
                 s.close()
-            }
+            }.invokeOnCompletion { s.close() } // also one cancelled before it began
         }
     }
 
@@ -3650,10 +3650,9 @@ class ConnectionPlanTest {
             val s = tcp.accept()
             launch {
                 runCatching {
-                    io.ktor.network.sockets
-                        .aSocket(selector)
-                        .tcp()
-                        .connect("127.0.0.1", port)
+                    // a write to a closed connection fails, where ktor-network's native socket raises SIGPIPE
+                    io.kuicksilver.ktor.network
+                        .connectTcp(selector, InetSocketAddress("127.0.0.1", port))
                         .use { o ->
                             coroutineScope {
                                 launch { runCatching { s.openReadChannel().copyAndClose(o.openWriteChannel(autoFlush = true)) } }
@@ -3662,7 +3661,7 @@ class ConnectionPlanTest {
                         }
                 }
                 s.close()
-            }
+            }.invokeOnCompletion { s.close() } // also one cancelled before it began
         }
     }
 

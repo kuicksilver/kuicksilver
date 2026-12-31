@@ -652,7 +652,7 @@ class ClientConnectBudgetTest {
             while (true) {
                 val s = listener.accept()
                 accepts.updateAndGet { it + 1 }
-                launch { runCatching { hold() }.also { s.close() } }
+                launch { runCatching { hold() }.also { s.close() } }.invokeOnCompletion { s.close() } // also one cancelled before it began
             }
         }
         try {

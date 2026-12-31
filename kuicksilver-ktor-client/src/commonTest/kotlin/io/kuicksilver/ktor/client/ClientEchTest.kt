@@ -273,7 +273,7 @@ class ClientEchTest {
                                     }
                                 }
                             }
-                        }
+                        }.invokeOnCompletion { s.close() } // also one cancelled before it began
                     }
                 }
             try {
@@ -396,7 +396,7 @@ class ClientEchTest {
                                             out.flush()
                                         }
                                     }
-                                }
+                                }.invokeOnCompletion { s.close() } // also one cancelled before it began
                             }
                         }
                     val port = (listener.localAddress as InetSocketAddress).port
@@ -2103,7 +2103,7 @@ class ClientEchTest {
                                         }
                                     }
                                 }
-                            }
+                            }.invokeOnCompletion { s.close() } // also one cancelled before it began
                         }
                     }
                 block((listener.localAddress as InetSocketAddress).port, hellos)

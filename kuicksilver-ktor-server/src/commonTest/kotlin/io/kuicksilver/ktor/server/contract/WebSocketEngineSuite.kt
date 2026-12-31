@@ -883,12 +883,11 @@ abstract class WebSocketEngineSuite<TEngine : ApplicationEngine, TConfiguration 
     private suspend inline fun useSocket(block: Connection.() -> Unit) {
         SelectorManager().use { selector ->
             // the address EngineTestBase binds: "localhost" may resolve to ::1 first, where another process may listen
-            aSocket(selector)
-                .tcp()
-                .connect("127.0.0.1", port) {
-                    noDelay = true
-                    socketTimeout = 4.minutes.inWholeMilliseconds
-                }.use { socket ->
+            // Kuicksilver's own connect: a write to a connection the server closed fails, where ktor-network's native socket
+            // raises SIGPIPE, which ends the test process
+            io.kuicksilver.ktor.network
+                .connectTcp(selector, InetSocketAddress("127.0.0.1", port))
+                .use { socket ->
                     val connection = socket.connection()
                     try {
                         block(connection)

@@ -1708,7 +1708,7 @@ class PacEngineAppleTest {
                             }
                         }
                         ended.update { it + 1 }
-                    }
+                    }.invokeOnCompletion { s.close() } // also one cancelled before it began
                 }
             }
         try {

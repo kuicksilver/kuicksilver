@@ -380,7 +380,7 @@ class ClientWebSocketCloseTest {
                                         order += hooks.receive() // "server closed"
                                         results.send(frames + order)
                                     }
-                                }
+                                }.invokeOnCompletion { s.close() } // also one cancelled before it began
                             }
                         }
                     // what each session's end did, for the message of one that did not end as it should
