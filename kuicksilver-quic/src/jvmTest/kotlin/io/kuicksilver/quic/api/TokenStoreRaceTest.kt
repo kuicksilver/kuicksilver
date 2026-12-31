@@ -17,23 +17,26 @@ import io.kuicksilver.quic.QuicEndpoint
 import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.QuicTokenStore
+import io.kuicksilver.testkit.beforeNextLook
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.KslQuicCrypto
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The token store's `take` removes the token: one it returns as the store's deadline fires (the timeout lands on another
- * thread after `take` returned, before the deadline's scope completed) is used, never dropped.
+ * The token store's `take` removes the token: one it returns as the store's deadline fires (the timeout comes
+ * after `take` returned, before the deadline's scope completed) is used, never dropped.
  */
 class TokenStoreRaceTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
@@ -42,7 +45,7 @@ class TokenStoreRaceTest {
     private val clientAddr = InetSocketAddress("10.0.0.1", 1111)
 
     @Test fun negative_aTokenTakenAsTheDeadlineFiresIsUsed(): Unit =
-        runBlocking {
+        virtualTest {
             val net = MemoryNetwork()
             val b = net.open(serverAddr)
             val a = net.open(clientAddr)
@@ -71,7 +74,7 @@ class TokenStoreRaceTest {
             try {
                 withTimeout(60.seconds) {
                     val inner = MemoryTokenStore()
-                    var stored = CompletableDeferred<Unit>()
+                    val stored = CompletableDeferred<Unit>()
                     var racing = false
                     var reached = false
                     val store =
@@ -88,10 +91,10 @@ class TokenStoreRaceTest {
                                 val t = inner.take(key)
                                 if (racing) {
                                     racing = false
-                                    yield() // returns through a resumption, as a real store does; throws once the deadline fired
                                     reached = true
                                     val job = currentCoroutineContext().job
-                                    while (!job.isCancelled) Thread.onSpinWait() // the deadline fires meanwhile
+                                    // a wait the cancellation cannot stop: take returns after the deadline fired
+                                    withContext(NonCancellable) { while (!job.isCancelled) beforeNextLook() }
                                 }
                                 return t
                             }
@@ -105,24 +108,15 @@ class TokenStoreRaceTest {
                             accepted.await()
                             c.close()
                         }
-                    // the deadline is the store's fixed bound: a take whose yield outlasted it (a loaded host) does not reach the
-                    // race, and the next connection, with the token it stores, tries again
-                    repeat(5) {
-                        stored = CompletableDeferred()
-                        connectOnce()
-                        stored.await()
-                        racing = true
-                        reached = false
-                        val accepted = server.stats.newTokensAccepted
-                        val retries = server.stats.retriesSent
-                        connectOnce()
-                        if (reached) {
-                            assertEquals(accepted + 1, server.stats.newTokensAccepted, "the token the store gave up is in the Initial")
-                            assertEquals(retries, server.stats.retriesSent, "no Retry for the token holder")
-                            return@withTimeout
-                        }
-                    }
-                    kotlin.test.fail("the store's take never reached the race")
+                    connectOnce()
+                    stored.await()
+                    racing = true
+                    val accepted = server.stats.newTokensAccepted
+                    val retries = server.stats.retriesSent
+                    connectOnce()
+                    assertTrue(reached, "the store's take reached the race")
+                    assertEquals(accepted + 1, server.stats.newTokensAccepted, "the token the store gave up is in the Initial")
+                    assertEquals(retries, server.stats.retriesSent, "no Retry for the token holder")
                 }
             } finally {
                 client.close()

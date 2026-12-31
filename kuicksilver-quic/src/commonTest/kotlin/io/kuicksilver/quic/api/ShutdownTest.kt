@@ -16,20 +16,20 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.EndpointLoop
+import io.kuicksilver.testkit.VirtualTestScope
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /** `QuicEndpoint.shutdown(grace)`: no new connections, the live ones finish, the deadline holds. */
 @OptIn(ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.DelicateKuicksilverApi::class)
@@ -38,17 +38,17 @@ class ShutdownTest {
 
     private val clientConfig = QuicClientConfig.Builder(CoreFixtures.client()).build()
 
-    private suspend fun shuttingDown(e: QuicEndpoint) {
-        withTimeout(5.seconds) { while (!(e as EndpointLoop).core.shuttingDown) delay(5) }
-    }
+    private suspend fun VirtualTestScope.shuttingDown(e: QuicEndpoint) =
+        awaitUntil("the shutdown to begin", 1.seconds) { (e as EndpointLoop).core.shuttingDown }
 
     @Test fun anInFlightTransferCompletesDuringTheGracePeriod(): Unit =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(30.seconds) {
                     val (client, server) = p.connect()
                     val payload = ByteArray(512 * 1024) { (it * 7).toByte() }
                     val firstBytes = CompletableDeferred<Unit>()
+                    val readOn = CompletableDeferred<Unit>()
                     val received =
                         async {
                             val s = server.acceptStream()
@@ -59,6 +59,7 @@ class ShutdownTest {
                                 if (n < 0) break
                                 total += n
                                 firstBytes.complete(Unit)
+                                readOn.await()
                             }
                             s.output.writeFully(total.toString().encodeToByteArray())
                             s.output.flushAndClose()
@@ -71,8 +72,11 @@ class ShutdownTest {
                             s.output.flushAndClose()
                         }
                     firstBytes.await()
-                    val started = TimeSource.Monotonic.markNow()
+                    val started = elapsed
                     val shutdown = async { p.server.shutdown(20.seconds) }
+                    shuttingDown(p.server)
+                    assertFalse(received.isCompleted, "the shutdown finds the transfer running")
+                    readOn.complete(Unit)
                     sending.await()
                     assertEquals(payload.size, received.await(), "the transfer finished after the shutdown began")
                     val b = ByteArray(32)
@@ -80,7 +84,7 @@ class ShutdownTest {
                     assertEquals(payload.size.toString(), b.decodeToString(0, n))
                     client.close(0, "done") // the application ends its connection: nothing is left to wait for
                     shutdown.await()
-                    assertTrue(started.elapsedNow() < 10.seconds, "shutdown returned once the last connection closed")
+                    assertTrue(elapsed - started < 5.seconds, "shutdown returned once the last connection closed")
                     assertEquals(0, p.server.stats.connectionsActive)
                     assertEquals(0, p.server.stats.connectionsRefusedShutdown)
                 }
@@ -88,7 +92,7 @@ class ShutdownTest {
         }
 
     @Test fun aNewClientIsRefusedPromptly(): Unit =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(30.seconds) {
                     val (client, _) = p.connect() // keeps the endpoint in its grace period
@@ -106,14 +110,14 @@ class ShutdownTest {
                                 }.build(),
                         )
                     try {
-                        // the late client waits 30 s for its handshake: a refusal within 10 s is the server's CONNECTION_REFUSED
+                        // the late client waits 30 s for its handshake: a refusal within a second is the server's CONNECTION_REFUSED
                         // at the Initial, never a client that gave up
                         val lateConfig =
                             QuicClientConfig
                                 .Builder(CoreFixtures.client())
                                 .apply { quic = quicConfig { handshakeTimeout = 30.seconds } }
                                 .build()
-                        val started = TimeSource.Monotonic.markNow()
+                        val started = elapsed
                         val lost =
                             assertFailsWith<QuicException.ConnectionLost.TransportClosed> {
                                 late.connect(
@@ -122,7 +126,7 @@ class ShutdownTest {
                                 )
                             }
                         assertEquals(TransportError.CONNECTION_REFUSED, lost.code)
-                        assertTrue(started.elapsedNow() < 10.seconds, "refused at the Initial, not at a handshake timeout")
+                        assertTrue(elapsed - started < 1.seconds, "refused at the Initial, not at a handshake timeout")
                         assertEquals(1, p.server.stats.connectionsRefusedShutdown)
                         assertEquals(1, p.server.stats.connectionsActive, "the live connection is untouched")
                     } finally {
@@ -136,14 +140,13 @@ class ShutdownTest {
         }
 
     @Test fun theDeadlineClosesWhatIsLeft(): Unit =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(30.seconds) {
                     val (client, _) = p.connect() // never closed by the application
-                    val started = TimeSource.Monotonic.markNow()
+                    val started = elapsed
                     p.server.shutdown(300.milliseconds, code = 0x100, reason = "going away")
-                    val took = started.elapsedNow()
-                    assertTrue(took >= 300.milliseconds && took < 5.seconds, "the grace period, then the close: $took")
+                    assertEquals(300.milliseconds, elapsed - started, "the grace period, then the close")
                     val reason = assertIs<QuicException.ConnectionLost.ApplicationClosed>(client.closed.await())
                     assertEquals(0x100, reason.code)
                     assertEquals("going away", reason.reason)
@@ -153,12 +156,12 @@ class ShutdownTest {
         }
 
     @Test fun anIdleEndpointShutsDownAtOnce(): Unit =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(10.seconds) {
-                    val started = TimeSource.Monotonic.markNow()
+                    val started = elapsed
                     p.server.shutdown(20.seconds)
-                    assertTrue(started.elapsedNow() < 5.seconds)
+                    assertEquals(0.seconds, elapsed - started)
                 }
             }
         }

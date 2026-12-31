@@ -18,6 +18,7 @@ import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.QuicStream
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -25,7 +26,6 @@ import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -84,7 +84,7 @@ class UnacceptedStreamLimitTest {
         withPair { c, sc ->
             val steps = StepDispatcher()
             var got: QuicStream? = null
-            val acceptor = launch(steps, start = CoroutineStart.UNDISPATCHED) { got = sc.acceptStream() }
+            val acceptor = CoroutineScope(steps).launch(start = CoroutineStart.UNDISPATCHED) { got = sc.acceptStream() }
             c.openBidi().reset(0) // RESET_STREAM opens the stream: StreamOpened and StreamReset in one drain of the server loop
             val resumed = steps.tasks.receive()
             // run the acceptor after that drain, so the reset was deferred to it (RESET_UNREAD)
@@ -108,7 +108,7 @@ class UnacceptedStreamLimitTest {
     @Test fun negative_anAcceptorCancelledWhileBeingResumedLosesNoStream() =
         withPair { c, sc ->
             val steps = StepDispatcher()
-            val acceptor = launch(steps, start = CoroutineStart.UNDISPATCHED) { sc.acceptStream() }
+            val acceptor = CoroutineScope(steps).launch(start = CoroutineStart.UNDISPATCHED) { sc.acceptStream() }
             c.openBidi().reset(0)
             val resumed = steps.tasks.receive() // the stream was handed to the suspended acceptor
             acceptor.cancel()
@@ -126,7 +126,7 @@ class UnacceptedStreamLimitTest {
     @Test fun anUndeliveredStreamOfAClosedConnectionIsGivenUp() =
         withPair { c, sc ->
             val steps = StepDispatcher()
-            val acceptor = launch(steps, start = CoroutineStart.UNDISPATCHED) { sc.acceptStream() }
+            val acceptor = CoroutineScope(steps).launch(start = CoroutineStart.UNDISPATCHED) { sc.acceptStream() }
             c.openBidi().reset(0)
             val resumed = steps.tasks.receive()
             acceptor.cancel()
@@ -138,7 +138,7 @@ class UnacceptedStreamLimitTest {
             assertFailsWith<QuicException.ConnectionLost> { sc.acceptStream() }
         }
 
-    /** A dispatcher whose tasks wait in [tasks] until the test runs them. */
+    /** A dispatcher whose tasks wait in [tasks] until the test runs them, on its own thread: no time passes meanwhile. */
     private class StepDispatcher : CoroutineDispatcher() {
         val tasks = Channel<Runnable>(Channel.UNLIMITED)
 
@@ -162,7 +162,7 @@ class UnacceptedStreamLimitTest {
         // the 11th waits for credit the server must not give while its application accepted nothing (was: 500 in ~130 ms)
         val eleventh = async { open(c) }
         assertNull(
-            withTimeoutOrNull(1.seconds) { eleventh.await() },
+            withTimeoutOrNull(5.seconds) { eleventh.await() },
             "an 11th stream opened; the server application accepted none of 10",
         )
         // handing a stream out lets its credit go once the application consumed it (here: the reset it sees on reading, or
@@ -183,7 +183,7 @@ class UnacceptedStreamLimitTest {
     private fun withPair(
         maxStreams: Long = 1,
         block: suspend CoroutineScope.(c: QuicConnection, sc: QuicConnection) -> Unit,
-    ) = runBlocking {
+    ) = virtualTest {
         withTimeout(30.seconds) {
             val net = MemoryNetwork()
             val serverAddr = InetSocketAddress("10.0.0.2", 2222)

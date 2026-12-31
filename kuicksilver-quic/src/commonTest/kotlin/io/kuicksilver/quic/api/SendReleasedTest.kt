@@ -8,6 +8,7 @@ import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -19,7 +20,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -70,7 +70,7 @@ class SendReleasedTest {
      * and the writer waits. A reset ends the writer; nothing more was ever buffered to release.
      */
     @Test fun negative_anUnreadStreamHoldsNothingPastItsCredit() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(serverQuic = quicConfig { flowControl { initialStreamWindow = 16_384 } }).use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -86,7 +86,7 @@ class SendReleasedTest {
                         }
                     s.acceptStream() // never read
                     released.first { it == 16_384L } // the window went out and was acknowledged
-                    assertNull(withTimeoutOrNull(300.milliseconds) { released.first { it > 16_384L } }, "nothing past the credit")
+                    assertNull(withTimeoutOrNull(5.seconds) { released.first { it > 16_384L } }, "nothing past the credit")
                     assertTrue(writer.isActive, "the writer waits for credit")
                     st.reset(1)
                     writer.join()

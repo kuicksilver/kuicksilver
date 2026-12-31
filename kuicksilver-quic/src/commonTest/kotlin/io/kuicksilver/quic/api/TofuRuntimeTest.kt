@@ -9,11 +9,14 @@ import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TestCerts
 import io.kuicksilver.quic.ksl
+import io.kuicksilver.testkit.beforeNextLook
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.SpkiSha256
 import io.kuicksilver.tls.TofuStore
 import io.kuicksilver.tls.TrustConfig
 import io.kuicksilver.tls.VerifyReason
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
@@ -65,13 +68,8 @@ class TofuRuntimeTest {
                 // result of such a block whatever the timeout; the race is a block resumed by its dispatcher
                 kotlinx.coroutines.yield()
                 val job = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]!!
-                val bound =
-                    kotlin.time.TimeSource.Monotonic
-                        .markNow()
-                // a busy wait without a suspension point, so the cancellation cannot stop the store: it returns after the
-                // deadline fired
-                while (job.isActive && bound.elapsedNow() < 10.seconds) continue
-                check(!job.isActive) { "the deadline did not fire within 10 s" }
+                // a wait the cancellation cannot stop: the store returns after the deadline fired
+                withContext(NonCancellable) { withTimeout(10.seconds) { while (job.isActive) beforeNextLook() } }
             } else {
                 gate.await()
             }
@@ -182,7 +180,7 @@ class TofuRuntimeTest {
 
     /** A store that never answers holds the handshake for its timeout at most: the call is cancelled and connect fails. */
     @Test fun negative_aStoreThatNeverAnswersEndsAtTheHandshakeTimeout(): Unit =
-        runBlocking {
+        virtualTest {
             val store = GatedStore().also { it.hang = true }
             val p = ApiPair.open(crypto = ksl)
             try {
@@ -191,10 +189,12 @@ class TofuRuntimeTest {
                         .Builder(CoreFixtures.client(trust = TrustConfig.Tofu(store)))
                         .apply { quic = io.kuicksilver.quic.quicConfig { handshakeTimeout = 1.seconds } }
                         .build()
+                val began = elapsed
                 val e = runCatching { withTimeout(10.seconds) { p.client.connect(p.server.localAddress, config) } }.exceptionOrNull()
                 assertTrue(store.entered.isCompleted, "the store was asked")
                 val t = assertIs<QuicException.ConnectionLost.Timeout>(e, "failed at the handshake timeout: $e")
                 assertEquals(io.kuicksilver.quic.TimeoutKind.Handshake, t.kind)
+                assertEquals(1.seconds, elapsed - began)
                 assertTrue(store.m.isEmpty())
             } finally {
                 p.close()
@@ -208,7 +208,7 @@ class TofuRuntimeTest {
      * was cancelled (the deadline is the 1 s handshake timeout).
      */
     @Test fun negative_aStoreThatFinishesAsTheDeadlineFiresCommits(): Unit =
-        runBlocking {
+        virtualTest {
             val store = GatedStore().also { it.finishAtTheDeadline = true }
             val p = ApiPair.open(crypto = ksl)
             try {
@@ -217,8 +217,10 @@ class TofuRuntimeTest {
                         .Builder(CoreFixtures.client(trust = TrustConfig.Tofu(store)))
                         .apply { quic = io.kuicksilver.quic.quicConfig { handshakeTimeout = 1.seconds } }
                         .build()
+                val began = elapsed
                 val c = withTimeout(20.seconds) { p.client.connect(p.server.localAddress, config) }
                 try {
+                    assertTrue(elapsed - began >= 1.seconds, "the deadline had fired: ${elapsed - began}")
                     assertTrue(store.entered.isCompleted, "the store was asked")
                     assertEquals(setOf("server.test"), store.m.keys, "the key was stored")
                     assertTrue(c.isHandshakeComplete, "the handshake completed")
@@ -329,7 +331,7 @@ class TofuRuntimeTest {
     private fun theServerLearns(
         store: GatedStore,
         timeout: kotlin.time.Duration? = null,
-    ) = runBlocking {
+    ) = virtualTest {
         // no idle timeout: nothing but the CONNECTION_CLOSE ends the server's connection
         val p = ApiPair.open(crypto = ksl, serverQuic = io.kuicksilver.quic.quicConfig { maxIdleTimeout = null })
         try {

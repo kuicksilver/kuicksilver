@@ -12,21 +12,24 @@ import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.runtime.ConnectionRuntime
+import io.kuicksilver.testkit.VirtualTestScope
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalKuicksilverApi::class, DelicateKuicksilverApi::class)
@@ -61,11 +64,12 @@ class ErrorModelTest {
         }
 
     @Test fun cancellationNeverWrapped() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(serverAnswers = false).use { p ->
-                val scope = CoroutineScope(Job())
+                val scope = CoroutineScope(currentCoroutineContext() + Job())
                 val d = scope.async { p.client.connect(p.server.localAddress, QuicClientConfig.Builder(CoreFixtures.client()).build()) }
-                kotlinx.coroutines.delay(200)
+                pass(200.milliseconds)
+                assertTrue(p.clientIo.sent > 0 && !d.isCompleted, "connect waits for the handshake")
                 scope.cancel("stop")
                 val e = assertFailsWith<Throwable> { d.await() }
                 assertIs<CancellationException>(e)
@@ -103,7 +107,7 @@ class ErrorModelTest {
     @Test fun openAfterPeerTransportCloseThrowsTheReasonOnAQuietConnection() = openAfterPeerTransportClose(afterServerFlightAcked = true)
 
     private fun openAfterPeerTransportClose(afterServerFlightAcked: Boolean) =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -127,9 +131,11 @@ class ErrorModelTest {
         withContext((c as ConnectionRuntime).loopDispatcherForTest) { c.core.testInjectHandshakeDone = true }
 
     /** Waits until the server [s] sent its post-handshake flight and the client acknowledged all of it. */
-    private suspend fun awaitNothingInFlight(s: QuicConnection) {
+    private suspend fun VirtualTestScope.awaitNothingInFlight(s: QuicConnection) {
         val rt = s as ConnectionRuntime
-        while (!withContext(rt.loopDispatcherForTest) { s.core.handshakeDoneSent && s.core.cc.bytesInFlight == 0L }) yield()
+        awaitUntil("the client to acknowledge the server's flight", 1.seconds) {
+            withContext(rt.loopDispatcherForTest) { s.core.handshakeDoneSent && s.core.cc.bytesInFlight == 0L }
+        }
     }
 
     /** The server's close for our HANDSHAKE_DONE: PROTOCOL_VIOLATION naming that frame (RFC 9000 sections 19.20, 19.19). */

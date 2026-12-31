@@ -18,10 +18,10 @@ import io.kuicksilver.quic.incomingStreams
 import io.kuicksilver.quic.isClientInitiated
 import io.kuicksilver.quic.isUnidirectional
 import io.kuicksilver.quic.quicClientConfig
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -35,7 +35,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** The coroutine conveniences of QuicConveniences.kt over the in-memory network (all platforms). */
@@ -190,7 +189,7 @@ class ConveniencesTest {
 
     /** A collector idle in `datagrams` when the connection closes gets the ConnectionLost, not a channel exception. */
     @Test fun idleDatagramCollectorSeesConnectionLostOnClose() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -203,7 +202,8 @@ class ConveniencesTest {
                                 e
                             }
                         }
-                    delay(300.milliseconds) // the collector drained the empty queue and waits for a signal
+                    pass(5.seconds) // the collector drained the empty queue and waits for a signal
+                    assertFalse(outcome.isCompleted, "the collector waits")
                     s.close(code = 0, reason = "done")
                     assertIs<QuicException.ConnectionLost.ApplicationClosed>(outcome.await())
                     c.close()

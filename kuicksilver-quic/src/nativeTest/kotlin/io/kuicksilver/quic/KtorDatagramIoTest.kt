@@ -6,6 +6,7 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.KslException
 import io.kuicksilver.native.toByteArray
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.KslUdpSocket
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -125,7 +126,7 @@ class KtorDatagramIoTest {
      * (UnresolvableTargetJvmTest). Red before: the PosixException ENOTCONN escaped both.
      */
     @Test fun negative_aConnectTargetWhoseLookupThrowsIsNoViablePath() =
-        runBlocking {
+        virtualTest {
             val real = addressLookup
             val stale =
                 io.ktor.utils.io.errors.PosixException
@@ -139,8 +140,13 @@ class KtorDatagramIoTest {
                 assertNull(name.resolveAddressOrNull())
                 val client =
                     QuicEndpoint.bind(
-                        InetSocketAddress("127.0.0.1", 0),
-                        quicEndpointConfig { runtime { crypto = NullCryptoProvider } },
+                        InetSocketAddress("10.0.0.1", 1111),
+                        quicEndpointConfig {
+                            runtime {
+                                crypto = NullCryptoProvider
+                                io = { MemoryNetwork().open(it) }
+                            }
+                        },
                     )
                 try {
                     val e =
@@ -164,7 +170,7 @@ class KtorDatagramIoTest {
      * included. Red before: NoViablePath, the target checked before the endpoint.
      */
     @Test fun negative_aClosingEndpointIsEndpointClosingEvenForAnUnresolvableTarget() =
-        runBlocking {
+        virtualTest {
             val real = addressLookup
             addressLookup = {
                 if (it.hostname ==
@@ -179,8 +185,13 @@ class KtorDatagramIoTest {
             try {
                 val client =
                     QuicEndpoint.bind(
-                        InetSocketAddress("127.0.0.1", 0),
-                        quicEndpointConfig { runtime { crypto = NullCryptoProvider } },
+                        InetSocketAddress("10.0.0.1", 1111),
+                        quicEndpointConfig {
+                            runtime {
+                                crypto = NullCryptoProvider
+                                io = { MemoryNetwork().open(it) }
+                            }
+                        },
                     )
                 client.close()
                 assertFailsWith<QuicException.EndpointClosing> {

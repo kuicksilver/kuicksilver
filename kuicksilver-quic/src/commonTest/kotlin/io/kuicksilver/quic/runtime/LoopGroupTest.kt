@@ -501,7 +501,7 @@ class LoopGroupTest {
         }
 
     @Test fun preferredFailureOnOneLoopClosesConnectionsMovedThereOnTheOtherLoop() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 // the connection is loop 1's and moved to the preferred address, which the kernel hashes onto loop 0's socket; that
                 // socket fails: the group-wide degrade closes the moved connection on the healthy loop 1 as well
@@ -517,12 +517,11 @@ class LoopGroupTest {
                     val c = client.connect(otherAddr, clientConfig) // loop 1's socket: the connection is loop 1's
                     val s = accepted.await()
                     val loop1 = group.loopForTest(1).core
-                    while (loop1
+                    awaitUntil("the connection to move to the preferred address", 5.seconds) {
+                        loop1
                             .connections()
                             .single()
-                            .path.socket != io.kuicksilver.quic.PREFERRED_SOCKET
-                    ) {
-                        delay(5)
+                            .path.socket == io.kuicksilver.quic.PREFERRED_SOCKET
                     }
                     real.failWith(io.kuicksilver.quic.SocketDefunctException("gone", 9))
                     withTimeout(10.seconds) { s.closed.await() }
@@ -746,7 +745,7 @@ class LoopGroupTest {
         }
 
     @Test fun forwardedPreferredDatagramIsDroppedOnceThePreferredAddressIsDown() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 // a datagram another loop forwarded from its preferred socket before the address went down: no preferred socket is left
                 // to answer from, and the main one must not (the client would validate a path it can never use); dropped and counted
@@ -763,7 +762,7 @@ class LoopGroupTest {
                             socket = io.kuicksilver.quic.PREFERRED_SOCKET,
                         ),
                     )
-                    withTimeout(10.seconds) { while (loop.forwardedCount.load() < 1) delay(10) }
+                    awaitUntil("the forwarded datagram to be processed", 1.seconds) { loop.forwardedCount.load() == 1L }
                     val dropped = kotlinx.coroutines.withContext(loop.dispatcher) { loop.core.droppedPreferredDown }
                     assertEquals(1L, dropped)
                 } finally {
@@ -773,7 +772,7 @@ class LoopGroupTest {
         }
 
     @Test fun forwardedBurstDoesNotMonopoliseTheLoop() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 // forwarded datagrams are processed in batches with admission, flush and a yield between them
                 val net = MemoryNetwork()
@@ -802,7 +801,7 @@ class LoopGroupTest {
                         handledFirst in 0..2L * EndpointLoop.FORWARD_BATCH,
                         "the loop's other work ran after $handledFirst of 1000 forwarded datagrams",
                     )
-                    withTimeout(10.seconds) { while (loop.forwardedCount.load() < 1000) delay(10) }
+                    awaitUntil("all of them to be processed", 1.seconds) { loop.forwardedCount.load() == 1000L }
                     val rounds = loop.afterReceiveCount - before
                     assertTrue(
                         rounds >= 1000 / EndpointLoop.FORWARD_BATCH,
@@ -820,7 +819,7 @@ class LoopGroupTest {
      * empty; the round still waits for it, counted until processed.
      */
     @Test fun aForwardedDatagramNotYetProcessedHoldsTheDrainRound(): Unit =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 val net = MemoryNetwork()
                 val group = LoopGroup.create(config, listOf(net.open(serverAddr), net.open(otherAddr)))
@@ -831,7 +830,7 @@ class LoopGroupTest {
                         EndpointLoop.Forwarded(ByteArray(30) { 0x40 }, clientAddr, io.kuicksilver.quic.Ecn.NotEct, asReceived = false)
                     assertTrue(loop.forward(junk()))
                     // processed: the forward loop waits in its receive again
-                    withTimeout(10.seconds) { while (loop.forwardedCount.load() < 1) kotlinx.coroutines.yield() }
+                    awaitUntil("the first one to be processed", 1.seconds) { loop.forwardedCount.load() == 1L }
                     val round =
                         kotlinx.coroutines.withContext(loop.dispatcher) {
                             assertTrue(loop.forward(junk())) // handed over; the forward loop runs only after this block
@@ -840,10 +839,8 @@ class LoopGroupTest {
                             assertTrue(loop.forwardDrainServed < loop.drainRound, "the round waits for the forwarded datagram")
                             loop.drainRound
                         }
-                    withTimeout(10.seconds) {
-                        while (kotlinx.coroutines.withContext(loop.dispatcher) { loop.forwardDrainServed } < round) {
-                            kotlinx.coroutines.yield()
-                        }
+                    awaitUntil("the round to end", 1.seconds) {
+                        kotlinx.coroutines.withContext(loop.dispatcher) { loop.forwardDrainServed } >= round
                     }
                 } finally {
                     group.close()
@@ -853,7 +850,7 @@ class LoopGroupTest {
 
     /** A datagram for another loop whose queue does not take it (full, or closed under a closing loop) counts as a queue drop. */
     @Test fun aForwardedDatagramTheOwnerCannotTakeCountsAsAQueueDrop() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 val net = MemoryNetwork()
                 val io1 = net.open(otherAddr)
@@ -862,7 +859,7 @@ class LoopGroupTest {
                     group.loopForTest(0).forwarded.close()
                     group.misrouteForTest(from = 1, to = 0) // every datagram of loop 1's socket goes to loop 0's queue
                     repeat(10) { io1.inbox.trySend(ByteArray(100) { 0x40 } to clientAddr) }
-                    withTimeout(5.seconds) { while (group.stats.datagramsDroppedQueue < 10L) delay(10) }
+                    pass(5.seconds)
                     assertEquals(10L, group.stats.datagramsDroppedQueue, "${group.stats}")
                 } finally {
                     group.close()
@@ -1009,7 +1006,7 @@ class LoopGroupTest {
         }
 
     @Test fun burstAboveTheSharedAcceptQueueIsRefusedGroupWide() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 // run 38297127699 (MultiLoopTest.fourLoopsShareOnePort): 100 concurrent clients against the default acceptQueue
                 // of 32 got CONNECTION_REFUSED "accept queue full"; the bound is the group's, not each loop's. When one loop's
@@ -1047,7 +1044,7 @@ class LoopGroupTest {
         }
 
     @Test fun initialWhileTheSharedAcceptQueueIsFullIsRefusedStatelessly() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 // the group's queue is full (one connection waits on each loop): a new client of loop 1 is refused at its
                 // first Initial with CONNECTION_REFUSED, before any connection state or TLS handshake, and its connect fails
@@ -1091,7 +1088,7 @@ class LoopGroupTest {
         }
 
     @Test fun burstWithinTheSharedAcceptQueueIsAcceptedWhole() =
-        runBlocking {
+        virtualTest {
             withTimeout(30.seconds) {
                 // the same burst with acceptQueue covering it (what MultiLoopTest needs): nothing is refused, every
                 // connection reaches accept() and each accept() returns its slot
@@ -1395,7 +1392,7 @@ class LoopGroupTest {
 
     /**
      * Section 3.1: a loop that misses the group's fan-out (blocked past its timeout) moves its connections at its next
-     * receive batch, by the configuration's generation.
+     * receive batch, by the configuration's generation. On real time: loop 1's thread is held while the fan-out's timeout passes.
      */
     @Test fun quicLbLoopMissingTheFanOutMovesAtItsNextBatch() =
         runBlocking {

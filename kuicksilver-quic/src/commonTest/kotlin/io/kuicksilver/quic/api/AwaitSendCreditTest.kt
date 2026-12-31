@@ -11,19 +11,21 @@ import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.runtime.StreamRuntime
 import io.kuicksilver.quic.sendCredit
+import io.kuicksilver.testkit.VirtualTestScope
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -34,40 +36,38 @@ import kotlin.time.Duration.Companion.seconds
 class AwaitSendCreditTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    private fun waitThenEnd(stop: Boolean): Long? =
-        runBlocking {
-            withTimeout(30.seconds) {
-                ApiPair
-                    .open(serverQuic = quicConfig { flowControl { initialStreamWindow = 16_384 } })
-                    .use { p ->
-                        val (c, s) = p.connect()
-                        val st = c.openBidi()
-                        st.output.writeFully(ByteArray(16_384), 0, 16_384)
-                        st.output.flush()
-                        while (st.sendCredit() > 0) yield()
-                        val waiter = async { st.awaitSendCredit() }
-                        repeat(100) { yield() } // the waiter goes on to wait
-                        val peer = s.acceptStream()
-                        if (stop) peer.stopSending(7) else st.reset(3)
-                        val r = withTimeoutOrNull(5.seconds) { waiter.await() }
-                        waiter.cancel()
-                        c.close()
-                        s.close()
-                        r
-                    }
+    private fun waitThenEnd(stop: Boolean) =
+        virtualTest {
+            ApiPair.open(serverQuic = quicConfig { flowControl { initialStreamWindow = 16_384 } }).use { p ->
+                val (c, s) = p.connect()
+                val st = c.openBidi()
+                st.output.writeFully(ByteArray(16_384), 0, 16_384)
+                st.output.flush()
+                awaitUntil("the credit to be used up", 1.seconds) { st.sendCredit() == 0L }
+                val waiter = async { st.awaitSendCredit() }
+                pass(5.seconds)
+                assertEquals(1, (st as StreamRuntime).creditWaitersForTest, "the call waits")
+                assertFalse(waiter.isCompleted, "it waits as long as nothing happens")
+                val ended = elapsed
+                val peer = s.acceptStream()
+                if (stop) peer.stopSending(7) else st.reset(3)
+                assertEquals(0L, withTimeoutOrNull(5.seconds) { waiter.await() })
+                assertTrue(elapsed - ended <= 25.milliseconds, "it ended with the stream, not later: ${elapsed - ended}")
+                c.close()
+                s.close()
             }
         }
 
-    @Test fun negative_peerStopEndsTheWait() = assertEquals(0L, waitThenEnd(stop = true))
+    @Test fun negative_peerStopEndsTheWait() = waitThenEnd(stop = true)
 
-    @Test fun negative_localResetEndsTheWait() = assertEquals(0L, waitThenEnd(stop = false))
+    @Test fun negative_localResetEndsTheWait() = waitThenEnd(stop = false)
 
     /**
      * Two calls wait on one stream and one is cancelled. The core knows one refused writer per stream: the cancelled call gave
      * it up for both, and the other slept with credit there until the connection ended.
      */
-    private fun withTwoWaiters(test: suspend TwoWaiters.() -> Unit) =
-        runBlocking {
+    private fun withTwoWaiters(test: suspend TwoWaiters.(VirtualTestScope) -> Unit) =
+        virtualTest {
             withTimeout(30.seconds) {
                 ApiPair.open(serverQuic = quicConfig { flowControl { initialStreamWindow = 16_384 } }).use { p ->
                     val (c, s) = p.connect()
@@ -75,13 +75,13 @@ class AwaitSendCreditTest {
                     st.output.writeFully(ByteArray(16_384), 0, 16_384)
                     st.output.flush()
                     val loop = (c as ConnectionRuntime).loopDispatcherForTest
-                    while (st.sendCredit() > 0) yield()
+                    awaitUntil("the credit to be used up", 1.seconds) { st.sendCredit() == 0L }
                     val kept = async(start = CoroutineStart.UNDISPATCHED) { st.awaitSendCredit() }
                     val other = async(start = CoroutineStart.UNDISPATCHED) { st.awaitSendCredit() }
                     val waits = TwoWaiters(c, s, st, kept, other)
-                    while (withContext(loop) { waits.registered } < 2) yield()
-                    while (!waits.blocked()) yield() // the stream counts as blocked once the last credited byte was sent
-                    waits.test()
+                    awaitUntil("both calls to wait", 1.seconds) { withContext(loop) { waits.registered } == 2 }
+                    awaitUntil("the stream to be blocked", 1.seconds) { waits.blocked() } // the stream counts as blocked once the last credited byte was sent
+                    waits.test(this@virtualTest)
                 }
             }
         }
@@ -127,7 +127,7 @@ class AwaitSendCreditTest {
             assertTrue(!blocked(), "nobody waits: the stream is not blocked any more")
             // and a wait that starts after that is registered anew
             val again = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async { stream.awaitSendCredit() }
-            while (!blocked()) yield()
+            it.awaitUntil("the new wait to be registered", 1.seconds) { blocked() }
             grantCredit()
             assertTrue(again.await() > 0)
         }

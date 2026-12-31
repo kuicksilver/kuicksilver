@@ -25,10 +25,10 @@ import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.runtime.EndpointLoop
 import io.kuicksilver.quic.runtime.KslRandom
 import io.kuicksilver.quic.runtime.flush
+import io.kuicksilver.testkit.virtualTest
 import io.kuicksilver.tls.Certificate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -40,7 +40,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -149,7 +148,7 @@ class QuicApiTest {
         }
 
     @Test fun openBidiSuspendsAtMaxStreamsAndResumes() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(serverQuic = quicConfig { maxBidiStreams = 2 }).use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -160,7 +159,7 @@ class QuicApiTest {
                         st.output.flush()
                     }
                     val third = async { c.openBidi() }
-                    delay(300)
+                    pass(5.seconds)
                     assertFalse(third.isCompleted, "third stream waits for MAX_STREAMS")
                     val sa = s.acceptStream()
                     sa.input.readExactly(1)
@@ -217,8 +216,9 @@ class QuicApiTest {
         }
 
     @Test fun handshakeTimeoutSurfacesTimeoutHandshake() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(serverAnswers = false).use { p ->
+                val began = elapsed
                 val e =
                     assertFailsWith<QuicException.ConnectionLost.Timeout> {
                         withTimeout(10.seconds) {
@@ -235,6 +235,7 @@ class QuicApiTest {
                     }
                 assertEquals(TimeoutKind.Handshake, e.kind)
                 assertEquals(500.milliseconds, e.duration)
+                assertEquals(500.milliseconds, elapsed - began, "when it fails")
             }
         }
 
@@ -462,7 +463,7 @@ class QuicApiTest {
         }
 
     @Test fun finishedStreamsReleaseTheirWrappers() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -478,7 +479,7 @@ class QuicApiTest {
                         sa.output.flushAndClose()
                         assertTrue(st.input.readAvailable(ByteArray(1), 0, 1) < 0)
                     }
-                    withTimeoutOrNull(5.seconds) { while (rt.streamCountForTest > 0 || srt.streamCountForTest > 0) delay(20) }
+                    pass(5.seconds)
                     val diag = "client wrappers ${rt.streamIdsForTest} open-in-core=${rt.streamIdsForTest.map {
                         rt.core.isStreamOpenForTest(
                             it,
