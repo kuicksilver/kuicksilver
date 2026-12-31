@@ -178,6 +178,7 @@ fail=0
 if [ -n "$results" ]; then out="$results"; else
 out=${outdir:-"build/interop/$(date +%Y%m%d-%H%M%S)"}; mkdir -p "$out"
 record_images "$impls" "$me" "${peers[@]}" > "$out/images.txt"
+# A run's stderr goes through a pipe, not a process substitution: the shell waits for a pipe's tee, so the log is whole when it is read.
 for peer in "${peers[@]}"; do
   for role in server client; do
     if [ "$role" = server ]; then s=$me; c=$peer; else s=$peer; c=$me; fi
@@ -187,11 +188,11 @@ for peer in "${peers[@]}"; do
     fi
     dir="$out/$peer-$role"   # the runner creates it and refuses an existing one
     echo "== $me as $role vs $peer: $tests"
-    ( cd "$runner" && ../venv/bin/python "$root/tools/interop/run-with-notes.py" ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$tests" -l "../../../$dir" -j "../../../$dir.json" ) 2> >(tee "$dir.runner.log" >&2) || fail=1
+    { ( cd "$runner" && ../venv/bin/python "$root/tools/interop/run-with-notes.py" ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$tests" -l "../../../$dir" -j "../../../$dir.json" ) 2>&1 >&3 | tee "$dir.runner.log" >&2; } 3>&1 || fail=1
     if [ ! -f "$dir.json" ]; then   # the runner died (its traceback is in $dir.runner.log): no verdict for any cell of this role
       echo "RUNNER CRASH: $dir left no result file; rerunning the role once" >&2
       rm -rf "$dir"
-      ( cd "$runner" && ../venv/bin/python "$root/tools/interop/run-with-notes.py" ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$tests" -l "../../../$dir" -j "../../../$dir.json" ) 2> >(tee -a "$dir.runner.log" >&2) || fail=1
+      { ( cd "$runner" && ../venv/bin/python "$root/tools/interop/run-with-notes.py" ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$tests" -l "../../../$dir" -j "../../../$dir.json" ) 2>&1 >&3 | tee -a "$dir.runner.log" >&2; } 3>&1 || fail=1
       [ -f "$dir.json" ] || { echo "RUNNER CRASH: $dir again left no result file" >&2; fail=1; crashed=1; }
     fi
     report_noncompliant tools/interop/required.json "$impls" "$dir.runner.log" || noncompliant=1
@@ -210,7 +211,7 @@ for peer in "${peers[@]}"; do
       echo "ENVIRONMENT: $dir/$pair/$case: $why; rerunning the cell"
       for attempt in $(seq 1 "$env_reruns"); do
         rerun="$dir-rerun-$case"; [ "$attempt" -gt 1 ] && rerun="$dir-rerun$attempt-$case"
-        ( cd "$runner" && ../venv/bin/python "$root/tools/interop/run-with-notes.py" ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$case" -l "../../../$rerun" -j "../../../$rerun.json" ) 2> >(tee "$rerun.runner.log" >&2) || true   # --check-required merges all runs; the plain exit code keeps the first run's verdict
+        { ( cd "$runner" && ../venv/bin/python "$root/tools/interop/run-with-notes.py" ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$case" -l "../../../$rerun" -j "../../../$rerun.json" ) 2>&1 >&3 | tee "$rerun.runner.log" >&2; } 3>&1 || true   # --check-required merges all runs; the plain exit code keeps the first run's verdict
         report_noncompliant tools/interop/required.json "$impls" "$rerun.runner.log" || noncompliant=1
         again=$(environment_cells "$rerun")
         [ -n "$again" ] || break   # a verdict of the endpoints, green or red, stands
@@ -230,7 +231,7 @@ if [ "$repeat_red" -gt 0 ]; then
       for attempt in $(seq 1 "$repeat_red"); do
         rerun="$dir-repeat$attempt-$case"
         echo "RED: $dir/${s}_$c/$case: repeat $attempt of $repeat_red"
-        ( cd "$runner" && ../venv/bin/python "$root/tools/interop/run-with-notes.py" ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$case" -l "../../../$rerun" -j "../../../$rerun.json" ) < /dev/null 2> >(tee "$rerun.runner.log" >&2) || true
+        { ( cd "$runner" && ../venv/bin/python "$root/tools/interop/run-with-notes.py" ${dbg[@]+"${dbg[@]}"} -p "$suite" -s "$s" -c "$c" -t "$case" -l "../../../$rerun" -j "../../../$rerun.json" ) < /dev/null 2>&1 >&3 | tee "$rerun.runner.log" >&2; } 3>&1 || true
         environment_cells "$rerun" > "$rerun.environment.txt"
       done
     done < <(python3 -I tools/interop/merge-results.py --red-cases "$dir.json")
