@@ -22,6 +22,8 @@ import io.kuicksilver.quic.runtime.ConnectionRuntime
 import io.kuicksilver.quic.sendDatagram
 import io.kuicksilver.quic.startDatagramGroup
 import io.kuicksilver.quic.trySendDatagram
+import io.kuicksilver.testkit.beforeNextLook
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -34,11 +36,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
-import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -97,7 +97,7 @@ class DatagramApiTest {
         // full as the core counts it: less room than MIN_WINDOW_DATAGRAM left (not bytes_in_flight >= cwnd, which a window
         // left with 974 bytes reached only at the next PTO, 16 s away in negative_datagramQueueCap)
         while (c.stats.let { it.cwnd - it.bytesInFlight } >= MIN_WINDOW_DATAGRAM) {
-            delay(5)
+            beforeNextLook()
         }
         return st
     }
@@ -351,18 +351,13 @@ class DatagramApiTest {
         }
 
     @Test fun negative_datagramQueueCap() =
-        runBlocking {
-            // the server announces the largest max_ack_delay, so the client's first PTO is over 16 s away: a PTO probe may
-            // carry a queued datagram (RFC 9002 section 6.2.4), and one that fired while the queue filled made the 33rd fit
-            // (run 38287900994, Linux arm64)
-            ApiPair.open(serverQuic = quicConfig { expert { maxAckDelay = 16_383.milliseconds } }).use { p ->
+        virtualTest {
+            ApiPair.open().use { p ->
                 withTimeout(30.seconds) {
                     val (c, s) = p.connect()
                     congest(p, c)
-                    // the queue holds 32: under Reject, datagrams are accepted until it is full. A PTO probe may carry a queued
-                    // datagram past cwnd (RFC 9002 section 6.2.4; max_ack_delay does not delay the PTO of the handshake spaces,
-                    // section 6.2.1), freeing a slot, and each packet carries at most one of these 1000-byte datagrams: so at most
-                    // 32 plus the packets sent meanwhile are accepted, and never fewer than 32
+                    // the queue holds 32: under Reject, datagrams are accepted until it is full. No time passes meanwhile, so no
+                    // PTO probe takes one out of it (RFC 9002 section 6.2.4)
                     val sentBefore = c.stats.packetsSent
                     var accepted = 0
                     var last: DatagramSendResult = DatagramSendResult.Sent
@@ -370,14 +365,11 @@ class DatagramApiTest {
                         last = c.trySendDatagram(payload(accepted, 1000), DatagramPolicy.Reject)
                         if (last != DatagramSendResult.Sent) break
                         accepted++
+                        yield() // the loop takes it over
                     }
-                    val leftOnTheWire = c.stats.packetsSent - sentBefore
                     assertEquals(DatagramSendResult.QueueFull, last, "Reject ends with QueueFull after $accepted")
-                    assertTrue(accepted >= 32, "all 32 slots are usable: $accepted accepted")
-                    assertTrue(
-                        accepted <= 32 + leftOnTheWire,
-                        "never more than 32 queued: $accepted accepted while $leftOnTheWire packets left (ptoCount=${c.stats.ptoCount})",
-                    )
+                    assertEquals(sentBefore, c.stats.packetsSent, "nothing left meanwhile")
+                    assertEquals(32, accepted, "all 32 slots are usable, and no more")
                     repeat(1000) {
                         assertEquals(DatagramSendResult.Sent, c.trySendDatagram(payload(it, 1000), DatagramPolicy.DropOldest))
                     } // DropOldest never refuses (the queue itself stays at 32: DatagramSendQueueTest)
@@ -385,17 +377,10 @@ class DatagramApiTest {
                     // receive side: 1000 datagrams nobody collects → the newest 128 survive in the core's queue
                     repeat(1000) { s.sendDatagram(ByteArray(4) { b -> (it shr (8 * b)).toByte() }, DatagramPolicy.Reject) }
                     // settled: the server sent and saw acknowledged all 1000 (so the client received them) and the client evicted 872
-                    val sr = s as io.kuicksilver.quic.runtime.ConnectionRuntime
-                    val settled =
-                        withTimeoutOrNull(10.seconds) {
-                            while (sr.datagramsQueuedForTest > 0 || s.stats.bytesInFlight > 0 ||
-                                c.stats.datagramsDropped < 1000 - 128
-                            ) {
-                                delay(10)
-                            }
-                            true
-                        }
-                    assertTrue(settled == true, "queued ${sr.datagramsQueuedForTest}, dropped ${c.stats.datagramsDropped}")
+                    val sr = s as ConnectionRuntime
+                    awaitUntil("all 1000 arrived", 10.seconds) {
+                        sr.datagramsQueuedForTest == 0 && s.stats.bytesInFlight == 0L && c.stats.datagramsDropped >= 1000 - 128
+                    }
                     val got = withTimeoutOrNull(5.seconds) { c.datagrams.take(128).toList() }!!
                     assertEquals(128, got.size)
                     assertEquals(
@@ -403,7 +388,7 @@ class DatagramApiTest {
                         got.last().data.let { (it[0].toInt() and 0xff) or ((it[1].toInt() and 0xff) shl 8) },
                         "the newest arrives last",
                     )
-                    assertTrue(c.stats.datagramsDropped >= 800L, "dropped ${c.stats.datagramsDropped}")
+                    assertEquals(1000L - 128, c.stats.datagramsDropped)
                     assertNull(withTimeoutOrNull(300.milliseconds) { c.datagrams.first() }, "nothing more queued")
                     c.close()
                     s.close()
@@ -437,7 +422,7 @@ class DatagramApiTest {
         }
 
     @Test fun latestWinsReplacesByKey() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     // exact replacement semantics: DatagramSendQueueTest; here end to end — the newest A arrives, and never an older A after it
@@ -447,26 +432,15 @@ class DatagramApiTest {
                     assertEquals(DatagramSendResult.Sent, c.trySendDatagram(byteArrayOf(2, 1), DatagramPolicy.LatestWins("B")))
                     assertEquals(DatagramSendResult.Sent, c.trySendDatagram(byteArrayOf(1, 2), DatagramPolicy.LatestWins("A")))
                     reopen(p)
-                    val got = ArrayList<List<Byte>>()
-                    withTimeoutOrNull(5.seconds) {
-                        s.datagrams
-                            .takeWhile {
-                                got += it.data.toList()
-                                !(
-                                    got.contains(listOf<Byte>(2, 1)) &&
-                                        got.contains(listOf<Byte>(1, 2))
-                                )
-                            }.collect()
-                    }
-                    assertTrue(got.contains(listOf<Byte>(2, 1)) && got.contains(listOf<Byte>(1, 2)), "B and the latest A arrive: $got")
-                    assertTrue(
-                        got.indexOf(listOf<Byte>(1, 1)).let {
-                            it <
-                                0 ||
-                                it < got.indexOf(listOf<Byte>(1, 2))
-                        },
-                        "no stale A after the latest: $got",
-                    )
+                    val got =
+                        async {
+                            s.datagrams
+                                .take(2)
+                                .toList()
+                                .map { it.data.toList() }
+                        }
+                    assertEquals(listOf(listOf<Byte>(2, 1), listOf<Byte>(1, 2)), got.await(), "B and the latest A, the older A never")
+                    assertNull(withTimeoutOrNull(5.seconds) { s.datagrams.first() }, "nothing more")
                     st.output.flushAndClose()
                     c.close()
                     s.close()
@@ -605,7 +579,7 @@ class DatagramApiTest {
         }
 
     @Test fun queuedDatagramsAboveNewMtuDroppedAfterBlackHole() =
-        runBlocking {
+        virtualTest {
             ApiPair.open(df = true).use { p ->
                 withTimeout(60.seconds) {
                     // review focus 4: the path MTU shrinks under a queue of large datagrams; they can no longer be sent and are dropped instead of blocking the queue
@@ -620,7 +594,7 @@ class DatagramApiTest {
                         ) {
                             warm.output.writeFully(ByteArray(8))
                             warm.output.flush()
-                            delay(20)
+                            pass(20.milliseconds)
                         }
                     }
                     assertTrue(c.maxDatagramSize.value >= 1380, "search raised the MTU: ${c.maxDatagramSize.value}")
@@ -632,14 +606,7 @@ class DatagramApiTest {
                     val st = c.openBidi()
                     st.output.writeFully(ByteArray(300_000), 0, 300_000)
                     st.output.flush()
-                    withTimeoutOrNull(30.seconds) {
-                        while (c.maxDatagramSize.value >=
-                            1380
-                        ) {
-                            delay(20)
-                        }
-                    }
-                    assertTrue(c.maxDatagramSize.value < 1380, "black hole: ${c.maxDatagramSize.value}")
+                    awaitUntil("the black hole is found", 30.seconds) { c.maxDatagramSize.value < 1380 }
                     assertEquals(DatagramSendResult.Sent, c.trySendDatagram(byteArrayOf(1, 2, 3)))
                     assertContentEquals(
                         byteArrayOf(1, 2, 3),
@@ -696,13 +663,11 @@ class DatagramApiTest {
 
     /**
      * Reject never drops a datagram of its own: a sender over the 32-datagram queue waits for room, and all 33 arrive. Room comes
-     * as a queued datagram leaves: in a PTO probe, which may leave before the server's late ACKs ([congest]) and beyond the window
-     * (RFC 9002 section 6.2.4; run 45958310638, JDK 25 Linux, the 33rd got in on a probe 30-330 ms after it began to wait), or on
-     * the window those ACKs open. What left waits in the server's hold either way; on a cut path it was lost and the server waited
-     * for 33 forever.
+     * as a queued datagram leaves on the window the server's late ACKs open ([congest]); no PTO probe takes one out before, as
+     * no time passes. What left waits in the server's hold; on a cut path it was lost and the server waited for 33 forever.
      */
     @Test fun sendDatagramUnderRejectSuspendsUntilSpace() =
-        runBlocking {
+        virtualTest {
             ApiPair.open().use { p ->
                 withTimeout(20.seconds) {
                     val (c, s) = p.connect()
@@ -721,19 +686,18 @@ class DatagramApiTest {
                             assertFalse(thirtyThird.isCompleted, "the 33rd waits for room")
                             thirtyThird
                         }
-                    // the window and the packet count as the loop sees them; nothing reaches the client before the release, so
-                    // neither moves meanwhile (a PTO probe adds to the bytes in flight, never to the window)
+                    // the window and the packet count as the loop sees them; nothing reaches the client before the release
                     val before = withContext(c.loopDispatcherForTest) { c.stats }
                     // the server's ACKs reach the client while the server's address is still held: the window opens, datagrams
-                    // leave (into the hold) and the 33rd gets in, unless a PTO probe already took one out of the queue
+                    // leave (into the hold) and the 33rd gets in
+                    assertFalse(blocked.isCompleted, "no room before the ACKs")
                     val late = p.net.release(p.clientIo.localAddress)
                     assertTrue(late >= 2, "the server's ACKs were held: $late")
                     assertTrue(blocked.await(), "room came as datagrams left")
                     // the late ACKs did come, before the server's release: they acknowledged the stream's first packets while the
                     // window was full (cwnd-limited, section 7.8) and nothing was lost (no recovery period, section 7.3.2), so slow
                     // start grows the window by what they acknowledged (RFC 9002 section 7.3.1). Judged once the client processed
-                    // all [late] of them: a packet is counted after its frames ran, on the loop, and the 33rd may have got in on a
-                    // probe before the first of them
+                    // all [late] of them: a packet is counted after its frames ran, on the loop
                     val after = awaitStats(c) { it.packetsReceived >= before.packetsReceived + late }
                     assertEquals(before.lostPackets, after.lostPackets, "nothing was lost: no recovery period")
                     assertTrue(

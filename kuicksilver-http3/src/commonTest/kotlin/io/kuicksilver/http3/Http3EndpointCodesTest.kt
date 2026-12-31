@@ -11,6 +11,7 @@ import io.kuicksilver.http3.runtime.H3Session
 import io.kuicksilver.http3.runtime.acceptBidi
 import io.kuicksilver.http3.webtransport.resetCode
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.quic.Initiator
 import io.kuicksilver.quic.NullCryptoProvider
 import io.kuicksilver.quic.QuicClientConfig
 import io.kuicksilver.quic.QuicConnection
@@ -19,6 +20,7 @@ import io.kuicksilver.quic.QuicEndpointConfig
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.QuicServerConfig
 import io.kuicksilver.quic.quicConfig
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -93,6 +95,58 @@ class Http3EndpointCodesTest {
                 } finally {
                     client.close()
                     server.close()
+                }
+            }
+        }
+
+    /** RFC 9114 section 5.2: an endpoint closed by the application ends its connections with H3_NO_ERROR, not code 0 (H3 has no code 0). */
+    @Test fun closingAnEndpointClosesItsConnectionsWithH3NoError() =
+        virtualTest {
+            withTimeout(30.seconds) {
+                val net = MemoryNet(seams)
+
+                suspend fun endpoint(
+                    host: String,
+                    serves: Boolean = true,
+                ): Http3Endpoint {
+                    val socket = net.open(InetSocketAddress(host, 443))
+                    return Http3Endpoint.bind(
+                        socket.localAddress,
+                        QuicEndpointConfig
+                            .Builder()
+                            .apply {
+                                if (serves) server = QuicServerConfig.Builder(H3Fixtures.server()).build()
+                                runtime {
+                                    crypto = NullCryptoProvider
+                                    io = { socket }
+                                }
+                            }.build(),
+                    )
+                }
+
+                // the code on the wire (Http3Exception normalizes an unknown code such as 0 to H3_NO_ERROR)
+                suspend fun assertPeerSentNoError(c: Http3Connection) {
+                    val e = assertIs<QuicException.ConnectionLost.ApplicationClosed>(c.quic.closed.await())
+                    assertEquals(Http3ErrorCode.NO_ERROR, e.code, "$e")
+                    assertEquals(Initiator.Peer, e.initiator)
+                }
+                val client = endpoint("10.0.0.1", serves = false)
+                val servers = listOf(endpoint("10.0.0.2"), endpoint("10.0.0.3"))
+                try {
+                    val (first, second) =
+                        servers.map { server ->
+                            val accepted = async { server.accept() }
+                            client.connect(server.localAddress, H3Fixtures.client()) to accepted.await()
+                        }
+                    servers[0].close()
+                    assertPeerSentNoError(first.first)
+                    first.second.closed.await()
+                    // and the client side: closing the client endpoint closes with H3_NO_ERROR too
+                    client.close()
+                    assertPeerSentNoError(second.second)
+                } finally {
+                    client.close()
+                    servers.forEach { it.close() }
                 }
             }
         }

@@ -7,7 +7,6 @@ kuicksilver-http2/src/jvmTest/kotlin/io/kuicksilver/http2/runtime/PriorityConcur
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/H3Pair.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/TunnelCloseBoundTest.kt	2
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/HeaderLimitsTest.kt	1
-kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RemoteAddressTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RequestTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/SendTurnTest.kt	5
 kuicksilver-http3/src/jvmTest/kotlin/io/kuicksilver/http3/webtransport/WebTransportRetentionTest.kt	1
@@ -98,7 +97,6 @@ kuicksilver-ktor-server/src/jvmTest/kotlin/io/kuicksilver/ktor/server/contract/H
 kuicksilver-native/src/c/test/test_udp.c	9
 kuicksilver-native/src/c/test/test_udp_win.c	2
 kuicksilver-native/src/jvmTest/kotlin/io/kuicksilver/native/ChildUnloadMain.kt	1
-kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/DatagramApiTest.kt	7
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/EndpointLifecycleTest.kt	1
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/RuntimeRobustnessTest.kt	2
 kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamBridgeTest.kt	1
