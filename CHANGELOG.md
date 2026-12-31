@@ -283,8 +283,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Ktor client, HTTP/2: a request body is sent also when the server's response head came before the body started, from a
   server that answers while it reads (RFC 9113 section 8.1), such as a proxy or a two-way exchange. The body was left out
-  without an error, so the server waited for it until its timeout; on a slow machine this could happen to any such request. A
-  final answer to `Expect: 100-continue` still leaves the body unsent. HTTP/1.1 and HTTP/3 were not affected.
+  without an error, so the server waited for it until its timeout; on a slow machine this could happen to any such request. With
+  `Expect: 100-continue` a final answer still leaves the body unsent, unless a `100 Continue` came before it: the server then
+  waits for the body. HTTP/1.1 and HTTP/3 were not affected.
 - QUIC client: a handshake no longer stalls until its timeout when part of the ClientHello is lost and the server sends PINGs (seen
   with neqo's server on a path that corrupts 30 % of the packets). The client's answers, Initial packets that only acknowledge, are
   filled to 1200 bytes and so count in flight, but nobody acknowledges them: they filled the congestion window, so the lost data

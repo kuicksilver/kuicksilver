@@ -389,12 +389,18 @@ internal suspend fun h2Exchange(
                     // a response head may come before the body starts, from a server that answers while it reads (RFC 9113
                     // section 8.1: "HTTP/2 allows a server to send a complete response prior to the client sending an entire
                     // request"): the body goes all the same, a server waits for the content and the END_STREAM it was promised.
-                    // It stays unsent when the expectation it waits with was answered without a 100 (RFC 9110 section 10.1.1),
-                    // when the answer sends the request elsewhere, body and all, and when the stream failed (thrown here)
+                    // It stays unsent when a final answer to its expectation came without a 100: RFC 9110 section 10.1.1 has a
+                    // server send that instead of the 100 when the head alone decides, so it does not wait for the content. That
+                    // holds as well when the wait had timed out just before: nothing was sent yet, and the timeout is for a
+                    // server that says nothing. After a 100 the server waits for the content, whatever followed. It also stays
+                    // unsent when the answer sends the request elsewhere, body and all, and when the stream failed (thrown here)
                     val early = if (stream.hasResponse) stream.response().status else null
                     val unwanted =
                         early != null &&
-                            (expectsContinue(data) || statusRepeatOf(early, expectsContinue = false, coalesced = misdirectedFails) != null)
+                            (
+                                (expectsContinue(data) && !stream.hasContinue) ||
+                                    statusRepeatOf(early, expectsContinue = false, coalesced = misdirectedFails) != null
+                            )
                     if (!unwanted) {
                         bodyStarted = true
                         val content = bodyChannel(body, callContext, data.attributes.getOrNull(KeptRequestBodyKey))

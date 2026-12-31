@@ -143,6 +143,28 @@ class H1ContinueWaitTest {
             }
         }
 
+    /** The 100 and the final head in one read: the 100 asked for the content, and the server reads it before it goes on. */
+    @Test fun aFinalHeadBehindThe100InOneReadLeavesTheContentToBeSent() =
+        runTest {
+            for (body in bodies()) {
+                pooled {
+                    backgroundScope.launch {
+                        while (wire.toServer.readLineStrict()?.isNotEmpty() == true) continue
+                        wire.fromServer.writeStringUtf8(
+                            "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n",
+                        )
+                        wire.fromServer.flush()
+                        wire.fromServer.writeStringUtf8(wire.toServer.readByteArray(3).decodeToString())
+                        wire.fromServer.flush()
+                    }
+                    val r = execute(request(body), coroutineContext)
+                    assertEquals(200, r.statusCode.value)
+                    assertEquals("abc", (r.body as ByteReadChannel).readBuffer().readString())
+                    assertEquals(0, currentTime, "it did not wait for the bound")
+                }.join()
+            }
+        }
+
     /** A final response within the second is the answer: the content is never sent, and the connection closes. */
     @Test fun aFinalResponseWithinTheSecondSendsNoContent() =
         runTest {

@@ -2560,6 +2560,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventLis
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.h1CallsReportPoolAcquireAndRelease
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.h3OnlyCallsReportProtocolAndPoolReuse
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientEventListenerTest.loggerQlogAndConnectionListenerReachTheQuicEndpoint
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.h3AFinalAnswerBehindA100LeavesTheBodyToBeSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_aCallCancelledWhileTheSenderIsJoinedEndsTheKeptChannel
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_aKeptBodyWhoseSenderDoesNotEndFailsAsConsumed
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientExpectTest.negative_h2A417ToTheRepeatIsTheAnswer
@@ -2677,6 +2678,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2Lowere
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2LoweredLimitTest.negative_aRequestAboveTheNewLimitGoesOnAnotherConnection
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2LoweredLimitTest.negative_aRequestWaitsWhileTheLimitIsZeroAndTheRaiseWakesIt
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2LoweredLimitTest.negative_theWaitAtTheLimitZeroEndsWithTheConnectTimeout
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2StreamedBodyTest.aFinalAnswerBehindA100LeavesTheBodyToBeSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2StreamedBodyTest.anAnswerBeforeTheBodyStartsLeavesTheBodyToBeSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2StreamedBodyTest.negative_aCallThatEndsWithItsAnswerEndsAStreamedBody
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.ClientH2StreamedBodyTest.negative_aCancelledCallEndsAStreamedBody
@@ -4121,6 +4123,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_aRequestWithoutContentNeverDeclaresAny
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_aWrappersLengthGoesBeforeAField
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContentLengthTest.negative_theRequestAfterOneWithoutContentArrivesWhole
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContinueWaitTest.aFinalHeadBehindThe100InOneReadLeavesTheContentToBeSent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContinueWaitTest.aFinalResponseWithinTheSecondSendsNoContent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContinueWaitTest.negative_aCallCancelledDuringTheWaitSendsNoContent
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.h1.H1ContinueWaitTest.negative_anotherInterimResponseDoesNotHoldTheContent

@@ -114,18 +114,20 @@ class ClientH2StreamedBodyTest {
         status: Int,
         content: Any = ByteReadChannel("the content".encodeToByteArray()),
         expect: Boolean = false,
+        interim: Int? = null,
         read: suspend (H2ServerStream) -> String,
     ): String {
         var text = ""
         clientTest {
             val answered = CompletableDeferred<Boolean>()
             tlsH2WithSilentUdp(onRequest = { _, r ->
+                interim?.let { r.respond(it, emptyList()) }
                 r.respond(status, listOf("content-type" to "text/plain"))
                 r.sendBody(ByteReadChannel(read(r).encodeToByteArray()))
             }) { port, _ ->
                 testClient().use { c ->
                     (c.engine as KuicksilverEngine).h1.h2.beforeBodyForTest = { s ->
-                        s.awaitAnswer(20_000)
+                        s.response()
                         answered.complete(s.hasResponse)
                     }
                     text =
@@ -152,18 +154,33 @@ class ClientH2StreamedBodyTest {
         }
     }
 
-    /** RFC 9110 section 10.1.1: a final answer to `Expect: 100-continue`, no 100 before it: the content is not wanted. */
+    /**
+     * RFC 9110 section 10.1.1: a 100 asks for the content. The final head right behind it, there before the client looked,
+     * takes nothing of that back: the server reads on.
+     */
+    @Test fun aFinalAnswerBehindA100LeavesTheBodyToBeSent() {
+        val echoed = answeredBeforeTheBody(200, expect = true, interim = 100) { it.body.toByteArray().decodeToString() }
+        assertEquals("the content", echoed)
+    }
+
+    /**
+     * RFC 9110 section 10.1.1: a final answer to `Expect: 100-continue`, no 100 before it: the content is not wanted. The
+     * answer is there before the body may start, whether the wait for it ended with it or had timed out; another interim
+     * response is no 100.
+     */
     @Test fun negative_aFinalAnswerToAnExpectationLeavesTheBodyAlone() {
-        val asked = AtomicBoolean(false)
-        val content =
-            object : OutgoingContent.ReadChannelContent() {
-                override fun readFrom(): ByteReadChannel {
-                    asked.store(true)
-                    return ByteReadChannel("the content".encodeToByteArray())
+        for (interim in listOf(null, 103)) {
+            val asked = AtomicBoolean(false)
+            val content =
+                object : OutgoingContent.ReadChannelContent() {
+                    override fun readFrom(): ByteReadChannel {
+                        asked.store(true)
+                        return ByteReadChannel("the content".encodeToByteArray())
+                    }
                 }
-            }
-        assertEquals("too large", answeredBeforeTheBody(413, content, expect = true) { "too large" })
-        assertFalse(asked.load(), "the body was started for an answer that refused it")
+            assertEquals("too large", answeredBeforeTheBody(413, content, expect = true, interim) { "too large" })
+            assertFalse(asked.load(), "the body was started for an answer that refused it (interim $interim)")
+        }
     }
 
     /** The stream reset, as processed and as not processed: the body was consumed, so the call fails either way. */

@@ -175,6 +175,9 @@ internal class StreamRt(
     /** An interim (1xx) or the final response arrived: an `Expect: 100-continue` body may go (RFC 9110 section 10.1.1). */
     val answered = CompletableDeferred<Unit>()
 
+    /** A 100 (Continue) arrived: the server asked for the content. Set before [answered] and [head] complete. */
+    @Volatile var continued = false
+
     val body = H2BodyChannel(this)
 
     /** Under the runtime's lock: all of the message's content came and was taken off the stream, its END_STREAM or not. */
@@ -623,6 +626,7 @@ internal class H2Runtime(
                     return malformed(s, m.reason)
                 }
             if (r.status in 100..199) {
+                if (r.status == 100) s.continued = true
                 s.answered.complete(Unit) // 100 Continue, 103 Early Hints...: the core refused 101 and 1xx with END_STREAM
                 return
             }
