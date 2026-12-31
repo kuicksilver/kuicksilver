@@ -529,6 +529,17 @@ internal class H2ConnectionCore(
         off: Int,
         len: Int,
         endStream: Boolean,
+    ): Int = sendData(streamId, len, endStream) { frame, at, n -> buf.copyInto(frame, at, off, off + n) }
+
+    /**
+     * [sendData] of the [len] bytes that [write] has: it is called at most once, before this returns, and puts the first `n`
+     * of them (the number returned) into the DATA frame `frame` from `at` on. It keeps no reference to the frame.
+     */
+    fun sendData(
+        streamId: Int,
+        len: Int,
+        endStream: Boolean,
+        write: (frame: ByteArray, at: Int, n: Int) -> Unit,
     ): Int {
         val s = streams[streamId] ?: throw IllegalStateException("stream $streamId is closed")
         check(canSend(s)) { "stream $streamId cannot send" }
@@ -549,10 +560,12 @@ internal class H2ConnectionCore(
             return 0
         }
         val end = endStream && n == len
+        val frame = FrameEncoder.dataFrame(streamId, n, end)
+        write(frame, H2.FRAME_HEADER_SIZE, n)
         connSendWindow -= n
         s.sendWindow -= n
         queuedDataBytes += n
-        enqueue(s, OutItem.Data(FrameEncoder.data(streamId, buf, off, n, end), n))
+        enqueue(s, OutItem.Data(frame, n))
         s.dataQueued = true
         if (n < len) want(s, len - n)
         if (end) localEnded(s)

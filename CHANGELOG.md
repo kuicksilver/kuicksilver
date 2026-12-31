@@ -281,6 +281,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- HTTP/2 and HTTP/3, client and server: sending a body takes the memory its content needs. Each stream had a buffer of 16 KiB
+  for any body, however small, and an HTTP/3 stream another one to receive. The frames on the wire stay the same. HTTP/2 also
+  copies what it sends one time less.
 - Ktor server: an HTTP/1.1 request no longer costs an 8 KiB buffer segment, nor a connection's look for HTTP/2 without TLS. The checks of
   the request head read ahead through a view that was never closed, and kotlinx-io does not take a segment back into its pool
   while such a view holds it, so each request left one to the garbage collector.

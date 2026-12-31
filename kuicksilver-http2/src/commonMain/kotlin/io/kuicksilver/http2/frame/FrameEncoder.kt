@@ -16,6 +16,13 @@ internal object FrameEncoder {
         padLength: Int = 0,
     ): ByteArray = padded(FrameType.DATA, if (endStream) FrameFlags.END_STREAM else 0, streamId, ByteArray(0), buf, off, len, padLength)
 
+    /** A DATA frame of [len] bytes without padding, whose content the caller puts in behind the 9-byte header. */
+    fun dataFrame(
+        streamId: Int,
+        len: Int,
+        endStream: Boolean,
+    ): ByteArray = frame(FrameType.DATA, if (endStream) FrameFlags.END_STREAM else 0, streamId, len)
+
     fun headers(
         streamId: Int,
         fragment: ByteArray,
