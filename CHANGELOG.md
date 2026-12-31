@@ -305,7 +305,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   deadline. `H2ServerStream.invokeOnFailure` and `failed` leave such a failure out; `failure` has it.
 - Ktor server, HTTP/2: an `IOException` of the application's own in `respondBytesWriter`, thrown after the client's reset has cancelled
   the call, stays the call's failure, as over HTTP/3. It was replaced by the reset, as one still is that has the failed write or the
-  cancellation among its causes.
+  cancellation among its causes; over HTTP/1.1 an `IOException` that wraps the cancellation stays the call's failure.
 - Server, HTTP/3: a client that closed the connection the moment it had the whole of a response whose content the application
   streamed (`respondBytesWriter`, a channel) could cancel the call as abandoned. The response counts as complete, as one sent
   from bytes did.

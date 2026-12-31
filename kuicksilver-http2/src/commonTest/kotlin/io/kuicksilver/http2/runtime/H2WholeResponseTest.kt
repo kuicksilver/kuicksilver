@@ -14,8 +14,11 @@ import io.kuicksilver.http2.Http2Settings
 import io.kuicksilver.http2.frame.FrameEncoder
 import io.kuicksilver.http2.hpack.HpackEncoder
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -75,6 +78,7 @@ class H2WholeResponseTest {
         connect: Boolean = false,
         fields: List<Pair<String, String>> = emptyList(),
         settings: Http2Settings = Http2Settings.Default,
+        scope: CoroutineScope = backgroundScope,
     ): Exchange {
         val w = MemoryWire()
         val output = HeldOutput(w.toClient)
@@ -83,7 +87,7 @@ class H2WholeResponseTest {
                 w.toServer,
                 output,
                 settings,
-                backgroundScope,
+                scope,
                 { w.close() },
                 nanos(),
                 enableConnectProtocol = connect,
@@ -182,6 +186,7 @@ class H2WholeResponseTest {
             server.shutdown()
             clientResets(Http2ErrorCode.CANCEL)
         }),
+        TheLossInOrder({ server.rt.lost(IOException("no answer"), inOrder = true) }),
         TheLoss({ server.rt.lost(IOException("the client closed")) }),
         AMalformedRequestAsItIsLost({
             server.rt.lost(IOException("no answer"), inOrder = true)
@@ -256,37 +261,131 @@ class H2WholeResponseTest {
             x.request.release()
         }
 
-    /** The last frame went out in part, flushed, when the transport is lost: the response is not whole. */
+    /**
+     * The last frame of [Exchange.request]'s response went out in part, behind the ends of three other responses, and the stream
+     * fails while that is flushed ([flush]); the rest of the frame waits for [rest].
+     */
+    private class CutFrame(
+        val x: Exchange,
+        val flush: CompletableDeferred<Unit>,
+        val rest: CompletableDeferred<Unit>,
+    )
+
+    private suspend fun TestScope.cutFrame(by: suspend Exchange.() -> Unit): CutFrame {
+        val x = exchange()
+        val cut = CutFrame(x, CompletableDeferred(), CompletableDeferred())
+        val queued = CompletableDeferred<Unit>()
+        val others =
+            List(3) {
+                x.connection.request()
+                runCurrent()
+                x.server.requests.receive()
+            }
+        for (r in others) r.respond(200)
+        x.request.choosePriority { _, _ -> 7 * 2 } // behind the others
+        x.request.respond(200)
+        runCurrent()
+        var takes = 0
+        x.server.rt.writerPassForTest = {
+            queued.await()
+            if (++takes == 2) cut.rest.await()
+        }
+        x.output.flushing = { cut.flush.await() }
+        // four frames of 16 KiB and their headers are more than the writer takes at once (64 KiB): the last, this one's, is cut
+        for (r in others + x.request) r.sendBody(ByteReadChannel(ByteArray(16_384))) { error("no stall") }
+        queued.complete(Unit)
+        runCurrent()
+        x.by()
+        runCurrent()
+        x.assertBodyFailed()
+        assertNull(x.told, "the rest of the frame can still follow")
+        return cut
+    }
+
+    /** The flush behind the others' ends says nothing of this response: the connection is lost before the rest went out. */
     @Test fun negative_aLossAmidTheLastFrameIsToldToTheHandler() =
         runTest {
-            val x = exchange()
-            val queued = CompletableDeferred<Unit>()
-            val others =
-                List(3) {
-                    x.connection.request()
-                    runCurrent()
-                    x.server.requests.receive()
-                }
-            for (r in others) r.respond(200)
-            x.request.choosePriority { _, _ -> 7 * 2 } // behind the others
-            x.request.respond(200)
-            runCurrent()
-            var takes = 0
-            x.server.rt.writerPassForTest = {
-                queued.await()
-                if (++takes == 2) awaitCancellation()
+            for (fails in listOf(Fails.TheClientsReset, Fails.TheLossInOrder, Fails.OurConnectionError)) {
+                val cut = cutFrame(fails.by)
+                val x = cut.x
+                cut.flush.complete(Unit)
+                runCurrent()
+                assertNull(x.told, "$fails: told before the rest was due")
+                x.server.abort(IOException("the client closed"))
+                runCurrent()
+                assertNotNull(x.told, "$fails")
+                x.request.release()
             }
-            // four frames of 16 KiB and their headers are more than the writer takes at once (64 KiB): the last, this one's, is cut
-            for (r in others + x.request) r.sendBody(ByteReadChannel(ByteArray(16_384))) { error("no stall") }
-            queued.complete(Unit)
+        }
+
+    /** The rest of the frame follows whatever failed the stream, and the flush behind it makes the response whole. */
+    @Test fun negative_aFailureAmidALastFrameThatIsFinishedIsNotToldToTheHandler() =
+        runTest {
+            val cut = cutFrame(Fails.TheClientsReset.by)
+            cut.flush.complete(Unit)
             runCurrent()
-            x.clientResets(Http2ErrorCode.CANCEL)
+            cut.rest.complete(Unit)
             runCurrent()
-            x.assertBodyFailed()
-            assertNull(x.told, "the rest of the frame follows a reset")
-            x.server.rt.lost(IOException("the client closed"))
+            cut.x.server.abort(IOException("the client closed"))
+            advanceTimeBy(SEND_BOUND * 2)
+            assertNull(cut.x.told)
+            cut.x.request.release()
+        }
+
+    /** The rest of the frame never goes: the handler waits no longer than the bound, counted from the failure. */
+    @Test fun negative_aFailureAmidALastFrameThatIsNotFinishedIsToldWithinTheSendBound() =
+        runTest {
+            val cut = cutFrame(Fails.TheClientsReset.by)
+            advanceTimeBy(SEND_BOUND / 2)
+            cut.flush.complete(Unit)
+            advanceTimeBy(SEND_BOUND / 2)
+            assertNull(cut.x.told, "told before the bound")
             runCurrent()
-            assertIs<Http2Exception.StreamReset>(x.told)
+            assertIs<Http2Exception.StreamReset>(cut.x.told)
+            cut.x.request.release()
+        }
+
+    /** What waits for the flush in the handler's place ends with the flush, or with the handler, and not only at its bound. */
+    @Test fun negative_nothingWaitsForAFlushThatEndedOrForAHandlerThatIsDone() =
+        runTest {
+            for (released in listOf(false, true)) {
+                val owner = Job(backgroundScope.coroutineContext.job)
+                val x = exchange(scope = CoroutineScope(backgroundScope.coroutineContext + owner))
+                val flush = CompletableDeferred<Unit>()
+                x.output.flushing = { flush.await() }
+                x.request.respond(200, endStream = true)
+                runCurrent()
+                val before = owner.descendants()
+                x.clientResets(Http2ErrorCode.CANCEL)
+                runCurrent()
+                assertTrue(owner.descendants() > before, "released=$released: nothing bounds the wait")
+                if (released) x.request.release() else flush.complete(Unit)
+                runCurrent()
+                assertEquals(before, owner.descendants(), "released=$released")
+                // a handler that is done is not told of its response any more
+                if (released) flush.completeExceptionally(IOException("the transport took nothing"))
+                runCurrent()
+                assertNull(x.told, "released=$released")
+                if (!released) x.request.release()
+                owner.cancel()
+            }
+        }
+
+    private fun Job.descendants(): Int = children.sumOf { 1 + it.descendants() }
+
+    /** Once the writer is over, no flush decides any more: a stream that fails then is told at once. */
+    @Test fun negative_aFailureAfterTheWritersEndIsToldToTheHandler() =
+        runTest {
+            val owner = Job(backgroundScope.coroutineContext.job)
+            val x = exchange(scope = CoroutineScope(backgroundScope.coroutineContext + owner))
+            x.output.flushing = { awaitCancellation() }
+            x.request.respond(200, endStream = true)
+            runCurrent()
+            owner.cancel() // the engine's scope ends, and the writer amid its flush
+            runCurrent()
+            x.server.abort(IOException("the engine stopped"))
+            runCurrent()
+            assertNotNull(x.told)
             x.request.release()
         }
 

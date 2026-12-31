@@ -280,7 +280,8 @@ public class H2ServerStream internal constructor(
     /**
      * Runs [handler] with the stream's failure once the stream fails: the client reset it (RST_STREAM), the request was
      * malformed after its head (content that does not match content-length), or the connection ended. At once when it
-     * failed already. Not run for a stream that completed both ways, nor for one that fails after its whole response: the client
+     * failed already. Not run for a stream that completed both ways, the client's END_STREAM read and ours queued, also when a
+     * reset or the connection's end then drops ours ([failure] stays null), nor for one that fails after its whole response: the client
      * abandons nothing then (RFC 9113 section 8.1), and only [body] fails. Whole is a response whose END_STREAM the transport has
      * taken (a flush after it returned). A stream that fails while that flush is under way fails [body] at once, and [handler]
      * runs if the flush does not succeed, or has not returned within the `sendBound` of [H2ServerConnection.start].

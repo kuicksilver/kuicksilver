@@ -898,7 +898,7 @@ internal class H2Runtime(
      * A server's stream whose whole response the transport has taken, END_STREAM included, fails for its request only, which the
      * client never finished: the client abandons nothing, and the handler may go on (RFC 9113 section 8.1; HTTP/3's rule too).
      * An END_STREAM still queued is dropped by whatever fails the stream (section 5.4.2). While the writer has it and no flush
-     * has followed, the flush's outcome decides, whatever failed the stream ([settleEnds]), within [sendBound]; the body fails
+     * has followed, the flush's outcome decides, whatever failed the stream ([settleTaken]), within [sendBound]; the body fails
      * at once all the same. "Taken" is all this side can tell: HTTP/2 does not say what the client has read. A tunnel's
      * END_STREAM ends one direction, no response.
      */
@@ -910,8 +910,10 @@ internal class H2Runtime(
         s.failure = cause
         if (s.endTake > 0 && !s.tunnel) {
             val flushed = s.endTake <= flushedTake
-            s.failedAfterAnswer = flushed || !writerOver
-            if (!flushed && !writerOver) unsettled += s
+            // a released stream has no handler left to tell; a writer that is over settles nothing any more
+            val waits = !flushed && !s.released && !writerOver
+            s.failedAfterAnswer = flushed || s.released || waits
+            if (waits) unsettled += s
         }
         // content of a message that will never be complete is not read (the body fails with the cause): it is not held
         // until the application lets go of the stream. The core gave its window back to the connection when the stream
@@ -942,18 +944,21 @@ internal class H2Runtime(
         }
 
     /**
-     * The transport took everything the writer had ([flushed]), or the writer is over and it did not: the streams that failed
-     * meanwhile have a whole response, or are told to their handlers now.
+     * The transport took everything the writer had: the streams that failed meanwhile and had their end in it have a whole
+     * response. One whose last frame the writer has taken in part only waits on, for the flush behind the rest of it. The
+     * caller counts [written] up after this, for [awaitEndTaken].
      */
-    private fun settleEnds(flushed: Boolean) {
-        val waiting =
-            lock.withLock {
-                if (flushed) flushedTake = takes
-                if (unsettled.isEmpty()) return
-                unsettled.toList().also { unsettled.clear() }
-            }
-        if (!flushed) for (s in waiting) tellCut(s)
-        written.update { it + 1 } // [awaitEndTaken]
+    private fun settleTaken() {
+        lock.withLock {
+            flushedTake = takes
+            if (unsettled.isNotEmpty()) unsettled.removeAll { it.endTake <= flushedTake }
+        }
+    }
+
+    /** The writer is over: what still waited for it never went out whole, and is told to the handlers now. */
+    private fun settleCut() {
+        val cut = lock.withLock { unsettled.toList().also { unsettled.clear() } }
+        for (s in cut) tellCut(s)
     }
 
     /** [s] failed before its response was whole, which showed only now: its handler is told. */
@@ -969,7 +974,7 @@ internal class H2Runtime(
      */
     private fun awaitEndTaken(s: StreamRt) {
         scope.launch(CoroutineName("kuicksilver-h2-end")) {
-            withTimeoutOrNull(sendBound) { written.first { s.released || lock.withLock { s !in unsettled } } }
+            withTimeoutOrNull(sendBound) { written.first { lock.withLock { s !in unsettled } } }
             if (lock.withLock { unsettled.remove(s) }) tellCut(s)
         }
     }
@@ -1212,13 +1217,12 @@ internal class H2Runtime(
                         // a busy connection may not come to the flush below for long, and a client that has the response by
                         // then may leave: what the transport took is known here
                         output.flush()
-                        settleEnds(flushed = true)
+                        settleTaken()
                     }
                     written.update { it + 1 }
                     continue
                 }
                 output.flush()
-                settleEnds(flushed = true)
                 if (ownWork { lock.withLock { core.isClosed && !core.wantsWrite } }) {
                     drained = true
                     break
@@ -1240,7 +1244,7 @@ internal class H2Runtime(
             // nothing queued is written from now on: the waits for the writer ([awaitQueuedWritten], a body's END_STREAM
             // behind its last DATA) look again, before the transport's close below, which may take its bound
             writerOver = true
-            settleEnds(flushed = false)
+            settleCut()
             written.update { it + 1 }
             // RFC 9113 section 5.4.1 and 6.8: the last GOAWAY is in the output; a transport that is still sound is closed
             // in order behind it (a hard close would drop what the transport has not sent yet)
@@ -1827,16 +1831,19 @@ internal class H2Runtime(
      * cancellation, the others suppressed under it); the stream and its slot are given back all the same.
      */
     fun release(s: StreamRt): Boolean {
+        var settled = false
         val first =
             lock.withLock {
                 if (s.released) {
                     false
                 } else {
                     s.released = true
+                    settled = unsettled.remove(s) // its handler is done: nobody to tell
                     true
                 }
             }
         if (!first) return false
+        if (settled) written.update { it + 1 } // [awaitEndTaken]
         // the stream and its slot come back even when a step throws (an engine callback's exception passes through
         // withCore): the first call is the only one that releases, so what is not returned here is held for the
         // connection's life. Every step runs; the first exception that is not a CancellationException (else the first) is
