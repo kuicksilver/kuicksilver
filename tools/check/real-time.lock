@@ -112,7 +112,7 @@ clock kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/SharedServerContextS
 clock kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/TlsHandshakeDeadlineRaceTest.kt	2
 clock kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/fuzz/FuzzCase.kt	2
 poll kuicksilver-http2/src/jvmTest/kotlin/io/kuicksilver/http2/runtime/H2CloseUnderWriteTest.kt	2
-poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/ConnectUdpTest.kt	5
+poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/ConnectUdpTest.kt	2
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/BodyCancelTest.kt	1
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/ConnectionEndTest.kt	3
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/ConnectionTest.kt	2

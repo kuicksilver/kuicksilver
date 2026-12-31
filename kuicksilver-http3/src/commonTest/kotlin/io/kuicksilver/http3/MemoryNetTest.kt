@@ -4,6 +4,7 @@ package io.kuicksilver.http3
 
 import io.ktor.network.sockets.InetSocketAddress
 import io.kuicksilver.http3.runtime.h3Test
+import io.kuicksilver.testkit.virtualTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration
@@ -29,6 +30,7 @@ class MemoryNetTest {
 
     private fun datagram(i: Int) = byteArrayOf(i.toByte(), (i shr 8).toByte())
 
+    /** On real threads: datagrams held back in coroutines of their own overtake each other only when several threads run them. */
     @Test fun negative_aBurstOverADelayedPathArrivesInOrder() =
         h3Test {
             val net = MemoryNet()
@@ -42,8 +44,8 @@ class MemoryNetTest {
 
     /** A datagram sent once the delay dropped to zero does not overtake the ones still held back. */
     @Test fun negative_aDelayThatDropsToZeroDoesNotReorder() =
-        h3Test {
-            val net = MemoryNet()
+        virtualTest {
+            val net = MemoryNet(seams)
             net.open(a)
             val to = net.open(b)
             net.delay = 50.milliseconds
@@ -55,8 +57,8 @@ class MemoryNetTest {
 
     /** A delay that shrinks while datagrams are held back keeps their order: the later ones wait behind the earlier. */
     @Test fun negative_aShrinkingDelayDoesNotReorder() =
-        h3Test {
-            val net = MemoryNet()
+        virtualTest {
+            val net = MemoryNet(seams)
             net.open(a)
             val to = net.open(b)
             net.delay = 50.milliseconds
