@@ -20,7 +20,7 @@ import platform.posix.stderr
 import platform.posix.tmpfile
 
 /** Descriptor 2 is a temporary file while [block] runs: the C library and Foundation (NSLog) both write to it. */
-internal actual fun platformLogOf(block: () -> Unit): String? {
+internal actual fun platformLogOf(block: () -> Unit): String {
     val file = checkNotNull(tmpfile()) { "no temporary file for standard error" }
     try {
         fflush(stderr)
@@ -46,6 +46,9 @@ internal actual fun platformLogOf(block: () -> Unit): String? {
         fclose(file)
     }
 }
+
+/** One line: the logger's name, the level, the message and its cause. */
+internal actual val platformLogShape = PlatformLogShape("kuicksilver: INFO ", causeOnTheLine = true)
 
 private const val STDERR = 2
 private const val LINE = 4096

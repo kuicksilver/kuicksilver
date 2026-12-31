@@ -89,8 +89,9 @@ tasks.named<ProcessResources>("jvmProcessResources") { from("consumer-rules.pro"
 
 // ---- Simulator host-interop harness (docs/guide/ios.md): `iosHostInteropTest` starts a host peer (HostPeerMain, jvmTest)
 // before the simulator tests and stops it after; its control port reaches the simulator process as KSL_PEER_PORT, since simctl
-// hands every SIMCTL_CHILD_* variable to the app without the prefix. A plain iosSimulatorArm64Test runs HostInteropTest without
-// the variable, and those tests pass without doing anything.
+// hands every SIMCTL_CHILD_* variable to the app without the prefix. A plain iosSimulatorArm64Test has no
+// peer: it leaves HostInteropTest out and reports it as skipped (Kotlin/Native's test runner has no skip at run time, and a
+// test that returned early would count as passed). tools/ci/step-tests.py knows which task runs the class.
 
 /** The host peer process for one build: started by the first task that needs it, destroyed when the build ends. */
 abstract class HostPeer : BuildService<HostPeer.Params>, AutoCloseable {
@@ -157,6 +158,10 @@ val hostInteropRun = tasks.named<org.jetbrains.kotlin.gradle.targets.native.task
     // the value is read when the simulator process starts (a value set in doFirst arrives too late): the peer starts then
     environment("SIMCTL_CHILD_KSL_PEER_PORT", object { override fun toString() = hostPeer.get().start().toString().also { logger.lifecycle("host peer listens, control port $it") } }, false)
     doLast { hostPeer.get().stop() }
+}
+tasks.named<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>("iosSimulatorArm64Test") {
+    filter.excludeTestsMatching("*HostInteropTest*")
+    doLast { logger.quiet("SKIPPED HostInteropTest: no peer on the host in this run (:kuicksilver-ktor-client:iosHostInteropTest starts one)") }
 }
 tasks.register("iosHostInteropTest") {
     group = "verification"

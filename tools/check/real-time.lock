@@ -101,15 +101,11 @@ clock kuicksilver-quic/src/nativeTest/kotlin/io/kuicksilver/quic/KtorDatagramIoT
 clock kuicksilver-soak/src/commonTest/kotlin/io/kuicksilver/soak/FlatnessTest.kt	1
 clock kuicksilver-soak/src/commonTest/kotlin/io/kuicksilver/soak/SoakResultTest.kt	1
 clock kuicksilver-testkit/src/commonTest/kotlin/io/kuicksilver/testkit/VirtualTestTest.kt	1
-clock kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/KslUdpSocketCloseTest.kt	1
 clock kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/Tls12ResumptionWindowTest.kt	1
-clock kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TlsCancelInputTest.kt	1
 clock kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TransportCloseUnderDrainTest.kt	1
 clock kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/KeylogFileNoNioTest.kt	1
-clock kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/KslDnsRaceTest.kt	1
 clock kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/KslUdpSocketTest.kt	4
 clock kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/SharedServerContextStressJvmTest.kt	6
-clock kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/TlsHandshakeDeadlineRaceTest.kt	2
 clock kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/fuzz/FuzzCase.kt	2
 poll kuicksilver-http2/src/jvmTest/kotlin/io/kuicksilver/http2/runtime/H2CloseUnderWriteTest.kt	2
 poll kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/ConnectUdpTest.kt	5
@@ -206,10 +202,8 @@ poll kuicksilver-tls/src/appleTest/kotlin/io/kuicksilver/tls/AppleTrustAsyncTest
 poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/GivenUpHandshakeTest.kt	1
 poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/RecordLimitAlert.kt	1
 poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/ReloadableCaTest.kt	1
-poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/ReloadableIdentityTest.kt	1
 poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TlsConnectionTest.kt	1
 poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TlsIncompleteMessageTest.kt	4
 poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TlsShutdownReleasesTest.kt	2
 poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TlsWriteFailureTest.kt	12
 poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TransportCloseUnderDrainTest.kt	1
-poll kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/KslDnsTest.kt	1

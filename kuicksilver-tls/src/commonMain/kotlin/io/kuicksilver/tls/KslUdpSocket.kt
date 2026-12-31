@@ -281,7 +281,7 @@ public class KslUdpSocket private constructor(
                 // a caller still inside: the shutdown woke a receiver, which leaves within microseconds, but a sender in a large
                 // batch or a descheduled thread can take longer, so after a short spin the closing thread sleeps between looks
                 // instead of burning its core (a loop thread) meanwhile
-                if (++looks > CLOSE_SPINS) sleepMillis(1)
+                if (++looks > CLOSE_SPINS) sleepBetweenLooks()
                 closeLooksForTest = looks
                 continue
             }
@@ -304,6 +304,14 @@ public class KslUdpSocket private constructor(
                 leave()
             }
         }
+
+    private fun sleepBetweenLooks() {
+        sleepMillis(1)
+        closeSleptForTest?.invoke()
+    }
+
+    /** Runs after each sleep of a [close] that waits for a caller still inside (tests). */
+    @kotlin.concurrent.Volatile internal var closeSleptForTest: (() -> Unit)? = null
 
     /** How often the last [close] looked at a caller still inside (tests). */
     internal var closeLooksForTest = 0

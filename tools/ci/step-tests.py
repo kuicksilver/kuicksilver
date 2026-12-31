@@ -10,7 +10,8 @@ written since the step's start marker:
   - a step must have run at least one test, unless its log says it had no module to test ("no module to test");
   - a task run without a --tests filter must have run at least as many tests as tools/check/test-count.lock lists for
     the source sets it compiles (commonTest and the target's own sets: the floor of that lane; a test inherited by
-    several classes runs more often than it is listed, so this is a floor, not an equality);
+    several classes runs more often than it is listed, so this is a floor, not an equality); a class with a test task of
+    its own (OWN_RUN) counts for that task and not for the target's;
   - skips are reported, never hidden: each skipped JUnit test and each `SKIPPED ...` or `KSL-SKIP ...` line of the step's
     log is listed after the summary;
   - skips are counted per runner (each test task the command names, as `<-p dir>:<project>:<task>`; a bare task name
@@ -31,7 +32,7 @@ import re
 import shlex
 import sys
 
-TASK = re.compile(r"^((?::[A-Za-z0-9_.-]+)*):((?:jvm|macosArm64|iosSimulatorArm64|iosX64|linuxX64|linuxArm64|mingwX64)Test)$")
+TASK = re.compile(r"^((?::[A-Za-z0-9_.-]+)*):((?:jvm|macosArm64|iosSimulatorArm64|iosSimulatorArm64HostInterop|iosX64|linuxX64|linuxArm64|mingwX64)Test)$")
 SETS = {
     "jvmTest": ("commonTest", "jvmTest", "jvmCommonTest"),
     "macosArm64Test": ("commonTest", "nativeTest", "posixTest", "appleTest", "macosTest", "macosArm64Test"),
@@ -41,6 +42,8 @@ SETS = {
     "linuxArm64Test": ("commonTest", "nativeTest", "posixTest", "linuxTest", "linuxArm64Test"),
     "mingwX64Test": ("commonTest", "nativeTest", "mingwTest", "mingwX64Test"),
 }
+# test task -> (the task that leaves its class out, the class): kuicksilver-ktor-client/build.gradle.kts
+OWN_RUN = {"iosSimulatorArm64HostInteropTest": ("iosSimulatorArm64Test", "HostInteropTest")}
 BARE = re.compile(r"^(?:(?:jvm|macosArm64|iosSimulatorArm64|iosX64|linuxX64|linuxArm64|mingwX64)Test|test)$")
 CASE = re.compile(r'<testcase\b([^>]*?)(/>|>(.*?)</testcase>)', re.S)
 SKIP_LINE = re.compile(r"^\s*(?:SKIPPED|KSL-SKIP)\b.*$", re.M)
@@ -107,7 +110,7 @@ def main(argv):
     prefix = ""
     lock_lines = []
     if os.path.exists(lock):
-        lock_lines = [line.rstrip("\n").split("\t", 1)[0] for line in open(lock, encoding="utf-8") if not line.startswith("#")]
+        lock_lines = [(line.rstrip("\n").split("\t") + [""])[:2] for line in open(lock, encoding="utf-8") if not line.startswith("#")]
     ceilings = {}   # runner -> the most skips it may have
     if os.path.exists(skips_lock):
         for k, line in enumerate(open(skips_lock, encoding="utf-8"), 1):
@@ -152,13 +155,19 @@ def main(argv):
             problems.append(f"{runner} wrote no test results in this run (up to date, from the build cache, or no test "
                             f"class): {os.path.relpath(results, root)} has nothing newer than the step's start")
             continue
-        if not filtered and not prefix and task in SETS:
+        of, own = OWN_RUN.get(task, (task, None))
+        if not filtered and not prefix and of in SETS:
             module = m.group(1).strip(":").split(":")[0]
-            floor = sum(1 for s in lock_lines if s.split("/")[0] == module and s.split("/")[-1] in SETS[task])
+            elsewhere = {c for t, c in OWN_RUN.values() if t == task}
+            floor = 0
+            for s, name in lock_lines:
+                cls = name.split(".")[-2] if name.count(".") else ""
+                if s.split("/")[0] == module and s.split("/")[-1] in SETS[of] and cls not in elsewhere and own in (None, cls):
+                    floor += 1
             if len(here) < floor:
                 problems.append(f"{w} ran {len(here)} test(s); tools/check/test-count.lock lists {floor} for its source "
-                                f"sets ({', '.join(SETS[task])}): tests were lost (a filter, an exclusion, a suite not "
-                                "run)")
+                                f"sets ({', '.join(SETS[of])}{', ' + own if own else ''}): tests were lost (a filter, an "
+                                "exclusion, a suite not run)")
     log_text = open(log, encoding="utf-8", errors="replace").read() if log and os.path.exists(log) else ""
     if not cases and "no module to test" not in log_text:
         problems.append("the step ran no test in this run (no JUnit result newer than its start)")

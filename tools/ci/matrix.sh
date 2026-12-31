@@ -23,6 +23,8 @@ KSL_JVM_TESTS=$(ksl_tasks jvmTest $KSL_MODULES)
 # shellcheck disable=SC2086
 KSL_MACOS_TESTS=$(ksl_tasks macosArm64Test $KSL_APPLE_MODULES)
 KSL_IOS_SIM_TESTS=$(ksl_tasks iosSimulatorArm64Test $KSL_APPLE_MODULES)
+# the one class the line above leaves out: the simulator against a peer on the host, which the task starts and stops
+KSL_IOS_HOST_INTEROP=":kuicksilver-ktor-client:iosSimulatorArm64HostInteropTest"
 KSL_IOS_COMPILE=$(ksl_tasks compileKotlinIosArm64 $KSL_APPLE_MODULES)
 KSL_CHECKS="checkSpdxHeaders checkLayerDependencies checkKotlinAbi"
 KSL_ARCH_CHECKS="checkQuicArchitecture checkHttp3Architecture checkHttp2Architecture"

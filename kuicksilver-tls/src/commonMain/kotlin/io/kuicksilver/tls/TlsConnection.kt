@@ -82,7 +82,10 @@ public class TlsConnection private constructor(
     public suspend fun <T> withSslForTest(block: (Long) -> T): T = lock.withLock { block(s()) }
 
     private val callerJob: Job? = context[Job]
-    private val scope = CoroutineScope(context + SupervisorJob(callerJob) + Dispatchers.Default)
+
+    /** A test's dispatcher and clock, from the context the connection was given: its pumps and its end run there. Null in production. */
+    private val seams = context[RuntimeSeams]
+    private val scope = CoroutineScope(context + SupervisorJob(callerJob) + (seams?.dispatcher ?: Dispatchers.Default))
 
     /** The record framing of everything fed to ksl, the handshake included (the reader pump counts records with it). */
     private val framing = RecordFraming()
@@ -645,8 +648,10 @@ public class TlsConnection private constructor(
             // resume nothing once it is replaced
             if (!anonymous) (overrideCtx?.ctx ?: ctx).recheckClientChain(presented, clientCaJudged)?.let { refuse(it) }
             // explicit tickets: after the pin verdict (never before), six after a full handshake as KslContext's count for the other
-            // servers (RFC 9846 appendix C.4), and one after a resumption (client tickets are single-use). TLS 1.3 only: OpenSSL
-            // refuses the request on TLS 1.2, whose ticket travels in the handshake (renewed there on a resumption)
+            // servers (RFC 9846 appendix C.4), and one after a resumption (client tickets are single-use): the only one with
+            // pinned clients, whose contexts let OpenSSL send none, and otherwise one more than the single ticket OpenSSL
+            // itself sends on a resumption, so such a client gets two. TLS 1.3 only: OpenSSL refuses the request on TLS 1.2,
+            // whose ticket travels in the handshake (renewed there on a resumption)
             if ((pinnedClients || reused) && protocolVersion == TlsVersion.Tls13) {
                 lock.withLock { repeat(if (reused) 1 else TCP_TICKETS) { Ksl.sslNewSessionTicket(s()) } }
                 drainToTransport()
@@ -1659,7 +1664,7 @@ public class TlsConnection private constructor(
 
     private fun launchFree() {
         @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-        kotlinx.coroutines.GlobalScope.launch(Dispatchers.Default) { lock.withLock { freeNative() } }
+        kotlinx.coroutines.GlobalScope.launch(seams?.dispatcher ?: Dispatchers.Default) { lock.withLock { freeNative() } }
     }
 
     /**
@@ -1709,8 +1714,8 @@ public class TlsConnection private constructor(
         /**
          * Tickets a TCP server issues after a full handshake: RFC 9846 appendix C.4, "Servers that issue tickets SHOULD offer at least
          * as many tickets as the number of connections that a client might use; for example, a web browser using HTTP/1.1 `RFC9112`
-         * might open six connections to a server". Six, the RFC's example; every resumption then brings one more, so a client
-         * keeps as many as it uses at once. A server cannot see the client's parallelism before the connections arrive.
+         * might open six connections to a server". Six, the RFC's example; every resumption then brings at least one more, so
+         * a client keeps as many as it uses at once. A server cannot see the client's parallelism before the connections arrive.
          */
         internal const val TCP_TICKETS: Int = 6
 
@@ -1846,7 +1851,7 @@ public class TlsConnection private constructor(
             context: CoroutineContext,
             sessionCache: SessionCache,
         ): TlsConnection {
-            val started = TimeSource.Monotonic.markNow()
+            val started = (context[RuntimeSeams]?.time ?: TimeSource.Monotonic).markNow()
             var made: TlsConnection? = null
             val failure =
                 failureUnder(context) {

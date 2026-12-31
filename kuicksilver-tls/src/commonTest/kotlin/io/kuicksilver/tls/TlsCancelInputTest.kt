@@ -9,6 +9,7 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -22,8 +23,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /**
  * [TlsConnection.cancelInput]: the application reads no more and the session reads on, dropping what it decrypts. On a
@@ -55,23 +56,23 @@ class TlsCancelInputTest {
      * server's close_notify, for as long as its shutdown waited.
      */
     @Test fun negative_aClientStopsDroppingPastTheBound(): Unit =
-        runBlocking {
-            val (cd, sd) = connect(TcpFixtures.client(), TcpFixtures.server(), BoundedChannelPair(), caches.new())
-            val client = withTimeout(20.seconds) { cd.await() }
-            val server = withTimeout(20.seconds) { sd.await() }
+        virtualTest {
+            val (cd, sd) = connectInVirtualTime(TcpFixtures.client(), TcpFixtures.server(), caches.new(), BoundedChannelPair())
+            val client = cd.await()
+            val server = sd.await()
             try {
                 client.cancelInput(kotlinx.io.IOException("the test reads no more"))
-                val sent = async(Dispatchers.Default) { server.writeBytes(64 shl 20) }
-                val started = TimeSource.Monotonic.markNow()
-                withTimeout(30.seconds) { client.shutdown(drainTimeout = 30.seconds) }
-                val took = started.elapsedNow()
+                val sent = async { server.writeBytes(64 shl 20) }
+                val started = elapsed
+                client.shutdown(drainTimeout = 30.seconds)
+                val took = elapsed - started
                 val dropped = client.droppedInputForTest
                 assertTrue(dropped > TlsConnection.INPUT_DROP_LIMIT, "the client dropped $dropped bytes, not past its bound")
                 assertTrue(
                     dropped <= TlsConnection.INPUT_DROP_LIMIT + TlsConnection.READ_CHUNK,
                     "the client dropped $dropped bytes, past its bound and the pass that crossed it",
                 )
-                assertTrue(took < 10.seconds, "the client's shutdown took $took behind input it would not read")
+                assertEquals(Duration.ZERO, took, "the client's shutdown waited behind input it would not read")
                 assertFalse(sent.isCompleted, "the server sent all of the 64 MiB the client dropped")
                 sent.cancelAndJoin()
             } finally {

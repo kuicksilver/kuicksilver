@@ -6,11 +6,15 @@ package io.kuicksilver.tls
 
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.SteppedTestScope
+import io.kuicksilver.testkit.steppedTest
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -27,6 +31,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -36,28 +41,62 @@ class KslDnsTest {
         KslDns.queryForTest = null
     }
 
+    /** Lookups held by [hangingResolver], each blocking its thread until [release]; [allIn] once every slot has one in it. */
+    private class Hanging {
+        val entered = AtomicInteger()
+        val allIn = CompletableDeferred<Unit>()
+        private val latch = CountDownLatch(1)
+
+        fun lookup(): ByteArray {
+            if (entered.incrementAndGet() == KslDns.MAX_CONCURRENT) allIn.complete(Unit)
+            latch.await()
+            return byteArrayOf()
+        }
+
+        fun release() = latch.countDown()
+    }
+
+    private fun hangingResolver() = Hanging().also { h -> KslDns.queryForTest = { _, _, _, _ -> h.lookup() } }
+
+    /** One query on the test's clock, its lookup on the test's threads. */
+    private fun SteppedTestScope.ask(timeout: Duration): Deferred<KslDnsAnswer?> =
+        CoroutineScope(Job() + seams.dispatcher + seams).async { KslDns.query("a.example", 65, timeout) }
+
+    /** Every slot is free: that many lookups are in the resolver at once. */
+    private suspend fun SteppedTestScope.assertEverySlotIsFree() {
+        val resolver = hangingResolver()
+        val calls = List(KslDns.MAX_CONCURRENT) { ask(60.seconds) }
+        try {
+            withTimeout(10.seconds) { resolver.allIn.await() }
+        } finally {
+            resolver.release()
+        }
+        withTimeout(10.seconds) { calls.awaitAll() }.forEach { assertIs<KslDnsAnswer.Records>(it) }
+    }
+
     @Test fun negative_concurrencyCapped() =
-        runBlocking {
-            val release = CountDownLatch(1)
-            val entered = AtomicInteger()
-            val fourIn = CompletableDeferred<Unit>()
-            KslDns.queryForTest = { _, _, _, _ ->
-                if (entered.incrementAndGet() == KslDns.MAX_CONCURRENT) fourIn.complete(Unit)
-                release.await() // a resolver that hangs, blocking its thread
-                byteArrayOf()
+        steppedTest {
+            val resolver = hangingResolver()
+            try {
+                val calls = List(KslDns.MAX_CONCURRENT) { ask(30.seconds) }
+                withTimeout(10.seconds) { resolver.allIn.await() }
+                // a fifth waits for a permit, to its own timeout
+                val fifth = ask(5.seconds)
+                clock.awaitTimer(5.seconds)
+                assertEquals(KslDns.MAX_CONCURRENT, KslDns.inFlightForTest)
+                clock.advance(5.seconds)
+                assertNull(withTimeout(10.seconds) { fifth.await() })
+                // and one more is still waiting when the four end
+                val sixth = ask(20.seconds)
+                clock.awaitTimer(20.seconds)
+                assertEquals(KslDns.MAX_CONCURRENT, resolver.entered.get())
+                resolver.release()
+                withTimeout(10.seconds) { (calls + sixth).awaitAll() }.forEach { assertIs<KslDnsAnswer.Records>(it) }
+                assertEverySlotIsFree() // so whatever took one has ended
+                assertEquals(KslDns.MAX_CONCURRENT + 1, resolver.entered.get(), "the fifth never reached the resolver, the sixth did")
+            } finally {
+                resolver.release()
             }
-            // undispatched: each caller takes its permit (or waits for one) before the next starts
-            val calls =
-                List(KslDns.MAX_CONCURRENT + 1) {
-                    async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { KslDns.query("a.example", 65, 30.seconds) }
-                }
-            withTimeout(10.seconds) { fourIn.await() }
-            // the fifth waits for a permit: it cannot have entered while the four hold theirs
-            assertEquals(KslDns.MAX_CONCURRENT, entered.get())
-            assertEquals(KslDns.MAX_CONCURRENT, KslDns.inFlightForTest)
-            release.countDown()
-            withTimeout(10.seconds) { calls.awaitAll() }
-            assertEquals(KslDns.MAX_CONCURRENT + 1, entered.get())
         }
 
     /**
@@ -66,48 +105,45 @@ class KslDnsTest {
      * with it: once the held lookups end, every slot is free again.
      */
     @Test fun negative_aQueryWaitingForASlotEndsAtItsTimeout(): Unit =
-        runBlocking {
-            val release = CountDownLatch(1)
-            val entered = AtomicInteger()
-            val allIn = CompletableDeferred<Unit>()
-            KslDns.queryForTest = { _, _, _, _ ->
-                if (entered.incrementAndGet() == KslDns.MAX_CONCURRENT) allIn.complete(Unit)
-                release.await()
-                byteArrayOf()
-            }
-            val held =
-                List(KslDns.MAX_CONCURRENT) {
-                    async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { KslDns.query("a.example", 65, 60.seconds) }
-                }
+        steppedTest {
+            val resolver = hangingResolver()
             try {
-                withTimeout(10.seconds) { allIn.await() }
-                // twice, and one of them cancelled by its caller: neither leaves a permit taken
-                assertNull(withTimeout(10.seconds) { KslDns.query("b.example", 65, 300.milliseconds) })
-                assertNull(withTimeout(10.seconds) { KslDns.query("b.example", 65, 1.milliseconds) })
-                assertNull(kotlinx.coroutines.withTimeoutOrNull(100.milliseconds) { KslDns.query("b.example", 65, 60.seconds) })
-                assertEquals(KslDns.MAX_CONCURRENT, entered.get(), "none of them reached the resolver")
+                val held = List(KslDns.MAX_CONCURRENT) { ask(60.seconds) }
+                withTimeout(10.seconds) { resolver.allIn.await() }
+                // twice, and one more cancelled by its caller: none leaves a permit taken
+                for (timeout in listOf(300.milliseconds, 1.milliseconds)) {
+                    val late = ask(timeout)
+                    clock.awaitTimer(timeout)
+                    clock.advance(timeout)
+                    assertNull(withTimeout(10.seconds) { late.await() })
+                }
+                val cancelled = ask(50.seconds)
+                clock.awaitTimer(50.seconds)
+                withTimeout(10.seconds) { cancelled.cancelAndJoin() }
+                assertEquals(KslDns.MAX_CONCURRENT, resolver.entered.get(), "none of them reached the resolver")
+                resolver.release()
+                withTimeout(10.seconds) { held.awaitAll() }
+                assertEverySlotIsFree()
+                assertEquals(KslDns.MAX_CONCURRENT, resolver.entered.get(), "none of them reached the resolver later")
             } finally {
-                release.countDown()
+                resolver.release()
             }
-            withTimeout(10.seconds) { held.awaitAll() }
-            withTimeout(10.seconds) { while (KslDns.inFlightForTest != 0) kotlinx.coroutines.yield() }
-            KslDns.queryForTest = { _, _, _, _ -> byteArrayOf() }
-            assertIs<KslDnsAnswer.Records>(withTimeout(10.seconds) { KslDns.query("c.example", 65, 5.seconds) })
         }
 
     @Test fun negative_hangingLookupIsLeftBehindAtTheTimeout() =
-        runBlocking {
-            val release = CountDownLatch(1)
-            KslDns.queryForTest = { _, _, _, _ ->
-                release.await()
-                byteArrayOf()
-            }
+        steppedTest {
+            val resolver = hangingResolver()
             try {
                 // the caller stops waiting (Windows' DnsQuery_W takes no timeout); the lookup ends on its own later
-                assertNull(withTimeout(10.seconds) { KslDns.query("a.example", 65, 1.seconds) })
+                val call = ask(1.seconds)
+                clock.awaitTimer(1.seconds)
+                clock.advance(1.seconds)
+                assertNull(withTimeout(10.seconds) { call.await() })
+                assertEquals(1, KslDns.inFlightForTest, "the lookup is left behind and keeps its slot")
             } finally {
-                release.countDown()
+                resolver.release()
             }
+            assertEverySlotIsFree()
         }
 
     @Test fun negative_aLibraryWithoutTheCallAnswersNothing() =

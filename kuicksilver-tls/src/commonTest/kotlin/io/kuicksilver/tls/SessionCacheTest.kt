@@ -99,13 +99,14 @@ class SessionCacheTest {
 
     @Test fun expiredEntriesPurgedOnPut(): Unit =
         runBlocking {
+            val cache = SessionCache()
             val old = nowSeconds() - 8L * 24 * 3600
-            SessionCache.Default.put("a", SessionCache.Entry(0L, emptyList(), emptyList(), created = old))
-            SessionCache.Default.put("b", SessionCache.Entry(0L, emptyList(), emptyList(), created = old))
-            SessionCache.Default.put("c", SessionCache.Entry(0L, emptyList(), emptyList()))
-            assertEquals(1, SessionCache.Default.size(), "the two week-old sessions are gone once a fresh one is stored")
-            assertTrue(SessionCache.Default.peek("c"))
-            SessionCache.Default.clear()
+            cache.put("a", SessionCache.Entry(0L, emptyList(), emptyList(), created = old))
+            cache.put("b", SessionCache.Entry(0L, emptyList(), emptyList(), created = old))
+            cache.put("c", SessionCache.Entry(0L, emptyList(), emptyList()))
+            assertEquals(1, cache.size(), "the two week-old sessions are gone once a fresh one is stored")
+            assertTrue(cache.peek("c"))
+            cache.close()
         }
 
     /** The clocks of a ticket's age, moved by hand: [awake] lets time pass on both. */

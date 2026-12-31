@@ -34,24 +34,23 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The simulator against a peer on the host (`./gradlew :kuicksilver-ktor-client:iosHostInteropTest` starts it and passes its
  * control port as `SIMCTL_CHILD_KSL_PEER_PORT`): Ktor over HTTP/3 and HTTP/1.1, raw QUIC, and the reverse direction with the
- * server on iOS, each over IPv4 and IPv6 loopback. Without the variable (a plain `iosSimulatorArm64Test`) every test passes
- * without doing anything.
+ * server on iOS, each over IPv4 and IPv6 loopback. A plain `iosSimulatorArm64Test` has no peer: it leaves this class out and
+ * says so. Without the variable every test fails: a run without a peer is no run.
  */
 class HostInteropTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
-    /** Null without the variable; a value that is no port is an error of the harness, not a run without a peer. */
-    private val controlPort: Int? =
-        getenv(HostInterop.PORT_ENV)?.toKString()?.let { v ->
-            v.toIntOrNull() ?: error("${HostInterop.PORT_ENV}=$v")
-        }
+    private val controlPort: Int by lazy {
+        val v = getenv(HostInterop.PORT_ENV)?.toKString() ?: error("${HostInterop.PORT_ENV} is not set (run iosHostInteropTest)")
+        v.toIntOrNull() ?: error("${HostInterop.PORT_ENV}=$v")
+    }
 
     private val hosts = listOf("127.0.0.1", "::1")
 
-    /** Runs [block] against the host peer when there is one; otherwise says so and passes. */
+    /** Runs [block] against the host peer. */
     private fun withPeer(block: suspend (Map<String, Int>) -> Unit) =
         runBlocking {
-            val port = controlPort ?: return@runBlocking skipTest("${HostInterop.PORT_ENV} is not set (run iosHostInteropTest)")
+            val port = controlPort
             withTimeout(90.seconds) {
                 val ports =
                     control(port, "PORTS")
@@ -124,7 +123,7 @@ class HostInteropTest {
                 for (host in hosts) {
                     val server = HostInterop.echoServer(InetSocketAddress(host, 0), scope)
                     try {
-                        assertEquals("OK from the host JVM", control(controlPort!!, "DIAL $host ${server.localAddress.port}"), host)
+                        assertEquals("OK from the host JVM", control(controlPort, "DIAL $host ${server.localAddress.port}"), host)
                     } finally {
                         server.close()
                     }

@@ -928,6 +928,11 @@ jobs:
           . tools/ci/matrix.sh
           # shellcheck disable=SC2086   # the list splits into Gradle task paths on purpose
           $G $KSL_IOS_SIM_TESTS
+      - name: 'native: iosSimulatorArm64 host interop'
+        # HostInteropTest, which the step above leaves out: it needs a peer on the host, the JVM's, which the task starts
+        run: |
+          . tools/ci/matrix.sh
+          $G "$KSL_IOS_HOST_INTEROP"
       - name: 'sample: webtransport-chat (iosSimulatorArm64 compile)'
         # the chat client and server in common code, as an iOS app takes them (the apple job compiles them for macOS)
         run: (cd samples/webtransport-chat && KSL_GRADLEW=../../gradlew bash ../../tools/ci/gradlew-retry.sh --stacktrace compileKotlinIosSimulatorArm64)

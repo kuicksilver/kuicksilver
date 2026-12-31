@@ -131,10 +131,8 @@ kuicksilver-quic/src/jvmTest/kotlin/io/kuicksilver/quic/api/DatagramFairnessJvmT
 kuicksilver-quic/src/nativeTest/kotlin/io/kuicksilver/quic/KtorDatagramIoTest.kt	8
 kuicksilver-testkit/src/commonTest/kotlin/io/kuicksilver/testkit/SteppedTestTest.kt	12
 kuicksilver-testkit/src/commonTest/kotlin/io/kuicksilver/testkit/VirtualTestTest.kt	7
-kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/KslUdpSocketCloseTest.kt	2
-kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TicketKeysTest.kt	1
 kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/Tls12ResumptionWindowTest.kt	1
-kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TlsConnectionTest.kt	12
+kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/TlsConnectionTest.kt	2
 kuicksilver-tls/src/jvmTest/kotlin/io/kuicksilver/tls/SecretsJvmTest.kt	2
 samples/compose-demo/androidApp/src/androidTest/kotlin/io/kuicksilver/sample/compose/android/MigrationDemoAndroidTest.kt	2
 samples/realtime-telemetry/src/commonTest/kotlin/io/kuicksilver/sample/telemetry/TelemetryMemoryTest.kt	1

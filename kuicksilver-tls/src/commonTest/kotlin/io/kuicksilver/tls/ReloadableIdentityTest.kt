@@ -9,15 +9,13 @@ import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.native.Ksl
 import io.kuicksilver.native.KslConst
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -27,6 +25,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -378,32 +377,28 @@ class ReloadableIdentityTest {
      * native key and context is gone again (`ksl.pkey`, `ksl.ctx`), so a long-running server leaks nothing per rotation.
      */
     @Test fun reloadManyTimesFreesEveryNativeKey(): Unit =
-        runBlocking {
-            withContext(Dispatchers.Default) {
-                val before = Ksl.liveObjects()
-                val r = TlsIdentity.reloadable(identityA())
-                val conns = ArrayList<Pair<TlsConnection, TlsConnection>>()
-                repeat(300) { i ->
-                    r.reload(if (i % 2 == 0) identityB() else identityA())
-                    if (i % 30 == 0) conns += open(r) // a connection holds the key of its identity past that identity's close
+        virtualTest {
+            val before = Ksl.liveObjects()
+            val r = TlsIdentity.reloadable(identityA())
+            val conns = ArrayList<Pair<TlsConnection, TlsConnection>>()
+            repeat(300) { i ->
+                r.reload(if (i % 2 == 0) identityB() else identityA())
+                if (i % 30 == 0) { // a connection holds the key of its identity past that identity's close
+                    val (cd, sd) = connectInVirtualTime(TcpFixtures.client(), server(r), caches.new())
+                    conns += cd.await() to sd.await()
                 }
-                val during = Ksl.liveObjects()
-                assertEquals(1L, during[KslConst.LIVE_PKEY] - before[KslConst.LIVE_PKEY], "only the current key is a live handle")
-                conns.forEach { (c, s) -> exchange(c, s) }
-                conns.forEach { (c, s) -> closeAll(c, s) }
-                r.close()
-                // a closed connection frees its context once its pumps stopped, on another coroutine: wait for that, with a deadline
-                val settled =
-                    withTimeoutOrNull(20.seconds) {
-                        while (Ksl.liveObjects()[KslConst.LIVE_CTX] > before[KslConst.LIVE_CTX]) yield()
-                        true
-                    }
-                val after = Ksl.liveObjects()
-                assertEquals(before[KslConst.LIVE_PKEY], after[KslConst.LIVE_PKEY], "native keys left after 300 reloads")
-                assertTrue(
-                    settled == true,
-                    "native contexts left after 300 reloads: ${before[KslConst.LIVE_CTX]} before, ${after[KslConst.LIVE_CTX]} after",
-                )
             }
+            val during = Ksl.liveObjects()
+            assertEquals(1L, during[KslConst.LIVE_PKEY] - before[KslConst.LIVE_PKEY], "only the current key is a live handle")
+            conns.forEach { (c, s) -> exchange(c, s) }
+            conns.forEach { (c, s) -> closeAll(c, s) }
+            r.close()
+            pass(Duration.ZERO) // a closed connection frees its context once its pumps stopped, on another coroutine: it has run now
+            val after = Ksl.liveObjects()
+            assertEquals(before[KslConst.LIVE_PKEY], after[KslConst.LIVE_PKEY], "native keys left after 300 reloads")
+            assertTrue(
+                after[KslConst.LIVE_CTX] <= before[KslConst.LIVE_CTX],
+                "native contexts left after 300 reloads: ${before[KslConst.LIVE_CTX]} before, ${after[KslConst.LIVE_CTX]} after",
+            )
         }
 }

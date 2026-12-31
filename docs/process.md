@@ -192,8 +192,8 @@ cherry-picked from `main` to `release/<X.Y>.x` ([release.md](release.md#releasin
 
 The gate is [`tools/ci/local-matrix.sh`](../tools/ci/local-matrix.sh), run on the maintainer's Mac with Docker (Linux
 and mingw), a running Android emulator, an API 24 emulator of its own and a Windows 11 VM. `tools/ci/local-matrix.sh --dry-run` lists its steps. By
-default it has **68 steps**; a release needs `--with-interop --with-windows`, which makes **73** (and `--with-browser`
-adds a Chrome WebTransport run, 74). Before step 1 it builds any missing OpenSSL, resolves every dependency and runs the
+default it has **69 steps**; a release needs `--with-interop --with-windows`, which makes **74** (and `--with-browser`
+adds a Chrome WebTransport run, 75). Before step 1 it builds any missing OpenSSL, resolves every dependency and runs the
 race tests the branch added or changed 10 times under load ([Race tests repeated under load](#repository-checks)), and it
 refuses to start if any of them fails. What the steps cover:
 
@@ -205,7 +205,7 @@ refuses to start if any of them fails. What the steps cover:
 | JVM on Linux | every module's JVM suite against the manylinux `libksl.so`, x64 and arm64, in Docker; the system-OpenSSL build mode |
 | JVM on Windows | every module's JVM suite in the Windows 11 VM against the mingw-w64 dll (`--with-windows`) |
 | Android | the AAR, its size gate, 16 KiB page alignment, R8 keep rules, the ALTSVC frame learner's R8 inlining, the loops ART 7 can deoptimize ([art7-deopt-loops.md](spec/art7-deopt-loops.md)), the Kotlin module index and JVM 17 bytecode of every published AAR (`tools/check/aar-kotlin-module.sh`) and the Compose demo's Android app built from those AARs alone (`tools/check/consumer-smoke.sh --android`), the exports and OpenSSL of `libksl.so`, the device tests on the emulator (`androidConnectedCheck`), the connection migration tests against a server on the host (`androidMigrationDeviceTest`, and the Compose demo's `migrationDemoDeviceTest`), and the device tests again on an API 24 emulator, the minimum SDK (the hosted CI's `android (24)` job) |
-| Native macOS and iOS | `macosArm64` tests, `iosSimulatorArm64` tests on the simulator, `iosArm64` compiled, OpenSSL symbol prefix |
+| Native macOS and iOS | `macosArm64` tests, `iosSimulatorArm64` tests on the simulator (`HostInteropTest` in a run of its own, against a JVM peer on the host), `iosArm64` compiled, OpenSSL symbol prefix |
 | Native Linux | the `linuxX64` and `linuxArm64` test executables of every module, run in Docker; glibc floors; symbol prefix; the deployment guide's commands in a container (`tools/check/deployment-guide.sh`: `curl --http3-only` and `tcpdump` against the engine's Linux executable); the conformance suites h2spec (HTTP/2, `tools/interop/h2spec.sh`), h3spec (HTTP/3 and QUIC, `tools/interop/h3spec.sh`) and the Autobahn\|Testsuite (WebSocket server and client, `tools/interop/autobahn.sh`) against the Linux executables, h2spec and h3spec against the JVM server too |
 | Native Windows | the `mingwX64` test executables are linked here, not run: they run in the hosted CI's `windows` job (stage 6) |
 | C | the `ksl` C tests under ASan and UBSan on macOS, again against an OpenSSL with brotli's decoder only, as Android and iOS ship it (`tools/c-test.sh --decoder-only`); for mingw-x64 cross-built with `-Werror`, not run; on Linux x64 and arm64 in Docker without sanitizers, with the ICMP error-queue tests required to have run |
