@@ -86,6 +86,8 @@ io.kuicksilver.http3.runtime.CapsuleStreamImpl.writeLoop | kotlinx.coroutines.ch
 io.kuicksilver.http3.runtime.CapsuleStreamImpl.writeLoop | kotlinx.coroutines.channels.ChannelIterator.hasNext | 1
 io.kuicksilver.http3.runtime.CapsuleStreamImpl.writeLoop | kotlinx.coroutines.channels.ChannelIterator.next | 1
 io.kuicksilver.http3.runtime.CapsuleStreamImpl.writeLoop | kotlinx.io.Sink.write | 2
+io.kuicksilver.http3.runtime.DatagramInbox$asFlow$1.collect | kotlin.coroutines.CoroutineContext.get | 1
+io.kuicksilver.http3.runtime.DatagramInbox$asFlow$1.collect | kotlinx.coroutines.flow.FlowCollector.emit | 1
 io.kuicksilver.http3.runtime.EndWatch.await | java.lang.Number.intValue | 1
 io.kuicksilver.http3.runtime.EndWatch.await | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 1
 io.kuicksilver.http3.runtime.EndWatch.await | kotlin.jvm.functions.Function1.invoke | 1
@@ -178,7 +180,6 @@ io.kuicksilver.http3.webtransport.WtSendTurns.run | kotlin.jvm.functions.Functio
 io.kuicksilver.http3.webtransport.WtSessionFlow.getSendersForTest | java.util.Collection.add | 1
 io.kuicksilver.http3.webtransport.WtSessionFlow.getSendersForTest | java.util.Iterator.hasNext | 1
 io.kuicksilver.http3.webtransport.WtSessionFlow.getSendersForTest | java.util.Iterator.next | 1
-io.kuicksilver.http3.webtransport.WtSessionImpl$start$3.invokeSuspend | io.kuicksilver.http3.CapsuleStream.send | 1
 io.kuicksilver.http3.webtransport.WtSessionImpl$start$3.invokeSuspend | kotlin.jvm.functions.Function2.invoke | 1
 io.kuicksilver.http3.webtransport.WtStreamImpl.<init> | java.util.Iterator.hasNext | 1
 io.kuicksilver.http3.webtransport.WtStreamImpl.<init> | java.util.Iterator.next | 1
