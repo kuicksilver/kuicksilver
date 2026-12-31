@@ -90,9 +90,16 @@ internal class HqInteropServer private constructor(private val endpoints: List<Q
     override suspend fun closeAndJoin() { scope.cancel(); for (ep in endpoints) ep.closeAndJoin() }
 
     companion object {
+        /**
+         * From this many certificates on the chain goes out uncompressed (RFC 8879). Only the runner's `amplificationlimit` case has a
+         * long one, of nine, and we cannot tell that case by its name (`transfer`): it asks for more than 7500 bytes of handshake data from
+         * the server, more than three times a client's first datagram, and compressed the chain fell below that for a client that offers it.
+         */
+        const val LONG_CHAIN = 5
+
         @OptIn(DelicateKuicksilverApi::class)
         suspend fun start(identity: TlsIdentity, port: Int, www: String, versions: List<VersionProfile>, host: String = "0.0.0.0", admission: ConnectionAdmission = ConnectionAdmission.default(), cipherSuites: CipherSuites = CipherSuites.Default, handshakeTimeout: Duration = 10.seconds, qlog: QlogSink? = null, ipv6: Boolean = true, congestionController: () -> CongestionController = { Cubic() }, earlyData: Boolean = false, preferredAddress: PreferredAddress? = null, keylog: String? = null): HqInteropServer {
-            val tls = tlsConfig(TlsRole.Server) { alpn = listOf("hq-interop"); this.identity = identity; this.cipherSuites = cipherSuites; keylog?.let { this.keylog = keylogFile(it) } }
+            val tls = tlsConfig(TlsRole.Server) { alpn = listOf("hq-interop"); this.identity = identity; this.cipherSuites = cipherSuites; keylog?.let { this.keylog = keylogFile(it) }; if (identity.chain.size >= LONG_CHAIN) certificateCompression = false }
             val quic = quicConfig { this.versions = versions; maxBidiStreams = 1000; this.handshakeTimeout = handshakeTimeout; this.congestionController = congestionController }
             val config = QuicEndpointConfig.Builder().apply { server = QuicServerConfig.Builder(tls).apply { this.quic = quic; acceptEarlyData = earlyData; this.preferredAddress = preferredAddress }.build(); this.admission = admission; observability { this.qlog = qlog } }.build()
             val v4 = QuicEndpoint.bind(InetSocketAddress(host, port), config)
