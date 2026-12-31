@@ -526,6 +526,10 @@ internal class H2Pool(
     @kotlin.concurrent.Volatile
     internal var continueWaitForTest: (suspend (io.kuicksilver.http2.runtime.H2ClientStream) -> Unit)? = null
 
+    /** Test hook: runs on a request's open stream before its body may start, so a test has the answer arrive in that gap. */
+    @kotlin.concurrent.Volatile
+    internal var beforeBodyForTest: (suspend (io.kuicksilver.http2.runtime.H2ClientStream) -> Unit)? = null
+
     /** Test hook: stretches [SERVER_END_WAIT], so that a server's late END_STREAM does not race the clock. */
     @kotlin.concurrent.Volatile
     internal var serverEndWaitForTest: kotlin.time.Duration = SERVER_END_WAIT

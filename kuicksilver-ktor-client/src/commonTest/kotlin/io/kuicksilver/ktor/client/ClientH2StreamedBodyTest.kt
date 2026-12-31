@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client
 
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.content.OutgoingContent
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readByteArray
+import io.ktor.utils.io.toByteArray
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writer
 import io.kuicksilver.http2.Http2ErrorCode
@@ -21,11 +24,15 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -33,7 +40,11 @@ import kotlin.time.Duration.Companion.seconds
  * can: the channel ends with it, so its producer, which may wait for room in it, ends too and a scope around both
  * completes, as over HTTP/1.1 and HTTP/3. The body exists once: no attempt after this one could send it.
  */
-@OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, io.kuicksilver.annotations.InternalKuicksilverApi::class)
+@OptIn(
+    io.kuicksilver.annotations.ExperimentalKuicksilverApi::class,
+    io.kuicksilver.annotations.InternalKuicksilverApi::class,
+    ExperimentalAtomicApi::class,
+)
 class ClientH2StreamedBodyTest {
     @BeforeTest fun load() = KslLoader.ensureLoaded()
 
@@ -93,6 +104,67 @@ class ClientH2StreamedBodyTest {
                 }, read = { assertEquals("too large", it.bodyAsText()) })
             assertEquals(413, r.getOrThrow())
         }
+
+    /**
+     * A server that answers at the request's head and then reads the content (a proxy, a two-way exchange): its response
+     * head is there before the client started the body. RFC 9113 section 8.1 lets the answer come first, and the request is
+     * whole only with its content and END_STREAM, so the body is sent as if the answer had come a moment later.
+     */
+    private fun answeredBeforeTheBody(
+        status: Int,
+        content: Any = ByteReadChannel("the content".encodeToByteArray()),
+        expect: Boolean = false,
+        read: suspend (H2ServerStream) -> String,
+    ): String {
+        var text = ""
+        clientTest {
+            val answered = CompletableDeferred<Boolean>()
+            tlsH2WithSilentUdp(onRequest = { _, r ->
+                r.respond(status, listOf("content-type" to "text/plain"))
+                r.sendBody(ByteReadChannel(read(r).encodeToByteArray()))
+            }) { port, _ ->
+                testClient().use { c ->
+                    (c.engine as KuicksilverEngine).h1.h2.beforeBodyForTest = { s ->
+                        s.awaitAnswer(20_000)
+                        answered.complete(s.hasResponse)
+                    }
+                    text =
+                        assertNotNull(
+                            withTimeoutOrNull(20.seconds) {
+                                c
+                                    .post("https://127.0.0.1:$port/") {
+                                        if (expect) header("Expect", "100-continue")
+                                        setBody(content)
+                                    }.bodyAsText()
+                            },
+                            "the server waits for a body that never came",
+                        )
+                    assertTrue(answered.await(), "the response head came before the body could start")
+                }
+            }
+        }
+        return text
+    }
+
+    @Test fun anAnswerBeforeTheBodyStartsLeavesTheBodyToBeSent() {
+        for (status in listOf(200, 421)) { // 421 on a connection of the request's own origin is an answer as any other
+            assertEquals("the content", answeredBeforeTheBody(status) { it.body.toByteArray().decodeToString() }, "$status")
+        }
+    }
+
+    /** RFC 9110 section 10.1.1: a final answer to `Expect: 100-continue`, no 100 before it: the content is not wanted. */
+    @Test fun negative_aFinalAnswerToAnExpectationLeavesTheBodyAlone() {
+        val asked = AtomicBoolean(false)
+        val content =
+            object : OutgoingContent.ReadChannelContent() {
+                override fun readFrom(): ByteReadChannel {
+                    asked.store(true)
+                    return ByteReadChannel("the content".encodeToByteArray())
+                }
+            }
+        assertEquals("too large", answeredBeforeTheBody(413, content, expect = true) { "too large" })
+        assertFalse(asked.load(), "the body was started for an answer that refused it")
+    }
 
     /** The stream reset, as processed and as not processed: the body was consumed, so the call fails either way. */
     @Test fun negative_aResetEndsAStreamedBody() =
