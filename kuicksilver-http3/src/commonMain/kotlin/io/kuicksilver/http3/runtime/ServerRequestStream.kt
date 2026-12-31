@@ -1512,6 +1512,14 @@ internal class ResponseWriterImpl(
                         ended = true
                         session.afterResponseFinForTest?.invoke(st)
                         request?.responseComplete()
+                    } catch (e: CancellationException) {
+                        // the connection ended as the close returned, often by the client that has it all: the FIN is out, and
+                        // the response as complete as without it ([finishStream] has the same)
+                        if (st.finWritten) {
+                            ended = true
+                            request?.responseComplete()
+                        }
+                        throw e
                     } finally {
                         request?.finalFlushSettled()
                     }

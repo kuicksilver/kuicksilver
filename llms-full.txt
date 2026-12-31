@@ -2271,14 +2271,15 @@ connection (TLS included), else GOAWAY and close; each field block must arrive w
 ENHANCE_YOUR_CALM); a request body that sends no byte for `tcp { idleTimeout }` fails the handler's read and is
 answered 408 when nothing else answered; a connection without requests for that long gets GOAWAY and closes; a
 response that gets no window from the client for the longer of that and 5 minutes resets its stream. Request content is
-credited to the client only as the handler reads it. A client's RST_STREAM cancels the handler of that request; a
+credited to the client only as the handler reads it. A client's RST_STREAM cancels the handler of that request,
+unless its whole response went to the transport ([a client that goes away](#a-client-that-goes-away)); a
 request still arriving when its handler is done with a complete response is stopped with RST_STREAM NO_ERROR (RFC 9113
 section 8.1). `eventListener` reports these connections and calls with `HTTP_2_0`.
 
 Flood defences (threat model, section 3.23): each connection is held to the core's limits (`http2 { settings {
 floodLimits { } } }`: the reset budget `resets` against Rapid Reset, the glitch budget `glitches` against MadeYouReset and PING, SETTINGS or PRIORITY floods, 8 CONTINUATION
 frames per field block, 10 000 queued control frames), and a broken limit ends it with GOAWAY ENHANCE_YOUR_CALM. A
-stream the client reset cancels its handler and counts toward SETTINGS_MAX_CONCURRENT_STREAMS until the handler
+stream the client reset cancels its handler (until its whole response went out) and counts toward SETTINGS_MAX_CONCURRENT_STREAMS until the handler
 returns, so no more handlers run at once than that limit. A connection that is over gets what it still has to write
 sent for as long as the client takes it; after the send-stall deadline without progress its socket is aborted (3
 seconds when it ended in an error, such as a broken flood limit: only its GOAWAY is left to deliver). These

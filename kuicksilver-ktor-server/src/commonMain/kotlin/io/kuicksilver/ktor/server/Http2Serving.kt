@@ -147,6 +147,7 @@ internal suspend fun KuicksilverApplicationEngine.serveH2(
                             null
                         }
                     },
+                    sendBound = sendTimeout,
                 )
             conn = c
             // the socket's close ends the output it carries only once the frame writer has ended: the writer closes the

@@ -281,9 +281,11 @@ internal open class H2Response(
     }
 
     /**
-     * The application's [content]. An I/O failure its writer ends with once the engine or the client has cut the response came
-     * of that (its write met a channel closed under it): it becomes the reason of the cut. That is decided here, before Ktor
-     * ends the channel with the failure: the stream then fails with it, and could not be told from one that failed before.
+     * The application's [content]. An I/O failure its writer ends with that came of the cut response (its write met the channel
+     * the engine closed with the stream's failure, which is then among its causes) becomes the reason of the cut; one of the
+     * writer's own stays itself, as over HTTP/3, but for a wrong length, which is the application's fault either way. That is
+     * decided here, before Ktor ends the channel with the failure: the stream then fails with it, and could not be told from one
+     * that failed before.
      */
     private inner class Written(
         private val content: OutgoingContent.WriteChannelContent,
@@ -292,7 +294,7 @@ internal open class H2Response(
             try {
                 content.writeTo(channel)
             } catch (e: IOException) {
-                throw wrongLength ?: cutBy() ?: e
+                throw wrongLength ?: cutBy()?.takeIf { it.isAmongCausesOf(e) } ?: e
             } catch (e: CancellationException) {
                 // the call goes on until the stream fails for this: its cancellation then came of the writer's, not before it
                 writerCancelled = call.coroutineContext.isActive
@@ -344,7 +346,7 @@ internal open class H2Response(
             val end = runCatching { currentCoroutineContext().ensureActive() }.exceptionOrNull() ?: throw e
             val streamFailure = h2.failure
             val own = e === streamFailure || e === wrongLength
-            throw if (own && generateSequence(end) { it.cause }.take(CAUSES).any { it === streamFailure }) e else end
+            throw if (own && streamFailure?.isAmongCausesOf(end) == true) e else end
         }
     }
 
@@ -398,7 +400,9 @@ internal open class H2Response(
     }
 }
 
-/** How far down a cancellation's causes the stream's failure is looked for. */
+private fun Throwable.isAmongCausesOf(e: Throwable): Boolean = generateSequence(e) { it.cause }.take(CAUSES).any { it === this }
+
+/** How far down an exception's causes the stream's failure is looked for. */
 private const val CAUSES = 8
 
 /** The largest piece of content handed to the stream at a time (one DATA frame of the default size). */

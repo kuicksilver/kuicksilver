@@ -4,11 +4,13 @@
 
 package io.kuicksilver.ktor.server
 
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.readByte
 import io.kuicksilver.native.KslLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -297,26 +299,21 @@ class ServerH2StreamTest {
     private fun endedCauses() = EndedCauses()
 
     /**
-     * A call that answered completely and returned is not failed by the client's later RST_STREAM: the reset cancels the
-     * handler while it waits for the rest of the request, the handler takes the cancellation and returns, and the call
-     * ends without a cause and without a log line (only what the application threw under the cancellation is the call's
-     * failure).
+     * A call that answered completely and returned is not failed by the client's later RST_STREAM: the handler, which
+     * waits for the rest of the request, gets the reset from its read, not as a cancellation (RFC 9113 section 8.1: the client
+     * abandons nothing), and returns; the call ends without a cause and without a log line.
      */
     @Test fun negative_resetAfterACompleteAnswerDoesNotFailTheCall() =
         serverTest {
             val log = CapturedLog()
             val ended = endedCauses()
-            val handlerCancelled = CompletableDeferred<Unit>()
+            val waitEnded = CompletableDeferred<Throwable?>()
             val (server, port) =
                 h2TlsServer(configure = { observability { eventListener = ended.listener } }, log = log) {
                     routing {
                         get("/") {
                             call.respondText("ok")
-                            try {
-                                awaitCancellation()
-                            } catch (_: kotlinx.coroutines.CancellationException) {
-                                handlerCancelled.complete(Unit) // and returns normally
-                            }
+                            waitEnded.complete(runCatching { call.receiveChannel().readByte() }.exceptionOrNull()) // and returns
                         }
                     }
                 }
@@ -327,7 +324,8 @@ class ServerH2StreamTest {
                     val frames = raw.untilEnd(1)
                     assertEquals(RawFrame.DATA, frames.last().type, "the answer is complete: $frames")
                     raw.rstStream(1, 0x8) // CANCEL
-                    withTimeout(10.seconds) { handlerCancelled.await() }
+                    val end = withTimeout(10.seconds) { waitEnded.await() }
+                    assertTrue(end is kotlinx.io.IOException, "the read ended with $end")
                     withTimeout(10.seconds) { ended.causes.first { it.size == 1 } }
                 }
                 assertEquals(listOf<Throwable?>(null), ended.causes.value, "the answered call did not fail")

@@ -323,6 +323,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   client's code as its cause, which it had not; it says so when the server closed the connection itself. A read of the body may
   still end with the `Http3Exception`, the call being cancelled by then. A failure of the response's own (its source, its
   length) is reported as before.
+- Server, HTTP/2: a client that has the whole response no longer cancels a handler that goes on after its `respond` when it resets
+  a request it had not finished (the client of this library resets such an upload) or closes the connection, as over HTTP/3 and
+  HTTP/1.1. A read of the rest of the request's body still fails. The response is whole once the transport has taken its end; a
+  client that leaves while the server is still handing it over cancels the handler if that fails or stalls for the send-stall
+  deadline. `H2ServerStream.invokeOnFailure` and `failed` leave such a failure out; `failure` has it.
+- Ktor server, HTTP/2: an `IOException` of the application's own in `respondBytesWriter`, thrown after the client's reset has cancelled
+  the call, stays the call's failure, as over HTTP/3. It was replaced by the reset, as one still is that has the failed write or the
+  cancellation among its causes; over HTTP/1.1 an `IOException` that wraps the cancellation stays the call's failure.
+- Server, HTTP/3: a client that closed the connection the moment it had the whole of a response whose content the application
+  streamed (`respondBytesWriter`, a channel) could cancel the call as abandoned. The response counts as complete, as one sent
+  from bytes did.
 - Android 7.0 and 7.1, a debug build: a GC abort ("Tried to mark 0xebadde09") under the read loop of an HTTP/2 connection. It
   is a fault of that Android version's runtime, seen once in the device tests; its likely cause, calls in that loop, is
   out of it. By the audit in `docs/spec/art7-deopt-loops.md` a release build has no such place there.

@@ -790,7 +790,8 @@ with the engine-level flood defences and h2spec 2.6.0 passing all 146 cases).
   reaches a handler (any other protocol and a classic CONNECT get 501, a version other than 13 gets 400 before the
   application sees it). One stream's failure never reaches the
   connection (the handlers run under a supervisor and everything a call throws is caught and logged), and no RST_STREAM
-  answers the client's. A client's RST_STREAM, NO_ERROR included, cancels its handler,
+  answers the client's. A client's RST_STREAM, NO_ERROR included, cancels its handler until the
+  transport has taken the whole response (RFC 9113 §8.1; while it takes the end, for at most the send-stall deadline),
   and a stream it reset counts toward SETTINGS_MAX_CONCURRENT_STREAMS until that handler returns (the core); a released
   stream whose request is still arriving is stopped with RST_STREAM NO_ERROR, so content nobody reads is not taken in
   for long. Engine-level flood defences, end to end over TLS: Rapid Reset (CVE-2023-44487) and MadeYouReset

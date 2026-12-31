@@ -17,6 +17,8 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * The server side of one HTTP/2 connection over a byte stream the engine set up (TCP and TLS with ALPN `h2`; RFC 9113
@@ -115,6 +117,9 @@ public class H2ServerConnection private constructor(
      */
     public val endedByFloodDefence: Boolean get() = rt.endedByFlood
 
+    /** The bound given to [start]. */
+    public val sendBound: Duration get() = rt.sendBound
+
     internal fun released() {
         open.update { it - 1 }
     }
@@ -129,7 +134,8 @@ public class H2ServerConnection private constructor(
          * the request's [H2ServerStream.protocol]). [connectionErrorOf] maps a failure of [input] to the code of a connection
          * error (RFC 9113 section 5.4.1) when the transport reports something the protocol makes one, a TLS 1.2 renegotiation
          * (section 9.2.1: PROTOCOL_ERROR): GOAWAY with that code goes out on [output]; null (the default) takes the failure for
-         * a lost connection.
+         * a lost connection. [sendBound]: how long the handler of a stream that failed while the transport was still to take the
+         * end of its response may go untold ([H2ServerStream.invokeOnFailure]).
          */
         public fun start(
             input: ByteReadChannel,
@@ -141,6 +147,7 @@ public class H2ServerConnection private constructor(
             ownResponseFields: () -> List<Pair<String, String>> = { emptyList() },
             enableConnectProtocol: Boolean = false,
             connectionErrorOf: (Throwable) -> Http2ErrorCode? = { null },
+            sendBound: Duration = 5.minutes,
         ): H2ServerConnection {
             // bounded by our SETTINGS_MAX_CONCURRENT_STREAMS in the core. A request taken by a receiver cancelled while being
             // resumed (kotlinx.coroutines' prompt cancellation: a timeout, a select) goes back to the queue for the next one,
@@ -195,6 +202,7 @@ public class H2ServerConnection private constructor(
                     ownResponseFields = ownResponseFields,
                     enableConnectProtocol = enableConnectProtocol,
                     connectionErrorOf = connectionErrorOf,
+                    sendBound = sendBound,
                 )
             c.rt = rt
             rt.start()
@@ -256,7 +264,10 @@ public class H2ServerStream internal constructor(
             s.failureAwaitedForTest = value
         }
 
-    /** The stream failed ([invokeOnFailure] has run or runs now): nothing more can be sent on it. */
+    /**
+     * The stream failed before its whole response went to the transport ([invokeOnFailure] has run or runs now): nothing more
+     * can be sent on it. A failure after that shows in [failure].
+     */
     public val failed: Boolean get() = s.failed.isCompleted
 
     /**
@@ -269,7 +280,11 @@ public class H2ServerStream internal constructor(
     /**
      * Runs [handler] with the stream's failure once the stream fails: the client reset it (RST_STREAM), the request was
      * malformed after its head (content that does not match content-length), or the connection ended. At once when it
-     * failed already. Not run for a stream that completed both ways.
+     * failed already. Not run for a stream that completed both ways, the client's END_STREAM read and ours queued, also when a
+     * reset or the connection's end then drops ours ([failure] stays null), nor for one that fails after its whole response: the client
+     * abandons nothing then (RFC 9113 section 8.1), and only [body] fails. Whole is a response whose END_STREAM the transport has
+     * taken (a flush after it returned). A stream that fails while that flush is under way fails [body] at once, and [handler]
+     * runs if the flush does not succeed, or has not returned within the `sendBound` of [H2ServerConnection.start].
      *
      * [body], [sendBody], [respond], [trailers] and [awaitClientEnd] tell the failure only once the handlers returned: a
      * caller whose coroutine a handler cancelled gets its CancellationException there, not the failure. What the caller made
