@@ -82,6 +82,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -488,6 +489,9 @@ class ClientSseTest {
          */
         @Volatile var unreadFin = false
 
+        /** The hold ended by its bound, not by [released]: the FIN was acknowledged before what the test waited for. */
+        @Volatile var ranOut = false
+
         override fun open(
             odcidHex: String,
             role: TlsRole,
@@ -498,7 +502,7 @@ class ClientSseTest {
                     val fins = FIN.findAll(record).toList()
                     if (fins.size != FIN_TRUE.findAll(record).count()) unreadFin = true
                     if (fins.any { it.groupValues[1].toLong() == stream }) {
-                        runBlocking { withTimeoutOrNull(5.seconds) { released() } }
+                        runBlocking { withTimeoutOrNull(5.seconds) { released() } ?: run { ranOut = true } }
                     }
                 }
 
@@ -599,6 +603,15 @@ class ClientSseTest {
                 if (bytes.decodeToString().endsWith(end)) break
                 have = bytes.size
             }
+        }
+
+    /** Waits until the response's HEADERS frame arrived whole, as [awaitArrived] looks: its type and its length leave in a packet ahead of it. */
+    private suspend fun ByteReadChannel.awaitHead() =
+        withTimeout(10.seconds) {
+            awaitContent(2)
+            val length = readBuffer.peek().readByteArray(2)[1].toInt()
+            check(length in 0..63) { "a length of more than one byte (RFC 9000 section 16)" }
+            awaitContent(2 + length)
         }
 
     /**
@@ -757,17 +770,21 @@ class ClientSseTest {
             try {
                 assertEquals("ok", c.get("https://127.0.0.1:$port/warm").bodyAsText())
                 val conn = (c.engine as KuicksilverEngine).h3.connectionsForTest().single()
-                // the response is here before the FIN leaves: the server sends nothing while it holds the FIN
+                // the response is here before the FIN leaves: the server sends nothing while it holds the FIN. All that the call
+                // needs of it, not its first bytes: the call would wait for the rest until the hold ran out, and end after the
+                // FIN was acknowledged, with nothing left to reset
                 conn.afterRequestHeadersForTest { st ->
                     when (path) {
                         "/exact" -> st.input.awaitArrived("no")
                         "/large" -> withTimeout(10.seconds) { st.awaitReceivedAllForTest() }
-                        else -> withTimeout(10.seconds) { st.input.awaitContent(1) }
+                        "/nothing" -> st.input.awaitHead()
+                        else -> st.input.awaitArrived("data: e0\n\n")
                     }
                 }
                 call(c.prepareGet("https://127.0.0.1:$port$path"))
                 over.complete(Unit)
-                withTimeout(10.seconds) { sent.frames.first { it.containsAll(frames) } }
+                val all = withTimeoutOrNull(10.seconds) { sent.frames.first { it.containsAll(frames) } }
+                assertNotNull(all, "${sent.frames.value} of $frames, the hold ran out: ${held.ranOut}, recovery: ${sent.recovery}")
                 assertFalse(held.unreadFin, "the server's qlog has a FIN that the test no longer reads")
             } finally {
                 over.complete(Unit)
