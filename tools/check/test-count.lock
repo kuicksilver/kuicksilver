@@ -966,6 +966,7 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.ne
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.negative_aPumpGoesOnBehindAReaderThatHadAllOfTheContent
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.negative_aWaitingReaderIsWokenByTheEndAndByACause
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.negative_noByteIsLostOrDoubledBetweenTheTwoSides
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.negative_roomMadeBeforeThePumpFirstWaitsWakesIt
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyChannelTest.negative_theReadersReasonIsNotThePumpsOwnFailure
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.aWholeResponseCannotBeGivenUp
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.BodyGapTest.bodyOfExactlyTheDeclaredLengthIsSent
@@ -4960,6 +4961,7 @@ kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.GuideSamplesTes
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.InetBindTest.aProviderWithoutFamiliesIsNotUsedForThem
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.InetBindTest.negative_withoutAnInetChannelAnIpv6ClientIsClosedAtAccept
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.InetBindTest.thisJvmOpensServerChannelsByFamily
+kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.aClassIsSearchedForOnce
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.anotherArtifactsJarIsUnknown
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.noManifestIsUnknown
 kuicksilver-ktor-network/src/jvmTest	io.kuicksilver.ktor.network.KtorVersionPolicyJvmTest.otherVersionFailsFastUnlessTurnedOff

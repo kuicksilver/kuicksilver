@@ -91,6 +91,8 @@ internal fun HeadersBuilder.oneContentLength(): Long? {
 /** The length all of [lines] say, null when there is none or they do not say one. */
 private fun oneLength(lines: List<String>): Long? {
     // Ktor allows OWS around a value; it is SP and HTAB (RFC 9110 section 5.6.3)
-    val value = lines.map { it.trim(' ', '\t') }.distinct().singleOrNull() ?: return null
+    val value = lines.firstOrNull()?.trim(' ', '\t') ?: return null
+    // most responses have one line: no list or set is made to compare it with others
+    for (i in 1 until lines.size) if (lines[i].trim(' ', '\t') != value) return null
     return if (value.all { it in '0'..'9' }) value.toLongOrNull() else null
 }

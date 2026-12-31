@@ -7,6 +7,7 @@ package io.kuicksilver.ktor.network
 import io.ktor.utils.io.ByteReadChannel
 import java.net.URLClassLoader
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.jar.Attributes
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -58,6 +59,25 @@ class KtorVersionPolicyJvmTest {
             assertNull(ktorArtifactVersion("ktor-network", anchor))
             assertEquals("4.0.1", ktorArtifactVersion("ktor-io", anchor))
         }
+
+    /** Every client an application makes asks: the class loader's search is made once per class and artifact. */
+    @Test fun aClassIsSearchedForOnce() {
+        val name = Anchor::class.java.name
+        val searches = AtomicInteger()
+        val classes = Anchor::class.java.protectionDomain.codeSource.location
+        // no parent: the class is this loader's own
+        val loader =
+            object : URLClassLoader(arrayOf(classes), null) {
+                override fun getResource(name: String) = super.getResource(name).also { searches.incrementAndGet() }
+            }
+        loader.use {
+            val anchor = it.loadClass(name).kotlin
+            repeat(3) { assertNull(ktorArtifactVersion("ktor-io", anchor)) }
+            assertEquals(1, searches.get())
+            assertNull(ktorArtifactVersion("ktor-network", anchor))
+            assertEquals(2, searches.get(), "another artifact is another question")
+        }
+    }
 
     /** In a jar inside a jar (a Spring Boot archive) the manifest read is that of the inner one, which holds the class. */
     @Test fun theManifestIsThatOfTheJarNextToTheClass() {

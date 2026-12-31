@@ -63,6 +63,16 @@ class BodyChannelTest {
             assertFalse(body.hasRoom())
         }
 
+    /** Room made after the pump found none and before it first asked for the signal still wakes it: the signal is made then. */
+    @Test fun negative_roomMadeBeforeThePumpFirstWaitsWakesIt() =
+        h3Test {
+            val body = BodyChannel()
+            while (body.hasRoom()) body.put(chunk, chunk.size)
+            assertEquals(1, body.readAvailable(ByteArray(1), 0, 1))
+            body.roomSignal.receive()
+            assertTrue(body.hasRoom())
+        }
+
     /** A read of more bytes at once than the body may hold is not a deadlock: the reader takes what waits as it waits. */
     @Test fun aReadLargerThanTheLimitIsServed() =
         h3Test {

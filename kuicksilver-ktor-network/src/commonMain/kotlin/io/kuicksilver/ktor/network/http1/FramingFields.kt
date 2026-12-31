@@ -91,6 +91,7 @@ public fun transferCodingsOf(values: List<CharSequence>): List<TransferCoding>? 
  */
 @InternalKuicksilverApi
 public fun contentLengthOf(values: List<CharSequence>): Long? {
+    if (values.size == 1) shortLength(values[0])?.let { return it }
     var result: String? = null
     for (v in values) {
         for (part in v.split(',')) {
@@ -102,6 +103,20 @@ public fun contentLengthOf(values: List<CharSequence>): Long? {
         }
     }
     return result?.let { if (it.length > 18) CONTENT_LENGTH_TOO_LARGE else it.toLong() }
+}
+
+/**
+ * The length [value] states when it is 1 to 18 digits and nothing else, as almost every one is: read in place, without the
+ * lists and strings that take a list apart. Null for any other value, which [contentLengthOf] judges.
+ */
+private fun shortLength(value: CharSequence): Long? {
+    if (value.length !in 1..18) return null
+    var n = 0L
+    for (c in value) {
+        if (c !in '0'..'9') return null
+        n = n * 10 + (c - '0')
+    }
+    return n
 }
 
 /** What [contentLengthOf] returns for a valid length of 10^18 or more. */
