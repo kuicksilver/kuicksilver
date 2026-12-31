@@ -80,7 +80,8 @@ class AwaitSendCreditTest {
                     val other = async(start = CoroutineStart.UNDISPATCHED) { st.awaitSendCredit() }
                     val waits = TwoWaiters(c, s, st, kept, other)
                     awaitUntil("both calls to wait", 1.seconds) { withContext(loop) { waits.registered } == 2 }
-                    awaitUntil("the stream to be blocked", 1.seconds) { waits.blocked() } // the stream counts as blocked once the last credited byte was sent
+                    // the stream counts as blocked once the last credited byte was sent
+                    awaitUntil("the stream to be blocked", 1.seconds) { waits.blocked() }
                     waits.test(this@virtualTest)
                 }
             }
