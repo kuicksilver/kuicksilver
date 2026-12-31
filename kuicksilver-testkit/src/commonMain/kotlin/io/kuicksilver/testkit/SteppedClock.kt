@@ -66,6 +66,9 @@ public class SteppedClock internal constructor() {
     /** How long [awaitTimer] lets a timer more than named stay (real time). */
     internal var surplusWait = 5.seconds
 
+    /** How long a test that did not end in time has to end once this clock goes on, before it is cancelled (real time). */
+    internal var cleanUpWait = 5.seconds
+
     /** Set once the test is over: the time goes on by itself from then, so that what the test left behind can end. */
     private var freeSince: TimeMark? = null
 
@@ -97,18 +100,22 @@ public class SteppedClock internal constructor() {
         several: Boolean,
     ) {
         require(!time.isNegative()) { "a clock does not go back: $time" }
-        val due =
+        val (due, deadlines) =
             lock.withLock {
                 val to = now + time.inWholeNanoseconds
                 val due = timers.filter { it.at <= to }.sortedBy { it.at }
                 val deadlines = due.map { (it.at - now).nanoseconds }.distinct()
-                if (deadlines.size > 1 && !several) {
-                    throw AssertionError("advance($time) passes several deadlines, $deadlines: advance to each, or advanceOverSeveral")
+                if (deadlines.size <= 1 || several) {
+                    now = to
+                    timers.removeAll(due)
                 }
-                now = to
-                timers.removeAll(due)
-                due
+                due to deadlines
             }
+        if (deadlines.size > 1 && !several) {
+            throw AssertionError(
+                "advance($time) passes several deadlines, $deadlines: advance to each, or advanceOverSeveral; armed: ${describe(due)}",
+            )
+        }
         changes.update { it + 1 }
         for (t in due) t.fire()
     }
@@ -159,8 +166,10 @@ public class SteppedClock internal constructor() {
     public fun armed(): List<Duration> = lock.withLock { timers.map { (it.at - now).nanoseconds } }.sorted()
 
     /** Each armed timer, the next one first: what it has left, since when (on this clock, and in real time) and who armed it. */
-    internal fun describe(): String {
-        val (now, all) = lock.withLock { now to timers.sortedBy { it.at } }
+    internal fun describe(): String = describe(lock.withLock { timers.sortedBy { it.at } })
+
+    private fun describe(all: List<Timer>): String {
+        val now = lock.withLock { now }
         return all.joinToString("") {
             val real =
                 it.origin.since

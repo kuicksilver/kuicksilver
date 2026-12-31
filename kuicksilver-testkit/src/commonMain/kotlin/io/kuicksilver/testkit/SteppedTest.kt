@@ -10,12 +10,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -41,6 +44,10 @@ import kotlin.time.Duration.Companion.seconds
  *
  * [timeout] is real time, for a test that hangs; the failure lists the timers that were armed. A test whose own thread is blocked
  * is given up after twice that and ten seconds, and fails with its stack (the test runs on a thread of its own).
+ *
+ * A failed assertion is reported as itself, though the clean-up it unwinds through may wait for a timer that no one moves the clock
+ * for any more (a `coroutineScope` whose other coroutine stops a server): the clock goes on by itself from then. So it does at the
+ * [timeout], and what a test ends with after that is told with the hang.
  */
 public fun steppedTest(
     timeout: Duration = 60.seconds,
@@ -73,20 +80,36 @@ private suspend fun stepped(
             val body = async { SteppedTestScope(this, clock, seams).test() }
             val watchdog =
                 launch {
+                    val failed =
+                        launch {
+                            while (!body.failedAnAssertion()) delay(FAILURE_LOOK)
+                            clock.letGo()
+                        }
                     delay(timeout)
+                    failed.cancel()
                     stuck = "${clock.armed()}${clock.describe()}"
-                    clock.letGo() // the test's own `finally` blocks close components, which may wait for a timer
+                    // the test's own `finally` blocks close components, which may wait for a timer; a failure on its way out
+                    // through one of them comes out now, where the cancellation would take its place
+                    clock.letGo()
+                    withTimeoutOrNull(clock.cleanUpWait) { body.join() }
                     body.cancel()
                 }
             body.await()
             watchdog.cancel()
         }
-    } catch (e: CancellationException) {
-        throw AssertionError("the test did not end within $timeout; timers armed: ${stuck ?: throw e}", e)
+    } catch (e: Throwable) {
+        val then = if (e is CancellationException) "" else "\nonce they went on, it ended with $e"
+        throw AssertionError("the test did not end within $timeout; timers armed: ${stuck ?: throw e}$then", e)
     } finally {
         clock.letGo()
     }
+    stuck?.let { throw AssertionError("the test did not end within $timeout; timers armed: $it") } // it did once they went on
 }
+
+/** An assertion failed in this coroutine, or in a scope or coroutine of it, that is not over yet: it waits for its children. */
+@OptIn(InternalCoroutinesApi::class) // getCancellationException
+private fun Job.failedAnAssertion(): Boolean =
+    (isCancelled && getCancellationException().cause is AssertionError) || children.any { it.failedAnAssertion() }
 
 /** A [steppedTest]'s scope, on real time itself. */
 public class SteppedTestScope internal constructor(
@@ -122,6 +145,9 @@ public class SteppedTestScope internal constructor(
 }
 
 private const val THREADS = 64
+
+/** How often a stepped test is looked at for a failed assertion. */
+private val FAILURE_LOOK = 100.milliseconds
 
 /** The longest wait [SteppedTestScope.pollsPass] takes for a poll. */
 private val POLL = 10.milliseconds
