@@ -7,7 +7,6 @@ kuicksilver-http2/src/jvmTest/kotlin/io/kuicksilver/http2/runtime/PriorityConcur
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/H3Pair.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/connectudp/TunnelCloseBoundTest.kt	2
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/HeaderLimitsTest.kt	1
-kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RemoteAddressTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/RequestTest.kt	1
 kuicksilver-http3/src/commonTest/kotlin/io/kuicksilver/http3/runtime/SendTurnTest.kt	5
 kuicksilver-http3/src/jvmTest/kotlin/io/kuicksilver/http3/webtransport/WebTransportRetentionTest.kt	1
