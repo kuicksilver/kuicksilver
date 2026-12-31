@@ -22,12 +22,13 @@ import io.kuicksilver.ktor.client.dns.SvcbRecord
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.ktor.server.connectUdp
 import io.kuicksilver.native.KslLoader
-import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.tls.EchConfigList
 import io.kuicksilver.tls.EchKey
 import io.kuicksilver.tls.EchServerKeys
 import io.kuicksilver.tls.TlsIdentity
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
@@ -102,7 +103,7 @@ class EchOfferTest {
     /**
      * The names a server with key B ([keys]) sees while [use] runs on a client whose origin `server.test` has [records]
      * ([altRecords]: the records of `alt.test`, the authority of a cached `Alt-Svc` entry when they are given). The records'
-     * query of a host in [stalled] is never answered.
+     * query of a host in [stalled] is never answered. Over QUIC the server takes this client only ([own]).
      */
     private suspend fun names(
         records: List<(String) -> SvcbRecord>,
@@ -114,14 +115,16 @@ class EchOfferTest {
         // null: a server without ECH
         keys: EchServerKeys? = EchServerKeys(listOf(EchKey(EchTestKeys.B))),
         engine: KuicksilverEngineConfig.() -> Unit = {},
+        own: OwnSockets = OwnSockets(),
         use: suspend (HttpClient, Int) -> Unit,
     ): List<String?> {
         val names = Names()
-        val (server, port) = echServer(keys, names, webTransport = true, webSocket = true)
+        val (server, port) = echServer(keys, names, webTransport = true, webSocket = true, admission = own.admission)
         try {
             testClient(discovery, engine = {
                 resolverForTest = resolver
                 connectTimeout = 20.seconds
+                http3 { endpointIoForTest = own::open }
                 network {
                     httpsRecords =
                         HttpsRecordsForTest(secure = secure, private = private) { n ->
@@ -152,6 +155,27 @@ class EchOfferTest {
             server.stopSuspend(0, 0)
         }
     }
+
+    // ---- whose ClientHellos [names] tells
+
+    /** A ClientHello without a name is told when this client sent it, and only then: another client's never gets that far. */
+    @Test fun negative_onlyThisClientsNamelessHelloIsRecorded() =
+        h3Test {
+            val own = OwnSockets()
+            val seen =
+                names(emptyList(), Http3Discovery.H3Only, own = own) { c, port ->
+                    testClient(Http3Discovery.H3Only).use { other ->
+                        coroutineScope {
+                            val strange = launch { runCatching { other.get("https://127.0.0.1:$port/") } }
+                            withTimeout(10.seconds) { own.stranger.await() }
+                            // the other client still tries meanwhile: a server that took it would have its hello by now
+                            assertEquals("ok", c.get("https://127.0.0.1:$port/").bodyAsText())
+                            strange.cancel()
+                        }
+                    }
+                }
+            assertEquals(listOf<String?>(null), seen)
+        }
 
     // ---- a configured list and a record's `ech` that cannot be used
 
@@ -248,6 +272,7 @@ class EchOfferTest {
     /** The same inside a CONNECT-UDP tunnel. */
     private fun offeredInsideAConnectUdpTunnel(recordEch: ByteArray) =
         h3Test {
+            val own = OwnSockets() // the server sees the tunnel's packets come from the proxy's socket
             val proxy =
                 UdpProxy(
                     UdpProxyConfig(
@@ -255,14 +280,14 @@ class EchOfferTest {
                         resolver = { _ -> listOf(byteArrayOf(127, 0, 0, 1)) },
                         refuseOwnAddresses = false,
                         packetTooBig = false,
-                        socketFactory = { DatagramIo.open(InetSocketAddress("127.0.0.1", 0)) },
+                        socketFactory = { own.open(InetSocketAddress("127.0.0.1", 0)) },
                     ),
                 )
             val (proxyServer, proxyPort) =
                 testServer(configure = { http3 { connectUdp = true } }) { routing { route("/") { connectUdp(proxy) } } }
             try {
                 val seen =
-                    names(listOf(rec("ep.test", "h3", ech = recordEch)), private = true, engine = {
+                    names(listOf(rec("ep.test", "h3", ech = recordEch)), private = true, own = own, engine = {
                         offers(listA)
                         proxies { connectUdp = ConnectUdpProxy(UdpProxyTemplate.wellKnown("127.0.0.1:$proxyPort")) }
                     }) { c, port -> ok(c, port, HttpProtocolVersion.HTTP_3_0) }

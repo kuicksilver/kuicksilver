@@ -13,12 +13,18 @@ import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
 import io.ktor.websocket.readText
 import io.kuicksilver.ktor.server.webTransport
+import io.kuicksilver.quic.AdmissionDecision
+import io.kuicksilver.quic.ConnectionAdmission
+import io.kuicksilver.quic.DatagramIo
 import io.kuicksilver.tls.EchServerKeys
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.concurrent.atomics.update
 import io.ktor.server.websocket.webSocket as serverWebSocket
 import io.kuicksilver.ktor.server.Kuicksilver as KuicksilverServer
 
@@ -34,6 +40,33 @@ internal class Names {
     suspend fun all(): List<String?> = lock.withLock { seen.toList() }
 
     suspend fun clear() = lock.withLock { seen.clear() }
+}
+
+/**
+ * The QUIC sockets of one client ([open] is its `endpointIoForTest`), and an [admission] that lets a server take these only.
+ * Every test process of the machine gets its ports from one sequence, so a server can come up on a port that another process
+ * still sends an Initial to; one to an address has no server name and reads as this client's leak of it. A stranger is told by
+ * its port, never by what it sent: whatever this client sends is recorded.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+internal class OwnSockets {
+    private val ports = AtomicReference(emptySet<Int>())
+
+    /** Completes with the first Initial that was not this client's. */
+    val stranger = CompletableDeferred<InetSocketAddress>()
+
+    suspend fun open(local: InetSocketAddress): DatagramIo =
+        DatagramIo.open(local).also { io -> ports.update { it + io.localAddress.port } }
+
+    val admission =
+        ConnectionAdmission { a ->
+            if (a.remote.port in ports.load()) {
+                ConnectionAdmission.default().admit(a)
+            } else {
+                stranger.complete(a.remote)
+                AdmissionDecision.Drop
+            }
+        }
 }
 
 /** A Kuicksilver server (TLS and HTTP/3 on one port) with [keys], answering "ok" and counting the requests in [hits]. */
@@ -54,11 +87,14 @@ internal suspend fun echServer(
     altSvc: Boolean = true,
     // what the server proves itself with; the default covers the origin's name and the public_name
     identity: () -> io.kuicksilver.tls.TlsIdentity = ClientFixtures::identity,
+    // which QUIC clients it takes ([OwnSockets])
+    admission: ConnectionAdmission = ConnectionAdmission.default(),
 ): Pair<TestServer, Int> {
     val server =
         embeddedServer(KuicksilverServer, configure = {
             http3 {
                 this.altSvc = altSvc
+                endpoint { this.admission = admission }
                 earlyData { enabled = earlyData }
                 if (webTransport) this.webTransport { enabled = true }
             }
