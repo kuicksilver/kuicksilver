@@ -259,10 +259,22 @@ public fun QuicConnection.endDatagramGroup(group: Long) {
     (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.endDatagramGroup(group)
 }
 
-/** Suspends until no datagram of flow [group] waits on this side any more: each left, was dropped, or the connection ended. */
+/**
+ * Suspends until no datagram of flow [group] waits on this side any more: each left, was dropped, or the connection ended.
+ * After [bound] those that still wait are dropped, and counted: more urgent streams may keep them here for ever.
+ */
 @InternalKuicksilverApi
-public suspend fun QuicConnection.awaitDatagramsLeft(group: Long) {
-    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.awaitDatagramsLeft(group)
+public suspend fun QuicConnection.awaitDatagramsLeft(
+    group: Long,
+    bound: Duration,
+) {
+    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.awaitDatagramsLeft(group, bound)
+}
+
+/** Flow [group]'s senders that wait for room ask their `admissible` again now: what it answers has changed. Any thread. */
+@InternalKuicksilverApi
+public fun QuicConnection.wakeDatagramSenders(group: Long) {
+    (this as? io.kuicksilver.quic.runtime.ConnectionRuntime)?.wakeDatagramSenders(group)
 }
 
 /** The datagrams [this] connection accepted and has neither sent nor dropped, from any thread; 0 for other implementations (tests). */

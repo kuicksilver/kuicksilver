@@ -275,7 +275,10 @@ internal class CapsuleStreamImpl(
     private fun requireNotClosing() = check(!closing.load()) { "the capsule stream ${stream.streamId} is closed" }
 
     override suspend fun close() {
-        if (closing.compareAndSet(expectedValue = false, newValue = true)) outgoing.close()
+        if (closing.compareAndSet(expectedValue = false, newValue = true)) {
+            outgoing.close()
+            stream.wakeDatagramSenders()
+        }
         writer.join()
         failure.load()?.let { throw it }
         // the writer is done once the stream's buffers took what was left: the FIN may still wait there for the peer's credit

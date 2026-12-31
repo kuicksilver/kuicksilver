@@ -221,8 +221,10 @@ public interface CapsuleStream {
 
     /**
      * Writes the capsules still queued, then ends our side of the stream (FIN); [capsules] keeps reading the peer's
-     * side. Returns once the FIN was sent, with every capsule before it: until then it waits for the peer's flow-control
-     * credit. Throws the write's error if they could not be sent. Calling it again does nothing more.
+     * side. Datagrams that [sendDatagram] or [trySendDatagram] accepted and that still wait go first, for at most 2 s: what
+     * waits then (more urgent streams take the whole connection, or the peer went silent) is dropped, and counted in
+     * `ConnectionStats.datagramsDroppedSend`. Returns once the FIN was sent, with every capsule before it: until then it
+     * waits for the peer's flow-control credit. Throws the write's error if they could not be sent. Calling it again does nothing more.
      *
      * The writing runs in the connection's scope: cancelling `close()` (a `withTimeout` that expired) stops only the
      * wait, the writer keeps draining the queue until it is done, the stream is reset or the connection closes. Bound it

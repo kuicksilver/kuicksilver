@@ -213,6 +213,7 @@ internal class DatagramSendQueue(
 
         /** Loop only: the oldest command of the two channels; null when there is none. */
         fun next(): Cmd? {
+            if (held.load() == 0) return null // counted before the hand-over; most groups hold nothing when a pass asks them all
             var k = headKept ?: firstKept()
             betweenReadsForTest?.invoke()
             val d = headDroppable ?: channel.tryReceive().getOrNull()
@@ -587,7 +588,16 @@ internal class DatagramSendQueue(
             ?.line
             ?.isLocked == true
 
-    /** Any thread: every waiting sender looks again whether its datagram may still go ([offerWaiting]). */
+    /** Any thread: [group]'s waiting senders look again whether their datagrams may still go ([offerWaiting]). */
+    fun wakeWaiting(group: Long) {
+        registered(group)
+            ?.keep
+            ?.load()
+            ?.room
+            ?.trySend(Unit)
+    }
+
+    /** Any thread: as [wakeWaiting] of a group, for every group. */
     fun wakeWaiting() {
         shared.keep
             .load()
@@ -830,8 +840,11 @@ internal class DatagramSendQueue(
     /** Datagrams queued for [group] (a test hook, loop only). */
     internal fun queuedForTest(group: Long): Int = groups[group]?.queuedCount ?: 0
 
-    /** [group]'s admission (a test hook); null when it has none. */
-    internal fun admissionForTest(group: Long): Admission? = if (group == NO_GROUP) shared else table.load().find(group)
+    /** [group]'s admission; null when it has none. */
+    private fun registered(group: Long): Admission? = if (group == NO_GROUP) shared else table.load().find(group)
+
+    /** [registered] (a test hook). */
+    internal fun admissionForTest(group: Long): Admission? = registered(group)
 
     /** Admissions registered (a test hook). */
     internal val admissionCountForTest: Int get() = table.load().admissions.size

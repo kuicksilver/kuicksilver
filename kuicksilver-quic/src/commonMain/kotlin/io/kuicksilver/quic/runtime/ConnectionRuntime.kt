@@ -82,6 +82,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -877,13 +878,21 @@ internal class ConnectionRuntime(
         }
     }
 
+    /** See [io.kuicksilver.quic.wakeDatagramSenders]. */
+    internal fun wakeDatagramSenders(group: Long) = sendQueue.wakeWaiting(group)
+
     /** See [io.kuicksilver.quic.awaitDatagramsLeft]. */
-    internal suspend fun awaitDatagramsLeft(group: Long) {
+    internal suspend fun awaitDatagramsLeft(
+        group: Long,
+        bound: Duration,
+    ) {
         if (sendQueue.count.load() == 0) return
         withContext(loop.dispatcher) {
             val ticker = newTicker()
             try {
-                while (!finished && sendQueue.holds(group)) if (ticker.receiveCatching().isClosed) break
+                withTimeoutOrNull(bound) {
+                    while (!finished && sendQueue.holds(group)) if (ticker.receiveCatching().isClosed) break
+                } ?: datagramsEnd(group)
             } finally {
                 removeTicker(ticker)
             }

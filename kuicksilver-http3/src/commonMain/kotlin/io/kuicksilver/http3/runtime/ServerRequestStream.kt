@@ -52,6 +52,7 @@ import io.kuicksilver.quic.releaseStreamCredit
 import io.kuicksilver.quic.runtime.finWritten
 import io.kuicksilver.quic.runtime.stopSendingAndReset
 import io.kuicksilver.quic.sentToConnection
+import io.kuicksilver.quic.wakeDatagramSenders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
@@ -72,6 +73,8 @@ import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A request stream accepted by a server: HEADERS first, then the body pump (RFC 9114 section 4.1). The stream keeps its
@@ -1302,6 +1305,14 @@ internal class ServerRequestImpl(
 }
 
 /**
+ * How long a tunnel's FIN waits for the datagrams accepted before it. Datagrams have no share of their own behind more urgent
+ * streams, so they may never get their turn, and the FIN, which has one (RFC 9218 section 10.1), would never go. Enough for a
+ * slow path's round trips, and well under the 5 s in which the owners of a tunnel end its stream (`closeTimeout` of CONNECT-UDP),
+ * after which they reset it.
+ */
+internal val DATAGRAMS_BEFORE_FIN: Duration = 2.seconds
+
+/**
  * Copies what the application writes into DATA frames; [finish] adds trailers and FIN. With [discardBody] (a response
  * that has no content) the bytes are read and dropped, so the peer never sees DATA it must treat as malformed.
  */
@@ -1319,7 +1330,7 @@ internal class ResponseWriterImpl(
 
     // ended by the application with a cancellation (ktor's `use` under a cancelled call), the response is reset, never
     // finished with a FIN (KeptCauseWriteChannel)
-    private val keptOutput = KeptCauseWriteChannel(channel, ::outputCancelled)
+    private val keptOutput = KeptCauseWriteChannel(channel, ::outputCancelled) { if (tunnel) session.quic.wakeDatagramSenders(st.id) }
     override val output: ByteWriteChannel get() = keptOutput
     private var finishing = false
 
@@ -1454,10 +1465,12 @@ internal class ResponseWriterImpl(
     /**
      * A tunnel's FIN goes behind the datagrams accepted before it: "HTTP Datagrams MUST NOT be sent unless the corresponding
      * stream's send side is open" (RFC 9297 section 2.1), so ahead of them it would drop them. They are few (the send queue's
-     * bound) and no more are accepted once [output] is closed; a reset, the peer's stop and the connection's end drop them.
+     * bound) and no more are accepted once [output] is closed; a reset, the peer's stop and the connection's end drop them,
+     * and so does [DATAGRAMS_BEFORE_FIN]. [finish] has none to wait for: a tunnel that sends datagrams has no other owner than
+     * its [Http3StreamImpl], which ends it by [output].
      */
     private suspend fun datagramsBeforeFin() {
-        if (tunnel) session.quic.awaitDatagramsLeft(st.id)
+        if (tunnel) session.quic.awaitDatagramsLeft(st.id, DATAGRAMS_BEFORE_FIN)
     }
 
     internal val pump: Job =
@@ -1645,7 +1658,6 @@ internal class ResponseWriterImpl(
                         session.writeHeadersFrame(st, trailers.fields, trailers.neverIndexNames())
                     }
                     session.beforeResponseFinForTest?.invoke(st)
-                    datagramsBeforeFin()
                     request?.finalFlushStarting()
                     st.output.flushAndClose()
                     finSent = true

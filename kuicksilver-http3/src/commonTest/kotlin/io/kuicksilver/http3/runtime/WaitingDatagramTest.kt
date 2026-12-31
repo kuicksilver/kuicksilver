@@ -4,8 +4,10 @@
 
 package io.kuicksilver.http3.runtime
 
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.discard
 import io.ktor.utils.io.writeFully
+import io.kuicksilver.http3.Capsule
 import io.kuicksilver.http3.H3Fixtures
 import io.kuicksilver.http3.H3Pair
 import io.kuicksilver.http3.Http3Connection
@@ -16,6 +18,7 @@ import io.kuicksilver.http3.WebTransportException
 import io.kuicksilver.http3.WebTransportSession
 import io.kuicksilver.http3.acceptWebTransport
 import io.kuicksilver.http3.frame.SettingsId
+import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.http3.webTransport
 import io.kuicksilver.http3.webtransport.WtTokens
@@ -28,8 +31,10 @@ import io.kuicksilver.native.KslLoader
 import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.queuedDatagrams
 import io.kuicksilver.testkit.virtualTest
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -227,10 +232,33 @@ class WaitingDatagramTest {
             accepted!!.stopSending(Http3ErrorCode.REQUEST_CANCELLED)
         }
 
-    @Test fun aWaitingSenderEndsWithOurFin() =
-        httpEnds(atOnce = false) { p, s ->
-            p.quic.net.drop = null // the FIN needs the window
-            s.output.flushAndClose()
+    @Test fun aWaitingSenderEndsWithOurFin() = httpEnds { _, s -> s.output.flushAndClose() }
+
+    /**
+     * It ends at the close itself, not when a datagram ahead of it leaves, which takes a PTO or more at a silent peer, nor
+     * when the output closes, which is behind the capsules: more of them wait here than the stream's buffers take.
+     */
+    @Test fun aWaitingSenderEndsWithTheCapsuleStreamsClose() =
+        virtualTest {
+            H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
+                val accepting = async { p.server.acceptRequest().acceptConnect() }
+                val s = p.client.connect(wtReq(), "echo")
+                val capsules = s.useCapsuleProtocol()
+                accepting.await()
+                val sender = stuck(p, capsules::sendDatagram)
+                // until one waits: the stream's buffers and the queue before them are full
+                do {
+                    val sent = withTimeoutOrNull(1.milliseconds) { capsules.send(Capsule(0x1234, ByteArray(60_000))) }
+                } while (sent != null)
+                assertFalse(sender.isCompleted)
+                val from = elapsed
+                val closing = launch(start = CoroutineStart.UNDISPATCHED) { runCatching { capsules.close() } }
+                assertIs<IllegalStateException>(sender.await())
+                assertEquals(from, elapsed)
+                p.quic.net.drop = null
+                s.reset(Http3ErrorCode.REQUEST_CANCELLED)
+                closing.join()
+            }
         }
 
     @Test fun aWaitingSenderEndsWithTheConnection() =
@@ -424,6 +452,86 @@ class WaitingDatagramTest {
                 more.await()
                 awaitCondition("all of them left", 5.seconds) { p.server.queued == 0 }
                 assertEquals(0, p.server.quic.stats.datagramsDroppedSend, "the peer's end drops nothing of ours")
+            }
+        }
+
+    /** Datagrams that cannot leave hold the FIN back for [DATAGRAMS_BEFORE_FIN] and no longer: then they are dropped, and counted. */
+    @Test fun negative_theFinWaitsForDatagramsForTwoSecondsOnly() {
+        for (viaCapsules in listOf(false, true)) {
+            for (client in listOf(true, false)) {
+                virtualTest {
+                    H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
+                        val what = "viaCapsules=$viaCapsules, client=$client"
+                        val accepting = async { p.server.acceptRequest().acceptConnect() }
+                        val ours = p.client.connect(wtReq(), "echo")
+                        val theirs = accepting.await()
+                        val (s, peer) = if (client) ours to theirs else theirs to ours
+                        val h3 = if (client) p.client else p.server
+                        val capsules = if (viaCapsules) s.useCapsuleProtocol() else null
+                        congested(p, h3) { d -> capsules?.sendDatagram(d) ?: s.sendDatagram(d) }
+                        val from = elapsed
+                        val closing = launch { capsules?.close() ?: s.output.flushAndClose() }
+                        awaitCondition("they are dropped", 5.seconds) { h3.queued == 0 }
+                        assertTrue(
+                            elapsed - from in DATAGRAMS_BEFORE_FIN..DATAGRAMS_BEFORE_FIN + 10.milliseconds,
+                            "$what: ${elapsed - from}",
+                        )
+                        assertTrue(h3.quic.stats.datagramsDroppedSend > 0, what)
+                        p.quic.net.drop = null
+                        peer.input.discard() // the FIN came
+                        closing.join()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * A tunnel of the least urgency beside an endless upload of the most: its datagrams get no turn (they have no share, as
+     * RFC 9218 section 10.1 gives the tunnel's stream), and it ends all the same.
+     */
+    @Test fun negative_aStarvedTunnelStillEnds() =
+        virtualTest {
+            H3Pair.open(clientSettings = wtOn, serverSettings = wtOn).useScoped { p ->
+                val tunnel = CompletableDeferred<Http3Stream>()
+                val server =
+                    launch {
+                        while (true) {
+                            val r = p.server.acceptRequest()
+                            launch { if (r.method == "CONNECT") tunnel.complete(r.acceptConnect()) else runCatching { r.body.discard() } }
+                        }
+                    }
+                val s = p.client.connect(http3Request("CONNECT", "server.test", "/t") { priority = StreamPriority(7) }, "echo")
+                val peer = tunnel.await()
+                p.quic.net.delay = 10.milliseconds
+                var large = 0 // its losses keep the window small
+                p.quic.net.drop = { from, _, d -> from != p.quic.server.localAddress && d.size > 600 && ++large % 40 == 0 }
+                val content = ByteChannel()
+                val writer = launch { runCatching { while (true) content.writeFully(ByteArray(65_536)) } }
+                val upload =
+                    launch {
+                        runCatching {
+                            p.client.request(
+                                http3Request("POST", "server.test", "/") {
+                                    priority = StreamPriority(0)
+                                    body = content
+                                },
+                            )
+                        }
+                    }
+                awaitCondition("the upload fills the window", 5.seconds) {
+                    p.client.quic.stats
+                        .let { it.lostPackets > 2 && it.cwnd - it.bytesInFlight < 1200 }
+                }
+                repeat(8) { s.sendDatagram(ByteArray(1000)) }
+                val from = elapsed
+                s.output.flushAndClose()
+                peer.input.discard()
+                assertTrue(elapsed - from < 4.seconds, "its FIN took ${elapsed - from}")
+                writer.cancelAndJoin()
+                upload.cancelAndJoin()
+                server.cancelAndJoin()
+                p.quic.net.drop = null
             }
         }
 }

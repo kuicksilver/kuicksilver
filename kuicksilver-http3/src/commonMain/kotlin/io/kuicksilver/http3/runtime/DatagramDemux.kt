@@ -35,6 +35,7 @@ import io.kuicksilver.quic.seams
 import io.kuicksilver.quic.sendDatagram
 import io.kuicksilver.quic.startDatagramGroup
 import io.kuicksilver.quic.trySendDatagram
+import io.kuicksilver.quic.wakeDatagramSenders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -502,6 +503,9 @@ internal class Http3StreamImpl(
             requireSendOpen()
         }
     }
+
+    /** The owner on top of this stream ended: its waiting [sendDatagram] calls ask their `admissible` again now. */
+    internal fun wakeDatagramSenders() = session.quic.wakeDatagramSenders(st.id)
 
     private fun requireSendOpen() = check(sendOpen) { sendClosed() }
 

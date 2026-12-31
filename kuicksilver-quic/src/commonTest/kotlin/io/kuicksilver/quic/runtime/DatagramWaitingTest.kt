@@ -16,6 +16,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.decrementAndFetch
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -344,8 +346,13 @@ class DatagramWaitingTest {
     }
 
     /** With the total taken, a group that comes gets its part as datagrams leave: those above theirs are refused until then. */
-    @Test fun theTotalIsSharedOutAsGroupsCome() {
-        val q = DatagramSendQueue(4, 100_000)
+    @Test fun theTotalIsSharedOutAsGroupsCome() = sharedOut(DatagramSendQueue(4, 100_000))
+
+    /** As above, where the bytes bound it and not the count. */
+    @Test fun theTotalOfBytesIsSharedOutAsGroupsCome() = sharedOut(DatagramSendQueue(100, 4 * 1100))
+
+    /** [q] has room for 4 datagrams of 1100 bytes in a group, and for 16 in all. */
+    private fun sharedOut(q: DatagramSendQueue) {
         val old = listOf(4L, 8L, 12L, 16L)
         val more = { g: Long -> while (q.offer(numbered(g.toInt(), 1100), DatagramPolicy.Reject, 3, g)) {} }
         old.forEach(more)
@@ -422,8 +429,13 @@ class DatagramWaitingTest {
         val q = DatagramSendQueue(8, 1_000)
         q.startGroup(4)
         var n = 0
-        q.admissionForTest(4)!!.betweenReadsForTest = {
-            if (n == 0) for (policy in listOf(DatagramPolicy.Reject, DatagramPolicy.DropOldest)) q.offer(numbered(++n), policy, 3, 4)
+        val a = q.admissionForTest(4)!!
+        a.held.incrementAndFetch() // the first sender counted its datagram and has not handed it over yet
+        a.betweenReadsForTest = {
+            if (n == 0) {
+                a.held.decrementAndFetch()
+                for (policy in listOf(DatagramPolicy.Reject, DatagramPolicy.DropOldest)) q.offer(numbered(++n), policy, 3, 4)
+            }
         }
         assertEquals(listOf(1, 2), send(q))
     }

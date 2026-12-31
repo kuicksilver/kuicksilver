@@ -14,11 +14,14 @@ import io.kuicksilver.quic.DatagramSendResult
 import io.kuicksilver.quic.DatagramUnsupportedReason
 import io.kuicksilver.quic.QuicConnection
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.awaitDatagramsLeft
 import io.kuicksilver.quic.core.MIN_WINDOW_DATAGRAM
 import io.kuicksilver.quic.endDatagramGroup
 import io.kuicksilver.quic.quicConfig
 import io.kuicksilver.quic.runtime.ConnectionRuntime
+import io.kuicksilver.quic.sendDatagram
 import io.kuicksilver.quic.startDatagramGroup
+import io.kuicksilver.quic.trySendDatagram
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +45,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -807,6 +811,59 @@ class DatagramApiTest {
                     // the ends were handed to the loop before this
                     assertEquals(listOf(0, 0, 0), withContext(rt.loopDispatcherForTest) { rt.datagramGroupsForTest })
                     c.close()
+                }
+            }
+        }
+
+    /**
+     * A datagram of a stream whose reset is queued, handed over after its group ended: it never leaves, and it is counted by
+     * the pass that dropped it, though that pass sends nothing.
+     */
+    @Test fun negative_aDatagramOfAResetStreamIsDroppedAndCountedAtOnce() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    c as ConnectionRuntime
+                    val st = c.openBidi()
+                    st.output.writeFully(payload(1))
+                    st.output.flush()
+                    c.sendDatagram(payload(0), DatagramPolicy.Reject)
+                    assertEquals(0, key(s.datagrams.first())) // the drainer runs
+                    st.reset(7)
+                    st.sentFinalSize!!.await()
+                    withContext(c.loopDispatcherForTest) {
+                        assertEquals(DatagramSendResult.Sent, c.trySendDatagram(payload(2), DatagramPolicy.DropOldest, st.priority, st.id))
+                        yield() // the drainer's pass
+                        assertEquals(0, c.datagramsQueuedForTest)
+                        assertEquals(1, c.stats.datagramsDroppedSend)
+                    }
+                    c.close()
+                    s.close()
+                }
+            }
+        }
+
+    /** Who waits for a group's datagrams to leave is told when the group's end drops them, with no packet in between. */
+    @Test fun aWaitForAGroupsDatagramsEndsWithTheGroup() =
+        runBlocking {
+            ApiPair.open().use { p ->
+                withTimeout(20.seconds) {
+                    val (c, s) = p.connect()
+                    c as ConnectionRuntime
+                    val st = c.openBidi()
+                    withContext(c.loopDispatcherForTest) {
+                        // a task of the loop, ahead of the one that would send the datagram
+                        c.endDatagramGroup(st.id)
+                        c.sendDatagram(payload(1), DatagramPolicy.Reject, st.priority, st.id) {}
+                        val left = async(start = CoroutineStart.UNDISPATCHED) { c.awaitDatagramsLeft(st.id, 15.seconds) }
+                        assertFalse(left.isCompleted, "nothing was sent or dropped yet")
+                        repeat(5) { yield() }
+                        assertTrue(left.isCompleted, "not told")
+                    }
+                    assertEquals(1, c.stats.datagramsDroppedSend)
+                    c.close()
+                    s.close()
                 }
             }
         }

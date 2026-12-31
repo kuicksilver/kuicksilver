@@ -292,7 +292,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Such datagrams have room of their own (`datagrams { sendQueue, sendQueueBytes }` again, per stream or session, and at most
   four times that for a connection).
 - HTTP/3 and WebTransport: datagrams that were still queued when a stream was reset or ended were sent after its RESET_STREAM or
-  FIN, which RFC 9297 section 2.1 forbids. A stream's FIN now leaves behind them; a reset, or a session's `close`, drops them, and
+  FIN, which RFC 9297 section 2.1 forbids. A stream's FIN now leaves behind them, after at most 2 s; a reset, or a session's `close`, drops them, and
   `stats.datagramsDroppedSend` counts them.
 - QUIC guide and KDoc: `trySendDatagram` on a closed connection answers `Closed`; the text still said that it throws.
 - Ktor server, HTTP/2: a client that resets its request ends the call as cancelled whatever the handler does at that moment. A

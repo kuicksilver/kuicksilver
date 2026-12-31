@@ -78,8 +78,8 @@ public interface Http3Stream {
      * put it into `withTimeout`.
      *
      * Returning means queued, not sent. RFC 9297 section 2.1 allows no datagram once our send side is closed: the FIN of a
-     * closed [output] leaves behind the datagrams accepted before it, and those that still wait at a [reset], or when the
-     * peer stops the stream, are dropped, and counted in `ConnectionStats.datagramsDroppedSend`.
+     * closed [output] leaves behind the datagrams accepted before it, waiting for them for at most 2 s. Those that still wait
+     * then, at a [reset], or when the peer stops the stream, are dropped, and counted in `ConnectionStats.datagramsDroppedSend`.
      */
     public suspend fun sendDatagram(payload: ByteArray)
 
