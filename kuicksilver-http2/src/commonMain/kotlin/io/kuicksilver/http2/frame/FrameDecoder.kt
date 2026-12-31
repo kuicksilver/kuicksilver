@@ -30,6 +30,8 @@ internal class FrameDecoder(
     private var type = 0
     private var flags = 0
     private var streamId = 0
+
+    /** The payload under way: an array of this frame's alone, let go of in [reset], so an unpadded DATA frame is it. */
     private var payload: ByteArray? = null
     private var have = 0
     private var skipping = false
@@ -214,7 +216,7 @@ internal class FrameDecoder(
         when (type) {
             FrameType.DATA -> {
                 val (start, end) = unpad(p, n, flags, 0)
-                Frame.Data(id, p.copyOfRange(start, end), flags and FrameFlags.END_STREAM != 0, n)
+                Frame.Data(id, content(p, start, end), flags and FrameFlags.END_STREAM != 0, n)
             }
 
             FrameType.HEADERS -> {
@@ -283,6 +285,16 @@ internal class FrameDecoder(
                 Frame.Unknown(id, type, flags, n)
             }
         }
+
+    /** Bytes [start] until [end] of the payload [p]: [p] itself when that is all of it, else (padding) a copy of their size. */
+    private fun content(
+        p: ByteArray,
+        start: Int,
+        end: Int,
+    ): ByteArray {
+        if (start == 0 && end == p.size) return p
+        return p.copyOfRange(start, end)
+    }
 
     /** RFC 7838 section 4: `Origin-Len (16)`, `Origin?`, then the Alt-Svc-Field-Value up to the end; malformed: unknown. */
     private fun altSvc(

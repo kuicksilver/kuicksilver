@@ -3,6 +3,7 @@
 package io.kuicksilver.http2.frame
 
 import io.kuicksilver.http2.Http2ErrorCode
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -115,6 +116,46 @@ class FrameCodecTest {
         assertEquals(0, h.dependency)
         // a padded DATA frame with no content: only the pad length byte
         assertEquals(0, assertIs<Frame.Data>(one(FrameEncoder.raw(FrameType.DATA, FrameFlags.PADDED, 1, byteArrayOf(0)))).data.size)
+    }
+
+    /**
+     * DATA in arrays that nobody writes to again: frames of all kinds of sizes and paddings, fed in pieces out of a buffer
+     * that is overwritten after each of them, are looked at only once the last was decoded.
+     */
+    @Test
+    fun theContentOfAFrameStaysAsItCame() {
+        for (seed in 1..60) {
+            val random = Random(seed)
+            val decoder = FrameDecoder(1 shl 17)
+            val sent = List(40) { random.nextBytes(if (it % 3 == 0) random.nextInt(1 shl 17) else random.nextInt(300)) }
+            val wire =
+                sent.withIndex().map { (i, c) ->
+                    val pad = if (random.nextInt(3) == 0 && c.size < 100_000) random.nextInt(1, 256) else 0
+                    FrameEncoder.data(2 * i + 1, c, 0, c.size, endStream = i % 5 == 0, padLength = pad)
+                }
+            val got = ArrayList<Frame.Data>()
+            val buf = ByteArray(random.nextInt(1, 20_000))
+            for (f in wire) {
+                var at = 0
+                while (at < f.size) {
+                    val n = minOf(buf.size, f.size - at)
+                    f.copyInto(buf, 0, at, at + n)
+                    var used = 0
+                    while (used < n) {
+                        used += decoder.feed(buf, used, n - used)
+                        decoder.next()?.let { got += it as Frame.Data }
+                    }
+                    buf.fill(0x55)
+                    at += n
+                }
+                decoder.next()?.let { got += it as Frame.Data }
+            }
+            assertEquals(sent.size, got.size, "seed $seed")
+            for ((i, f) in got.withIndex()) {
+                assertContentEquals(sent[i], f.data, "seed $seed, frame $i")
+                assertEquals(wire[i].size - H2.FRAME_HEADER_SIZE, f.flowLength, "seed $seed, frame $i")
+            }
+        }
     }
 
     @Test

@@ -10,6 +10,7 @@ internal sealed interface Frame {
     /** DATA (section 6.1); [flowLength] is the whole payload with the padding, which counts toward flow control. */
     class Data(
         override val streamId: Int,
+        /** An array of this frame's alone: nothing writes to it any more, and whoever takes the frame may keep it. */
         val data: ByteArray,
         val endStream: Boolean,
         val flowLength: Int,

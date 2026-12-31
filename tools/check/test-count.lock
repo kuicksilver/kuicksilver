@@ -333,6 +333,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.frame.FrameCodecTest.negat
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.frame.FrameCodecTest.paddingStripped
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.frame.FrameCodecTest.reservedBitIgnored
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.frame.FrameCodecTest.roundTripEveryType
+kuicksilver-http2/src/commonTest	io.kuicksilver.http2.frame.FrameCodecTest.theContentOfAFrameStaysAsItCame
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.frame.FrameCodecTest.unknownFrameTypeSkippedStreaming
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.hpack.HpackLimitsTest.encoderRespectsPeerTableSize
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.hpack.HpackLimitsTest.negative_charactersAboveLatin1AreRefused
@@ -583,6 +584,7 @@ kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2WholeResponseTes
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2WholeResponseTest.negative_aResetThatFindsTheEndQueuedIsToldToTheHandler
 kuicksilver-http2/src/commonTest	io.kuicksilver.http2.runtime.H2WholeResponseTest.negative_nothingWaitsForAFlushThatEndedOrForAHandlerThatIsDone
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.core.SettingsAckBench.measure
+kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.frame.FrameStorageTest.anUnpaddedFrameIsStoredOnce
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.fuzz.CampaignTableTest.aCorpusInputNamedByTheSha1OfItsBytesPasses
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.fuzz.CampaignTableTest.aWellFormedTablePasses
 kuicksilver-http2/src/jvmTest	io.kuicksilver.http2.fuzz.CampaignTableTest.negative_aCorpusInputWhoseBytesChangedUnderItsNameFails
