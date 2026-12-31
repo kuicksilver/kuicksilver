@@ -5,12 +5,13 @@ SPDX-License-Identifier: Apache-2.0
 
 # Loops that ART 7.x can deoptimize into a GC abort
 
-Android 7.0 and 7.1 (API 24 and 25, ART 7.x) are within `minSdk 24`. On API 24 the device tests aborted five times in the
+Android 7.0 and 7.1 (API 24 and 25, ART 7.x) are within `minSdk 24`. On API 24 the device tests aborted six times in the
 GC with `Tried to mark 0xebadde09 not contained by any spaces`: in the ALTSVC frame learner
 (`KuicksilverEngine.learnAltSvcFrames`, run 45685880281) and in the loops of three tests (`ServerH2FloodTest.flood`,
 `ClientH2FloodTest.flooded`, run 44453449060; `CloseWhileWritingTest.closeRace`, run 51856921760), and under the HTTP/2
-connection's read loop (`H2Runtime.readLoop`, run 52295916060). Each was fixed where it was found, the last at its likeliest place, which is not proven; this page is the audit of the library
-for the same crash class before 0.3.0-rc1, the check that keeps it audited (`tools/check/art7-loops.sh`) and what it found.
+connection's read loop (`H2Runtime.readLoop`, run 52295916060) and in a TCP socket's write loop (`KslNioSocket.writeLoop`, run
+52890090797). Each was fixed where it was found, the last two at their likeliest place, which is not proven (the log names the
+frame with the dead values, not the call that deoptimized it); this page is the audit of the library for the same crash class before 0.3.0-rc1, the check that keeps it audited (`tools/check/art7-loops.sh`) and what it found.
 
 ## The mechanism
 
