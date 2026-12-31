@@ -104,16 +104,18 @@ internal class Tls12KslServer private constructor(
     ) {
         while (true) {
             val s = listener.accept()
-            scope.launch {
-                s.use {
-                    val ssl = Ksl.sslNew(ctx, KslConst.MODE_TCP)
-                    try {
-                        serve(ssl, s.openReadChannel(), s.openWriteChannel(autoFlush = false), backendPort, strip)
-                    } finally {
-                        Ksl.sslFree(ssl)
+            val served =
+                scope.launch {
+                    s.use {
+                        val ssl = Ksl.sslNew(ctx, KslConst.MODE_TCP)
+                        try {
+                            serve(ssl, s.openReadChannel(), s.openWriteChannel(autoFlush = false), backendPort, strip)
+                        } finally {
+                            Ksl.sslFree(ssl)
+                        }
                     }
                 }
-            }
+            served.invokeOnCompletion { s.close() } // also one cancelled before it began
         }
     }
 

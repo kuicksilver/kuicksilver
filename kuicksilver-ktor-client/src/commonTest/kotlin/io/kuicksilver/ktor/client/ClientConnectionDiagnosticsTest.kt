@@ -133,7 +133,7 @@ class ClientConnectionDiagnosticsTest {
                             output.flush()
                         }
                         s.close()
-                    }
+                    }.invokeOnCompletion { s.close() } // also one cancelled before it began
                 }
             }
         }
@@ -1025,7 +1025,7 @@ class ClientConnectionDiagnosticsTest {
                 val server =
                     launch {
                         while (true) {
-                            val conn = ep.accept()
+                            val conn = acceptUnlessCancelled { ep.accept() }
                             launch {
                                 runCatching {
                                     while (true) {

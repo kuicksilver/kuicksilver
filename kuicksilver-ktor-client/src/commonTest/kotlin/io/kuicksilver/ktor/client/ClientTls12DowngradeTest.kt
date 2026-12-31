@@ -159,7 +159,7 @@ class ClientTls12DowngradeTest {
                                         }
                                     }
                                 }
-                            }
+                            }.invokeOnCompletion { s.close() } // also one cancelled before it began
                         }
                     }
                 block((listener.localAddress as InetSocketAddress).port, seen)

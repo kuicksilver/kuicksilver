@@ -25,6 +25,7 @@ import io.kuicksilver.tls.ServerTlsOverride
 import io.kuicksilver.tls.TlsIdentity
 import io.kuicksilver.tls.TlsRole
 import io.kuicksilver.tls.tlsConfig
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.coroutineScope
@@ -109,7 +110,10 @@ internal suspend fun tlsProxy(
                     while (true) {
                         val raw = listener.accept()
                         seen.accept()
-                        launch { serveProxyConnection(raw, config, seen, selector, originPort, connectResponse, absolute) }
+                        // begun at once: cancelled before it began, it would leave the socket open
+                        launch(start = CoroutineStart.UNDISPATCHED) {
+                            serveProxyConnection(raw, config, seen, selector, originPort, connectResponse, absolute)
+                        }
                     }
                 }
             block((listener.localAddress as InetSocketAddress).port, seen)
@@ -217,7 +221,7 @@ internal suspend fun wireTap(
                                     }
                                 }
                             }
-                        }
+                        }.invokeOnCompletion { client.close() } // also one cancelled before it began
                     }
                 }
             block((listener.localAddress as InetSocketAddress).port) { lock.withLock { recorded.toByteArray() } }

@@ -59,7 +59,7 @@ internal class RawH3Server private constructor(
     private fun serve() {
         scope.launch {
             while (true) {
-                val quic = endpoint.accept()
+                val quic = acceptUnlessCancelled { endpoint.accept() }
                 val c = Accepted(quic)
                 val index = accepted.value.size
                 accepted.update { it + c }

@@ -158,7 +158,7 @@ internal suspend fun tlsWithSilentUdp(
                                 }
                             }
                             raw.close() // a no-op after the close above; a failed handshake's socket ends here
-                        }
+                        }.invokeOnCompletion { raw.close() } // also one cancelled before it began
                     }
                 }
             block(bound)

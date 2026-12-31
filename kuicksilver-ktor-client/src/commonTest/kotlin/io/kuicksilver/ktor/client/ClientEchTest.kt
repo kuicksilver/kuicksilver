@@ -273,7 +273,7 @@ class ClientEchTest {
                                     }
                                 }
                             }
-                        }
+                        }.invokeOnCompletion { s.close() } // also one cancelled before it began
                     }
                 }
             try {
@@ -396,7 +396,7 @@ class ClientEchTest {
                                             out.flush()
                                         }
                                     }
-                                }
+                                }.invokeOnCompletion { s.close() } // also one cancelled before it began
                             }
                         }
                     val port = (listener.localAddress as InetSocketAddress).port
@@ -1253,7 +1253,7 @@ class ClientEchTest {
             val serving = kotlinx.coroutines.CoroutineScope(Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
             serving.launch {
                 while (true) {
-                    val conn = quic.accept()
+                    val conn = acceptUnlessCancelled { quic.accept() }
                     accepted.incrementAndFetch()
                     launch {
                         // the client's first stream (its control stream) says its handshake completed
@@ -2103,7 +2103,7 @@ class ClientEchTest {
                                         }
                                     }
                                 }
-                            }
+                            }.invokeOnCompletion { s.close() } // also one cancelled before it began
                         }
                     }
                 block((listener.localAddress as InetSocketAddress).port, hellos)

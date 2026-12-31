@@ -5,6 +5,7 @@
 package io.kuicksilver.ktor.client
 
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -104,15 +105,13 @@ class ClientAltSvcTest {
      */
     @Test fun networkChangeForgetsNonPersistentAlternativesByDefault() =
         clientTest {
-            var served = 0
             val (server, port) =
                 testServer(configure = { http3 { enabled = false } }) {
                     routing {
                         get("/") {
-                            // only the first response of each client advertises alternatives
-                            if (served++ % 2 == 0) {
-                                val p = call.request.local.localPort
-                                call.response.header("Alt-Svc", "h3=\":$p\", h3=\":${p + 1}\"; persist=1")
+                            // only the first response of each client advertises alternatives: that request says so itself
+                            if (call.request.headers["X-Advertise"] == "yes") {
+                                call.response.header("Alt-Svc", TWO_ALTERNATIVES)
                             }
                             call.respondText("h1")
                         }
@@ -122,7 +121,7 @@ class ClientAltSvcTest {
                 val origin = io.ktor.http.Url("https://127.0.0.1:$port/")
                 for (clear in listOf(null, false)) {
                     var network = "a"
-                    // Auto: the client records Alt-Svc (nothing listens for QUIC there, so requests fall back to HTTP/1.1)
+                    // Auto: the client records Alt-Svc (nothing listens for QUIC there, so requests go on over HTTP/1.1)
                     testClient(
                         Http3Discovery.Auto,
                         engine = {
@@ -133,12 +132,12 @@ class ClientAltSvcTest {
                         },
                     ).use { c ->
                         val engine = c.engine as KuicksilverEngine
-                        c.get(origin).bodyAsText()
+                        c.get(origin) { header("X-Advertise", "yes") }.bodyAsText()
                         assertEquals(2, engine.altSvcSnapshot(origin).size)
                         network = "b"
-                        c.get(origin).bodyAsText()
+                        c.get(origin) { header("X-Advertise", "no") }.bodyAsText()
                         val left = engine.altSvcSnapshot(origin)
-                        if (clear == null) assertEquals(listOf(port + 1), left.map { it.port }) else assertEquals(2, left.size)
+                        if (clear == null) assertEquals(listOf(PERSISTENT_PORT), left.map { it.port }) else assertEquals(2, left.size)
                     }
                 }
             } finally {
@@ -414,8 +413,7 @@ class ClientAltSvcTest {
             routing {
                 get("/") {
                     if (served++ == 0) {
-                        val p = call.request.local.localPort
-                        call.response.header("Alt-Svc", "h3=\":$p\", h3=\":${p + 1}\"; persist=1")
+                        call.response.header("Alt-Svc", TWO_ALTERNATIVES)
                     }
                     call.respondText("h1")
                 }
@@ -453,9 +451,9 @@ class ClientAltSvcTest {
                 }
                 client("cellular").use { c ->
                     c.get(url).bodyAsText()
-                    assertEquals(listOf(port + 1), (c.engine as KuicksilverEngine).altSvcSnapshot(url).map { it.port })
+                    assertEquals(listOf(PERSISTENT_PORT), (c.engine as KuicksilverEngine).altSvcSnapshot(url).map { it.port })
                 }
-                assertEquals(listOf(port + 1), FileAltSvcStore(path).get("https://127.0.0.1:$port").map { it.port })
+                assertEquals(listOf(PERSISTENT_PORT), FileAltSvcStore(path).get("https://127.0.0.1:$port").map { it.port })
             } finally {
                 server.stop(100, 500)
                 kotlinx.io.files.SystemFileSystem
@@ -493,7 +491,7 @@ class ClientAltSvcTest {
                     engine.brokenAltSvc.markBroken("https://127.0.0.1:$port", "127.0.0.1:$port")
                     networks.value = "cellular"
                     engine.followedNetworkUpdates.first { it >= 2 }
-                    assertEquals(listOf(port + 1), engine.altSvcSnapshot(url).map { it.port })
+                    assertEquals(listOf(PERSISTENT_PORT), engine.altSvcSnapshot(url).map { it.port })
                     assertEquals(null, engine.brokenAltSvc.brokenReason("https://127.0.0.1:$port", "127.0.0.1:$port"))
                 }
             } finally {
@@ -992,4 +990,14 @@ class ClientAltSvcTest {
                 assertTrue(c.clearAlternativeServices(io.ktor.http.Url("https://example.com/")), "one origin is always complete")
             }
         }
+
+    private companion object {
+        /**
+         * The port of the alternative that persists, and with it two alternatives that nobody serves: ports the system
+         * hands to no test. The port after the server's own was another process's QUIC server now and then, which then
+         * answered the request in the server's place.
+         */
+        const val PERSISTENT_PORT = 2
+        const val TWO_ALTERNATIVES = "h3=\":1\", h3=\":$PERSISTENT_PORT\"; persist=1"
+    }
 }

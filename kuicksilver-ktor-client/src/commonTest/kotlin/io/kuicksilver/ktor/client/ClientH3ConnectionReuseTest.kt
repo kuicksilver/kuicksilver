@@ -440,7 +440,7 @@ class ClientH3ConnectionReuseTest {
                 val serving =
                     launch {
                         while (true) {
-                            val conn = server.accept()
+                            val conn = acceptUnlessCancelled { server.accept() }
                             launch {
                                 runCatching {
                                     while (true) {

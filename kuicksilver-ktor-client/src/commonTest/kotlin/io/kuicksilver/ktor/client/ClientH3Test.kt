@@ -397,7 +397,7 @@ class ClientH3Test {
                 val serving =
                     launch {
                         while (true) {
-                            val conn = ep.accept()
+                            val conn = acceptUnlessCancelled { ep.accept() }
                             val reject = connections++ == 0
                             launch {
                                 while (true) {
@@ -692,7 +692,7 @@ class ClientH3Test {
                 val serving =
                     launch {
                         while (true) {
-                            val conn = ep.accept()
+                            val conn = acceptUnlessCancelled { ep.accept() }
                             launch {
                                 runCatching {
                                     val r = conn.acceptRequest()

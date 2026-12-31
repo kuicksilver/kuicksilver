@@ -476,7 +476,7 @@ class ClientWebTransportTest {
         val serving = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
         serving.launch {
             while (true) {
-                val c = ep.accept()
+                val c = acceptUnlessCancelled { ep.accept() }
                 conns.value += c
                 launch {
                     runCatching {
@@ -568,7 +568,7 @@ class ClientWebTransportTest {
             val serving = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
             serving.launch {
                 while (true) {
-                    val c = ep.accept()
+                    val c = acceptUnlessCancelled { ep.accept() }
                     accepted.value++
                     // no control stream, so no SETTINGS: the CONNECT waits, and the connection ends under it
                     launch {
@@ -631,7 +631,7 @@ class ClientWebTransportTest {
             val serving = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
             serving.launch {
                 while (true) {
-                    val c = ep.accept()
+                    val c = acceptUnlessCancelled { ep.accept() }
                     accepted.value++
                     launch {
                         while (true) {
@@ -685,7 +685,7 @@ class ClientWebTransportTest {
             val serving = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
             serving.launch {
                 while (true) {
-                    val c = ep.accept()
+                    val c = acceptUnlessCancelled { ep.accept() }
                     launch {
                         runCatching {
                             c.acceptRequest()

@@ -1111,7 +1111,7 @@ class ClientCoalescingTest {
             val serving =
                 launch {
                     while (true) {
-                        val conn = ep.accept()
+                        val conn = acceptUnlessCancelled { ep.accept() }
                         val first = connections.fetchAndAdd(1) == 0
                         launch {
                             while (true) {
@@ -1579,7 +1579,7 @@ class ClientCoalescingTest {
             val serving =
                 launch {
                     while (true) {
-                        val conn = ep.accept()
+                        val conn = acceptUnlessCancelled { ep.accept() }
                         launch {
                             var firstHost: String? = null
                             while (true) {

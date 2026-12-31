@@ -161,6 +161,7 @@ class HandOffQueueTest {
             launch {
                 for (i in 0 until n) {
                     if (i % 3 == 0) taken.first { it >= i }
+                    if (i == n - 1) k.awaitKill()
                     q.send(i)
                 }
                 q.close()

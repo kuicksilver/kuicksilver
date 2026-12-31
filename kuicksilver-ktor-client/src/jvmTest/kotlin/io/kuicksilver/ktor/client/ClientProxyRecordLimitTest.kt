@@ -130,7 +130,7 @@ class ClientProxyRecordLimitTest {
                                         }
                                     }
                                 }
-                            }
+                            }.invokeOnCompletion { s.close() } // also one cancelled before it began
                         }
                     }
                 try {
