@@ -231,7 +231,7 @@ failed and why ([troubleshooting](troubleshooting-reference.md#a-ktor-client-cal
 ## Retrofit
 
 Retrofit builds its calls on OkHttp, and Kuicksilver cannot be put under it: a bridge is an idea without a version
-([roadmap](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/roadmap.md#ideas-without-a-version)). If you need one, say so in an issue. Three ways to go:
+([roadmap](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/roadmap.md#ideas-without-a-version)). If you need one, say so in an issue. Three ways to go:
 
 1. **Keep Retrofit on OkHttp.** Nothing changes and nothing breaks, and those calls get no HTTP/3. Move the calls that
    gain most (large downloads, calls on mobile networks) to a Ktor client first.

@@ -88,7 +88,7 @@ with `http3 { earlyData { enabled = true } }`, so without it only a lost datagra
   2 days): not resuming would change nothing there.
 - `H3Only` fails the call with `ServerConnectionIdChanged` once the attempt ends; the raw QUIC API fails `connect` with it.
 
-Interop: [msquic's provisional SCID](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21).
+Interop: [msquic's provisional SCID](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/spec/interop.md#msquics-provisional-scid-the-cells-expected-red-2026-11-21).
 
 ### `connect` fails at once with `TransportClosed(code = 0x02)`
 

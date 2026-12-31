@@ -29,7 +29,7 @@ Ktor's `WebSockets` plugin and `webSocket("/path") {}` routes work as on Ktor's 
   application sends with a code no endpoint may send (1005, 1006, 1015, below 1000, …) goes out without a code.
 - Once the session ended (both Closes), the server closes the connection at once (section 5.5.1: "The server MUST close
   the underlying TCP connection immediately"): over HTTP/1.1 its FIN, right after close_notify over TLS, without
-  waiting for the client to close first (what it still sends is read and dropped for up to 2 s, so no reset takes the
+  waiting for the client to close first (what it still sends is read and dropped for up to 2 s, 3 s over TLS, so no reset takes the
   Close frame with it); over HTTP/2 and HTTP/3 its END_STREAM or FIN, after which it waits up to 5 s
   for the client's, reading what still comes, and only then stops a client that did not end its side (RST_STREAM
   NO_ERROR, STOP_SENDING H3_NO_ERROR).
@@ -254,7 +254,7 @@ val server = embeddedServer(Kuicksilver, configure = {
 ```
 
 A whole application on this route and on the client's `webTransport` is
-[samples/webtransport-chat](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/webtransport-chat/README.md): a chat room with a bidirectional stream per
+[samples/webtransport-chat](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/samples/webtransport-chat/README.md): a chat room with a bidirectional stream per
 member for the messages and datagrams for the typing indicators, its refusals as session close codes, and a test that
 runs the server and its clients in one JVM.
 
@@ -268,7 +268,7 @@ A page talks to such a route with the browser's `WebTransport` API. What a brows
 - **An origin the route admits.** Browsers always send `origin`: the default `sameHostOrigin` admits a page served by
   this server; a page served elsewhere needs a `checkOrigin` of your own.
 - **Stream codes up to 255.** Chrome and Firefox negotiate draft-02, whose stream error codes are 8 bits
-  (`session.maxStreamErrorCode`); Safari negotiates draft-14 ([interop](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/interop.md)).
+  (`session.maxStreamErrorCode`); Safari negotiates draft-14 ([interop](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/spec/interop.md)).
 - **Datagrams through `createWritable()`** where the browser has it (Safari, the current W3C API), else through the
   older `datagrams.writable` (Chrome, Firefox).
 
@@ -356,7 +356,7 @@ Extended CONNECT and `reset_stream_at` turned on for a WebTransport-capable conn
 each (with `network { httpsRecords }` the records' resolution and the endpoints' connections share twice `connectTimeout`,
 each endpoint at most one, and the origin, tried after them, gets one of its own: at most 2 × `connectTimeout`, then
 one for the origin and 10 s each for its SETTINGS and the CONNECT's answer, per connection the session tries;
-[endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/endpoint-selection.md#budgets) has the worst case of each mode).
+[endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/spec/endpoint-selection.md#budgets) has the worst case of each mode).
 There is no fallback: a server without WebTransport fails with `Http3Exception.Settings`. Refused with
 `UnsupportedOperationException`: `http3 { enabled = false }`, and a proxy that applies to the URL — WebTransport runs
 over UDP, which an HTTP proxy does not carry — unless the host is exempt from the proxy or
@@ -507,7 +507,7 @@ an alert or `close_notify` and the FIN, and it is reset only when the server doe
 until it sends something itself); an HTTP/2 or HTTP/3 stream is reset), 5 s for the server's close of the transport (then the client
 closes its side cleanly), and over HTTP/2 and HTTP/3 5 s more for the server's END_STREAM or FIN after the client's own
 (then the stream is reset). The session's end handlers are cut off two close waits after the session ended, whatever
-they still wait for. The pools close after that, as for any request (at most about 3 s more: the HTTP/1.1 and HTTP/2 connections' orderly closes, and at the same time each HTTP/3 connection's wait of up to 1 s for the server to acknowledge what it sent, then its close, repeated once a probe timeout later, at most 250 ms). The connection, its pool slot and the engine's
+they still wait for. The pools close after that, as for any request (at most about 3 s more: the HTTP/1.1 and HTTP/2 connections' orderly closes, and at the same time each HTTP/3 connection's wait of up to 1 s for the server to acknowledge what it sent and to end the stream of an upload whose call ended first, then its close, repeated once a probe timeout later, at most 250 ms). The connection, its pool slot and the engine's
 `close()` wait for the session, not for the call: `client.close()` right after `close(reason)` still sends the Close
 before the pools close. A call that fails or is cancelled before the session queued its Close still closes it with the
 closing handshake (RFC 6455 sections 7.1.7 and 7.3): one Close, 1001 Going Away (or the application's own code when it sends

@@ -14,7 +14,7 @@ Both engines report what they do without a logging dependency, in their `observa
 are stable, the listeners (`eventListener`, `connectionListener`) experimental. The QUIC side
 is the one described in [QUIC: Observability](quic-operations.md#observability): counters, a `KuicksilverLogger`, a
 `ConnectionListener` and qlog.
-[`samples/kq-cli`](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/samples/kq-cli/README.md) puts the client side together in a command line, `kq get -v <url>`:
+[`samples/kq-cli`](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/samples/kq-cli/README.md) puts the client side together in a command line, `kq get -v <url>`:
 the protocol of each response and why, the QUIC connection (handshake time, RTT, ALPN, 0-RTT), the `Alt-Svc` learned
 and a qlog trace per connection, built for macOS, Linux and Windows.
 

@@ -4550,6 +4550,36 @@
        ]
       },
       {
+       "name": "LifecycleTest.negative_aStreamInThePacketOfTheCloseIsReportedBeforeIt",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"
+       ]
+      },
+      {
+       "name": "LifecycleTest.negative_aStreamInThePacketOfAnErrorIsReportedBeforeTheEnd",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"
+       ]
+      },
+      {
+       "name": "StreamAtCloseTest.negative_aStreamOpenedInThePacketOfTheCloseIsAcceptedAndReadToo",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/api/StreamAtCloseTest.kt"
+       ]
+      },
+      {
+       "name": "LifecycleTest.negative_aStatelessResetWhileClosingTellsNoSecondEnd",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"
+       ]
+      },
+      {
+       "name": "LifecycleTest.negative_aFailureWhileClosingTellsNoSecondEnd",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"
+       ]
+      },
+      {
        "name": "LifecycleTest.drainingAfterClosingKeepsTheClosingEndTime",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/LifecycleTest.kt"

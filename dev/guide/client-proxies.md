@@ -162,7 +162,7 @@ rather than speak plain HTTP to what may be an `https://` proxy: use `ResolvedPr
 `ResolvedProxy.http(host, 443)` from a resolver for a plain proxy on that port)
 makes the engine speak TLS to the proxy itself, as curl's HTTPS proxy and Chrome do, before anything else: the CONNECT
 or the absolute-form request, its `Proxy-Authorization` and the CONNECT's target travel inside that TLS session
-([ADR-0023](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/adr/0023-https-proxy.md)).
+([ADR-0023](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/adr/0023-https-proxy.md)).
 
 - The proxy's certificate is verified against the proxy's host as configured (a DNS name, or an IP address as an IP-ID;
   RFC 9525), which is also its SNI unless it is an IP address (RFC 6066 section 3); the name goes through the engine's

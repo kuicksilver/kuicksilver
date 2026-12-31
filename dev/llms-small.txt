@@ -96,4 +96,4 @@ Server push (HTTP/3 and HTTP/2), QUIC multipath (planned for 0.4.0), CONNECT-UDP
 - [Troubleshooting](https://kuicksilver.github.io/kuicksilver/dev/guide/troubleshooting.md)
 - [iOS](https://kuicksilver.github.io/kuicksilver/dev/guide/ios.md)
 - [API stability](https://kuicksilver.github.io/kuicksilver/dev/guide/stability.md)
-- [RFC compliance](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/rfc-compliance.md)
+- [RFC compliance](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/spec/rfc-compliance.md)

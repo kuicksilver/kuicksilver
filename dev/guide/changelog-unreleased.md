@@ -271,6 +271,64 @@ Part of [Changelog](changelog.md).
 
 ### Fixed
 
+- Ktor server, HTTP/2: a client that resets its request ends the call as cancelled whatever the handler does at that moment. A
+  handler that sent or read right then could get `Http2Exception.StreamReset` while its call was still active; the engine then tried
+  an error response, and a request whose body the client cut could reach `requestEnded` without a cause. Now nothing of the reset
+  reaches the handler before its call is cancelled, and what it gets then is a `CancellationException`. With its call cancelled, these
+  may still get `StreamReset`: the writer of `respondBytesWriter`, a writer of WebSocket frames, a handler that runs in
+  `NonCancellable`, and one that reads the body again after it caught the cancellation. A failure of the response's own (its
+  source, its length, a client that takes nothing) is reported as before, but a source that fails with an `IOException` after
+  the reset has cancelled the call ends as that cancellation, with a declared length too.
+- Ktor server, HTTP/2: a request with `Expect: 100-continue` whose head ends the stream gets no `100 Continue`: there is no content to
+  ask for. One without a `content-length` got it.
+- Ktor server, HTTP/3: a client that abandons its request (STOP_SENDING on the response, a reset, the connection's end, an error of
+  its own that closes the connection) ends the call as cancelled whatever the handler does at that moment. A handler that sent
+  or read right then could get an `Http3Exception` while its call was still active; the call then failed with it, and one whose
+  request broke the protocol could reach `requestEnded` without a cause. The `CancellationException` a handler gets has the
+  client's code as its cause, which it had not; it says so when the server closed the connection itself. A read of the body may
+  still end with the `Http3Exception`, the call being cancelled by then. A failure of the response's own (its source, its
+  length) is reported as before.
+- Android 7.0 and 7.1, a debug build: a GC abort ("Tried to mark 0xebadde09") under the read loop of an HTTP/2 connection. It
+  is a fault of that Android version's runtime, seen once in the device tests; its likely cause, calls in that loop, is
+  out of it. By the audit in `docs/spec/art7-deopt-loops.md` a release build has no such place there.
+- QUIC: a stream that the peer opens in the datagram that ends the connection is accepted, and its bytes are read, like a stream of
+  the datagram before: in the packet of the CONNECTION_CLOSE, in one that ends in an error, or in a packet handled together with
+  such a one. Until now `acceptStream` failed with the connection's error, and an event loop of your own on `ConnectionCore` got
+  the stream's events after `ConnectionEvent.Closed`, where it may have stopped reading them.
+- QUIC, sans-IO core: `ConnectionEvent.Closed` is raised once, as documented. A connection that was closing raised a second one, with
+  another reason, when a Stateless Reset came or an internal failure met it.
+- HTTP/3: what a tunnel's peer sent right before it closed the connection, without a FIN, is delivered. When the bytes came
+  together with the CONNECTION_CLOSE they were dropped: a WebTransport session ended with code 0 instead of the peer's
+  `WT_CLOSE_SESSION`, and a WebSocket over HTTP/3 lost the Close frame. A reader of a CONNECT stream (WebSocket, WebTransport,
+  CONNECT-UDP) now gets the bytes the stream held when the connection was lost (up to about 80 KiB), then the connection's
+  error. A Ktor server's WebSocket handler is cancelled at the loss, as before, and may end before it reads them. The body of any other
+  request or response still fails at once when it is cut short.
+- HTTP/3 client: the end of a call no longer cuts off an upload the server answered early. A server may answer before it has
+  read the whole request, and the client sent RESET_STREAM with `H3_REQUEST_CANCELLED` at the end of the call as long as the
+  request's last packet was not acknowledged, so the server could lose the rest. When a call ends with its whole response in
+  hand (the body read to its end or its `Content-Length`; no content, as for HEAD, 204 and 304; or a response that came whole,
+  read or not), a request that was handed to the connection whole is now sent to its end and closed normally, also when the
+  call failed or was cancelled. It is reset only when nothing of it moves for `pool { idleTimeout }`, at most 5 minutes and at
+  least eight probe timeouts. A server that has the whole request and does not end its response is stopped after 1 s (or eight
+  probe timeouts, when longer). Still reset, as before: a request of which a part is not handed over when the call ends,
+  because its body is still being produced or because it waits for the server's flow control or for room in the send buffer (a
+  body in memory too); and one whose call ended with content of the response unread and the response not whole. On the raw API
+  `Http3Response.cancel()` sends nothing once the response's end was reached and all of the request has left.
+- HTTP/3 client: a connection the client closes of its own accord (idle, past `maxConnectionLifetime`,
+  `closeHttp3Connections()`, or after the server's GOAWAY) stays open while the server still acknowledges the data of such an
+  upload, at most 5 minutes, and closes after 1 s (or eight probe timeouts, when longer) in which it acknowledged no stream
+  data or datagram. After a GOAWAY it was closed as soon as the last call ended, else 1 s after the close began, and a lost
+  packet with the end of an upload was never sent again. `HttpClient.close()` waits 1 s in all, as before, now also for the
+  connections it was already closing, which it cut off at once. Within these bounds the client also waits for the server to
+  end the stream of such an upload, for 1 s (or eight probe timeouts, when longer) once it has acknowledged all of it: a
+  server's handler that had not read all of what its transport had acknowledged was cancelled by the close, and lost the rest.
+- HTTP/2 client: a call whose response is complete but for an END_STREAM that the server sends in a frame of its own (a body
+  read to its `Content-Length`, or no content, as for HEAD, 204 and 304) no longer ends with RST_STREAM when its request was
+  handed over whole: that dropped the request's DATA still queued. The stream ends with the server's END_STREAM, or is reset
+  1 s after the call ended and the request was written, or when a request still being written does not move for
+  `pool { idleTimeout }` (3 s to 5 minutes). `HttpClient.close()` waits 1 s for such a stream also on a connection past its lifetime, which it cut off at once.
+- HTTP/3 server: a response whose end had just been handed to the connection when its handler was cancelled is complete. It was
+  reset and counted as abandoned, and a client that had not received its last packet lost the response.
 - Testing (`kuicksilver-testing`, not published): a `MemoryNetwork` socket on `0.0.0.0` or `::` behaves as a real one. It takes
   what is sent to its port at any address, reports that address and answers from it; until now it could be reached only as
   `0.0.0.0` itself, which no real client can do. New `open(local, capabilities)` (`@ExperimentalKuicksilverApi`) makes a socket
@@ -306,6 +364,9 @@ Part of [Changelog](changelog.md).
   and on the JVM a process that ended on SIGTERM could leave empty qlog files. This holds for every pair of grace period and
   timeout, the same value for both included, and for a second stop. The wait is at most 1 s beyond the timeout. The stop also
   waits for what an `AsyncQlogSink` still holds.
+- Ktor server: a start that a stop cancels (its grace period is over) as the last connector comes up fails as any other
+  cancelled start. `startSuspend` could return, and `ServerReady` be raised, while the server was already closing its ports. A
+  start that fails also writes the qlog traces of the connections it had, with an `AsyncQlogSink`.
 - Ktor server: an engine stopped before its start opens no port. SIGTERM while the modules load, or a stop after a module
   failed, bound the ports for a moment and closed them again. A start after such a stop returns at once, with a warning in
   the log.
@@ -963,9 +1024,9 @@ Part of [Changelog](changelog.md).
   101 outside an upgrade) goes out as `500 Internal Server Error` without content, with a warning in the application log, as
   over HTTP/2. Sent as it was, it left the client waiting for a final response (RFC 9110 section 15.2).
 - Ktor server engine, HTTP/1.1: an upgraded connection (a WebSocket) closes in stages on every connector: after its handler
-  the server ends its side, then reads and drops what the client still sends until the client ends its side, for 2 s at
-  most, so a reset cannot take the server's last Close frame (1009, 1002) with it (RFC 6455 section 7.1.1, RFC 9112
-  section 9.6).
+  the server ends its side at once, then reads and drops what the client still sends until the client ends its side, for
+  2 s at most (3 s over TLS), so a reset cannot take the server's last Close frame (1009, 1002) with it (RFC 6455
+  sections 5.5.1 and 7.1.1, RFC 9112 section 9.6).
 - Ktor server engine, HTTP/1.1: a handler that gives its request body up early (`receiveStream().use { }` that stops
   reading, `receiveChannel().cancel()`, a copy that runs out of time in `withTimeoutOrNull`) is treated like one that leaves
   it unread: the rest is dropped and the connection goes on, or, when more than 256 KiB are still to come, the response

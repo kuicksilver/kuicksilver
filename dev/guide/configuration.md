@@ -28,7 +28,7 @@ published in 0.3.0-rc1; an option that moved to a block in 0.3.0 is `0.3.0`). *S
 experimental block makes everything in it experimental, `expert { }` is always experimental, and an experimental option
 inside a stable block is one whose type is experimental or a feature with an ADR of its own (each such exception is listed in
 `tools/check/config-table.spec`). 🔒 marks an option whose wrong value weakens security, opens a denial of service or leaks
-data (`@SecuritySensitive`, [threat model](https://github.com/kuicksilver/kuicksilver/blob/f6871f3eb54bf9aeb4f138b9c96d02be54a02579/docs/spec/threat-model.md)): read its description before you change it.
+data (`@SecuritySensitive`, [threat model](https://github.com/kuicksilver/kuicksilver/blob/918da4e6ba55e92403ca5877b604d50af4ba33a3/docs/spec/threat-model.md)): read its description before you change it.
 
 All configuration objects are immutable and validated when built: a builder's `build()` (or the DSL function around it),
 the creation of the client engine or the start of the server throws `IllegalArgumentException` naming the first value out
