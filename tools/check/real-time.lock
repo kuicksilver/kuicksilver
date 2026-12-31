@@ -45,11 +45,7 @@ clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/c
 clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/dns/DnsMessageTest.kt	1
 clock kuicksilver-ktor-client/src/commonTest/kotlin/io/kuicksilver/ktor/client/dns/SvcbRecordTest.kt	1
 clock kuicksilver-ktor-client/src/jvmCommonTest/kotlin/io/kuicksilver/ktor/client/H3OrderlyCloseTest.kt	3
-clock kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/ClientConnectDeadlineRaceTest.kt	1
-clock kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/ClientDeadlineRaceTest.kt	1
 clock kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/ClientEarlyDataTest.kt	5
-clock kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/InactivityRaceTest.kt	1
-clock kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/KeptWithinTest.kt	1
 clock kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/fuzz/FuzzCase.kt	2
 clock kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/publich3/PublicH3Main.kt	1
 clock kuicksilver-ktor-network/src/commonTest/kotlin/io/kuicksilver/ktor/network/CloseWhileWritingTest.kt	1

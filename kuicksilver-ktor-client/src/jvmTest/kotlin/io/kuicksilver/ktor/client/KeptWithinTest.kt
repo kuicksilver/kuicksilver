@@ -2,25 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.kuicksilver.ktor.client
 
+import io.kuicksilver.testkit.steppedTest
+import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.job
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
-import kotlin.concurrent.Volatile
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import kotlin.test.fail
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /**
  * [keptWithin], the bound of the platform lookups (Android's HTTPS and address queries through DnsResolver, the Apple PAC
@@ -29,44 +23,27 @@ import kotlin.time.TimeSource
  * paths run only on their targets; this is the code they share, run here.
  */
 class KeptWithinTest {
-    @Volatile private var reached = false
-
-    @Test fun negative_anAnswerReturnedAsTheTimeoutFiresIsKept(): Unit =
-        runBlocking {
-            var timeout = 200L
-            repeat(6) {
-                reached = false
-                val answer = CompletableDeferred<String>()
-                val got =
-                    withContext(Dispatchers.Default) {
-                        coroutineScope {
-                            // the wait starts first, then the answer comes (from another thread, as a platform callback's)
-                            val wait =
-                                async(start = CoroutineStart.UNDISPATCHED) {
-                                    keptWithin(timeout.milliseconds, {
-                                        yield() // returns through a resumption; throws once the timeout fired
-                                        reached = true
-                                        val job = currentCoroutineContext().job
-                                        val giveUp = TimeSource.Monotonic.markNow() + 30.seconds
-                                        while (!job.isCancelled && giveUp.hasNotPassedNow()) Thread.onSpinWait()
-                                    }) { answer.await() }
-                                }
-                            answer.complete("answer")
-                            wait.await()
-                        }
+    @Test fun negative_anAnswerReturnedAsTheTimeoutFiresIsKept() =
+        steppedTest {
+            val timeout = 10.seconds
+            val got =
+                asDeadlineFires(timeout) { hold ->
+                    val answer = CompletableDeferred<String>()
+                    coroutineScope {
+                        // the wait starts first, then the answer comes (from another thread, as a platform callback's)
+                        val wait = async(start = CoroutineStart.UNDISPATCHED) { keptWithin(timeout, hold) { answer.await() } }
+                        answer.complete("answer")
+                        wait.await()
                     }
-                if (reached) {
-                    assertEquals("answer", got)
-                    return@runBlocking
                 }
-                timeout *= 2
-            }
-            fail("no run reached the race")
+            assertEquals("answer", got.getOrThrow())
         }
 
-    @Test fun aBlockThatGivesNullOrRunsOutGivesNull(): Unit =
-        runBlocking {
+    @Test fun aBlockThatGivesNullOrRunsOutGivesNull() =
+        virtualTest {
             assertNull(keptWithin(1.seconds) { null })
+            assertEquals(Duration.ZERO, elapsed, "the block's null is given at once")
             assertNull(keptWithin(10.milliseconds) { awaitCancellation() })
+            assertEquals(10.milliseconds, elapsed, "a block that runs out gives null as the timeout fires")
         }
 }
