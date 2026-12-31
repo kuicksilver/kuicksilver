@@ -66,6 +66,17 @@ internal class PacketBuilder(
     private var initialAckOnly = false
 
     /**
+     * Set while a packet is built that leaves whatever the window and the pacer say, for its ACK, in a datagram the client must fill
+     * to 1200 bytes (RFC 9000 section 14.1), and closes it: CRYPTO data that waits goes in the place of the PADDING. The datagram is as large and
+     * counts in flight as much as without it (RFC 9002 section 2), so the window gives nothing for it, and a lost ClientHello does
+     * not wait for a window that nothing but such padding fills.
+     */
+    private var cryptoForPadding = false
+
+    /** Initial packets in a row that only acknowledged ([PADDED_ACKS_WITHOUT_PING]). */
+    private var paddedAcks = 0
+
+    /**
      * Set while a DPLPMTUD probe is built: a 1-RTT packet of PING and padding. It counts in flight and waits for room in the
      * window and for the pacer ("PMTU probes consume congestion window", RFC 9000 section 14.4; RFC 9002 section 7); only its
      * loss is no congestion signal.
@@ -603,9 +614,13 @@ internal class PacketBuilder(
             // RFC 9000 section 14.1: a client expands every datagram carrying an Initial packet to 1200 bytes, a server every one
             // carrying an ack-eliciting Initial packet, with PADDING frames or by coalescing (section 12.2). The last packet pads
             // the datagram; an earlier one pads itself when a following packet could no longer fit behind it
-            val initialNeedsPad = space == SpaceId.Initial && !initialAckOnly && (c.role == TlsRole.Client || hasData(SpaceId.Initial))
+            val initialNeedsPad =
+                space == SpaceId.Initial && !initialAckOnly && (c.role == TlsRole.Client || (!congested && hasData(SpaceId.Initial)))
             val pad = needPad || initialNeedsPad
+            // only in the last packet: in an earlier one it would take the room of the packet behind it, which then needs a datagram of its own
+            cryptoForPadding = last && congested && pad && c.role == TlsRole.Client && maxLen >= 1200
             val n = buildPacket(buf, pos, maxLen, space, now, padToEnd = last && pad, padIfNoRoomAfter = !last && pad)
+            cryptoForPadding = false
             if (n == 0) continue
             if (space == SpaceId.Initial && (c.role == TlsRole.Client || lastWasAckEliciting)) needPad = true
             pos += n
@@ -1017,7 +1032,7 @@ internal class PacketBuilder(
                     c.pathResponsesSentForTest++
                 } // section 8.2.2
             }
-            if (!congested && !(space == SpaceId.Initial && initialAckOnly)) {
+            if ((!congested || cryptoForPadding) && !(space == SpaceId.Initial && initialAckOnly)) {
                 val cs = c.cryptoStreams.send[level]
                 while (cs.hasPending) {
                     val overhead = FrameEncoder.cryptoOverhead(cs.nextOffset, w.remaining)
@@ -1042,6 +1057,8 @@ internal class PacketBuilder(
                     cs.markSent(range.offset, range.length)
                     ackEliciting = true
                 }
+            }
+            if (!congested && !(space == SpaceId.Initial && initialAckOnly)) {
                 c.testInjectCrypto?.let { (l, off, len) ->
                     if (l == level &&
                         w.remaining > 16
@@ -1215,6 +1232,16 @@ internal class PacketBuilder(
                 }
             }
         }
+        // RFC 9000 section 13.2.1: "An endpoint that is only sending non-ack-eliciting packets might choose to occasionally add an
+        // ack-eliciting frame to those packets to ensure that it receives an acknowledgment". A client's ACK-only Initial packet needs
+        // one: its padding puts it in flight, and only an acknowledgment takes it out again
+        if (ackOwed && !ackEliciting && padToEnd && maxLen >= 1200 && space == SpaceId.Initial && c.role == TlsRole.Client &&
+            sp.ackElicitingInFlight == 0 && paddedAcks >= PADDED_ACKS_WITHOUT_PING && w.remaining > 0
+        ) {
+            FrameEncoder.ping(w)
+            frames.flags = frames.flags or SentFrames.PING
+            ackEliciting = true
+        }
         val payloadBytes = w.pos - payloadStart
         // the ACK frame was to go beside data, and none of it found room: "An endpoint MUST NOT send more than one such packet in
         // response to receiving an ack-eliciting packet" (RFC 9000 section 13.2.1)
@@ -1291,6 +1318,7 @@ internal class PacketBuilder(
         // ACK-only packets are never stored, so they would keep a black-holed path in the Unknown state forever
         if (p.ecnMarked && close == null && (ackEliciting || p.inFlight)) target.ecn.onSent(true)
         lastWasAckEliciting = ackEliciting
+        if (space == SpaceId.Initial) paddedAcks = if (ackEliciting) 0 else paddedAcks + 1
         // the path the packet travels on owns its congestion state (RFC 9000 section 9.4): a probe lost on a dead path never inflates the active window
         if (close ==
             null
@@ -1420,6 +1448,14 @@ private const val MIN_COALESCED_PACKET = 73
  * window with less room than this (or than one datagram, when that is smaller) is full.
  */
 internal const val MIN_WINDOW_DATAGRAM = 1200
+
+/**
+ * A client's Initial packets in a row that only acknowledge before the next one gets a PING, and only while nothing ack-eliciting is
+ * in flight in the space. So never "in all packets that would otherwise be non-ack-eliciting" (RFC 9000 section 13.2.1), at most one
+ * per round trip (section 13.2.4) and none in a handshake without losses, whose client acknowledges one or two Initial packets
+ * before it has Handshake keys.
+ */
+private const val PADDED_ACKS_WITHOUT_PING = 2
 
 /** The packet number at which a sender must stop (RFC 9000 section 12.3: 2^62-1). */
 private const val MAX_PACKET_NUMBER = (1L shl 62) - 1

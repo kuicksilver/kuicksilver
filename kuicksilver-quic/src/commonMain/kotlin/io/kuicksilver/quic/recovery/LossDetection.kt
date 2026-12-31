@@ -260,7 +260,15 @@ internal class LossDetection(
         private set
     var peerAckDelayExponent: Int = 3
     var peerMaxAckDelay: Duration = 25.milliseconds
-    private var timerBase: TimeMark = TimeMark(0)
+
+    /**
+     * Where a client's PTO without ack-eliciting packets in flight counts from (RFC 9002 section 6.2.2.1): the last ack-eliciting
+     * Initial or Handshake packet that was sent or acknowledged, the last PTO, or the last keys discarded. Appendix A.8 counts it
+     * from the moment the timer is set, which appendix A.5 does for every packet in flight. A client's Initial packets that only
+     * acknowledge are among those, for their padding (RFC 9000 section 14.1), so a peer that sends PINGs more often than a PTO
+     * would put the timer off for as long as it likes, where the client "MUST set the PTO timer".
+     */
+    private var antiDeadlockBase: TimeMark = TimeMark(0)
 
     fun space(id: SpaceId): PacketNumberSpace = spaces[id.ordinal]
 
@@ -286,9 +294,9 @@ internal class LossDetection(
         if (p.ackEliciting) {
             sp.lastAckElicitingTime = now
             sp.ackElicitingInFlight++
+            if (space != SpaceId.Application) antiDeadlockBase = now
         }
         if (p.frames.isPathFrame) (pathFrames ?: PathFramePackets().also { pathFrames = it }).add(p.cc)
-        timerBase = now
     }
 
     /** The stored packets with a PATH_CHALLENGE or PATH_RESPONSE; null while there are none. */
@@ -436,6 +444,7 @@ internal class LossDetection(
         for (k in acked.indices) {
             val p = acked[k]
             if (p.inFlight) bytesInFlight -= p.size
+            if (p.ackEliciting && space != SpaceId.Application) antiDeadlockBase = now
             uncount(sp, p)
             listener.onAcked(space, p)
             if (p.inFlight) {
@@ -455,7 +464,6 @@ internal class LossDetection(
         acked.clear() // the records are the pool's again: no reference stays here
         listener.onAckProcessed(now)
         if (peerCompletedAddressValidation()) ptoCount = 0
-        timerBase = now
         markIfEmpty(sp, now)
     }
 
@@ -973,7 +981,7 @@ internal class LossDetection(
             // client before the server validated its address: arm a PTO anyway so a lost flight is repaired (anti-deadlock, section 6.2.2.1)
             val space = if (handshakeKeysAvailable) SpaceId.Handshake else SpaceId.Initial
             timerSpace = space
-            return timerBase + pto(space)
+            return antiDeadlockBase + pto(space)
         }
         var best = TimeMark.NEVER
         for (i in spaces.indices) {
@@ -1046,7 +1054,7 @@ internal class LossDetection(
         }
         if (ptoTimeAndSpace() == TimeMark.NEVER) return null
         ptoCount++
-        timerBase = now
+        antiDeadlockBase = now
         return PtoProbe(timerSpace, if (bytesInFlight > 0) 2 else 1)
     }
 
@@ -1168,6 +1176,8 @@ internal class LossDetection(
         sp.lastAckElicitingTime = TimeMark.NEVER
         sp.ackElicitingInFlight = 0
         ptoCount = 0
+        // section 6.2.2: "the PTO and loss detection timers MUST be reset, because discarding keys indicates forward progress"
+        if (now > antiDeadlockBase) antiDeadlockBase = now
         discardedSpaces = discardedSpaces or (1 shl space.ordinal)
         sp.forgetAckedTimes()
         val app = spaces[SpaceId.Application.ordinal]
