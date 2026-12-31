@@ -7,9 +7,11 @@
 
 package io.kuicksilver.ktor.server
 
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.httpMethod
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -91,7 +93,9 @@ class ServerH3CallLifecycleTest {
 
     private class Ended {
         val causes = MutableStateFlow(emptyList<Throwable?>())
-        val statuses = Channel<Int?>(Channel.UNLIMITED)
+
+        /** The status of each POST as it ended: another process that dials this port may send a GET of its own. */
+        val postStatuses = Channel<Int?>(Channel.UNLIMITED)
         val listener =
             object : KuicksilverServerEventListener() {
                 override fun requestEnded(
@@ -100,7 +104,7 @@ class ServerH3CallLifecycleTest {
                     cause: Throwable?,
                 ) {
                     causes.update { it + cause }
-                    statuses.trySend(call.response.status()?.value)
+                    if (call.request.httpMethod == HttpMethod.Post) postStatuses.trySend(call.response.status()?.value)
                 }
             }
     }
@@ -204,7 +208,7 @@ class ServerH3CallLifecycleTest {
                     st.output.writeFully(rawHeadersFrame(rawFieldSection(post + ("content-length" to "10"))))
                     st.output.writeFully(byteArrayOf(0x00, 0x03) + "abc".encodeToByteArray()) // a DATA frame of 3 of the 10 bytes
                     st.output.flush()
-                    assertEquals(408, withTimeout(15.seconds) { ended.statuses.receive() })
+                    assertEquals(408, withTimeout(15.seconds) { ended.postStatuses.receive() })
                     // the response ends the stream: HEADERS, the fixed text, FIN
                     val frames = withTimeout(10.seconds) { rawFrames(st.input.readFullBody()) }
                     assertEquals(1L, frames.first().first, "a HEADERS frame first: ${frames.map { it.first }}")
