@@ -250,7 +250,11 @@ internal class ConsumedBody(
                 throw it
             }
             val from = delegate.readBuffer
-            if (from.exhausted() && !delegate.awaitContent()) return buffer.size >= min
+            if (from.exhausted()) {
+                if (delegate.awaitMore()) continue // when nothing came: no progress, so no tick
+                closedCause?.let { throw it }
+                return false
+            }
             from.readAtMostTo(buffer, maxOf(step, min - buffer.size))
             activity.tick()
         }

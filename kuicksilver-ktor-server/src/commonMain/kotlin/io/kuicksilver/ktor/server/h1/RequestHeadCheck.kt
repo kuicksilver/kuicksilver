@@ -7,6 +7,7 @@ package io.kuicksilver.ktor.server.h1
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.utils.io.InternalAPI
 import io.kuicksilver.ktor.network.http1.isTcharByte
+import kotlinx.io.Buffer
 import kotlinx.io.InternalIoApi
 import kotlinx.io.indexOf
 import kotlinx.io.readByteArray
@@ -104,7 +105,7 @@ internal suspend fun HeadLimitedInput.checkRequestHead() {
         if (end == lf && !allowBareLf) refuse("A bare LF ends a line of the request head (RFC 9112 section 2.2)")
         if (fieldsStart < 0) {
             if (end > maxLine) refuseLongLine(buffer, maxLine)
-            val line = buffer.peek().readByteArray(end.toInt())
+            val line = buffer.bytesAt(0, end)
             val checkedLine = checkRequestLine(line)
             val minor = checkedLine.minor
             redirect = checkedLine.redirect
@@ -112,9 +113,7 @@ internal suspend fun HeadLimitedInput.checkRequestHead() {
             if (redirect == null && line[minor] > '1'.code.toByte()) replaceBufferedByte(minor.toLong(), '1'.code.toByte())
             fieldsStart = lf + 1
         } else if (end == lineStart) {
-            val fields = buffer.peek()
-            fields.skip(fieldsStart)
-            val checked = checkFieldSection(fields.readByteArray((lineStart - fieldsStart).toInt()))
+            val checked = checkFieldSection(buffer.bytesAt(fieldsStart, lineStart))
             redirect?.let { location ->
                 // RFC 9112 section 3.2 (Host) and section 6.3 (framing) come first: the redirect is for a head that is
                 // valid but for its target's characters
@@ -146,6 +145,19 @@ internal suspend fun HeadLimitedInput.checkRequestHead() {
         scanned = lf + 1
     }
 }
+
+/**
+ * A copy of the bytes [from] until [to] of this buffer, which stay in it. The peek is closed: one that stops inside a segment
+ * holds a shared copy of it until then, and kotlinx-io's pool never takes a segment back that has a copy left (8 KiB lost).
+ */
+private fun Buffer.bytesAt(
+    from: Long,
+    to: Long,
+): ByteArray =
+    peek().use {
+        it.skip(from)
+        it.readByteArray((to - from).toInt())
+    }
 
 /** What [checkFieldSection] found besides refusals. */
 internal class FieldSectionCheck(

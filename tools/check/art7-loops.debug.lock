@@ -17,9 +17,6 @@ io.kuicksilver.http2.runtime.H2BodyChannel.awaitContent | kotlinx.coroutines.cha
 io.kuicksilver.http2.runtime.H2Runtime.checkHealth | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 1
 io.kuicksilver.http2.runtime.H2Runtime.checkHealth | kotlinx.coroutines.CompletableDeferred.await | 1
 io.kuicksilver.http2.runtime.H2Runtime.checkHealth | kotlinx.coroutines.CompletableDeferred.isCompleted | 1
-io.kuicksilver.http2.runtime.H2Runtime.fill | io.ktor.utils.io.ByteReadChannel.getReadBuffer | 1
-io.kuicksilver.http2.runtime.H2Runtime.fill | java.lang.Number.intValue | 1
-io.kuicksilver.http2.runtime.H2Runtime.fill | kotlinx.io.Source.getBuffer | 1
 io.kuicksilver.http2.runtime.H2Runtime.readLoop | java.lang.Number.intValue | 1
 io.kuicksilver.http2.runtime.H2Runtime.runTimers | java.lang.Number.longValue | 3
 io.kuicksilver.http2.runtime.H2Runtime.runTimers | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 2
@@ -28,7 +25,6 @@ io.kuicksilver.http2.runtime.H2Runtime.runTimers | kotlinx.coroutines.flow.Mutab
 io.kuicksilver.http2.runtime.H2Runtime.runTimers | kotlinx.coroutines.flow.MutableStateFlow.getValue | 2
 io.kuicksilver.http2.runtime.H2Runtime.sendBody | io.ktor.utils.io.ByteReadChannel.getClosedCause | 1
 io.kuicksilver.http2.runtime.H2Runtime.sendBody | io.ktor.utils.io.ByteReadChannel.isClosedForRead | 1
-io.kuicksilver.http2.runtime.H2Runtime.sendBody | java.lang.Number.intValue | 1
 io.kuicksilver.http2.runtime.H2Runtime.sendBody | java.lang.Number.longValue | 2
 io.kuicksilver.http2.runtime.H2Runtime.sendBody | kotlin.jvm.functions.Function0.invoke | 1
 io.kuicksilver.http2.runtime.H2Runtime.sendStep | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 2
@@ -86,6 +82,10 @@ io.kuicksilver.http3.runtime.CapsuleStreamImpl.writeLoop | kotlinx.coroutines.ch
 io.kuicksilver.http3.runtime.CapsuleStreamImpl.writeLoop | kotlinx.coroutines.channels.ChannelIterator.hasNext | 1
 io.kuicksilver.http3.runtime.CapsuleStreamImpl.writeLoop | kotlinx.coroutines.channels.ChannelIterator.next | 1
 io.kuicksilver.http3.runtime.CapsuleStreamImpl.writeLoop | kotlinx.io.Sink.write | 2
+io.kuicksilver.http3.runtime.ClientRequestStreamKt.sendBody | io.ktor.utils.io.ByteWriteChannel.flush | 1
+io.kuicksilver.http3.runtime.ClientRequestStreamKt.sendBody | io.kuicksilver.quic.QuicStream.getId | 1
+io.kuicksilver.http3.runtime.ClientRequestStreamKt.sendBody | io.kuicksilver.quic.QuicStream.getOutput | 2
+io.kuicksilver.http3.runtime.ClientRequestStreamKt.sendBody | java.lang.Number.intValue | 1
 io.kuicksilver.http3.runtime.DatagramInbox$asFlow$1.collect | kotlin.coroutines.CoroutineContext.get | 1
 io.kuicksilver.http3.runtime.DatagramInbox$asFlow$1.collect | kotlinx.coroutines.flow.FlowCollector.emit | 1
 io.kuicksilver.http3.runtime.EndWatch.await | java.lang.Number.intValue | 1
@@ -170,6 +170,7 @@ io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.sele
 io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.selects.SelectClause1.getOnCancellationConstructor | 1
 io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.selects.SelectClause1.getProcessResFunc | 1
 io.kuicksilver.http3.runtime.RequestStreamKt.awaitRoom | kotlinx.coroutines.selects.SelectClause1.getRegFunc | 1
+io.kuicksilver.http3.runtime.RequestStreamKt.pumpBody | io.kuicksilver.quic.QuicStream.getInput | 1
 io.kuicksilver.http3.webtransport.WtInput.awaitContent | kotlin.jvm.functions.Function1.invoke | 2
 io.kuicksilver.http3.webtransport.WtInput.awaitContent | kotlinx.coroutines.channels.Channel.receive | 1
 io.kuicksilver.http3.webtransport.WtInput.awaitContent | kotlinx.coroutines.channels.Channel.trySend-JP2dKIU | 1
@@ -211,7 +212,6 @@ io.kuicksilver.ktor.client.AltSvcParser.parse | java.util.Iterator.next | 3
 io.kuicksilver.ktor.client.AltSvcParser.parse | java.util.List.iterator | 1
 io.kuicksilver.ktor.client.CoalescingKt.checkCoalescing | java.util.Iterator.hasNext | 1
 io.kuicksilver.ktor.client.CoalescingKt.checkCoalescing | java.util.Iterator.next | 1
-io.kuicksilver.ktor.client.ConsumedBody.awaitContent | io.ktor.utils.io.ByteReadChannel.awaitContent | 1
 io.kuicksilver.ktor.client.ConsumedBody.awaitContent | io.ktor.utils.io.ByteReadChannel.getReadBuffer | 1
 io.kuicksilver.ktor.client.ConsumedBody.awaitContent | java.lang.Number.longValue | 1
 io.kuicksilver.ktor.client.ConsumedBody.awaitContent | java.util.concurrent.atomic.AtomicReferenceFieldUpdater.get | 1
@@ -219,6 +219,9 @@ io.kuicksilver.ktor.client.ConsumedBody.awaitContent | kotlinx.coroutines.flow.M
 io.kuicksilver.ktor.client.ConsumedBody.awaitContent | kotlinx.coroutines.flow.MutableStateFlow.getValue | 1
 io.kuicksilver.ktor.client.ConsumedBody.awaitContent | kotlinx.io.Source.exhausted | 1
 io.kuicksilver.ktor.client.ConsumedBody.awaitContent | kotlinx.io.Source.readAtMostTo | 1
+io.kuicksilver.ktor.client.DeclaredLengthBody.awaitContent | io.ktor.utils.io.ByteReadChannel.getReadBuffer | 1
+io.kuicksilver.ktor.client.DeclaredLengthBody.awaitContent | kotlinx.io.Source.exhausted | 1
+io.kuicksilver.ktor.client.DeclaredLengthBody.awaitContent | kotlinx.io.Source.readAtMostTo | 1
 io.kuicksilver.ktor.client.DnsObserver$observe$$inlined$emit$3.invoke | java.util.Collection.add | 1
 io.kuicksilver.ktor.client.DnsObserver$observe$$inlined$emit$3.invoke | java.util.Iterator.hasNext | 1
 io.kuicksilver.ktor.client.DnsObserver$observe$$inlined$emit$3.invoke | java.util.Iterator.next | 1
@@ -379,6 +382,10 @@ io.kuicksilver.ktor.client.h1.H1ExchangeKt$readResponse$5.invokeSuspend | java.u
 io.kuicksilver.ktor.client.h1.H1ExchangeKt$readResponse$5.invokeSuspend | java.util.Iterator.next | 1
 io.kuicksilver.ktor.client.h1.H1ExchangeKt$readResponse$5.invokeSuspend | java.util.Map$Entry.getKey | 2
 io.kuicksilver.ktor.client.h1.H1ExchangeKt$readResponse$5.invokeSuspend | java.util.Map$Entry.getValue | 1
+io.kuicksilver.ktor.client.h1.H1ExchangeKt.hasMore | io.ktor.utils.io.ByteReadChannel.awaitContent | 1
+io.kuicksilver.ktor.client.h1.H1ExchangeKt.hasMore | io.ktor.utils.io.ByteReadChannel.getReadBuffer | 1
+io.kuicksilver.ktor.client.h1.H1ExchangeKt.hasMore | io.ktor.utils.io.ByteReadChannel.isClosedForRead | 1
+io.kuicksilver.ktor.client.h1.H1ExchangeKt.hasMore | kotlinx.io.Source.exhausted | 1
 io.kuicksilver.ktor.client.h1.H1ExchangeKt.prepareFirstContact | java.util.Iterator.hasNext | 1
 io.kuicksilver.ktor.client.h1.H1ExchangeKt.prepareFirstContact | java.util.Iterator.next | 1
 io.kuicksilver.ktor.client.h1.H1Pool$obtain$2.invokeSuspend | kotlin.jvm.functions.Function1.invoke | 1
@@ -583,7 +590,6 @@ io.kuicksilver.ktor.client.h3.QuicReachability.wasSilent | java.util.Map.entrySe
 io.kuicksilver.ktor.client.h3.QuicReachability.wasSilent | java.util.Map.keySet | 1
 io.kuicksilver.ktor.client.h3.QuicReachability.wasSilent | java.util.Map.put | 1
 io.kuicksilver.ktor.client.h3.QuicReachability.wasSilent | java.util.Map.values | 1
-io.kuicksilver.ktor.client.h3.TouchedBody.fill | io.ktor.utils.io.ByteReadChannel.awaitContent | 1
 io.kuicksilver.ktor.client.h3.TouchedBody.fill | io.ktor.utils.io.ByteReadChannel.getReadBuffer | 1
 io.kuicksilver.ktor.client.h3.TouchedBody.fill | kotlin.jvm.functions.Function1.invoke | 1
 io.kuicksilver.ktor.client.h3.TouchedBody.fill | kotlinx.io.Source.exhausted | 1

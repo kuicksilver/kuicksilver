@@ -1473,11 +1473,15 @@ internal class ResponseWriterImpl(
 
     internal val pump: Job =
         session.scope.launch {
-            val buf = ByteArray(CHUNK)
+            var buf = NO_BYTES
             var sent = 0L
             try {
                 while (true) {
-                    val n = applicationSide { channel.readAvailable(buf, 0, buf.size) }
+                    val n =
+                        applicationSide {
+                            buf = channel.pieceBuffer(buf)
+                            channel.readAvailable(buf, 0, buf.size)
+                        }
                     if (n < 0) break
                     if (n > 0 && !discardBody) {
                         // RFC 9114 section 4.1.2: content beyond its content-length makes the response malformed; the piece

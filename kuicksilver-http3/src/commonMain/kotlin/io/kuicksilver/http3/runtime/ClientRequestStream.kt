@@ -642,7 +642,7 @@ private suspend fun H3Session.sendBody(
     sendFailure: CompletableDeferred<Unit>,
     responseReturned: () -> Boolean,
 ) {
-    val buf = ByteArray(CHUNK)
+    var buf = NO_BYTES
     // the content must match its content-length (RFC 9114 section 4.1.2): else the request is abandoned, not sent malformed
     val declared = if (r.method == "CONNECT") null else r.headers["content-length"]?.let(::parseContentLength)
 
@@ -660,7 +660,11 @@ private suspend fun H3Session.sendBody(
         r.body?.let { body ->
             var sent = 0L
             while (true) {
-                val n = applicationSide { body.readAvailable(buf, 0, buf.size) }
+                val n =
+                    applicationSide {
+                        buf = body.pieceBuffer(buf)
+                        body.readAvailable(buf, 0, buf.size)
+                    }
                 if (n <
                     0
                 ) {

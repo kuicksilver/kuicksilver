@@ -5,6 +5,7 @@ package io.kuicksilver.ktor.client
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
 import io.kuicksilver.io.keptCause
+import kotlinx.coroutines.yield
 import kotlinx.io.Buffer
 import kotlinx.io.Source
 import kotlin.concurrent.atomics.AtomicReference
@@ -15,6 +16,21 @@ internal fun bodyLengthMismatch(
     longer: Boolean,
     declared: Long,
 ) = IllegalStateException("The request body has ${if (longer) "more" else "fewer"} bytes than its Content-Length $declared")
+
+/**
+ * One wait for content of a request body whose buffer is empty: false once the body is closed with nothing left to read
+ * (cleanly or not: its closedCause tells), else true, and the caller looks at the buffer again. What the wait itself
+ * returned says neither: a channel of the application's may return true with nothing there, closed in that wait or still
+ * open, or false while it is open.
+ */
+@OptIn(InternalAPI::class)
+internal suspend fun ByteReadChannel.awaitMore(): Boolean {
+    awaitContent()
+    if (!readBuffer.exhausted()) return true
+    if (isClosedForRead) return false
+    yield() // whoever gives the content may need this thread
+    return true
+}
 
 /**
  * A request body held to the `content-length` it was sent with ([declared]), for a sender that takes a channel and ends
@@ -66,9 +82,11 @@ internal class DeclaredLengthBody(
         while (buffer.size < min) {
             failure.load()?.let { throw it }
             val from = delegate.readBuffer
-            if (from.exhausted() && !delegate.awaitContent()) {
-                endedShort()?.let { throw it }
-                return buffer.size >= min
+            if (from.exhausted()) {
+                // looked at again: a wait that brought nothing is neither a byte past the length nor the end
+                if (delegate.awaitMore()) continue
+                closedCause?.let { throw it }
+                return false
             }
             if (taken == declared) {
                 // a byte past the declared length: never handed on

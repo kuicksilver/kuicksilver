@@ -6,7 +6,7 @@ package io.kuicksilver.http2.runtime
 
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.availableForRead
+import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
@@ -44,6 +44,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
+import kotlinx.io.Buffer
+import kotlinx.io.readTo
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -51,8 +54,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** The size of a stream's send buffer: one DATA frame of the default size. */
-private const val SEND_BUFFER = 16_384
+/** The most a stream's sender takes from its source at a time: one DATA frame of the default size. */
+private const val SEND_PIECE = 16_384L
 
 /** One stream as the runtime sees it; its mutable state is guarded by the connection's lock. */
 internal class StreamRt(
@@ -74,9 +77,6 @@ internal class StreamRt(
      * either way: one received is a stream error PROTOCOL_ERROR, and none is sent.
      */
     var tunnel = false
-
-    /** The sender's piece buffer, one per stream (one sender at a time): no allocation per sendBody call. */
-    val sendBuffer: ByteArray by lazy { ByteArray(SEND_BUFFER) }
 
     /** Completed with true at the peer's END_STREAM (after its content), with false when the stream fails first. */
     val remoteEnd = CompletableDeferred<Boolean>()
@@ -1555,32 +1555,32 @@ internal class H2Runtime(
         stallError: () -> Throwable,
         end: Boolean = true,
     ) {
-        val buf = s.sendBuffer
+        // the sender's own: segments moved out of the source's buffer, copied once, into their DATA frame
+        val piece = Buffer()
         var since = Long.MIN_VALUE // when the wait for the peer began ([awaitPeer]); it goes on until something was taken
         try {
             while (true) {
-                val n = fill(source, buf)
-                if (n < 0) {
+                if (!fill(source, piece)) {
                     source.closedCause?.let { throw it } // a body that failed is not a body that ended
                     break
                 }
                 // a source whose end is known with its last bytes (read to its end and closed without a cause, such as a
                 // byte array) ends on its last DATA frame; the core sets END_STREAM only on the frame that takes the rest
                 val last = end && source.isClosedForRead && source.closedCause == null
-                var off = 0
-                while (off < n) {
+                while (!piece.exhausted()) {
                     if (!sendable(s)) return
                     // our side ends in the core's section that queues END_STREAM (it does so only on the frame that takes
                     // the rest): once the writer may send it, the client may close the connection, and a stream ended both
                     // ways is not failed for that (a complete response, RFC 9113 section 8.1)
+                    val n = piece.size.toInt()
                     val k =
                         sendStep(s) {
-                            sendData(s.id, buf, off, n - off, endStream = last).also { if (last && it == n - off) s.localEnded = true }
+                            sendData(s.id, n, endStream = last) { frame, at, length -> piece.readTo(frame, at, at + length) }
+                                .also { if (last && it == n) s.localEnded = true }
                         } ?: continue
-                    off += k
                     since = if (k > 0) Long.MIN_VALUE else awaitPeer(s, since, stallMillis, stallError) { s.writable.receive() }
                 }
-                if (last && n > 0) {
+                if (last) {
                     afterEndStreamQueuedForTest?.invoke()
                     return // ended with the last frame, above
                 }
@@ -1610,24 +1610,31 @@ internal class H2Runtime(
             if (failure != null && (failure !== e || e is Http2Exception)) throw found(s, failure)
             abandon(s, e)
             throw e
+        } finally {
+            piece.clear() // what an ended stream took no more: its segments go back to the pool
         }
     }
 
     /**
-     * Reads what [source] has into [buf], up to its size, suspending only while nothing is there: one DATA frame of the
-     * default size per round, not one per segment of the source's buffer (8 KiB in ktor-io). -1 at the source's end.
+     * Moves what [source] has into the empty [piece], up to [SEND_PIECE] bytes, suspending only while nothing is there: one
+     * DATA frame of the default size per round, not one per segment of the source's buffer (8 KiB in ktor-io). False only when
+     * [source] is closed for read: a channel of the application's may come back from its wait with nothing, which is no end.
      */
+    @OptIn(InternalAPI::class)
     private suspend fun fill(
         source: ByteReadChannel,
-        buf: ByteArray,
-    ): Int {
-        var n = source.readAvailable(buf, 0, buf.size)
-        while (n in 1 until buf.size && source.availableForRead > 0) {
-            val k = source.readAvailable(buf, n, buf.size - n)
-            if (k <= 0) break
-            n += k
+        piece: Buffer,
+    ): Boolean {
+        if (source.isClosedForRead) return false
+        while (source.readBuffer.exhausted()) {
+            source.awaitContent()
+            if (source.isClosedForRead) return false
+            if (source.readBuffer.exhausted()) yield() // whoever gives the content may need this thread
         }
-        return n
+        do {
+            val moved = source.readBuffer.readAtMostTo(piece, SEND_PIECE - piece.size)
+        } while (moved > 0 && piece.size < SEND_PIECE)
+        return true
     }
 
     /**

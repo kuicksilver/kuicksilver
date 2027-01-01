@@ -297,6 +297,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   documented. Before, a request that waited for a connection got the used one. Requests now say `Connection: close` (RFC 9112
   section 9.6), next to the options of a `Connection` header of your own; WebSocket handshakes and requests whose body is
   streamed or larger than 64 KiB do not, since a server may close on it before such an upload has ended.
+- Ktor client: a request body from a `ByteReadChannel` of your own whose `awaitContent` returns true with nothing to read keeps its
+  declared length. Over HTTP/2 a body of the right length failed as too short and one a byte too long went out; over HTTP/1.1 a
+  body of the right length failed as too long. Such a wait, whatever it returns, no longer counts as progress for the socket
+  timeout either, nor as content taken, which kept a streamed body from being repeated after a 421. A body closed in such a wait
+  ends or fails at once.
+- HTTP/2, client and server: received content is stored once on its way to the reader. Each DATA frame was gathered in one array
+  and copied into a second, so a download or an upload allocated its size once more than it had to.
+- HTTP/2 and HTTP/3, client and server: sending a body takes the memory its content needs. Each stream had a buffer of 16 KiB
+  for any body, however small, and an HTTP/3 stream another one to receive. The frames on the wire stay the same. HTTP/2 also
+  copies what it sends one time less.
+- Ktor server: an HTTP/1.1 request no longer costs an 8 KiB buffer segment, nor a connection's look for HTTP/2 without TLS. The checks of
+  the request head read ahead through a view that was never closed, and kotlinx-io does not take a segment back into its pool
+  while such a view holds it, so each request left one to the garbage collector.
 - QUIC client: a handshake no longer stalls until its timeout when part of the ClientHello is lost and the server sends PINGs (seen
   with neqo's server on a path that corrupts 30 % of the packets). The client's answers, Initial packets that only acknowledge, are
   filled to 1200 bytes and so count in flight, but nobody acknowledges them: they filled the congestion window, so the lost data

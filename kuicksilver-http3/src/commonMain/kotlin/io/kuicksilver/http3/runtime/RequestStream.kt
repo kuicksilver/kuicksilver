@@ -40,6 +40,9 @@ internal class StreamFailure(
 
 internal const val CHUNK = 16_384
 
+/** No piece buffer yet ([fitting]). */
+internal val NO_BYTES = ByteArray(0)
+
 /**
  * A decoded field section, its values as text ([withTextValues]), that also knows its never-indexed field lines (RFC 9204
  * section 4.5.4) and its size as RFC 9114 section 4.2.2 counts it, in octets.
@@ -158,7 +161,7 @@ internal suspend fun H3Session.pumpBody(
     abandoned: ServerRequestImpl? = null,
     onStreamFailure: suspend (StreamFailure) -> Unit,
 ) {
-    val buf = ByteArray(CHUNK)
+    var buf = NO_BYTES // made with the first DATA: most requests have none
     var total = 0L
     var trailerFields: Http3Headers? = null
     try {
@@ -177,8 +180,10 @@ internal suspend fun H3Session.pumpBody(
                     }
                     // waits while the consumer lags by more than the body holds: what it has not read stays in the stream's and
                     // the connection's windows (once the connection is gone with the stream whole, no wait: the window bounds it)
-                    st.input.readChunks(f.length, buf) { n ->
-                        out.put(buf, n)
+                    buf = buf.fitting(minOf(f.length, CHUNK.toLong()).toInt())
+                    val piece = buf
+                    st.input.readChunks(f.length, piece) { n ->
+                        out.put(piece, n)
                         awaitRoom(out, st) { abandoned?.clientReset(it) }
                     }
                 }

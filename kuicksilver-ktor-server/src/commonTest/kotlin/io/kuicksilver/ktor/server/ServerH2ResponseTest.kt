@@ -11,9 +11,11 @@ import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
 import io.ktor.client.request.prepareHead
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpProtocolVersion
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.uri
@@ -31,6 +33,7 @@ import io.kuicksilver.http2.Http2Settings
 import io.kuicksilver.http2.http2Settings
 import io.kuicksilver.ktor.client.Http3Discovery
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.WakesWithNothing
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.TrustConfig
 import kotlinx.coroutines.CompletableDeferred
@@ -40,6 +43,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -65,6 +69,41 @@ class ServerH2ResponseTest {
         }
 
     private val post = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "server.test", ":path" to "/")
+
+    /**
+     * Content from a channel of the application's whose wait comes back with nothing while it is open: no end of the
+     * response, whether its length was declared or not.
+     */
+    @Test fun aWaitThatBringsNothingIsNoEnd() =
+        serverTest {
+            val content = ByteArray(20_003) { (it * 31 + it / 251).toByte() }
+
+            fun answer(length: Long?) =
+                object : OutgoingContent.ReadChannelContent() {
+                    override val contentLength: Long? = length
+
+                    override fun readFrom() =
+                        WakesWithNothing(listOf(null, content.copyOf(3), null, content.copyOfRange(3, content.size), null))
+                }
+            val (server, port) =
+                h2TlsServer {
+                    routing {
+                        get("/open") { call.respond(answer(null)) }
+                        get("/declared") { call.respond(answer(content.size.toLong())) }
+                    }
+                }
+            try {
+                client().use { c ->
+                    for (path in listOf("open", "declared")) {
+                        val r = withTimeout(10.seconds) { c.get("https://127.0.0.1:$port/$path") }
+                        assertEquals(HttpProtocolVersion.HTTP_2_0, r.version)
+                        assertContentEquals(content, withTimeout(10.seconds) { r.bodyAsBytes() }, path)
+                    }
+                }
+            } finally {
+                server.stop(100, 500)
+            }
+        }
 
     /** RFC 9110 section 6.6.1 (Date on 2xx to 4xx, the engine's own 425 included) and section 8.6 (no length on 204, 304). */
     @Test fun originFieldsAndFraming() =

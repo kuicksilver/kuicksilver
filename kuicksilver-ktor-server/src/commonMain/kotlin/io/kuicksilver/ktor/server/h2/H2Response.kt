@@ -22,6 +22,7 @@ import io.kuicksilver.http2.Http2ErrorCode
 import io.kuicksilver.http2.runtime.H2ServerStream
 import io.kuicksilver.http3.message.PriorityField
 import io.kuicksilver.http3.runtime.KeptCauseWriteChannel
+import io.kuicksilver.http3.runtime.pieceBuffer
 import io.kuicksilver.io.keptCause
 import io.kuicksilver.ktor.network.checkSentField
 import io.kuicksilver.ktor.server.NeverIndexKey
@@ -194,9 +195,10 @@ internal open class H2Response(
     private suspend fun send(content: ByteReadChannel) {
         val stall = { IOException("the client took no response content for $sendStallMillis ms") }
         if (declaredLength < 0) return h2.sendBody(content, end = true, stallMillis = sendStallMillis, stallError = stall)
-        val buf = ByteArray(SEND_CHUNK)
+        var buf = ByteArray(0)
         var sent = 0L
         while (true) {
+            buf = content.pieceBuffer(buf)
             val n = content.readAvailable(buf, 0, buf.size)
             if (n < 0) {
                 content.closedCause?.let { throw it }
