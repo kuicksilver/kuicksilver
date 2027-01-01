@@ -219,12 +219,17 @@ class PriorityTest {
                 withContext(server.session.dispatcher) {
                     server.session.freePriorityUpdates = H3Session.FREE_PRIORITY_UPDATES_HELD - 1
                 }
-                raw.request()
+                server.session.glitchClock = { 0L } // no refill
+                withContext(server.session.dispatcher) { repeat(1000) { server.session.glitch("spent by the test") } }
+                val id = raw.request()
                 server.acceptRequest()
-                assertEquals(
-                    H3Session.FREE_PRIORITY_UPDATES_HELD,
-                    withContext(server.session.dispatcher) { server.session.freePriorityUpdates },
-                )
+                repeat(H3Session.FREE_PRIORITY_UPDATES_HELD) { raw.priorityUpdate(id, "u=1") }
+                awaitCondition("the 1000 free PRIORITY_UPDATE frames read") {
+                    withContext(server.session.dispatcher) { server.session.priorityUpdatesForTest } == H3Session.FREE_PRIORITY_UPDATES_HELD
+                }
+                assertFalse(server.closed.isCompleted)
+                peerMayHaveClosed { raw.priorityUpdate(id, "u=1") }
+                assertEquals(Http3ErrorCode.EXCESSIVE_LOAD, peerSawClose(c))
             }
         }
 

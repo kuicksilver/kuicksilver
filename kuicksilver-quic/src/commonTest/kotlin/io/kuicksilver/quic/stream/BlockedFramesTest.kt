@@ -68,8 +68,8 @@ class BlockedFramesTest {
     private fun List<ControlFrame>.of(kind: ControlKind) = filter { it.kind == kind }
 
     /**
-     * STREAMS_BLOCKED below the limit we granted is answered once per RTT however often it comes, a report of a newer limit at once,
-     * and an older one that comes late is a repeat too.
+     * STREAMS_BLOCKED below the limit we granted is answered once per RTT however often it comes and whatever limits it names: the answer
+     * is the same.
      */
     @Test fun repeatedStreamsBlockedIsAnsweredOncePerRtt() {
         val m = manager(TlsRole.Server)
@@ -88,9 +88,9 @@ class BlockedFramesTest {
         assertEquals(0, answers(5, t0 + 39.milliseconds), "a repeat within the RTT")
         assertEquals(0, answers(4, t0 + 39.milliseconds), "an older report within the RTT")
         assertEquals(1, answers(5, t0 + 39.milliseconds, bidi = false), "the other kind of stream has its own")
-        assertEquals(1, answers(6, t0 + 39.milliseconds), "a newer limit at once")
-        assertEquals(0, answers(6, t0 + 78.milliseconds))
-        assertEquals(1, answers(6, t0 + 79.milliseconds), "an RTT after the last one answered")
+        assertEquals(0, (0L until 100).sumOf { answers(it, t0 + 39.milliseconds) }, "every limit below ours, in rising order")
+        assertEquals(1, answers(6, t0 + 40.milliseconds), "an RTT after the last answer")
+        assertEquals(0, answers(7, t0 + 79.milliseconds))
     }
 
     /**

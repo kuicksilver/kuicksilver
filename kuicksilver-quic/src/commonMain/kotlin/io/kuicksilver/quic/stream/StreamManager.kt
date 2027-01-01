@@ -1138,9 +1138,9 @@ internal class StreamManager(
     /**
      * STREAMS_BLOCKED from the peer: below the limit we granted, our MAX_STREAMS was lost or is still in flight, so it goes out
      * again; at that limit, streams that closed since our last MAX_STREAMS are announced now instead of at the next half
-     * window (RFC 9000 section 4.6: the frame tells us the peer "wishes to open a stream but is unable to do so"). A report that
-     * is no newer than the last one and comes less than an RTT after it is not answered, as in [onDataBlocked]. It is no glitch: a
-     * peer may report each stream it could not open, and resends a report it takes for lost (section 13.3).
+     * window (RFC 9000 section 4.6: the frame tells us the peer "wishes to open a stream but is unable to do so"). Within an RTT of
+     * the last answer a report below our limit is answered again only when the limit grew since: whatever limits the peer
+     * names, it learns nothing from a second copy.
      */
     fun onStreamsBlocked(
         bidi: Boolean,
@@ -1148,13 +1148,13 @@ internal class StreamManager(
         now: TimeMark,
         smoothedRtt: Duration,
     ) {
-        val i = if (bidi) 0 else 2
-        val last = streamsBlocked ?: longArrayOf(-1L, 0L, -1L, 0L).also { streamsBlocked = it }
-        if (limit <= last[i] && !blockedReportDue(TimeMark(last[i + 1]), now, smoothedRtt)) return
-        last[i] = limit
-        last[i + 1] = now.nanos
         val granted = limits.peerMaxStreamsGranted(bidi)
         if (granted > limit) {
+            val i = if (bidi) 0 else 2
+            val last = streamsBlockedAnswer ?: longArrayOf(-1L, 0L, -1L, 0L).also { streamsBlockedAnswer = it }
+            if (granted == last[i] && !blockedReportDue(TimeMark(last[i + 1]), now, smoothedRtt)) return
+            last[i] = granted
+            last[i + 1] = now.nanos
             queueMaxStreams(bidi)
         } else if (granted == limit && limits.onPeerBlockedAtGranted(bidi) >= 0) {
             queueMaxStreams(bidi)
@@ -1162,10 +1162,10 @@ internal class StreamManager(
     }
 
     /**
-     * The limit in the peer's last STREAMS_BLOCKED that was looked at and when that was, for bidirectional and then for
-     * unidirectional streams; made by the first such frame.
+     * The limit our last answer to a STREAMS_BLOCKED gave and when that was, for bidirectional and then for unidirectional streams;
+     * made by the first answer.
      */
-    private var streamsBlocked: LongArray? = null
+    private var streamsBlockedAnswer: LongArray? = null
 
     /** When the peer's last DATA_BLOCKED arrived. */
     private var dataBlockedSeenAt = TimeMark.NEVER
@@ -1173,9 +1173,10 @@ internal class StreamManager(
     /**
      * DATA_BLOCKED from the peer (RFC 9000 sections 4.1 and 19.12). Below the limit we granted, our MAX_DATA was lost or is still in
      * flight: the current one goes out at once rather than after our PTO backoff. A repeat from less than an RTT ago is not
-     * answered (the answer to the previous one is still in flight), so a flood buys at most one MAX_DATA per RTT. It is not a
-     * glitch either: quiche reports DATA_BLOCKED on every `stream_send` that finds the window short, in almost every packet of a
-     * download (interop run 20261015-005204).
+     * answered (the answer to the previous one is still in flight), so a flood buys at most one MAX_DATA per RTT, whatever
+     * limits it names. Nor is a repeat a glitch until there are very many (`FrameDispatcher.blockedReportsBeyondAllowance`): quiche
+     * reports DATA_BLOCKED on every `stream_send` that finds the window short, in almost every packet of a download (interop run
+     * 20261015-005204).
      */
     fun onDataBlocked(
         limit: Long,

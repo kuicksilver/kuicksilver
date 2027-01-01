@@ -590,6 +590,7 @@ internal class PacketReceiver(
         // scanned for the peer's CONNECTION_CLOSE (section 10.2.2: draining); nothing else in it is acted on
         val closing = c.state == ConnectionState.Closing
         newInitialCrypto = false
+        frames.startPacket()
         val ackEliciting =
             try {
                 val handler = if (closing) closingFrames else frames
@@ -627,16 +628,15 @@ internal class PacketReceiver(
         sp.ack.onEcn(datagramEcn) // RFC 9000 section 13.4.1 / 21.10: only processed packets move the ECN counts
         // a PING flood is a glitch; probes, keep-alives and the PING a receiver adds to its ACKs are not. Judged once the packet's own
         // ACK frames settled what they cover
-        if (type == PacketType.OneRtt && reader.pingOnly && hv.packetEnd - headerStart() < PingAllowance.PADDED_PROBE &&
-            !(pingAllowance ?: PingAllowance().also { pingAllowance = it }).covers(now, c.loss.elicitingAcked)
+        if (type == PacketType.OneRtt && reader.pingOnly &&
+            !(pingAllowance ?: PingAllowance().also { pingAllowance = it })
+                .covers(now, c.loss.elicitingAcked, hv.packetEnd - headerStart()) &&
+            !spendGlitches(0x01, 1)
         ) {
-            try {
-                c.glitch(0x01)
-            } catch (e: QuicWireException) {
-                c.fail(e.code, e.frameType, e.message ?: "", e)
-                return true
-            }
+            return true
         }
+        // judged once it is known whether the packet carried stream data: quiche puts a report beside it in almost every packet
+        if (!spendGlitches(frames.lastBlockedReport, frames.blockedReportsBeyondAllowance(now))) return true
         // judged once the packet's own ACK frames settled what they cover
         if (c.loss.pathFramePackets > c.config.limits.pathFramePacketsPerConnection) {
             c.fail(TransportError.PROTOCOL_VIOLATION, 0, "${c.loss.pathFramePackets} path validation packets unacknowledged", null)
@@ -777,6 +777,20 @@ internal class PacketReceiver(
      * the connection sends to until then); later Initial packets must carry it (RFC 9000 section 7.2).
      */
     private var clientScid: io.kuicksilver.quic.wire.ConnectionId? = null
+
+    /** Spends [n] glitch tokens for frames of [frameType]; false when the bucket could not cover them and the connection closes. */
+    private fun spendGlitches(
+        frameType: Long,
+        n: Int,
+    ): Boolean {
+        try {
+            repeat(n) { c.glitch(frameType) }
+        } catch (e: QuicWireException) {
+            c.fail(e.code, e.frameType, e.message ?: "", e)
+            return false
+        }
+        return true
+    }
 
     /** Made by the first PING-only packet: an idle connection does not hold it. */
     private var pingAllowance: PingAllowance? = null

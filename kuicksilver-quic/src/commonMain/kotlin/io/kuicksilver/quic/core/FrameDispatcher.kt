@@ -9,6 +9,7 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionState
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.recovery.SpaceId
 import io.kuicksilver.quic.wire.AckFrameView
@@ -191,6 +192,7 @@ internal class FrameDispatcher(
         len: Int,
         fin: Boolean,
     ) {
+        streamFrames = true
         c.streams.onStream(id, offset, data, off, len, fin)
         if (r.inZeroRtt) c.streams.markReceivedEarly(id)
     }
@@ -214,10 +216,39 @@ internal class FrameDispatcher(
         c.streams.onMaxStreams(bidi, max)
     }
 
-    // a stale DATA_BLOCKED / STREAM_DATA_BLOCKED / STREAMS_BLOCKED is answered with the current limit at once, a repeat of it at
-    // most once per RTT, so a flood buys at most one small frame per RTT; an unanswered repeat spends no glitch token: quiche
-    // repeats DATA_BLOCKED in almost every packet of a download, as quic-go repeats MAX_STREAMS
+    /** The DATA_BLOCKED, STREAM_DATA_BLOCKED and STREAMS_BLOCKED frames of the packet being processed, and the type of the last one. */
+    private var blockedReports = 0
+    var lastBlockedReport = 0L
+        private set
+    private var streamFrames = false
+    private var blockedAllowance: PacedAllowance? = null
+
+    fun startPacket() {
+        blockedReports = 0
+        streamFrames = false
+    }
+
+    private fun blockedReport() {
+        blockedReports++
+        lastBlockedReport = r.reader.frameType
+    }
+
+    /**
+     * How many of the packet's blocked reports cost a glitch token (RFC 9000 section 21.9). Honest peers send many: one per new limit,
+     * again after a loss (section 13.3), one for each stream they could not open, and quiche a DATA_BLOCKED in almost every packet of a
+     * download. So one of each kind is free beside a STREAM frame, and [BLOCKED_BURST] at once and [BLOCKED_PER_SECOND] over time
+     * besides, whatever limits they name.
+     */
+    fun blockedReportsBeyondAllowance(now: TimeMark): Int {
+        val n = blockedReports - if (streamFrames) BLOCKED_BESIDE_DATA else 0
+        if (n <= 0) return 0
+        return (blockedAllowance ?: PacedAllowance(BLOCKED_PER_SECOND, BLOCKED_BURST).also { blockedAllowance = it }).excess(now, n)
+    }
+
+    // a report below the limit we granted is answered with the current limit at once, but not again within an RTT, so a flood buys no
+    // more than one small frame of each kind (and for each stream) per RTT
     override fun dataBlocked(limit: Long) {
+        blockedReport()
         c.streams.onDataBlocked(limit, r.now, c.rtt.smoothed)
     }
 
@@ -225,6 +256,7 @@ internal class FrameDispatcher(
         id: Long,
         limit: Long,
     ) {
+        blockedReport()
         c.streams.onStreamDataBlocked(id, limit, r.now, c.rtt.smoothed)
     }
 
@@ -232,6 +264,7 @@ internal class FrameDispatcher(
         bidi: Boolean,
         limit: Long,
     ) {
+        blockedReport()
         c.streams.onStreamsBlocked(bidi, limit, r.now, c.rtt.smoothed)
     }
 
@@ -305,6 +338,13 @@ internal class FrameDispatcher(
         // RFC 9221 section 3: the whole frame, header included
         if (len + 1 + lengthField > max) violation("DATAGRAM frame larger than our max_datagram_frame_size $max")
         c.onDatagramFrame(data, off, len)
+    }
+
+    private companion object {
+        /** One report of each kind beside the data of a packet. */
+        const val BLOCKED_BESIDE_DATA = 3
+        const val BLOCKED_BURST = 16_384
+        const val BLOCKED_PER_SECOND = 4096
     }
 }
 

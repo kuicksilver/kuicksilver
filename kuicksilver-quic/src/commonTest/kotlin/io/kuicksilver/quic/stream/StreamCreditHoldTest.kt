@@ -143,6 +143,23 @@ class StreamCreditHoldTest {
         assertNull(m.takeControlFrame(), "nothing closed since: nothing new to say")
     }
 
+    /** A peer is not kept waiting for what it does not know: within an RTT of an answer the next report is answered once the limit grew. */
+    @Test fun streamsBlockedIsAnsweredAtOnceWhenTheLimitGrewSinceTheLastAnswer() {
+        val m = server()
+        val now = TimeMark(1_000_000_000L)
+        m.holdPeerBidiCredit()
+        for (k in 0 until 4) m.peerResets(4L * k)
+        m.onStreamsBlocked(true, 3, now, 100.milliseconds)
+        assertEquals(listOf(4L), m.maxStreamsBidi())
+        m.releasePeerCredit(0)
+        m.onStreamsBlocked(true, 4, now, 100.milliseconds)
+        assertEquals(listOf(5L), m.maxStreamsBidi(), "at the limit: the closed stream is announced")
+        m.onStreamsBlocked(true, 4, now, 100.milliseconds)
+        assertEquals(listOf(5L), m.maxStreamsBidi(), "below the new limit, which no answer gave yet")
+        m.onStreamsBlocked(true, 4, now, 100.milliseconds)
+        assertEquals(emptyList(), m.maxStreamsBidi())
+    }
+
     /**
      * Randomized: streams open, finish and are released in any order. The credit we grant never passes the streams that
      * were released and finished plus the limit, and once all are released it reaches every finished stream.

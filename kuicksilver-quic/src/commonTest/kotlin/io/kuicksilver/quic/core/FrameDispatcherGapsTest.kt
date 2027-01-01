@@ -6,6 +6,7 @@ import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.native.of
 import io.kuicksilver.native.toByteArray
 import io.kuicksilver.quic.CorePair
+import io.kuicksilver.quic.OneRttFeed
 import io.kuicksilver.quic.QuicException
 import io.kuicksilver.quic.TestFrame
 import io.kuicksilver.quic.nullOneRttFrames
@@ -13,8 +14,10 @@ import io.kuicksilver.quic.quicConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -45,6 +48,55 @@ class FrameDispatcherGapsTest {
             assertTrue(answers in 100..800, "MAX_STREAMS answers to 1500 reports: $answers")
             assertNull(p.closedReason(p.serverEvents))
         }
+    }
+
+    /** [count] packets of [frames], one every 10 us; the packet the server closed at, or null, and the tokens spent. */
+    private fun reports(
+        count: Int,
+        frames: ByteArray,
+    ): Pair<Int?, Long> {
+        val p = CorePair()
+        return p.use { _ ->
+            assertTrue(p.handshake())
+            p.runUntil(300.milliseconds) { false }
+            OneRttFeed(p).flood(count, 10.microseconds, frames = frames) to p.server!!.stats.glitchTokensSpent
+        }
+    }
+
+    /**
+     * RFC 9000 section 21.9: DATA_BLOCKED, STREAM_DATA_BLOCKED and STREAMS_BLOCKED are free far beyond what an honest peer sends, not
+     * without end, and neither a limit that rises from frame to frame nor data beside them changes that.
+     */
+    @Test fun negative_aFloodOfBlockedReportsIsClosed() {
+        for (type in 0x14..0x17) {
+            for (data in listOf(byteArrayOf(), STREAM)) {
+                val head = if (type == 0x15) byteArrayOf(0x15, 0) else byteArrayOf(type.toByte())
+                val many = (0 until 300).map { head + (it % 64).toByte() }.reduce(ByteArray::plus)
+                val (n, _) = reports(100, data + many)
+                // 16,384 at once and 1000 tokens: 58 packets of 300
+                assertTrue(assertNotNull(n, "type $type") in 58..60, "type $type: closed after $n packets")
+            }
+        }
+    }
+
+    /** Stream data makes room in its own packet only. */
+    @Test fun negative_blockedReportsInThePacketsAfterStreamDataAreCounted() {
+        val p = CorePair()
+        p.use { _ ->
+            assertTrue(p.handshake())
+            p.runUntil(300.milliseconds) { false }
+            val feed = OneRttFeed(p)
+            assertNull(feed.flood(1, 10.microseconds, frames = STREAM))
+            val n = feed.flood(7000, 10.microseconds, frames = byteArrayOf(0x14, 0, 0x14, 0, 0x14, 0))
+            assertTrue(assertNotNull(n) in 5700..6000, "closed after $n packets of three")
+        }
+    }
+
+    /** quiche reports DATA_BLOCKED in almost every packet of a download: one beside stream data is free at any rate. */
+    @Test fun aBlockedReportOfEachKindBesideStreamDataIsFree() {
+        val all = byteArrayOf(0x14, 0, 0x15, 0, 0, 0x16, 0)
+        assertEquals(null to 0L, reports(7000, all + STREAM))
+        assertEquals(null to 0L, reports(1, all))
     }
 
     /**
@@ -85,5 +137,8 @@ class FrameDispatcherGapsTest {
     private companion object {
         /** The 1-RTT level of `ConnectionCore.testInjectFrames`. */
         const val ONE_RTT = 3
+
+        /** STREAM with a length: one byte at offset 0 of stream 0, a repeat after the first. */
+        val STREAM = byteArrayOf(0x0a, 0, 1, 7)
     }
 }

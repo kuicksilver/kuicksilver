@@ -5787,6 +5787,10 @@
        "symbol": ""
       },
       {
+       "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacedAllowance.kt",
+       "symbol": ""
+      },
+      {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PingAllowance.kt",
        "symbol": ""
       },

@@ -12,6 +12,7 @@ import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.CoreFixtures
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.Ecn
+import io.kuicksilver.quic.OneRttFeed
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.recovery.SpaceId
@@ -150,18 +151,16 @@ class PingAllowanceTest {
     private fun flood(
         gap: Duration,
         count: Int,
-        size: Int = 0,
         ackOf: (ConnectionCore) -> Long? = { null },
     ): Int? {
         val p = CorePair()
         return p.use { _ ->
             assertTrue(p.handshake())
             p.runUntil(300.milliseconds) { false }
-            p.client.path.mtu = 1400 // room for a padded PING above the smallest datagram
             for (i in 1..count) {
                 val pn = ackOf(p.client)
                 val ack = if (pn == null) byteArrayOf() else byteArrayOf(0x02, (0x40 or (pn shr 8).toInt()).toByte(), pn.toByte(), 0, 0, 0)
-                p.client.testInjectFrames += ONE_RTT to ack + byteArrayOf(PING) + ByteArray(size)
+                p.client.testInjectFrames += ONE_RTT to ack + byteArrayOf(PING)
                 p.step()
                 assertTrue(p.client.testInjectFrames.isEmpty(), "PING $i was sent")
                 p.drainEvents(p.server!!, p.serverEvents)
@@ -208,10 +207,54 @@ class PingAllowanceTest {
         assertTrue(assertNotNull(n, "PINGs that acknowledge our ACK-only packets") in 1000..1300, "closed after $n")
     }
 
-    @Test fun paddedProbesAreFree() {
-        // RFC 9000 section 14.4: PING and PADDING up to a full datagram (path MTU discovery, probing for bandwidth)
-        assertNull(flood(1.milliseconds, 1500, size = 1250), "full-size PING + PADDING packets cost their sender a full datagram each")
-        assertNotNull(flood(1.milliseconds, 1500, size = 1100), "smaller ones are PING-only packets as any")
+    /** The same with QUIC packets of exactly [packet] bytes: PING and PADDING. */
+    private fun paddedFlood(
+        gap: Duration,
+        count: Int,
+        packet: Int,
+    ): Int? {
+        val p = CorePair()
+        return p.use { _ ->
+            assertTrue(p.handshake())
+            p.runUntil(300.milliseconds) { false }
+            OneRttFeed(p).flood(count, gap, packet, byteArrayOf(PING))
+        }
+    }
+
+    /** RFC 9000 section 14.4: PING and PADDING up to a full datagram (path MTU discovery, probing for bandwidth) have room of their own. */
+    @Test fun paddedProbesAreFreeFrom1200Bytes() {
+        assertNull(paddedFlood(1.milliseconds, 1500, packet = 1200), "1200 bytes probe the path")
+        val n = paddedFlood(1.milliseconds, 1500, packet = 1199)
+        assertTrue(assertNotNull(n, "1199 bytes are a PING-only packet as any") in 1000..1300, "closed after $n")
+    }
+
+    /** RFC 9000 section 21.9: padding does not make a flood productive. */
+    @Test fun negative_aFloodOfPaddedProbesIsClosed() {
+        val n = assertNotNull(paddedFlood(10.microseconds, 20_000, packet = 1250), "100,000 padded PINGs a second")
+        val free = PingAllowance.PADDED_BURST + 1000
+        assertTrue(n in free..free + 1500, "closed after $n")
+    }
+
+    /** What the widest honest probing takes: a gigabit path filled for 150 ms every three seconds; a quic-go MTU probe per five RTTs of 50 us. */
+    @Test fun probingAPathFitsThePaddedAllowance() {
+        val bandwidth = PingAllowance()
+        val mtu = PingAllowance()
+        var now = TimeMark(1_000_000_000L)
+        repeat(20) { cycle ->
+            repeat(12_000) { assertTrue(bandwidth.covers(now + 12.microseconds * it, 0, size = 1452), "burst $cycle, probe $it") }
+            repeat(12_000) { assertTrue(mtu.covers(now + 250.microseconds * it, 0, size = 1300), "MTU probe $it") }
+            now += 3.seconds
+        }
+        assertTrue(mtu.covers(now, 0) && mtu.covers(now, 0) && !mtu.covers(now, 0), "small ones are counted apart")
+    }
+
+    /** A quiet time does not add up: after it the burst is free and no more. */
+    @Test fun negative_aPacedAllowanceSavesNoMoreThanItsBurst() {
+        val a = PacedAllowance(perSecond = 10, burst = 5)
+        val t0 = TimeMark(1_000_000_000L)
+        assertEquals(2, a.excess(t0, 7))
+        assertEquals(1, a.excess(t0 + 100.milliseconds, 2), "one came back")
+        assertEquals(3, a.excess(t0 + 60.seconds, 8))
     }
 
     @Test fun probePairsAndKeepAlivesFitTheWindow() {
