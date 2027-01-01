@@ -913,7 +913,7 @@ val client = HttpClient(Kuicksilver) {
         pool {
             maxConnections = 1000              // TCP connections (HTTP/1.1, HTTP/2) of the engine, idle ones included
             maxConnectionsPerRoute = 100       // ... to one route (scheme, host, port, proxy)
-            maxIdleConnectionsPerRoute = 4     // idle keep-alive connections kept per route
+            maxIdleConnectionsPerRoute = 8     // idle keep-alive connections kept per route
             idleTimeout = 5.minutes            // idle HTTP/1.1, HTTP/2 and HTTP/3 connections are closed after this
             maxConnectionLifetime = null       // age after which a connection takes no new requests; null: none
         }
@@ -925,7 +925,7 @@ val client = HttpClient(Kuicksilver) {
 |---|---|---|
 | `maxConnections` | 1000 | CIO `maxConnectionsCount` 1000; OkHttp `Dispatcher.maxRequests` 64 (requests, not sockets) |
 | `maxConnectionsPerRoute` | 100 | CIO `endpoint.maxConnectionsPerRoute` 100; OkHttp `maxRequestsPerHost` 5 |
-| `maxIdleConnectionsPerRoute` (idle per route) | 4 | OkHttp `ConnectionPool` 5 idle in all |
+| `maxIdleConnectionsPerRoute` (idle per route) | 8 | OkHttp `ConnectionPool` 5 idle in all; Java's `HttpClient` and Apache HttpClient 5 have no such limit |
 | `idleTimeout` | 5 min | OkHttp keep-alive 5 min; CIO `keepAliveTime` 5 s |
 | `maxConnectionLifetime` | null (none) | neither OkHttp nor CIO has one |
 
@@ -935,11 +935,23 @@ to reuse a connection across bursts, short enough that a forgotten client does n
 the server closed meanwhile is detected when it is taken from the pool and replaced. When the close is only seen after a
 request went out on it, an idempotent request goes once more, on a new connection: the route's other idle ones are closed.
 
-- **HTTP/1.1.** A request beyond `maxConnectionsPerRoute` or `maxConnections` waits, in arrival order, for a
+- **Requests in parallel over HTTP/1.1.** Every request in flight needs a connection of its own, and between two rounds of
+  them all are idle for an instant. So the idle connections beyond `maxIdleConnectionsPerRoute` are not closed at once: they
+  stay reusable for 5 seconds at least and 10 at most, then those idle for longest are closed down to the limit. 32 requests
+  in parallel, round after round, use the same 32 connections; within 10 seconds of the last round 8 are left, and
+  `idleTimeout` ends those. If your rounds are more than 5 seconds apart and larger than the limit, raise it to their size.
+  What bounds the connections open to a server is `maxConnectionsPerRoute`.
+- **No idle connections.** With `maxIdleConnectionsPerRoute = 0` every HTTP/1.1 connection closes after its exchange, also
+  when another request waits for one. The request says so (`Connection: close`, added to the options of a `Connection`
+  header of your own), so the server closes too. A streamed body, or one in memory above 64 KiB, goes without it: a server
+  that reads `close` may close as soon as it has answered, and an upload still under way would be cut. WebSocket handshakes
+  do not carry it either.
+- **HTTP/1.1 limits.** A request beyond `maxConnectionsPerRoute` or `maxConnections` waits, in arrival order, for a
   connection to come back or close; waiting and connecting share the connect timeout, so a request that waits too long
   fails with `ConnectTimeoutException`, as with CIO (`HttpTimeout`'s request timeout, if shorter, ends it first with
   `HttpRequestTimeoutException`). A full route does not hold up requests to other routes, and when only the total is
-  exhausted the oldest idle connection of another route, HTTP/1.1 or HTTP/2, is closed to make room. A cancelled or
+  exhausted an idle connection of another route is closed to make room: the oldest of the routes with more than
+  `maxIdleConnectionsPerRoute`, else the oldest of all, HTTP/1.1 or HTTP/2. A cancelled or
   timed-out waiter leaves the queue without taking or losing a slot. WebSocket connections hold their slot while open.
 - **HTTP/2.** One connection per route while it has a free stream under the server's SETTINGS_MAX_CONCURRENT_STREAMS;
   it counts once toward `maxConnectionsPerRoute` and `maxConnections` however many requests it carries. When it is
@@ -1201,7 +1213,7 @@ How the engine behaves in detail, for when a guide above is not enough.
   them with the request it received refuses it. With Digest, encode such a query yourself, or set it with
   `parameter(name, value)`, which encodes it.
 - HTTP/1.1 requests are written and response bodies read with Ktor's CIO code (vendored, see `docs/ktor-internal-api.md`):
-  chunked bodies, `Expect: 100-continue`, keep-alive with at most `pool { maxIdleConnectionsPerRoute }` idle connections per route
+  chunked bodies, `Expect: 100-continue`, keep-alive with `pool { maxIdleConnectionsPerRoute }` idle connections kept per route
   (a pooled connection the server already closed is replaced once, transparently, for idempotent requests; a POST
   that failed on one is reported, never sent again). Requests on one connection are
   sequential; `pipelining` is not used. Limits and idle cleanup: see [Connection pool](#connection-pool). A response head (status
@@ -6111,9 +6123,9 @@ limits `webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initialMaxDa
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `maxConnections` | `Int` | 1000 | 0.3.0 | stable | | TCP connections (HTTP/1.1 and HTTP/2) of the engine, idle ones included; requests beyond it wait (FIFO, within the connect timeout), and the oldest idle connection of another route is closed to make room |
+| `maxConnections` | `Int` | 1000 | 0.3.0 | stable | | TCP connections (HTTP/1.1 and HTTP/2) of the engine, idle ones included; requests beyond it wait (FIFO, within the connect timeout), and an idle connection of another route is closed to make room: the oldest beyond `maxIdleConnectionsPerRoute`, else the oldest of all |
 | `maxConnectionsPerRoute` | `Int` | 100 | 0.3.0 | stable | | TCP connections to one route (scheme, host, port, proxy); an HTTP/2 connection counts once however many requests it carries |
-| `maxIdleConnectionsPerRoute` | `Int` | 4 | 0.3.0 | stable | | idle HTTP/1.1 keep-alive connections kept per route; not a connection limit; 0 keeps none |
+| `maxIdleConnectionsPerRoute` | `Int` | 8 | 0.3.0 | stable | | idle HTTP/1.1 keep-alive connections kept per route for `idleTimeout`; those beyond it stay reusable for 5 to 10 s, then the ones idle for longest are closed; not a connection limit; 0 keeps none, and requests say `Connection: close` ([Connection pool](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#connection-pool)) |
 | `idleTimeout` | `Duration` | 5 min | 0.3.0 | stable | | idle HTTP/1.1 connections, and HTTP/2 and HTTP/3 connections without requests, are closed after this; for HTTP/3 the effective value is the smaller of this and `http3 { quic { maxIdleTimeout } }` (30 s) unless `quic { keepAlive }` is set |
 | `maxConnectionLifetime` | `Duration?` | `null` (no limit) | 0.3.0 | stable | | age after which a connection takes no new requests; a finite value spreads load after DNS or load-balancer changes |
 | `coalescing` | `Boolean` | `false` | 0.3.0 | experimental | 🔒 | an `https` request may go on another origin's HTTP/2 or HTTP/3 connection whose certificate passes every check for its host and whose address and port its host resolves to (RFC 9113 section 9.1.1, RFC 9114 section 3.3; ADR-0018); a 421 sends it once more on a connection of its own; never through a proxy, for a WebSocket, over h2c, under `Tofu` or under `ExpectedName` ([Connection coalescing](https://github.com/kuicksilver/kuicksilver/blob/main/docs/guide/client.md#connection-coalescing-experimental)) |

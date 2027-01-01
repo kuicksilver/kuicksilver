@@ -108,6 +108,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -641,8 +643,9 @@ private val DONE: Job = Job().also { it.complete() }
  * connection per route while it has a free stream, a second only when it is full. HTTP/1.1 keeps keep-alive and the
  * connection limits ([ConnectionPool]): at most
  * `pool { maxConnections }` connections and `maxConnectionsPerRoute` per route, requests beyond that wait in FIFO
- * order within the connect timeout; a connection whose response body ended by its framing goes back to an idle list of at
- * most `maxIdleConnectionsPerRoute` per route, kept for `idleTimeout`. A stale idle connection is replaced once, transparently,
+ * order within the connect timeout; a connection whose response body ended by its framing goes back to an idle list, where
+ * `maxIdleConnectionsPerRoute` per route are kept for `idleTimeout` and more for 5 to 10 seconds (with 0 every request is
+ * the last on its connection). A stale idle connection is replaced once, transparently,
  * for idempotent requests only (RFC 9110 section 9.2.2, RFC 9112 section 9.3.1): a request the server may have processed
  * is never sent twice.
  */
@@ -919,8 +922,16 @@ internal class H1Pool(
     private val idleWatchers =
         CoroutineScope(selector.coroutineContext.minusKey(Job) + SupervisorJob() + CoroutineName("kuicksilver-idle-watch"))
 
+    /** `pool { maxIdleConnectionsPerRoute = 0 }`: every connection closes after its exchange, whoever waits for one. */
+    private val keepsNoConnection = config.pool.maxIdleConnectionsPerRoute == 0
+
+    private val surplusSignal = Channel<Unit>(Channel.CONFLATED)
+
+    /** Signalled when a route has more idle connections than it keeps: a pass of [evictExpired] is due ([reapIdle]). */
+    internal val surplus: ReceiveChannel<Unit> get() = surplusSignal
+
     /** Limits, keep-alive and idle expiry; internal for tests. */
-    internal val pool = ConnectionPool<H1Connection>(config.poolLimits(), idleWatchers, h2, clock)
+    internal val pool = ConnectionPool<H1Connection>(config.poolLimits(), idleWatchers, h2, { surplusSignal.trySend(Unit) }, clock)
 
     /**
      * The device moved to another network: connections over the old one may be dead without a word. Idle ones are closed,
@@ -975,6 +986,8 @@ internal class H1Pool(
         val next = ArrayList<Long?>(2)
         closes.run { next += pool.evictExpired() }
         closes.run { next += h2.evictExpired() }
+        // the failure replaces the due times: without another signal a surplus would stay until the reaper's longest sleep ends
+        if (closes.failed) pool.repeatSurplusSignal()
         closes.rethrow()
         return next.filterNotNull().minOrNull()
     }
@@ -2187,6 +2200,9 @@ internal class H1Pool(
                             tunneled = tunneled,
                             proxyAuthorization = proxy?.takeIf { !tunneled }?.basicAuthorization,
                             webSocketKey = webSocketKey,
+                            // not with a body that goes out while the response is read: the server closes after its
+                            // response, and an upload that outlives the response would be cut (RFC 9112 section 9.5)
+                            last = keepsNoConnection && !data.sendsBodyConcurrently(),
                         )
 
                         suspend fun sendBody() {
@@ -2335,7 +2351,7 @@ internal class H1Pool(
                             }
                             // Reuse only with a streamed request body already out (readResponse), and not for an exchange
                             // that is ending its connection meanwhile
-                            settle(if (after == AfterResponse.Reuse && !hold.give()) AfterResponse.Close else after)
+                            settle(if (after == AfterResponse.Reuse && (keepsNoConnection || !hold.give())) AfterResponse.Close else after)
                         }
                     }
                 val response =

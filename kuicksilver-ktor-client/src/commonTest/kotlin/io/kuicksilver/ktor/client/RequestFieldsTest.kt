@@ -71,9 +71,12 @@ class RequestFieldsTest {
         }
 
     /** The field lines of the HTTP/1.1 head of [r], names in lower case. */
-    private suspend fun h1(r: HttpRequestData): List<Pair<String, String>> {
+    private suspend fun h1(
+        r: HttpRequestData,
+        last: Boolean = false,
+    ): List<Pair<String, String>> {
         val wire = ByteChannel()
-        writeHeaders(r, wire, overProxy = false)
+        writeHeaders(r, wire, overProxy = false, last = last)
         wire.flushAndClose()
         return wire
             .readBuffer()
@@ -393,6 +396,31 @@ class RequestFieldsTest {
                     }
                 assertEquals(emptyList(), h23(twice).of("te"))
             }
+        }
+
+    /**
+     * RFC 9112 section 9.6: "A sender SHOULD send a Connection header field [...] containing the "close" connection option
+     * when it intends to close a connection": once, after the application's own options; an upgrade is left alone.
+     */
+    @Test fun negative_theLastRequestOfAConnectionSaysCloseOnce() =
+        runTest {
+            val expected =
+                listOf(
+                    null to listOf("close"),
+                    "close" to listOf("close"),
+                    "foo, CLOSE" to listOf("foo, CLOSE"),
+                    "foo" to listOf("foo, close"),
+                    "" to listOf("close"),
+                    "Upgrade" to listOf("Upgrade"),
+                    "foo, upgrade" to listOf("foo, upgrade"),
+                )
+            for ((given, sent) in expected) {
+                val r = request { given?.let { headers.append("Connection", it) } }
+                assertEquals(sent, h1(r, last = true).of("connection"), "$given")
+                assertEquals(listOfNotNull(given), h1(r).of("connection"), "not the last: $given")
+            }
+            val r = request { headers.append("TE", "trailers") }
+            assertEquals(listOf("TE, close"), h1(r, last = true).of("connection"))
         }
 
     /**

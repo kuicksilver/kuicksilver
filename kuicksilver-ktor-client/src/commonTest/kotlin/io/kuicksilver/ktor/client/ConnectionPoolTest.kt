@@ -9,6 +9,7 @@ import io.kuicksilver.ktor.client.h1.ConnectionPool
 import io.kuicksilver.ktor.client.h1.IdleElsewhere
 import io.kuicksilver.ktor.client.h1.PoolLimits
 import io.kuicksilver.ktor.client.h1.PooledConnection
+import io.kuicksilver.ktor.client.h1.SURPLUS_GRACE_MILLIS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +100,8 @@ class ConnectionPoolTest {
             assertTrue(routeMaxSeen.load() <= 2, "at most 2 per route, saw ${routeMaxSeen.load()}")
             assertEquals(0, p.waiterCount)
             assertEquals(p.idleCount, p.liveCount, "only idle connections are left, each counted once")
+            now += SURPLUS_GRACE_MILLIS // one route may have two idle until then
+            p.evictExpired()
             assertTrue(p.liveCount <= 2)
         }
 

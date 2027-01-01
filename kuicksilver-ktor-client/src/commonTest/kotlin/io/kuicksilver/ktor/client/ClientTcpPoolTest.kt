@@ -8,22 +8,34 @@ import io.ktor.client.HttpClient
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.timeout
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.content.OutgoingContent
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.toByteArray
+import io.ktor.utils.io.writeByteArray
 import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.http2.runtime.H2ServerStream
 import io.kuicksilver.ktor.client.dns.SvcbRecord
+import io.kuicksilver.ktor.client.h1.SURPLUS_GRACE_MILLIS
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.tls.RuntimeSeams
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
@@ -35,7 +47,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /**
  * The engine's TCP connections when the network changes, when the pool is full, and when the server closed pooled ones:
@@ -253,6 +267,126 @@ class ClientTcpPoolTest {
                         assertEquals(listOf("c1", "c1"), listOf(new, joined).awaitAll())
                     }
                     assertEquals(2, log.acceptCount)
+                }
+            }
+        }
+
+    // ---- requests in parallel ----
+
+    /**
+     * 20 rounds of 32 requests at once, with the default limits: the server accepts 32 connections, not a new one for nearly
+     * every request. The surplus over `maxIdleConnectionsPerRoute` is closed a few seconds after the last round.
+     */
+    @Test fun parallelRequestsReuseTheirConnections() =
+        clientTest {
+            val rounds = List(20) { CompletableDeferred<Unit>() }
+            val arrived = AtomicInt(0)
+            val accepted = AtomicInt(0)
+            tlsH1WithSilentUdp(silentUdp = false, handler = { _, input, output ->
+                accepted.incrementAndFetch()
+                while (readRequest(input).isNotEmpty()) {
+                    // answered once the whole round is here, so that each round needs its 32 connections at once
+                    val n = arrived.fetchAndIncrement()
+                    if (n % 32 == 31) rounds[n / 32].complete(Unit) else rounds[n / 32].await()
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                }
+            }) { port ->
+                val time = TestTimeSource() // stands still: no slow round lets a grace pass
+                testClient(engine = {
+                    seamsForTest = RuntimeSeams(Dispatchers.Default, time)
+                    connectTimeout = 30.seconds
+                }).use { c ->
+                    repeat(rounds.size) {
+                        coroutineScope { repeat(32) { launch { assertEquals("ok", c.get("https://127.0.0.1:$port/").bodyAsText()) } } }
+                    }
+                    assertEquals(32, accepted.load())
+                    assertEquals(32, h1(c).pool.idleCount)
+                    time += SURPLUS_GRACE_MILLIS.milliseconds
+                    h1(c).evictExpired()
+                    assertEquals(8, h1(c).pool.liveCount)
+                }
+            }
+        }
+
+    // ---- no idle connections kept ----
+
+    /**
+     * `maxIdleConnectionsPerRoute = 0`: every connection closes after its exchange, also when a request waits for one, and
+     * the request says so (RFC 9112 section 9.6), here to a server that would keep the connection.
+     */
+    @Test fun negative_aLimitOfZeroClosesEachConnectionAfterItsExchange() =
+        clientTest {
+            val heads = Channel<Pair<Int, List<String>?>>(Channel.UNLIMITED)
+            val gate = CompletableDeferred<Unit>()
+            tlsH1WithSilentUdp(silentUdp = false, handler = { i, input, output ->
+                while (true) {
+                    val fields = input.readRequestHead()
+                    if (fields.isEmpty()) break
+                    heads.trySend(i to fields["connection"])
+                    gate.await()
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nc$i")
+                }
+            }) { port ->
+                testClient(engine = {
+                    pool {
+                        maxConnectionsPerRoute = 1
+                        maxIdleConnectionsPerRoute = 0
+                    }
+                    connectTimeout = 30.seconds
+                }).use { c ->
+                    coroutineScope {
+                        val answers = List(2) { async { c.get("https://127.0.0.1:$port/").bodyAsText() } }
+                        h1(c).pool.queuedForTest.first { it == 1 }
+                        gate.complete(Unit)
+                        assertEquals(setOf("c0", "c1"), answers.awaitAll().toSet())
+                    }
+                    assertEquals(listOf(0 to listOf("close"), 1 to listOf("close")), List(2) { heads.receive() })
+                    assertEquals(0, h1(c).pool.liveCount)
+                }
+            }
+        }
+
+    /** The same limit leaves an upload that outlives its response whole, and a WebSocket handshake without `close`. */
+    @Test fun negative_aLimitOfZeroCutsNoUploadAndNoUpgrade() =
+        clientTest {
+            val heads = Channel<List<String>?>(Channel.UNLIMITED)
+            val answered = CompletableDeferred<Unit>()
+            val uploaded = CompletableDeferred<String>()
+            tlsH1WithSilentUdp(silentUdp = false, handler = { i, input, output ->
+                if (i == 0) {
+                    heads.trySend(input.readRequestHead()["connection"])
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    uploaded.complete(input.toByteArray().decodeToString()) // up to the client's close
+                } else {
+                    val fields = input.readRequestHead()
+                    heads.trySend(fields["connection"])
+                    output.writeStringUtf8(switchingProtocols(fields["sec-websocket-key"]?.single()))
+                    output.writeByteArray(byteArrayOf(0x88.toByte(), 0)) // Close
+                    input.toByteArray()
+                }
+            }) { port ->
+                testClient(engine = {
+                    pool { maxIdleConnectionsPerRoute = 0 }
+                    http1 { knownServers = KnownServers.All }
+                }, block = { install(WebSockets) }).use { c ->
+                    val body =
+                        object : OutgoingContent.WriteChannelContent() {
+                            override suspend fun writeTo(channel: ByteWriteChannel) {
+                                channel.writeStringUtf8("first")
+                                channel.flush()
+                                answered.await()
+                                channel.writeStringUtf8("second")
+                            }
+                        }
+                    c.preparePost("https://127.0.0.1:$port/") { setBody(body) }.execute { r ->
+                        assertEquals("ok", r.bodyAsText())
+                        answered.complete(Unit)
+                        val chunks = uploaded.await().split("\r\n") // size, data, ..., 0, two empty ones
+                        assertEquals("firstsecond", chunks.filterIndexed { n, _ -> n % 2 == 1 }.joinToString(""))
+                        assertEquals(listOf("0", "", ""), chunks.takeLast(3))
+                    }
+                    c.webSocket("wss://127.0.0.1:$port/") { closeReason.await() }
+                    assertEquals(listOf(null, listOf("Upgrade")), List(2) { heads.receive() })
                 }
             }
         }

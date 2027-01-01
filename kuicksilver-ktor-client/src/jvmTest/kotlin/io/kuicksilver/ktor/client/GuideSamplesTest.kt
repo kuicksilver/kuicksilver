@@ -452,7 +452,7 @@ class GuideSamplesTest {
                     pool {
                         maxConnections = 1000 // TCP connections (HTTP/1.1, HTTP/2) of the engine, idle ones included
                         maxConnectionsPerRoute = 100 // ... to one route (scheme, host, port, proxy)
-                        maxIdleConnectionsPerRoute = 4 // idle keep-alive connections kept per route
+                        maxIdleConnectionsPerRoute = 8 // idle keep-alive connections kept per route
                         idleTimeout = 5.minutes // idle HTTP/1.1, HTTP/2 and HTTP/3 connections are closed after this
                         maxConnectionLifetime = null // age after which a connection takes no new requests; null: none
                     }

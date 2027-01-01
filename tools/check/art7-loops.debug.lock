@@ -381,11 +381,6 @@ io.kuicksilver.ktor.client.h1.H1ExchangeKt$readResponse$5.invokeSuspend | java.u
 io.kuicksilver.ktor.client.h1.H1ExchangeKt$readResponse$5.invokeSuspend | java.util.Map$Entry.getValue | 1
 io.kuicksilver.ktor.client.h1.H1ExchangeKt.prepareFirstContact | java.util.Iterator.hasNext | 1
 io.kuicksilver.ktor.client.h1.H1ExchangeKt.prepareFirstContact | java.util.Iterator.next | 1
-io.kuicksilver.ktor.client.h1.H1ExchangeKt.writeHeaders | java.lang.CharSequence.length | 1
-io.kuicksilver.ktor.client.h1.H1ExchangeKt.writeHeaders | java.lang.CharSequence.subSequence | 1
-io.kuicksilver.ktor.client.h1.H1ExchangeKt.writeHeaders | java.lang.Object.toString | 1
-io.kuicksilver.ktor.client.h1.H1ExchangeKt.writeHeaders | java.util.Iterator.hasNext | 1
-io.kuicksilver.ktor.client.h1.H1ExchangeKt.writeHeaders | java.util.Iterator.next | 1
 io.kuicksilver.ktor.client.h1.H1Pool$obtain$2.invokeSuspend | kotlin.jvm.functions.Function1.invoke | 1
 io.kuicksilver.ktor.client.h1.H1Pool$obtain$2.invokeSuspend | kotlinx.coroutines.CompletableDeferred.await | 1
 io.kuicksilver.ktor.client.h1.H1Pool$obtain$2.invokeSuspend | kotlinx.coroutines.Deferred.await | 1

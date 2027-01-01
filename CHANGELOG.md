@@ -286,6 +286,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   without an error, so the server waited for it until its timeout; on a slow machine this could happen to any such request. With
   `Expect: 100-continue` a final answer still leaves the body unsent, unless a `100 Continue` came before it: the server then
   waits for the body. HTTP/1.1 and HTTP/3 were not affected.
+- Ktor client over HTTP/1.1: many requests in parallel reuse their connections. A connection was closed as soon as its
+  request was done if its origin had `pool { maxIdleConnectionsPerRoute }` idle ones already, so between two rounds of
+  requests most were closed and dialled again: 24,000 requests, 32 at a time, opened up to 4,000 connections, each with its
+  TCP and TLS handshake. Idle connections beyond the limit now stay reusable for 5 seconds at least and 10 at most; then those
+  idle for longest are closed down to it. The limit is 8 by default (was 4), and `maxConnectionsPerRoute` still bounds what
+  is open. A request that waits because its own origin is at that bound no longer makes other origins close their connections,
+  and under a full `maxConnections` an origin with idle connections beyond the limit gives one up before any other does.
+- Ktor client over HTTP/1.1: `pool { maxIdleConnectionsPerRoute = 0 }` closes every connection after its exchange, as
+  documented. Before, a request that waited for a connection got the used one. Requests now say `Connection: close` (RFC 9112
+  section 9.6), next to the options of a `Connection` header of your own; WebSocket handshakes and requests whose body is
+  streamed or larger than 64 KiB do not, since a server may close on it before such an upload has ended.
 - QUIC client: a handshake no longer stalls until its timeout when part of the ClientHello is lost and the server sends PINGs (seen
   with neqo's server on a path that corrupts 30 % of the packets). The client's answers, Initial packets that only acknowledge, are
   filled to 1200 bytes and so count in flight, but nobody acknowledges them: they filled the congestion window, so the lost data
