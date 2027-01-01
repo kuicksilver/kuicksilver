@@ -110,3 +110,12 @@ public final class io/kuicksilver/testkit/VirtualTestScope : kotlinx/coroutines/
 	public final fun pass-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class io/kuicksilver/testkit/WakesWithNothing : io/ktor/utils/io/ByteReadChannel {
+	public fun <init> (Ljava/util/List;)V
+	public fun awaitContent (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun cancel (Ljava/lang/Throwable;)V
+	public fun getClosedCause ()Ljava/lang/Throwable;
+	public fun getReadBuffer ()Lkotlinx/io/Source;
+	public fun isClosedForRead ()Z
+}
+

@@ -7,6 +7,7 @@ package io.kuicksilver.http3.runtime
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
+import io.kuicksilver.testkit.WakesWithNothing
 import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async

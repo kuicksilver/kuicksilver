@@ -1,6 +1,6 @@
 // Copyright 2026 The Kuicksilver Authors
 // SPDX-License-Identifier: Apache-2.0
-package io.kuicksilver.ktor.server
+package io.kuicksilver.testkit
 
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
@@ -12,7 +12,7 @@ import kotlinx.io.Source
  * although the channel is open, which ktor-io's reads take for no end.
  */
 @OptIn(InternalAPI::class)
-internal class WakesWithNothing(
+public class WakesWithNothing(
     parts: List<ByteArray?>,
 ) : ByteReadChannel {
     private val left = ArrayDeque(parts)

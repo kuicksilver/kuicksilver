@@ -33,6 +33,7 @@ import io.kuicksilver.http2.Http2Settings
 import io.kuicksilver.http2.http2Settings
 import io.kuicksilver.ktor.client.Http3Discovery
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.WakesWithNothing
 import io.kuicksilver.tls.Certificate
 import io.kuicksilver.tls.TrustConfig
 import kotlinx.coroutines.CompletableDeferred

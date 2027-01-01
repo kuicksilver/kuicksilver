@@ -171,6 +171,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlin.concurrent.atomics.update
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.milliseconds
@@ -300,7 +301,11 @@ internal class TouchedBody(
         while (buffer.size < min) {
             if (mark.kept) throw CancellationException("the request body is kept for a repeat")
             val from = delegate.readBuffer
-            if (from.exhausted() && !delegate.awaitContent()) return buffer.size >= min
+            if (from.exhausted()) {
+                if (!delegate.awaitContent()) return buffer.size >= min
+                if (delegate.readBuffer.exhausted()) yield() // nothing came: nothing was taken, a repeat still has it all
+                continue
+            }
             mark.beforeTake()
             if (!mark.take()) throw CancellationException("the request body is kept for a repeat")
             from.readAtMostTo(buffer, maxOf(STEP, (min - buffer.size)))

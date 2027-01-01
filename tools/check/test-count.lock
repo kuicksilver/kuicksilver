@@ -3870,6 +3870,12 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.StatusRepeatTe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.StatusRepeatTest.negative_noOtherStatusRepeats
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.StatusRepeatTest.theCausesNameTheirRow
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.StatusRepeatTest.theTable
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.aBodyOfItsDeclaredLengthIsWhole
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.aBodyThatGaveNothingIsKeptForARepeat
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.aReaderThatIsWokenForNothingLeavesItsThread
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.negative_aBodyOfAnotherLengthFails
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.negative_waitsForNothingAreNoProgress
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.theHttp1LengthCheck
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WebSocketLifetimeTest.aCallCancelledAfterTheOwnCloseLetsTheSessionFinish
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WebSocketLifetimeTest.aCallCancelledBeforeTheSessionWasMadeCancelsItAtOnce
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WebSocketLifetimeTest.aCallEndingInOrderWaitsForTheSession
@@ -4613,6 +4619,7 @@ kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.IdleSelector
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.IdleSelectorCloseTest.negative_abortOfAnIdleSocketResetsThePeer
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.IdleSelectorCloseTest.negative_closeOfAnIdleSocketReleasesTheDescriptor
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KeptCopyTest.aCopyStopsAtItsLimitAndHandsASourcesFailureOn
+kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KeptCopyTest.aCopyThatIsWokenForNothingGoesOn
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KeptCopyTest.negative_aCopyCancelledWithItsJobFailsBothChannelsWithTheKeptCause
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionPolicyTest.otherMinorOrMajorFails
 kuicksilver-ktor-network/src/commonTest	io.kuicksilver.ktor.network.KtorVersionPolicyTest.runtimeKtorIsSupported

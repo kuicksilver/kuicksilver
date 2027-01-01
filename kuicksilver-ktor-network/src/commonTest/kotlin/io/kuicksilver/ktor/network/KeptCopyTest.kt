@@ -3,7 +3,9 @@
 package io.kuicksilver.ktor.network
 
 import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.toByteArray
 import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CopyableThrowable
@@ -11,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlin.test.Test
@@ -54,6 +57,28 @@ class KeptCopyTest {
             assertTrue(copy.isCancelled, "the copy's own failure is its job's cancellation")
             assertKept(out.closedCause, "the copy's output")
             assertKept(source.closedCause, "the copy's source")
+        }
+
+    /** A wait that brought nothing on an open channel leaves the thread to the one that gives the content, and ends nothing. */
+    @Test fun aCopyThatIsWokenForNothingGoesOn() =
+        runTest {
+            val content = ByteChannel()
+            var waits = 0
+            val source =
+                object : ByteReadChannel by content {
+                    override suspend fun awaitContent(min: Int): Boolean {
+                        check(++waits < 1_000) { "the copy kept the thread" }
+                        return true
+                    }
+                }
+            val out = ByteChannel()
+            launch {
+                content.writeStringUtf8("hello")
+                content.flushAndClose()
+            }
+            assertEquals(5L, source.copyToKeepingCause(out))
+            out.flushAndClose()
+            assertEquals("hello", out.toByteArray().decodeToString())
         }
 
     /** The copy stops at its limit and at the source's clean end, [out] left open; a source's failure fails [out] as it is. */

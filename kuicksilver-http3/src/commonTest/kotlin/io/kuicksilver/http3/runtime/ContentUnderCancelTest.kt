@@ -14,6 +14,7 @@ import io.kuicksilver.http3.Http3ServerRequest
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.useScoped
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.testkit.WakesWithNothing
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope

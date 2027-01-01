@@ -109,6 +109,20 @@ final class io.kuicksilver.testkit/VirtualTestScope : kotlinx.coroutines/Corouti
     final suspend fun pass(kotlin.time/Duration) // io.kuicksilver.testkit/VirtualTestScope.pass|pass(kotlin.time.Duration){}[0]
 }
 
+final class io.kuicksilver.testkit/WakesWithNothing : io.ktor.utils.io/ByteReadChannel { // io.kuicksilver.testkit/WakesWithNothing|null[0]
+    constructor <init>(kotlin.collections/List<kotlin/ByteArray?>) // io.kuicksilver.testkit/WakesWithNothing.<init>|<init>(kotlin.collections.List<kotlin.ByteArray?>){}[0]
+
+    final val closedCause // io.kuicksilver.testkit/WakesWithNothing.closedCause|{}closedCause[0]
+        final fun <get-closedCause>(): kotlin/Throwable? // io.kuicksilver.testkit/WakesWithNothing.closedCause.<get-closedCause>|<get-closedCause>(){}[0]
+    final val isClosedForRead // io.kuicksilver.testkit/WakesWithNothing.isClosedForRead|{}isClosedForRead[0]
+        final fun <get-isClosedForRead>(): kotlin/Boolean // io.kuicksilver.testkit/WakesWithNothing.isClosedForRead.<get-isClosedForRead>|<get-isClosedForRead>(){}[0]
+    final val readBuffer // io.kuicksilver.testkit/WakesWithNothing.readBuffer|{}readBuffer[0]
+        final fun <get-readBuffer>(): kotlinx.io/Source // io.kuicksilver.testkit/WakesWithNothing.readBuffer.<get-readBuffer>|<get-readBuffer>(){}[0]
+
+    final fun cancel(kotlin/Throwable?) // io.kuicksilver.testkit/WakesWithNothing.cancel|cancel(kotlin.Throwable?){}[0]
+    final suspend fun awaitContent(kotlin/Int): kotlin/Boolean // io.kuicksilver.testkit/WakesWithNothing.awaitContent|awaitContent(kotlin.Int){}[0]
+}
+
 final fun io.kuicksilver.testkit/givenSeed(): kotlin/Long? // io.kuicksilver.testkit/givenSeed|givenSeed(){}[0]
 final fun io.kuicksilver.testkit/mix(kotlin/Long): kotlin/Long // io.kuicksilver.testkit/mix|mix(kotlin.Long){}[0]
 final fun io.kuicksilver.testkit/sourceOf(kotlin/ByteArray, kotlin/Int = ..., kotlin/Int = ...): io.kuicksilver.testkit/ByteSource? // io.kuicksilver.testkit/sourceOf|sourceOf(kotlin.ByteArray;kotlin.Int;kotlin.Int){}[0]

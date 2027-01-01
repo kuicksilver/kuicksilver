@@ -5,6 +5,7 @@ package io.kuicksilver.ktor.client
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.InternalAPI
 import io.kuicksilver.io.keptCause
+import kotlinx.coroutines.yield
 import kotlinx.io.Buffer
 import kotlinx.io.Source
 import kotlin.concurrent.atomics.AtomicReference
@@ -66,9 +67,14 @@ internal class DeclaredLengthBody(
         while (buffer.size < min) {
             failure.load()?.let { throw it }
             val from = delegate.readBuffer
-            if (from.exhausted() && !delegate.awaitContent()) {
-                endedShort()?.let { throw it }
-                return buffer.size >= min
+            if (from.exhausted()) {
+                if (!delegate.awaitContent()) {
+                    endedShort()?.let { throw it }
+                    return buffer.size >= min
+                }
+                // looked at again: a wait that brought nothing is neither a byte past the length nor the end
+                if (delegate.readBuffer.exhausted()) yield()
+                continue
             }
             if (taken == declared) {
                 // a byte past the declared length: never handed on

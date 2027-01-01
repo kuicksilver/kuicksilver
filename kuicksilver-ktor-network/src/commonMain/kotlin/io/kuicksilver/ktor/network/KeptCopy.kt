@@ -8,6 +8,7 @@ import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.availableForRead
 import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.io.keptCause
+import kotlinx.coroutines.yield
 
 /**
  * ktor-io's `copyTo(out, limit)` whose failure is kept ([keptCause]): copies up to [limit] bytes of this channel into
@@ -33,7 +34,13 @@ public suspend fun ByteReadChannel.copyToKeepingCause(
     var remaining = limit
     try {
         while (remaining > 0 && !isClosedForRead) {
-            if (readBuffer.exhausted()) awaitContent()
+            if (readBuffer.exhausted()) {
+                awaitContent()
+                if (!isClosedForRead && readBuffer.exhausted()) {
+                    yield() // an open channel whose wait brought nothing: whoever gives the content may need this thread
+                    continue
+                }
+            }
             val n = minOf(remaining, availableForRead.toLong())
             readBuffer.readTo(out.writeBuffer, n)
             remaining -= n

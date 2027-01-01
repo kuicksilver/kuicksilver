@@ -77,6 +77,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlinx.io.readByteArray
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.milliseconds
@@ -447,6 +448,20 @@ internal fun framingLength(request: HttpRequestData): String? =
     request.firstContactBody()?.size?.toString() ?: declaredContentLength(request)
 
 /**
+ * Whether a byte follows in this channel. One that is open and comes back from its wait with nothing, as an application's own
+ * may, is asked again: that is neither a byte nor the end.
+ */
+@OptIn(InternalAPI::class)
+private suspend fun ByteReadChannel.hasMore(): Boolean {
+    while (awaitContent()) {
+        if (!readBuffer.exhausted()) return true
+        if (isClosedForRead) return false
+        yield() // whoever gives the content may need this thread
+    }
+    return false
+}
+
+/**
  * Writes [body] to [channel]; returns the bytes written. With a [limit] (the Content-Length sent), at most [limit] bytes
  * are written, and a body that has more fails without writing the excess; one with fewer returns what it had.
  */
@@ -465,7 +480,7 @@ private suspend fun processOutgoingContent(
         // coroutines debug mode, and the chunked encoder took the cut body for a complete one and sent the last chunk
         if (limit == null) return source.copyToKeepingCause(channel)
         val copied = source.copyToKeepingCause(channel, limit)
-        if (copied == limit && source.awaitContent()) {
+        if (copied == limit && source.hasMore()) {
             // the rest is never read: a producer waiting for room in [source] ends with the failure instead of waiting for ever
             val e = bodyLengthMismatch(longer = true, limit)
             runCatching { source.cancel(e) }.exceptionOrNull()?.let { if (it !== e) e.addSuppressed(it) } // the application's channel
