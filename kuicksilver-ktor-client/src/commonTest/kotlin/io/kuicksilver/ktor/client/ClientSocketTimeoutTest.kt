@@ -286,14 +286,18 @@ class ClientSocketTimeoutTest {
     /**
      * [call], whose server waits once: twice the timeout passes before that goes on, and it ends as if nothing had been. An
      * ordinary request of the same client there and back before the clock moves, and after, gives the call the time to come to
-     * its wait, and to notice what passed.
+     * its wait, and to notice what passed. Where the timeout rules the wait for the response's head and not the rest, that is
+     * no proof that the head was read (a slow device): [call] completes [atRest] then, and the clock waits for it.
      */
     private suspend fun <T> Run.unhurried(
         c: HttpClient,
+        atRest: CompletableDeferred<Unit>? = null,
         call: suspend () -> T,
     ): T {
         val running = scope.async(scope.seams.dispatcher) { call() }
+        running.invokeOnCompletion { e -> if (e != null) atRest?.completeExceptionally(e) }
         val place = held.next()
+        atRest?.await()
 
         suspend fun another() = assertEquals("ok", withContext(scope.seams.dispatcher) { c.get("$url/ok").bodyAsText() })
         another()
@@ -518,7 +522,14 @@ class ClientSocketTimeoutTest {
                     unhurried(c) { c.sse("$url/sse") { incoming.collect { e -> e.data?.let { got += it } } } }
                     assertEquals(listOf("a", "b"), got, "$proto")
                 }
-                val asked = unhurried(c) { c.get("$url/events") { header(HttpHeaders.Accept, "text/event-stream") }.bodyAsText() }
+                val head = CompletableDeferred<Unit>()
+                val asked =
+                    unhurried(c, atRest = head) {
+                        c.prepareGet("$url/events") { header(HttpHeaders.Accept, "text/event-stream") }.execute { r ->
+                            head.complete(Unit)
+                            r.bodyAsText()
+                        }
+                    }
                 assertEquals("data: a\n\ndata: b\n\n", asked, "$proto")
             }
         }
