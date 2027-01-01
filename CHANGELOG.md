@@ -281,6 +281,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- QUIC: a long download no longer ends with PROTOCOL_VIOLATION "excessive peer activity (0x1=…)" when the receiving peer adds a PING
+  to some of its acknowledgements, as RFC 9000 section 13.2.4 suggests (seen with Netty's quiche client, 32 downloads of 1 MiB at
+  once). Glitch protection allowed two PING-only packets per RTT, and at a high rate more fall into one. Now such a packet is free
+  for each packet of ours the peer acknowledged; PINGs that go with no progress are limited by time, at a short RTT more
+  tightly than before
+- QUIC: a peer that reports the same `STREAMS_BLOCKED` limit again and again (one per stream it could not open, or a report resent
+  after a loss) no longer spends glitch tokens; it is answered at most once per RTT
+- HTTP/3 and HTTP/2 servers: up to four `PRIORITY_UPDATE` (HTTP/2: also `PRIORITY`) frames per request cost no glitch token. With each
+  one counted, a client that signals the priority of every request was disconnected above 33 requests a second over HTTP/3
+  and 330 over HTTP/2, once the initial budget was spent
 - QUIC client: a handshake no longer stalls until its timeout when part of the ClientHello is lost and the server sends PINGs (seen
   with neqo's server on a path that corrupts 30 % of the packets). The client's answers, Initial packets that only acknowledge, are
   filled to 1200 bytes and so count in flight, but nobody acknowledges them: they filled the congestion window, so the lost data

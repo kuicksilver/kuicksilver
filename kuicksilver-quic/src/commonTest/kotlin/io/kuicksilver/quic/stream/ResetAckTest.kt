@@ -5,6 +5,7 @@ package io.kuicksilver.quic.stream
 import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.StreamPriority
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.flow.RecvFlowController
 import io.kuicksilver.quic.flow.SendFlowController
 import io.kuicksilver.quic.flow.StreamLimits
@@ -15,6 +16,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * A stream whose sending half ended with our RESET_STREAM is finished for the application (StreamFinished, which HTTP/3's
@@ -187,7 +189,7 @@ class ResetAckTest {
             m.onResetStream(id, 0x10c, 0)
             m.read(id, ByteArray(1), 0, 1)
         }
-        m.onStreamsBlocked(true, 4) // nothing counted closed yet: remembered
+        m.onStreamsBlocked(true, 4, TimeMark(1_000_000_000L), 100.milliseconds) // nothing counted closed yet: remembered
         assertEquals(emptyList(), m.maxStreamsBidi())
         m.onFramesAcked(ack(0)) // one stream's credit: below the half window of 2
         assertEquals(listOf(5L), m.maxStreamsBidi(), "announced at once")
@@ -222,7 +224,7 @@ class ResetAckTest {
             b.close()
         }
         m.onFramesAcked(f) // every stream finished, all four held
-        m.onStreamsBlocked(true, 4)
+        m.onStreamsBlocked(true, 4, TimeMark(1_000_000_000L), 100.milliseconds)
         assertEquals(emptyList(), m.maxStreamsBidi())
         m.releasePeerCredit(0)
         assertEquals(listOf(5L), m.maxStreamsBidi(), "announced at once")

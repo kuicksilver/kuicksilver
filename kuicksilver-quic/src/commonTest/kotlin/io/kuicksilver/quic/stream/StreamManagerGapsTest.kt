@@ -609,7 +609,7 @@ class StreamManagerGapsTest {
     @Test fun negative_maxStreamsRequeueTouchesNoOtherFrame() {
         val m = manager(TlsRole.Server)
         m.onDataBlocked(0, t0, srtt)
-        m.onStreamsBlocked(true, 0)
+        m.onStreamsBlocked(true, 0, t0, srtt)
         val frames = controlKinds(m)
         assertEquals(786_432L, frames.single { it.kind == ControlKind.MaxData }.a)
         assertEquals(100L, frames.single { it.kind == ControlKind.MaxStreamsBidi }.a)
@@ -838,7 +838,7 @@ class StreamManagerGapsTest {
     @Test fun pushedBackControlFrameComesFirst() {
         val m = manager(TlsRole.Server)
         m.onDataBlocked(0, t0, srtt)
-        m.onStreamsBlocked(true, 0)
+        m.onStreamsBlocked(true, 0, t0, srtt)
         val c = m.takeControlFrame()!!
         val kind = c.kind
         m.pushBackControlFrame(c)

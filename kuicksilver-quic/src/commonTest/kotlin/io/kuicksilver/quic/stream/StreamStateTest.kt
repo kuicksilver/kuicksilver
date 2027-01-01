@@ -9,6 +9,7 @@ import io.kuicksilver.native.of
 import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.StreamPriority
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.flow.RecvFlowController
 import io.kuicksilver.quic.flow.SendFlowController
 import io.kuicksilver.quic.flow.StreamLimits
@@ -863,9 +864,9 @@ class StreamStateTest {
         assertNotNull(c, "MAX_STREAMS queued again")
         assertEquals(ControlKind.MaxStreamsBidi, c.kind)
         assertEquals(2L, c.a, "with the current limit")
-        m.onStreamsBlocked(true, 2)
+        m.onStreamsBlocked(true, 2, TimeMark(1_000_000_000L), 100.milliseconds)
         assertNull(m.takeControlFrame(), "blocked at the limit we granted: nothing new to say")
-        m.onStreamsBlocked(true, 1)
+        m.onStreamsBlocked(true, 1, TimeMark(3_000_000_000L), 100.milliseconds)
         val again = m.takeControlFrame()
         assertNotNull(again)
         assertEquals(ControlKind.MaxStreamsBidi, again.kind)

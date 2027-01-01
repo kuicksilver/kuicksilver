@@ -940,21 +940,23 @@ ends the endpoint as before. iOS gives a suspended app no CPU, so nothing runs d
 ## Glitch protection
 
 Every connection carries a token bucket (1000 tokens, 33 back per second) that pays for work the peer makes us do
-without moving anything forward: a
-`STREAMS_BLOCKED` repeating the same limit, a `NEW_CONNECTION_ID` for a sequence
+without moving anything forward: a `NEW_CONNECTION_ID` for a sequence
 number we already hold, a `RETIRE_CONNECTION_ID` for an ID that is already retired (one for a sequence number we never issued is a
 `PROTOCOL_VIOLATION`) or one that retires more than twice the IDs we keep issued within 3 PTO (its replacement then waits
-until an earlier retired ID stops routing), a third PING-only packet within one
-RTT (the two probes of a PTO may both be PING-only, so a pair is free). A 1-RTT packet that fails to decrypt is discarded silently and spends nothing: anyone who has seen a connection ID
+until an earlier retired ID stops routing), and a PING flood. A packet with nothing but PING, ACK and PADDING frames is free
+twice in any 25 ms (the two probes of a PTO, keep-alives), once for each ack-eliciting packet of ours the peer has
+acknowledged (a receiver that only sends ACKs adds a PING to some of them, RFC 9000 section 13.2.4: quic-go to every 20th, and
+at a high rate many of those fall into one RTT; up to 64 unused ones are kept), and when it is padded to 1200 bytes or more (a
+path MTU probe). An ACK that acknowledges nothing new, or only our own ACKs, does not make a PING free. A 1-RTT packet that fails to decrypt is discarded silently and spends nothing: anyone who has seen a connection ID
 can forge such packets (RFC 9000 section 12.2). A `MAX_DATA`, `MAX_STREAM_DATA` or `MAX_STREAMS` that raises nothing is
 ignored for free: it is what a retransmitted or reordered update looks like (quic-go repeats `MAX_STREAMS` in every
-packet until it is acknowledged, a thousand times in one interop run). So is a `DATA_BLOCKED` or `STREAM_DATA_BLOCKED`:
-a stale one is answered with the current `MAX_DATA` / `MAX_STREAM_DATA` at once, at most once per RTT per connection or
-stream, and a repeat within that RTT is not answered (quiche reports `DATA_BLOCKED` in almost every packet of a
+packet until it is acknowledged, a thousand times in one interop run). So is a `DATA_BLOCKED`, `STREAM_DATA_BLOCKED` or `STREAMS_BLOCKED`:
+a stale one is answered with the current `MAX_DATA` / `MAX_STREAM_DATA` / `MAX_STREAMS` at once, at most once per RTT for the
+same limit, and a repeat within that RTT is not answered (quiche reports `DATA_BLOCKED` in almost every packet of a
 download, about a thousand times in two seconds). An empty
 bucket closes the connection with `PROTOCOL_VIOLATION` and the reason `excessive peer activity (0x10=…)`, listing the frame types that spent the tokens; `closed` then
 completes with `ConnectionLost.TransportClosed(code = 0x0a)`. Honest peers never spend: retransmitted data,
-keep-alive PINGs and real flow-control updates cost nothing, and `stats.glitchTokensSpent` stays at zero through a
+keep-alive PINGs, PINGs beside acknowledgements and real flow-control updates cost nothing, and `stats.glitchTokensSpent` stays at zero through a
 lossy transfer. Set `expert { glitchProtection = false }` (delicate) in `quicConfig { }` to turn it off for a connection.
 
 ## Several loops on one port

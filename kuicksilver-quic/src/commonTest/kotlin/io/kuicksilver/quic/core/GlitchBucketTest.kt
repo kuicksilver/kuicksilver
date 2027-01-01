@@ -159,7 +159,7 @@ class GlitchBucketTest {
         }
     }
 
-    /** A PTO fires two probes (RFC 9002 section 6.2.4); with nothing to retransmit both are PING (+ ACK) and arrive together. An honest pair is free, a third PING-only packet within one RTT is a glitch (found by testing.GlitchHonestTransferTest once ACK ranges shrank). */
+    /** A PTO fires two probes (RFC 9002 section 6.2.4); with nothing to retransmit both are PING (+ ACK) and arrive together. An honest pair is free (found by testing.GlitchHonestTransferTest once ACK ranges shrank), and so is one packet for each packet of ours the peer acknowledged; the next is a glitch (PingAllowanceTest). */
     @Test fun ptoPairOfPingOnlyPacketsIsNotAGlitch() {
         val p = CorePair()
         p.use { _ ->
@@ -183,12 +183,12 @@ class GlitchBucketTest {
                     b.close()
                 }
             }
-            val pings = List(3) { ping() }
-            deliver(pings[0])
-            deliver(pings[1])
-            assertEquals(0L, s.stats.glitchTokensSpent, "the PTO pair is free")
-            deliver(pings[2])
-            assertEquals(1L, s.stats.glitchTokensSpent, "a third PING-only packet within one RTT costs a token")
+            val acknowledged = s.loss.elicitingAcked.toInt()
+            assertTrue(acknowledged in 1..PingAllowance.CREDIT, "acknowledged since the handshake: $acknowledged")
+            repeat(PingAllowance.PER_WINDOW + acknowledged) { deliver(ping()) }
+            assertEquals(0L, s.stats.glitchTokensSpent, "the PTO pair and one for each acknowledged packet are free")
+            deliver(ping())
+            assertEquals(1L, s.stats.glitchTokensSpent, "one more within the window costs a token")
         }
     }
 }

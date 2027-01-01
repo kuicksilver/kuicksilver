@@ -74,8 +74,6 @@ internal class FrameDispatcher(
     private val c: ConnectionCore,
     private val r: PacketReceiver,
 ) : FrameHandler {
-    private val lastStreamsBlocked = longArrayOf(-1L, -1L)
-
     private fun violation(msg: String): Nothing = throw QuicWireException(TransportError.PROTOCOL_VIOLATION, r.reader.frameType, msg)
 
     override fun padding(count: Int) {}
@@ -216,9 +214,9 @@ internal class FrameDispatcher(
         c.streams.onMaxStreams(bidi, max)
     }
 
-    // a stale DATA_BLOCKED / STREAM_DATA_BLOCKED is answered with the current limit at once, at most once per RTT, so a flood
-    // buys at most one small frame per RTT; an unanswered repeat spends no glitch token: quiche repeats DATA_BLOCKED in almost
-    // every packet of a download, as quic-go repeats MAX_STREAMS
+    // a stale DATA_BLOCKED / STREAM_DATA_BLOCKED / STREAMS_BLOCKED is answered with the current limit at once, a repeat of it at
+    // most once per RTT, so a flood buys at most one small frame per RTT; an unanswered repeat spends no glitch token: quiche
+    // repeats DATA_BLOCKED in almost every packet of a download, as quic-go repeats MAX_STREAMS
     override fun dataBlocked(limit: Long) {
         c.streams.onDataBlocked(limit, r.now, c.rtt.smoothed)
     }
@@ -234,14 +232,7 @@ internal class FrameDispatcher(
         bidi: Boolean,
         limit: Long,
     ) {
-        val i = if (bidi) 0 else 1
-        if (limit ==
-            lastStreamsBlocked[i]
-        ) {
-            c.glitch(r.reader.frameType)
-        }
-        lastStreamsBlocked[i] = limit
-        c.streams.onStreamsBlocked(bidi, limit)
+        c.streams.onStreamsBlocked(bidi, limit, r.now, c.rtt.smoothed)
     }
 
     override fun newConnectionId(

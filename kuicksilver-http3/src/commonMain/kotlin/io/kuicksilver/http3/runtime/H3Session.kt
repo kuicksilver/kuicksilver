@@ -695,6 +695,12 @@ internal class H3Session(
     private val glitch = if (settings.glitchProtection) GlitchLimiter() else null
 
     /**
+     * Server: PRIORITY_UPDATE frames that still cost no glitch token ([onPriorityUpdate]): [FREE_PRIORITY_UPDATES] for each request
+     * stream the client opened, at most [FREE_PRIORITY_UPDATES_HELD] at once. Session dispatcher only.
+     */
+    internal var freePriorityUpdates = 0
+
+    /**
      * Server: the budget for the client's request stream resets, apart from [glitch] as nghttp2 keeps its
      * `stream_reset_ratelim` apart from its glitch limit (1000, 33 a second, the same numbers), so a client cancelling
      * requests and one sending useless frames each get their own allowance.
@@ -1133,6 +1139,7 @@ internal class H3Session(
                 drains(scope.launch { guarded { readUni(st) } })
             } else if (isServer) {
                 acceptedBidiUpTo = st.id
+                freePriorityUpdates = minOf(freePriorityUpdates + FREE_PRIORITY_UPDATES, FREE_PRIORITY_UPDATES_HELD)
                 handledBidi += st.id
                 drains(
                     scope.launch {
@@ -1450,6 +1457,15 @@ internal class H3Session(
 
         /** WebTransport CONNECTs a server takes a second on a connection after the burst (section 5.2). */
         const val WT_SESSIONS_PER_SECOND: Int = 8
+
+        /**
+         * PRIORITY_UPDATE frames a request stream pays for: with each one counted, a client that sends one per request would be
+         * closed for its request rate alone (RFC 9114 section 10.5 asks to limit a feature's abuse, not its use).
+         */
+        const val FREE_PRIORITY_UPDATES: Int = 4
+
+        /** At most this many are kept, so requests long over pay for no flood. */
+        const val FREE_PRIORITY_UPDATES_HELD: Int = 1000
 
         /**
          * Test hook: sees every session as it is made, before it starts (to install the per-session hooks). It is global, so

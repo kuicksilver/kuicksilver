@@ -68,6 +68,32 @@ class BlockedFramesTest {
     private fun List<ControlFrame>.of(kind: ControlKind) = filter { it.kind == kind }
 
     /**
+     * STREAMS_BLOCKED below the limit we granted is answered once per RTT however often it comes, a report of a newer limit at once,
+     * and an older one that comes late is a repeat too.
+     */
+    @Test fun repeatedStreamsBlockedIsAnsweredOncePerRtt() {
+        val m = manager(TlsRole.Server)
+        val t0 = TimeMark(1_000_000_000L)
+        val srtt = 40.milliseconds
+
+        fun answers(
+            limit: Long,
+            at: TimeMark,
+            bidi: Boolean = true,
+        ): Int {
+            m.onStreamsBlocked(bidi, limit, at, srtt)
+            return drain(m).of(if (bidi) ControlKind.MaxStreamsBidi else ControlKind.MaxStreamsUni).size
+        }
+        assertEquals(1, answers(5, t0))
+        assertEquals(0, answers(5, t0 + 39.milliseconds), "a repeat within the RTT")
+        assertEquals(0, answers(4, t0 + 39.milliseconds), "an older report within the RTT")
+        assertEquals(1, answers(5, t0 + 39.milliseconds, bidi = false), "the other kind of stream has its own")
+        assertEquals(1, answers(6, t0 + 39.milliseconds), "a newer limit at once")
+        assertEquals(0, answers(6, t0 + 78.milliseconds))
+        assertEquals(1, answers(6, t0 + 79.milliseconds), "an RTT after the last one answered")
+    }
+
+    /**
      * The credit HTTP/3 sizes QPACK instructions by (RFC 9204 section 2.1.3): the smaller of the stream's and the
      * connection's, less what the stream holds unsent; it comes back with MAX_DATA.
      */

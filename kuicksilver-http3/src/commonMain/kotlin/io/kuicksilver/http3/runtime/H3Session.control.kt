@@ -510,13 +510,14 @@ internal fun H3Session.onGoAway(id: Long) {
  * RFC 9218 section 7 on a server: the client's new signal for a request stream. An open request takes it at once; a
  * stream whose request is not open yet (not opened, or its HEADERS still on the way) keeps it (at most
  * `maxEarlyPriorityUpdates`) and applies it when it opens; a stream beyond the limit we granted is H3_ID_ERROR
- * (section 7.2); every frame spends a glitch token, and early ones beyond the buffer one more. A frame of any length the
+ * (section 7.2). A few frames per request are the feature in use (a client signals a request's priority this way,
+ * and again when it changes) and free; every one beyond [H3Session.freePriorityUpdates] spends a glitch token. A frame of any length the
  * control stream accepts ([io.kuicksilver.http3.frame.FrameRules.MAX_CONTROL_PAYLOAD]) is checked and applied: a cap
  * below it would skip the H3_ID_ERROR checks and drop the most recent signal section 7 asks servers to apply.
  */
 internal fun H3Session.onPriorityUpdate(payload: ByteArray) {
     priorityUpdatesForTest++
-    glitch("PRIORITY_UPDATE")
+    if (freePriorityUpdates > 0) freePriorityUpdates-- else glitch("PRIORITY_UPDATE")
     val (id, value) = ControlFrames.parsePriorityUpdate(payload)
     if (id % 4 != 0L) throw H3ProtocolError(Http3ErrorCode.ID_ERROR, "PRIORITY_UPDATE for stream $id, not a request stream")
     // a value that fails to parse carries no parameter (RFC 8941 section 4.2: "treated as if the field were not present"),
@@ -540,7 +541,5 @@ internal fun H3Session.onPriorityUpdate(payload: ByteArray) {
         earlyPriority.size < settings.maxEarlyPriorityUpdates
     ) {
         earlyPriority[id] = p
-    } else {
-        glitch("early PRIORITY_UPDATE beyond the buffer")
-    }
+    } // else dropped: a client that opens many requests at once can be this far ahead of its own HEADERS
 }

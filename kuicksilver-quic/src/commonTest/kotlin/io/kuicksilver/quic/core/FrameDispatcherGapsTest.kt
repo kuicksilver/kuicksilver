@@ -7,6 +7,8 @@ import io.kuicksilver.native.of
 import io.kuicksilver.native.toByteArray
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.TestFrame
+import io.kuicksilver.quic.nullOneRttFrames
 import io.kuicksilver.quic.quicConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,19 +20,29 @@ import kotlin.time.Duration.Companion.seconds
 
 class FrameDispatcherGapsTest {
     /**
-     * RFC 9000 section 21.9: frames that make us work and change nothing spend glitch tokens. A STREAMS_BLOCKED repeating the last
-     * reported limit is one; the first report of a limit is not.
+     * A peer may report every stream it could not open, or a report it takes for lost (RFC 9000 section 13.3), with the same limit:
+     * no glitch, and at most one MAX_STREAMS per RTT in answer (section 21.9).
      */
-    @Test fun negative_repeatedStreamsBlockedAtTheSameLimitSpendsATokenEach() {
+    @Test fun negative_repeatedStreamsBlockedIsFreeAndRateLimited() {
         val p = CorePair()
         p.use { _ ->
             assertTrue(p.handshake())
             p.runUntil(300.milliseconds) { false }
             val before = p.server!!.stats.glitchTokensSpent
-            repeat(3) { p.client.testInjectFrames += ONE_RTT to byteArrayOf(0x16, 0x00) } // STREAMS_BLOCKED (bidi), limit 0
-            p.runUntil(1.seconds) { p.client.testInjectFrames.isEmpty() }
-            p.runUntil(300.milliseconds) { false }
-            assertEquals(2L, p.server!!.stats.glitchTokensSpent - before, "the second and third repeat the limit 0")
+            var answers = 0
+            p.filterToClient = { _, b ->
+                answers += nullOneRttFrames(b)?.count { it is TestFrame.MaxStreams } ?: 0
+                true
+            }
+            repeat(1500) {
+                p.client.testInjectFrames += ONE_RTT to byteArrayOf(0x16, 0x00) // STREAMS_BLOCKED (bidi), limit 0
+                p.step()
+                p.advance(1.milliseconds)
+            }
+            assertTrue(p.client.testInjectFrames.isEmpty())
+            assertEquals(before, p.server!!.stats.glitchTokensSpent)
+            // the RTT is two steps, 2 ms, once the estimate has come down from the handshake's 10 ms
+            assertTrue(answers in 100..800, "MAX_STREAMS answers to 1500 reports: $answers")
             assertNull(p.closedReason(p.serverEvents))
         }
     }

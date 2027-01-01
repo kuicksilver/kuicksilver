@@ -5787,6 +5787,10 @@
        "symbol": ""
       },
       {
+       "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PingAllowance.kt",
+       "symbol": ""
+      },
+      {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ConnectionStats.kt",
        "symbol": "ConnectionStats.glitchTokensSpent"
       },
@@ -5848,6 +5852,18 @@
        "name": "ptoPairOfPingOnlyPacketsIsNotAGlitch",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/GlitchBucketTest.kt"
+       ]
+      },
+      {
+       "name": "PingAllowanceTest.*",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/PingAllowanceTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.negative_repeatedStreamsBlockedIsFreeAndRateLimited",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
        ]
       },
       {

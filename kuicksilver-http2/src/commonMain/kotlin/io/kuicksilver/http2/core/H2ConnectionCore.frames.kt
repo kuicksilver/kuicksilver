@@ -153,6 +153,8 @@ internal fun H2ConnectionCore.onHeaders(
             return
         }
         lastPeerStreamId = id
+        freePrioritySignals =
+            minOf(freePrioritySignals + H2ConnectionCore.FREE_PRIORITY_SIGNALS, H2ConnectionCore.FREE_PRIORITY_SIGNALS_HELD)
         val early = takeEarlyPriority(id)
         if (goAwaySentLastId in 0 until id) {
             rememberClosed(id, weReset = true) // after our GOAWAY: discarded, its frames too; the block fed HPACK (section 6.8)
@@ -282,11 +284,19 @@ private fun H2ConnectionCore.onPushPromiseBlock(
     resetStream(promised, Http2ErrorCode.CANCEL, now, causedByPeer = false)
 }
 
+/** A few signals per request are the feature in use; every one beyond them is a glitch (section 10.5). */
+private fun H2ConnectionCore.prioritySignal(
+    now: Long,
+    what: String,
+) {
+    if (freePrioritySignals > 0) freePrioritySignals-- else glitch(now, what)
+}
+
 internal fun H2ConnectionCore.onPriority(
     f: Frame.Priority,
     now: Long,
 ) {
-    glitch(now, "PRIORITY") // deprecated (section 5.3.2): no state, but not for free (nghttp2 does the same)
+    prioritySignal(now, "PRIORITY") // deprecated (section 5.3.2): no state, but a flood is not free (nghttp2 does the same)
     // RFC 7540 section 5.3.1: a stream cannot depend on itself (kept for interoperability), unless the peer sent
     // SETTINGS_NO_RFC7540_PRIORITIES = 1: "A server that receives [it] with a value of 1 MUST ignore HTTP/2 priority
     // signals" (RFC 9218 section 2.1), and a check that resets the stream does not ignore the signal
@@ -591,7 +601,7 @@ internal fun H2ConnectionCore.onWindowUpdate(
  * the value; an idle one keeps the latest (section 7: "Servers SHOULD buffer the most recently received PRIORITY_UPDATE
  * frame and apply it once the referenced stream is opened") as long as those and the active streams stay within our
  * SETTINGS_MAX_CONCURRENT_STREAMS, else PROTOCOL_ERROR; a stream that can send nothing more ("half-closed (local)" or
- * "closed") drops it. Each frame spends a glitch token, as PRIORITY does. The frame's stream 0 and length were checked
+ * "closed") drops it. Frames beyond a few per request spend a glitch token each, as PRIORITY does. The frame's stream 0 and length were checked
  * by the decoder.
  */
 internal fun H2ConnectionCore.onPriorityUpdate(
@@ -599,7 +609,7 @@ internal fun H2ConnectionCore.onPriorityUpdate(
     now: Long,
 ) {
     if (client) throw H2ConnectionError(Http2ErrorCode.PROTOCOL_ERROR, "PRIORITY_UPDATE from the server")
-    glitch(now, "PRIORITY_UPDATE")
+    prioritySignal(now, "PRIORITY_UPDATE")
     val id = f.prioritizedStreamId
     if (id == 0) throw H2ConnectionError(Http2ErrorCode.PROTOCOL_ERROR, "PRIORITY_UPDATE for stream 0")
     if (!peerInitiated(id)) throw H2ConnectionError(Http2ErrorCode.PROTOCOL_ERROR, "PRIORITY_UPDATE for idle push stream $id")

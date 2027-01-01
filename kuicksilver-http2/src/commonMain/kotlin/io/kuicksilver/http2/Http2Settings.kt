@@ -164,8 +164,8 @@ public class Http2Settings private constructor(
             public var resets: RateLimit = RateLimit(33, 1_000)
 
             /**
-             * The glitch budget: 330 a second, 10 000 at once (nghttp2's numbers). Counted events: PRIORITY, unknown frame
-             * types, SETTINGS after the peer's first (its preface, RFC 9113 section 3.4, is free), empty DATA without
+             * The glitch budget: 330 a second, 10 000 at once (nghttp2's numbers). Counted events: PRIORITY and
+             * PRIORITY_UPDATE beyond four for each request, unknown frame types, SETTINGS after the peer's first (its preface, RFC 9113 section 3.4, is free), empty DATA without
              * END_STREAM, a PING with no DATA or HEADERS of ours since the previous PING (a bandwidth probe that follows our data
              * is free, as grpc-go's ping strikes), and every stream error the peer causes.
              * At most [MAX_GLITCHES] (100 times the default), for the same reason as [resets].

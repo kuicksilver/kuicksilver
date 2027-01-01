@@ -1138,12 +1138,21 @@ internal class StreamManager(
     /**
      * STREAMS_BLOCKED from the peer: below the limit we granted, our MAX_STREAMS was lost or is still in flight, so it goes out
      * again; at that limit, streams that closed since our last MAX_STREAMS are announced now instead of at the next half
-     * window (RFC 9000 section 4.6: the frame tells us the peer "wishes to open a stream but is unable to do so").
+     * window (RFC 9000 section 4.6: the frame tells us the peer "wishes to open a stream but is unable to do so"). A report that
+     * is no newer than the last one and comes less than an RTT after it is not answered, as in [onDataBlocked]. It is no glitch: a
+     * peer may report each stream it could not open, and resends a report it takes for lost (section 13.3).
      */
     fun onStreamsBlocked(
         bidi: Boolean,
         limit: Long,
+        now: TimeMark,
+        smoothedRtt: Duration,
     ) {
+        val i = if (bidi) 0 else 2
+        val last = streamsBlocked ?: longArrayOf(-1L, 0L, -1L, 0L).also { streamsBlocked = it }
+        if (limit <= last[i] && !blockedReportDue(TimeMark(last[i + 1]), now, smoothedRtt)) return
+        last[i] = limit
+        last[i + 1] = now.nanos
         val granted = limits.peerMaxStreamsGranted(bidi)
         if (granted > limit) {
             queueMaxStreams(bidi)
@@ -1151,6 +1160,12 @@ internal class StreamManager(
             queueMaxStreams(bidi)
         }
     }
+
+    /**
+     * The limit in the peer's last STREAMS_BLOCKED that was looked at and when that was, for bidirectional and then for
+     * unidirectional streams; made by the first such frame.
+     */
+    private var streamsBlocked: LongArray? = null
 
     /** When the peer's last DATA_BLOCKED arrived. */
     private var dataBlockedSeenAt = TimeMark.NEVER

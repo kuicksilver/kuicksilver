@@ -625,21 +625,16 @@ internal class PacketReceiver(
         // closing, or draining since a CONNECTION_CLOSE in this very packet: no acknowledgment is owed and nothing is tracked
         if (closing || c.state == ConnectionState.Draining || c.state == ConnectionState.Closed) return true
         sp.ack.onEcn(datagramEcn) // RFC 9000 section 13.4.1 / 21.10: only processed packets move the ECN counts
-        // PING-only packets beyond a PTO pair (RFC 9002 section 6.2.4: two probes, both PING when nothing is left to resend) within one RTT
-        // are a glitch
-        if (type == PacketType.OneRtt && reader.pingOnly) {
-            if (lastPingOnly == TimeMark.NEVER || now - lastPingOnly >= c.rtt.smoothed) {
-                lastPingOnly = now
-                pingOnlyInRtt = 1
-            } else if (++pingOnlyInRtt >
-                2
-            ) {
-                try {
-                    c.glitch(0x01)
-                } catch (e: QuicWireException) {
-                    c.fail(e.code, e.frameType, e.message ?: "", e)
-                    return true
-                }
+        // a PING flood is a glitch; probes, keep-alives and the PING a receiver adds to its ACKs are not. Judged once the packet's own
+        // ACK frames settled what they cover
+        if (type == PacketType.OneRtt && reader.pingOnly && hv.packetEnd - headerStart() < PingAllowance.PADDED_PROBE &&
+            !(pingAllowance ?: PingAllowance().also { pingAllowance = it }).covers(now, c.loss.elicitingAcked)
+        ) {
+            try {
+                c.glitch(0x01)
+            } catch (e: QuicWireException) {
+                c.fail(e.code, e.frameType, e.message ?: "", e)
+                return true
             }
         }
         // judged once the packet's own ACK frames settled what they cover
@@ -783,8 +778,8 @@ internal class PacketReceiver(
      */
     private var clientScid: io.kuicksilver.quic.wire.ConnectionId? = null
 
-    private var lastPingOnly: TimeMark = TimeMark.NEVER
-    private var pingOnlyInRtt = 0
+    /** Made by the first PING-only packet: an idle connection does not hold it. */
+    private var pingAllowance: PingAllowance? = null
 
     /** RFC 9000 section 17.2.5.2: a client takes exactly one Retry, before any other server packet, with a non-empty token, a new SCID and a valid tag (RFC 9001 section 5.8). */
     private fun onRetry(data: PacketBuffer) {
