@@ -3873,6 +3873,7 @@ kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.StatusRepeatTe
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.aBodyOfItsDeclaredLengthIsWhole
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.aBodyThatGaveNothingIsKeptForARepeat
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.aReaderThatIsWokenForNothingLeavesItsThread
+kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.negative_aBodyClosedInAWaitEnds
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.negative_aBodyOfAnotherLengthFails
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.negative_waitsForNothingAreNoProgress
 kuicksilver-ktor-client/src/commonTest	io.kuicksilver.ktor.client.WakesWithNothingTest.theHttp1LengthCheck

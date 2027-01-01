@@ -18,6 +18,21 @@ internal fun bodyLengthMismatch(
 ) = IllegalStateException("The request body has ${if (longer) "more" else "fewer"} bytes than its Content-Length $declared")
 
 /**
+ * One wait for content of a request body whose buffer is empty: false once the body is closed with nothing left to read
+ * (cleanly or not: its closedCause tells), else true, and the caller looks at the buffer again. What the wait itself
+ * returned says neither: a channel of the application's may return true with nothing there, closed in that wait or still
+ * open, or false while it is open.
+ */
+@OptIn(InternalAPI::class)
+internal suspend fun ByteReadChannel.awaitMore(): Boolean {
+    awaitContent()
+    if (!readBuffer.exhausted()) return true
+    if (isClosedForRead) return false
+    yield() // whoever gives the content may need this thread
+    return true
+}
+
+/**
  * A request body held to the `content-length` it was sent with ([declared]), for a sender that takes a channel and ends
  * the message where the channel ends (HTTP/2): exactly [declared] bytes of [delegate] are handed on. A [delegate] that
  * ends before them, or has a byte after them, ends this channel failed with [bodyLengthMismatch], never cleanly, so the
@@ -68,13 +83,10 @@ internal class DeclaredLengthBody(
             failure.load()?.let { throw it }
             val from = delegate.readBuffer
             if (from.exhausted()) {
-                if (!delegate.awaitContent()) {
-                    endedShort()?.let { throw it }
-                    return buffer.size >= min
-                }
                 // looked at again: a wait that brought nothing is neither a byte past the length nor the end
-                if (delegate.readBuffer.exhausted()) yield()
-                continue
+                if (delegate.awaitMore()) continue
+                closedCause?.let { throw it }
+                return false
             }
             if (taken == declared) {
                 // a byte past the declared length: never handed on

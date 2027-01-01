@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
 import kotlinx.io.Buffer
 import kotlinx.io.Sink
 import kotlinx.io.Source
@@ -252,9 +251,9 @@ internal class ConsumedBody(
             }
             val from = delegate.readBuffer
             if (from.exhausted()) {
-                if (!delegate.awaitContent()) return buffer.size >= min
-                if (delegate.readBuffer.exhausted()) yield() // nothing came: no progress, so no tick
-                continue
+                if (delegate.awaitMore()) continue // when nothing came: no progress, so no tick
+                closedCause?.let { throw it }
+                return false
             }
             from.readAtMostTo(buffer, maxOf(step, min - buffer.size))
             activity.tick()

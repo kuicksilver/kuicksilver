@@ -67,6 +67,7 @@ import io.kuicksilver.ktor.client.TicketRoute
 import io.kuicksilver.ktor.client.WEBSOCKET_NOT_CONNECTED
 import io.kuicksilver.ktor.client.WebSocketLifetime
 import io.kuicksilver.ktor.client.WebSocketLifetimeKey
+import io.kuicksilver.ktor.client.awaitMore
 import io.kuicksilver.ktor.client.baseConnectTimeoutMillis
 import io.kuicksilver.ktor.client.bodyGoesAgain
 import io.kuicksilver.ktor.client.bodySocketTimeoutMillis
@@ -171,7 +172,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.yield
 import kotlin.concurrent.atomics.update
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.milliseconds
@@ -302,9 +302,9 @@ internal class TouchedBody(
             if (mark.kept) throw CancellationException("the request body is kept for a repeat")
             val from = delegate.readBuffer
             if (from.exhausted()) {
-                if (!delegate.awaitContent()) return buffer.size >= min
-                if (delegate.readBuffer.exhausted()) yield() // nothing came: nothing was taken, a repeat still has it all
-                continue
+                if (delegate.awaitMore()) continue // when nothing came: nothing was taken, a repeat still has it all
+                closedCause?.let { throw it }
+                return false
             }
             mark.beforeTake()
             if (!mark.take()) throw CancellationException("the request body is kept for a repeat")

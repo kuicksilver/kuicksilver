@@ -283,8 +283,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Ktor client: a request body from a `ByteReadChannel` of your own whose `awaitContent` returns true with nothing to read keeps its
   declared length. Over HTTP/2 a body of the right length failed as too short and one a byte too long went out; over HTTP/1.1 a
-  body of the right length failed as too long. Such a wait no longer counts as progress for the socket timeout either, nor as
-  content taken, which kept a streamed body from being repeated after a 421.
+  body of the right length failed as too long. Such a wait, whatever it returns, no longer counts as progress for the socket
+  timeout either, nor as content taken, which kept a streamed body from being repeated after a 421. A body closed in such a wait
+  ends or fails at once.
 - HTTP/2, client and server: received content is stored once on its way to the reader. Each DATA frame was gathered in one array
   and copied into a second, so a download or an upload allocated its size once more than it had to.
 - HTTP/2 and HTTP/3, client and server: sending a body takes the memory its content needs. Each stream had a buffer of 16 KiB

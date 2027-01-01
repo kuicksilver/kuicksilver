@@ -11,6 +11,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.content.OutgoingContent
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.readByteArray
 import io.ktor.utils.io.readLineStrict
 import io.ktor.utils.io.toByteArray
@@ -22,11 +23,15 @@ import io.kuicksilver.ktor.client.h3.TouchedBody
 import io.kuicksilver.testkit.WakesWithNothing
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.Buffer
+import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -127,9 +132,50 @@ class WakesWithNothingTest {
             reading.cancel()
         }
 
-    /** The socket timeout runs on while waits bring nothing: the application gives no content. */
+    /** A body closed in a wait that still returns true: its end, its failure or its missing bytes, never another wait. */
+    @Test fun negative_aBodyClosedInAWaitEnds() =
+        runTest {
+            for ((name, wrapper) in wrappers) {
+                assertFalse(wrapper(ClosedInAWait(content.copyOf(5), null)).awaitContent(6), name)
+                val failed = assertFailsWith<IOException>(name) { wrapper(ClosedInAWait(content.copyOf(5), "no more")).awaitContent(6) }
+                assertEquals("no more", failed.message, name)
+            }
+            val shorter =
+                assertFailsWith<IllegalStateException> { DeclaredLengthBody(ClosedInAWait(content.copyOf(4), null), 5).awaitContent(5) }
+            assertTrue("fewer bytes" in shorter.message.orEmpty(), "$shorter")
+        }
+
+    /** Has [bytes], and closes in the wait for more, which returns true: cleanly, or with [failure]. */
+    private class ClosedInAWait(
+        bytes: ByteArray,
+        private val failure: String?,
+    ) : ByteReadChannel {
+        private var waits = 0
+
+        @InternalAPI
+        override val readBuffer: Buffer = Buffer().apply { write(bytes) }
+        override val closedCause: Throwable? get() = failure?.takeIf { waits > 0 }?.let(::IOException)
+
+        @OptIn(InternalAPI::class)
+        override val isClosedForRead: Boolean get() = waits > 0 && readBuffer.exhausted()
+
+        override suspend fun awaitContent(min: Int): Boolean {
+            check(++waits < 1_000) { "waited for more of a closed body" }
+            return true
+        }
+
+        override fun cancel(cause: Throwable?) = Unit
+    }
+
+    /** The socket timeout runs on while waits bring nothing, whatever they return: the application gives no content. */
     @Test fun negative_waitsForNothingAreNoProgress() =
         runTest {
+            for (returned in listOf(true, false)) waitsAreNoProgress(returned)
+        }
+
+    private suspend fun TestScope.waitsAreNoProgress(returned: Boolean) =
+        coroutineScope {
+            val start = currentTime
             val activity = Activity()
             val open = ByteChannel()
             val wakes = Channel<Unit>()
@@ -137,13 +183,14 @@ class WakesWithNothingTest {
                 object : ByteReadChannel by open {
                     override suspend fun awaitContent(min: Int): Boolean {
                         wakes.receive()
-                        return true
+                        return returned
                     }
                 }
             val reading =
                 launch {
-                    assertFailsWith<Timeout> { activity.within(1_000, { Timeout() }) { ConsumedBody(source, activity).awaitContent(1) } }
-                    assertEquals(1_000L, currentTime)
+                    val body = ConsumedBody(source, activity)
+                    assertFailsWith<Timeout> { activity.within(1_000, { Timeout() }) { while (!body.awaitContent(1)) continue } }
+                    assertEquals(1_000L, currentTime - start, "waits that return $returned")
                 }
             repeat(9) {
                 advanceTimeBy(100)
