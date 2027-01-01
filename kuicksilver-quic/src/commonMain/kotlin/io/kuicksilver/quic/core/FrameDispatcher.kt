@@ -84,7 +84,9 @@ internal class FrameDispatcher(
     override fun ack(ack: AckFrameView) {
         if (r.space == SpaceId.Application && c.role == TlsRole.Client) c.checkAckAfterRejection(ack)
         if (r.inOneRtt) c.keyPhase?.checkAckInPacket(ack.largest, r.reader.frameType)
+        val before = c.loss.elicitingAcked
         c.loss.onAck(r.space, ack, r.now, r.arrivedAt)
+        if (c.loss.elicitingAcked != before) progress = true
         c.checkPmtuBlackHoles()
     }
 
@@ -192,63 +194,70 @@ internal class FrameDispatcher(
         len: Int,
         fin: Boolean,
     ) {
-        streamFrames = true
+        progress = true
         c.streams.onStream(id, offset, data, off, len, fin)
         if (r.inZeroRtt) c.streams.markReceivedEarly(id)
     }
 
-    // a MAX_DATA / MAX_STREAM_DATA / MAX_STREAMS that raises nothing is an honest retransmission or reordering (quic-go repeats MAX_STREAMS per packet until acknowledged: 1040 of them in one multiplexing run); it costs nothing and spends nothing
+    // a MAX_DATA / MAX_STREAM_DATA / MAX_STREAMS that raises nothing is honest when it is sent again after a loss (RFC 9000 section 13.3)
+    // or was overtaken: counted, and free up to the bound of [unproductiveBeyondAllowance]
     override fun maxData(max: Long) {
-        c.streams.onMaxData(max)
+        if (!c.streams.onMaxData(max)) countUnproductive()
     }
 
     override fun maxStreamData(
         id: Long,
         max: Long,
     ) {
-        c.streams.onMaxStreamData(id, max)
+        if (!c.streams.onMaxStreamData(id, max)) countUnproductive()
     }
 
     override fun maxStreams(
         bidi: Boolean,
         max: Long,
     ) {
-        c.streams.onMaxStreams(bidi, max)
-    }
-
-    /** The DATA_BLOCKED, STREAM_DATA_BLOCKED and STREAMS_BLOCKED frames of the packet being processed, and the type of the last one. */
-    private var blockedReports = 0
-    var lastBlockedReport = 0L
-        private set
-    private var streamFrames = false
-    private var blockedAllowance: PacedAllowance? = null
-
-    fun startPacket() {
-        blockedReports = 0
-        streamFrames = false
-    }
-
-    private fun blockedReport() {
-        blockedReports++
-        lastBlockedReport = r.reader.frameType
+        if (!c.streams.onMaxStreams(bidi, max)) countUnproductive()
     }
 
     /**
-     * How many of the packet's blocked reports cost a glitch token (RFC 9000 section 21.9). Honest peers send many: one per new limit,
-     * again after a loss (section 13.3), one for each stream they could not open, and quiche a DATA_BLOCKED in almost every packet of a
-     * download. So one of each kind is free beside a STREAM frame, and [BLOCKED_BURST] at once and [BLOCKED_PER_SECOND] over time
-     * besides, whatever limits they name.
+     * The frames of the packet being processed that only report or repeat: DATA_BLOCKED, STREAM_DATA_BLOCKED, STREAMS_BLOCKED, and a
+     * MAX_DATA, MAX_STREAM_DATA or MAX_STREAMS that raises nothing; and the type of the last one.
      */
-    fun blockedReportsBeyondAllowance(now: TimeMark): Int {
-        val n = blockedReports - if (streamFrames) BLOCKED_BESIDE_DATA else 0
+    private var unproductive = 0
+    var lastUnproductive = 0L
+        private set
+
+    /** The packet carried a STREAM frame, or acknowledged an ack-eliciting packet of ours for the first time. */
+    private var progress = false
+    private var controlAllowance: PacedAllowance? = null
+
+    fun startPacket() {
+        unproductive = 0
+        progress = false
+    }
+
+    private fun countUnproductive() {
+        unproductive++
+        lastUnproductive = r.reader.frameType
+    }
+
+    /**
+     * How many of the packet's [unproductive] frames cost a glitch token (RFC 9000 section 21.9). Honest peers send many: a report per
+     * new limit, one for each stream they could not open, and quiche a DATA_BLOCKED in almost every packet of a download; a limit again
+     * after a loss (section 13.3), or one that a higher one overtook: quic-go sends a MAX_STREAMS for each stream that closes. So
+     * [FREE_BESIDE_PROGRESS] are free in a packet that moves the connection on, and [CONTROL_BURST] at once and [CONTROL_PER_SECOND]
+     * over time besides, whatever limits they name.
+     */
+    fun unproductiveBeyondAllowance(now: TimeMark): Int {
+        val n = unproductive - if (progress) FREE_BESIDE_PROGRESS else 0
         if (n <= 0) return 0
-        return (blockedAllowance ?: PacedAllowance(BLOCKED_PER_SECOND, BLOCKED_BURST).also { blockedAllowance = it }).excess(now, n)
+        return (controlAllowance ?: PacedAllowance(CONTROL_PER_SECOND, CONTROL_BURST).also { controlAllowance = it }).excess(now, n)
     }
 
     // a report below the limit we granted is answered with the current limit at once, but not again within an RTT, so a flood buys no
     // more than one small frame of each kind (and for each stream) per RTT
     override fun dataBlocked(limit: Long) {
-        blockedReport()
+        countUnproductive()
         c.streams.onDataBlocked(limit, r.now, c.rtt.smoothed)
     }
 
@@ -256,7 +265,7 @@ internal class FrameDispatcher(
         id: Long,
         limit: Long,
     ) {
-        blockedReport()
+        countUnproductive()
         c.streams.onStreamDataBlocked(id, limit, r.now, c.rtt.smoothed)
     }
 
@@ -264,7 +273,7 @@ internal class FrameDispatcher(
         bidi: Boolean,
         limit: Long,
     ) {
-        blockedReport()
+        countUnproductive()
         c.streams.onStreamsBlocked(bidi, limit, r.now, c.rtt.smoothed)
     }
 
@@ -341,10 +350,10 @@ internal class FrameDispatcher(
     }
 
     private companion object {
-        /** One report of each kind beside the data of a packet. */
-        const val BLOCKED_BESIDE_DATA = 3
-        const val BLOCKED_BURST = 16_384
-        const val BLOCKED_PER_SECOND = 4096
+        /** One blocked report of each kind, or one limit of each kind, beside the data or the new acknowledgement of a packet. */
+        const val FREE_BESIDE_PROGRESS = 3
+        const val CONTROL_BURST = 16_384
+        const val CONTROL_PER_SECOND = 4096
     }
 }
 

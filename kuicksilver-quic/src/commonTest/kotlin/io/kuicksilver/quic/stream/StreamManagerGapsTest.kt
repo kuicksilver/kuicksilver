@@ -537,7 +537,7 @@ class StreamManagerGapsTest {
         assertFalse(m.isOpen(id))
     }
 
-    /** MAX_STREAM_DATA: true when it raised the limit or names a retired stream, false when it changed nothing (a glitch). */
+    /** MAX_STREAM_DATA: true when it raised the limit, false when it raised nothing or names a retired stream. */
     @Test fun maxStreamDataReportsWhetherItChangedAnything() {
         val m = manager(streamWindow = 100)
         val id = m.open(bidi = false, StreamPriority.Default)
@@ -548,7 +548,7 @@ class StreamManagerGapsTest {
         val gone = m.open(bidi = false, StreamPriority.Default)
         m.reset(gone, 1)
         assertFalse(m.isOpen(gone))
-        assertTrue(m.onMaxStreamData(gone, 10), "a frame for a retired stream is no glitch")
+        assertFalse(m.onMaxStreamData(gone, 10), "a retired stream has no limit to raise")
     }
 
     /** MAX_DATA wakes each stream that waited for connection credit once, and only those still waiting for it. */

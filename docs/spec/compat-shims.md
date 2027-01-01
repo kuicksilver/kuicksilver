@@ -328,7 +328,7 @@ the data.
   per lost FIN. The special case may go once the interop runner's quiche image has that change and
   `kuicksilver->quiche:handshakeloss` and `:transferloss` (required in `tools/interop/required.json`) stay green without it
   over several runs.
-- **No glitch token for repeated MAX_STREAMS or DATA_BLOCKED** (quic-go, quiche): legal peer behaviour handled correctly.
+- **No glitch token for ordinary numbers of repeated MAX_STREAMS or DATA_BLOCKED** (quic-go, quiche): legal peer behaviour handled correctly.
 - **One lost range queued once** (quiche fails the handshake on bytes repeated in one packet): sending each byte once
   per packet is plain efficiency.
 - **WebTransport: reading what arrived before CONNECTION_CLOSE** (Firefox's `WT_CLOSE_SESSION`) and **waiting for the

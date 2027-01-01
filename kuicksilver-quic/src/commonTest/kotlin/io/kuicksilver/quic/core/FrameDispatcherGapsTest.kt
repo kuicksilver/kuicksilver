@@ -8,6 +8,7 @@ import io.kuicksilver.native.toByteArray
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.OneRttFeed
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TestFrame
 import io.kuicksilver.quic.nullOneRttFrames
 import io.kuicksilver.quic.quicConfig
@@ -77,6 +78,63 @@ class FrameDispatcherGapsTest {
                 assertTrue(assertNotNull(n, "type $type") in 58..60, "type $type: closed after $n packets")
             }
         }
+    }
+
+    /**
+     * The same for MAX_DATA, MAX_STREAM_DATA and MAX_STREAMS that raise nothing: section 21.9 asks to "treat excessive quantities of
+     * any non-productive packets as indicative of an attack".
+     */
+    @Test fun negative_aFloodOfLimitsThatRaiseNothingIsClosed() {
+        for (type in 0x10..0x13) {
+            for (data in listOf(byteArrayOf(), STREAM)) {
+                val head = if (type == 0x11) byteArrayOf(0x11, 0) else byteArrayOf(type.toByte())
+                val many = (0 until 300).map { head + 0 }.reduce(ByteArray::plus)
+                val (n, _) = reports(100, data + many)
+                assertTrue(assertNotNull(n, "type $type") in 58..60, "type $type: closed after $n packets")
+            }
+        }
+    }
+
+    /** A stream that is gone has no limit to raise, whatever the frames name; the few that were on their way are free. */
+    @Test fun negative_aFloodOfLimitsForAGoneStreamIsClosed() {
+        val p = CorePair()
+        p.use { _ ->
+            assertTrue(p.handshake())
+            p.runUntil(300.milliseconds) { false }
+            val server = p.server!!
+            val id = server.openStream(bidi = false, StreamPriority.Default)
+            server.resetStream(id, 1)
+            val feed = OneRttFeed(p)
+            val many = (0 until 200).map { byteArrayOf(0x11, id.toByte()) + varint4(it) }.reduce(ByteArray::plus)
+            assertNull(feed.flood(80, 10.microseconds, frames = many))
+            assertEquals(0L, server.stats.glitchTokensSpent)
+            assertTrue(assertNotNull(feed.flood(50, 10.microseconds, frames = many)) in 6..8)
+        }
+    }
+
+    /** Limits that rise are what a transfer lives on: no number of them is a glitch. */
+    @Test fun limitsThatRiseAreFree() {
+        val p = CorePair()
+        p.use { _ ->
+            assertTrue(p.handshake())
+            p.runUntil(300.milliseconds) { false }
+            val feed = OneRttFeed(p)
+            for (i in 1..200) {
+                val frames = (0 until 100).map { byteArrayOf(0x10) + varint4(i * 100 + it) + byteArrayOf(0x12) + varint4(i * 100 + it) }
+                assertNull(feed.flood(1, 10.microseconds, frames = frames.reduce(ByteArray::plus)))
+            }
+            assertEquals(0L, p.server!!.stats.glitchTokensSpent)
+        }
+    }
+
+    /** A four-byte variable-length integer far above every initial limit, higher for a higher [n] below 65,536. */
+    private fun varint4(n: Int) = byteArrayOf(0xbf.toByte(), 0, (n shr 8).toByte(), n.toByte())
+
+    /** An ACK that acknowledges nothing new makes no room for them: 5800 packets of three. */
+    @Test fun negative_limitsBesideAnOldAcknowledgementAreCounted() {
+        val ack = byteArrayOf(0x02, 0, 0, 0, 0)
+        val (n, _) = reports(7000, ack + byteArrayOf(0x10, 0, 0x12, 0, 0x13, 0))
+        assertTrue(assertNotNull(n) in 5700..6000, "closed after $n packets")
     }
 
     /** Stream data makes room in its own packet only. */

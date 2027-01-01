@@ -943,17 +943,17 @@ Every connection carries a token bucket (1000 tokens, 33 back per second) that p
 without moving anything forward: a `NEW_CONNECTION_ID` for a sequence
 number we already hold, a `RETIRE_CONNECTION_ID` for an ID that is already retired (one for a sequence number we never issued is a
 `PROTOCOL_VIOLATION`) or one that retires more than twice the IDs we keep issued within 3 PTO (its replacement then waits
-until an earlier retired ID stops routing), a PING flood and a flood of blocked reports. A 1-RTT packet with nothing but PING,
+until an earlier retired ID stops routing), a PING flood and a flood of blocked reports or of limits that raise nothing. A 1-RTT packet with nothing but PING,
 ACK and PADDING frames is free twice in 25 ms, counted from the first (the two probes of a PTO, keep-alives), and once for
 each ack-eliciting packet of ours the peer has acknowledged, of which up to 64 unused ones are kept (a receiver that only
 sends ACKs adds a PING to some of them, RFC 9000 section 13.2.4: quic-go to every 20th, and at a high rate many of those fall
 into one RTT). An ACK that acknowledges nothing new, only our own ACKs, or a packet we had declared lost does not make a PING
 free. A QUIC packet padded to 1200 bytes or more probes the path, for its MTU or for more bandwidth: 16,384 of them are free at
-once and 4096 a second. As many `DATA_BLOCKED`, `STREAM_DATA_BLOCKED` and `STREAMS_BLOCKED` frames, counted together, are free
-too; a packet that also carries stream data may hold three of them uncounted. A 1-RTT packet that fails to decrypt is discarded silently and spends nothing: anyone who has seen a connection ID
-can forge such packets (RFC 9000 section 12.2). A `MAX_DATA`, `MAX_STREAM_DATA` or `MAX_STREAMS` that raises nothing is
-ignored for free: it is what a retransmitted or reordered update looks like (quic-go repeats `MAX_STREAMS` in every
-packet until it is acknowledged, a thousand times in one interop run). A `DATA_BLOCKED`,
+once and 4096 a second. As many `DATA_BLOCKED`, `STREAM_DATA_BLOCKED` and `STREAMS_BLOCKED` frames are free
+too, counted together with each `MAX_DATA`, `MAX_STREAM_DATA` or `MAX_STREAMS` that raises nothing, which is what a
+retransmitted or reordered update looks like; a packet that also carries stream data or acknowledges something new may
+hold three of them uncounted. A 1-RTT packet that fails to decrypt is discarded silently and spends nothing: anyone who has seen a connection ID
+can forge such packets (RFC 9000 section 12.2). A `DATA_BLOCKED`,
 `STREAM_DATA_BLOCKED` or `STREAMS_BLOCKED` below the limit we granted is answered with the current `MAX_DATA` / `MAX_STREAM_DATA` /
 `MAX_STREAMS` at once, but not again within an RTT, whatever limit it names (for `STREAMS_BLOCKED`, unless our limit grew since);
 quiche reports `DATA_BLOCKED` in almost every packet of a download, about a thousand times in two seconds. An empty

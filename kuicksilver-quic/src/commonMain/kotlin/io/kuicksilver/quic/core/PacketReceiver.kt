@@ -635,8 +635,8 @@ internal class PacketReceiver(
         ) {
             return true
         }
-        // judged once it is known whether the packet carried stream data: quiche puts a report beside it in almost every packet
-        if (!spendGlitches(frames.lastBlockedReport, frames.blockedReportsBeyondAllowance(now))) return true
+        // judged once it is known whether the packet moved the connection on: quiche puts a report beside stream data almost always
+        if (!spendGlitches(frames.lastUnproductive, frames.unproductiveBeyondAllowance(now))) return true
         // judged once the packet's own ACK frames settled what they cover
         if (c.loss.pathFramePackets > c.config.limits.pathFramePacketsPerConnection) {
             c.fail(TransportError.PROTOCOL_VIOLATION, 0, "${c.loss.pathFramePackets} path validation packets unacknowledged", null)

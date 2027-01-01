@@ -1050,17 +1050,17 @@ internal class StreamManager(
         maybeClose(id)
     }
 
-    /** False when the frame changed nothing (a glitch); true for a real update or a frame on a stream that is gone. */
+    /** False when the frame raised nothing, also for a stream that is gone. */
     fun onMaxStreamData(
         id: Long,
         max: Long,
     ): Boolean {
         val e =
-            peerStream(id, 0x11, receiving = false) ?: return true
+            peerStream(id, 0x11, receiving = false) ?: return false
         val s =
             e.send ?: throw QuicWireException(TransportError.STREAM_STATE_ERROR, 0x11, "MAX_STREAM_DATA on our receive-only stream $id")
         val grew = sendLimit[id]!!.onMaxUpdate(max)
-        if (!grew) return false // like MAX_DATA: a frame that raises nothing costs no work (it spends no glitch token either)
+        if (!grew) return false // like MAX_DATA: a frame that raises nothing costs no work
         if (s.hasPending) scheduler.add(s)
         if (s.sentEnd < s.written) events += e.writable // data was waiting for this credit
         wakeCreditRefused(s) // a writer was refused for it
@@ -1174,7 +1174,7 @@ internal class StreamManager(
      * DATA_BLOCKED from the peer (RFC 9000 sections 4.1 and 19.12). Below the limit we granted, our MAX_DATA was lost or is still in
      * flight: the current one goes out at once rather than after our PTO backoff. A repeat from less than an RTT ago is not
      * answered (the answer to the previous one is still in flight), so a flood buys at most one MAX_DATA per RTT, whatever
-     * limits it names. Nor is a repeat a glitch until there are very many (`FrameDispatcher.blockedReportsBeyondAllowance`): quiche
+     * limits it names. Nor is a repeat a glitch until there are very many (`FrameDispatcher.unproductiveBeyondAllowance`): quiche
      * reports DATA_BLOCKED on every `stream_send` that finds the window short, in almost every packet of a download (interop run
      * 20261015-005204).
      */

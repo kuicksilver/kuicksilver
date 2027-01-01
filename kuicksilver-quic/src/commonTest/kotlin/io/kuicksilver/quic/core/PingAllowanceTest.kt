@@ -93,13 +93,14 @@ class PingAllowanceTest {
         }
     }
 
-    /** A download whose client adds a PING to every packet that acknowledges something, until [pings] left; the server's glitches. */
+    /** A download whose client adds [frames] to every packet that acknowledges something, until [pings] left; the server's glitches. */
     private fun download(
         rtt: Duration,
         tick: Duration,
         pings: Int = 2500,
         lossRate: Double = 0.0,
         reverse: Int = 1,
+        frames: ByteArray = byteArrayOf(PING),
     ) {
         val p = CorePair(clientQuic = CoreFixtures.wideWindows, serverQuic = CoreFixtures.wideWindows)
         p.use { _ ->
@@ -122,7 +123,7 @@ class PingAllowanceTest {
                 server.writeStream(id, data, 0, data.size, false)
                 link.send(server, toServer = false)
                 if (link.deliver(p.client, toServer = false) > 0 && p.client.testInjectFrames.isEmpty()) {
-                    p.client.testInjectFrames += ONE_RTT to byteArrayOf(PING)
+                    p.client.testInjectFrames += ONE_RTT to frames
                     sent++
                 }
                 do {
@@ -132,9 +133,9 @@ class PingAllowanceTest {
                 link.send(p.client, toServer = true)
                 p.advance(tick)
             }
-            assertNull(p.closedReason(p.serverEvents), "RTT $rtt: closed after $sent PINGs beside acknowledgements")
+            assertNull(p.closedReason(p.serverEvents), "RTT $rtt: closed after $sent packets with an acknowledgement and more")
             assertEquals(pings, sent)
-            assertEquals(0L, server.stats.glitchTokensSpent, "RTT $rtt: PINGs that ask to have acknowledgements acknowledged")
+            assertEquals(0L, server.stats.glitchTokensSpent, "RTT $rtt: what a receiver adds to its acknowledgements")
         }
     }
 
@@ -146,6 +147,16 @@ class PingAllowanceTest {
 
     @Test fun pingsBesideReorderedAcknowledgementsUnderLossAreFree() =
         download(rtt = 40.milliseconds, tick = 1.milliseconds, lossRate = 0.03, reverse = 8)
+
+    /**
+     * A receiver that repeats all its limits beside each acknowledgement (RFC 9000 section 13.3 wants it only after a loss): 21,000
+     * frames that raise nothing, more than the allowance holds, in some 70 ms.
+     */
+    @Test fun limitsRepeatedBesideAcknowledgementsAreFree() =
+        download(rtt = 50.microseconds, tick = 10.microseconds, pings = 7000, frames = LIMITS)
+
+    @Test fun limitsRepeatedBesideReorderedAcknowledgementsUnderLossAreFree() =
+        download(rtt = 40.milliseconds, tick = 1.milliseconds, lossRate = 0.03, reverse = 8, frames = LIMITS)
 
     /** One small packet with a PING every [gap], each with [ackOf]'s ACK frame; the PINGs it took to be closed, or null. */
     private fun flood(
@@ -280,6 +291,9 @@ class PingAllowanceTest {
     }
 
     private companion object {
+        /** MAX_STREAMS for both types and MAX_DATA, each of zero. */
+        val LIMITS = byteArrayOf(0x12, 0, 0x13, 0, 0x10, 0)
+
         const val ONE_RTT = 3
         const val PING: Byte = 1
     }

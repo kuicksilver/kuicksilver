@@ -109,7 +109,7 @@ class GlitchBucketTest {
     }
 
     @Test fun noOpWindowUpdatesSpendNothing() {
-        // a MAX_DATA that raises nothing is what a retransmission or a reordered update looks like (quic-go sends MAX_STREAMS per packet until acknowledged): never a glitch
+        // a MAX_DATA that raises nothing is what a retransmission or a reordered update looks like: two thousand are no glitch
         val p = CorePair()
         p.use { _ ->
             assertTrue(p.handshake())
