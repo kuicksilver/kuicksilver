@@ -15,6 +15,10 @@ import io.kuicksilver.ktor.network.websocket.INFLATE_CHUNK
 import io.kuicksilver.ktor.network.websocket.MessageInflater
 import io.kuicksilver.ktor.network.websocket.TAIL
 import io.kuicksilver.tls.KslCrypto
+import kotlinx.coroutines.CompletableJob
+import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.Buffer
 import kotlinx.io.Sink
@@ -347,6 +351,37 @@ private class OutputGuard(
     }
 
     override suspend fun flushAndClose() {
+        // what the writer wrote did not go out: its output failed, or a frame was refused ([fail])
+        var lost = failure != null || output.isClosedForWrite
+        try {
+            end()
+            lost = lost || failure != null || output.closedCause != null
+        } catch (e: Throwable) {
+            lost = true
+            throw e
+        } finally {
+            if (lost) endLostFlushes()
+        }
+    }
+
+    /**
+     * Ends the `flush()` calls of Ktor's session that its writer lost. Its JVM writer takes a flush request off its queue with
+     * the frames before it and completes it once they went out; when that write fails it completes only the requests still
+     * queued, so the caller of the lost one waits for ever, and the session's job, whose child the request is, never ends.
+     * The writer calls [flushAndClose] right after, with its queue closed: from here the request is a job without children
+     * beside the writer's. Ktor's sessions have no other such job by then (a default session's own has its coroutines).
+     * The writer's end is not made a failure for it: that would cancel the session's reader with frames the peer sent
+     * before, its Close among them. Nothing outside Ktor's writer.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // Job.parent
+    private suspend fun endLostFlushes() {
+        val context = currentCoroutineContext()
+        if (context[CoroutineName]?.name != KTOR_WRITER) return
+        val session = context[Job]?.parent ?: return
+        for (request in session.children) if (request is CompletableJob && request.children.none()) request.complete()
+    }
+
+    private suspend fun end() {
         val held =
             when {
                 pongs == null -> {
@@ -942,6 +977,9 @@ private class OutputGuard(
     private companion object {
         const val CHUNK = 8 * 1024
         const val KEY_BATCH = 64
+
+        /** The name of the coroutine that writes a Ktor session's frames, on every platform. */
+        const val KTOR_WRITER = "ws-writer"
 
         /** 1001, the code of [closeWebSocketGoingAway]. */
         val GOING_AWAY = byteArrayOf(0x03, 0xE9.toByte())

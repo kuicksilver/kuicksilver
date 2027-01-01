@@ -17,8 +17,12 @@ import io.kuicksilver.ktor.network.WsTestFrames.frames
 import io.kuicksilver.ktor.network.websocket.MessageDeflater
 import io.kuicksilver.ktor.network.websocket.MessageInflater
 import io.kuicksilver.native.KslLoader
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.BeforeTest
@@ -687,5 +691,87 @@ class WebSocketOutputGuardTest {
         }
 
         override fun cancel(cause: Throwable?) {}
+    }
+
+    /** How the output of [negative_aFlushEndsWhenTheOutputFails] ends under the writer. */
+    private enum class Loss { InsideAFrame, BetweenFrames, WithoutACause, Refused }
+
+    /**
+     * A session's `flush()` ends when its frames cannot go out, and what the peer sent before is still read, its Close
+     * among it. Ktor's JVM writer has taken the request off its queue by then and drops it with the failed write, so the
+     * caller waited for ever, and so did the end of the session. (On Kotlin/Native Ktor completes the request itself: there
+     * this shows only that nothing received is lost.)
+     */
+    @Test fun negative_aFlushEndsWhenTheOutputFails() =
+        runTest {
+            for (loss in Loss.entries) {
+                val wire = OutputFailingInAFlush(failsItsEnd = loss != Loss.BetweenFrames)
+                val job = Job()
+                val fromPeer = ByteChannel()
+                val session =
+                    RawWebSocket(
+                        fromPeer,
+                        guardWebSocketOutput(wire, masking = true),
+                        coroutineContext = coroutineContext.minusKey(Job) + job + CoroutineExceptionHandler { _, _ -> },
+                    )
+                // the request is queued before the writer starts, so it takes the request with the frame; a frame larger than
+                // the writer hands on between two flushes of its own then holds it inside that frame
+                when (loss) {
+                    Loss.InsideAFrame, Loss.WithoutACause -> session.send(Frame.Binary(true, ByteArray(4 * 1024 * 1024)))
+                    Loss.BetweenFrames -> session.send(Frame.Binary(true, ByteArray(100)))
+                    Loss.Refused -> session.send(Frame.Text(true, bytes(0xC3, 0x28)))
+                }
+                val flush = launch(start = CoroutineStart.UNDISPATCHED) { session.flush() }
+                testScheduler.advanceUntilIdle()
+                if (loss != Loss.Refused) assertTrue(flush.isActive, "$loss: the flush waits for the output")
+                fromPeer.writeFully(frame(0x82, bytes(1)) + frame(0x82, bytes(2)) + close(1011))
+                wire.lost.complete(if (loss == Loss.WithoutACause) null else kotlinx.io.IOException("the connection was lost"))
+                testScheduler.advanceUntilIdle()
+                val flushed = flush.isCompleted
+                fromPeer.flushAndClose()
+                val received = session.incoming.toList().map { it.data.toList() }
+                testScheduler.advanceUntilIdle()
+                // the session given to the engines is over by itself: nothing it waits for is left
+                val left = job.children.count { !it.isCompleted }
+                job.cancel()
+                assertTrue(flushed, "$loss: the flush waits for a session whose output is gone")
+                assertEquals(listOf<List<Byte>>(listOf(1), listOf(2), listOf(3, 0xF3.toByte())), received, "$loss: received")
+                assertEquals(0, left, "$loss: the session never ends")
+            }
+        }
+
+    /**
+     * An output that takes what it is given and whose flush waits until the connection is [lost], then fails: an HTTP/2
+     * stream's. Its end fails too with [failsItsEnd], else it swallows the failure, as ktor-io's `ByteChannel` does.
+     */
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
+    private class OutputFailingInAFlush(
+        private val failsItsEnd: Boolean,
+    ) : io.ktor.utils.io.ByteWriteChannel {
+        /** Completed with the failure, null for a channel cancelled without a cause. */
+        val lost = CompletableDeferred<Throwable?>()
+
+        override val writeBuffer = kotlinx.io.Buffer()
+        override var closedCause: Throwable? = null
+            private set
+        override var isClosedForWrite: Boolean = false
+            private set
+
+        override suspend fun flush() {
+            val cause = lost.await()
+            isClosedForWrite = true
+            closedCause = cause
+            throw cause ?: kotlinx.io.IOException("the channel was cancelled")
+        }
+
+        override suspend fun flushAndClose() {
+            isClosedForWrite = true
+            if (failsItsEnd) closedCause?.let { throw it }
+        }
+
+        override fun cancel(cause: Throwable?) {
+            isClosedForWrite = true
+            if (closedCause == null) closedCause = cause
+        }
     }
 }

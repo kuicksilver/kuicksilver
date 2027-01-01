@@ -281,6 +281,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- WebSocket on the JVM and Android: a session's `flush()`, and Ktor's `close()` which calls it, could wait for ever when
+  the connection was lost while its frames were being written: Ktor's writer drops the request with the failed write. It
+  now returns, in the client and the server; a client session that was closing held its resources for 5 s.
 - Ktor client, HTTP/2: a request body is sent also when the server's response head came before the body started, from a
   server that answers while it reads (RFC 9113 section 8.1), such as a proxy or a two-way exchange. The body was left out
   without an error, so the server waited for it until its timeout; on a slow machine this could happen to any such request. With
