@@ -454,7 +454,7 @@ def collect(args):
                                  "result": cell.get("result", ""), "attempt": attempt, "log": _safe_rel(rel),
                                  "started": when["start_time"], "ended": when["end_time"]}
                         if required_here is not None:
-                            entry["required"] = f"{client}->{server}:{case}" in required_here
+                            entry["required"] = f"{server}->{client}:{case}" in required_here
                         if entry["result"] not in ("succeeded", "unsupported") and log_dir:
                             entry["excerpt"] = _excerpt(os.path.join(os.path.dirname(os.path.abspath(f)), log_dir,
                                                                      f"{server}_{client}", case, "output.txt"))
@@ -739,7 +739,7 @@ def status_of(rows):
 
 
 def load_required(src):
-    """The cells of tools/interop/required.json at the ref ("<client>-><server>:<case>"): the ones CI keeps green."""
+    """The cells of tools/interop/required.json at the ref ("<server>-><client>:<case>", as check-required.py reads it): the ones CI keeps green."""
     try:
         data = json.load(open(os.path.join(src, "tools", "interop", "required.json"), encoding="utf-8"))
     except (OSError, ValueError):
@@ -791,7 +791,7 @@ def runner_model(records, required):
             out = {"image": cell["image"], "ours": ours, "peer": peer, "role": role, "case": cell["case"],
                    "result": res if res in ("succeeded", "unsupported") else "failed", "lane": rec["lane"],
                    "required": cell["required"] if isinstance(cell.get("required"), bool)
-                   else f'{cell["client"]}->{cell["server"]}:{cell["case"]}' in required}
+                   else f'{cell["server"]}->{cell["client"]}:{cell["case"]}' in required}
             for k in ("log", "started", "ended", "excerpt", "runs"):
                 if cell.get(k):
                     out[k] = cell[k]
