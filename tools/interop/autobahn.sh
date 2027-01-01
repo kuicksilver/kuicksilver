@@ -313,7 +313,8 @@ host_server() { # <kind>: the server on this host, the fuzzing client in its con
   pid=$!
   port=""
   for _ in $(seq 1 120); do
-    port=$(sed -n 's/^autobahn-server listening on \([0-9]*\)$/\1/p' "$dir/server.log")
+    # a log line of the server's may stand before or after it on the same line: Kotlin/Native writes the line end apart
+    port=$(sed -n 's/.*autobahn-server listening on \([0-9][0-9]*\).*/\1/p' "$dir/server.log")
     [ -n "$port" ] && break
     kill -0 "$pid" 2>/dev/null || { echo "autobahn ($kind server): the server exited; see $dir/server.log" >&2; return 1; }
     sleep 1
@@ -368,7 +369,7 @@ linux_run() { # <mode>: the linuxX64 executable and the suite in one container o
     docker run --rm ${user[@]+"${user[@]}"} --platform linux/amd64 -v "$root:/w" -w /w --entrypoint bash "$image" -c "
       $exe_path autobahn-server 127.0.0.1 0 --log-connections > $dir/server.log 2>&1 &
       spid=\$!
-      for i in \$(seq 1 120); do port=\$(sed -n 's/^autobahn-server listening on \\([0-9]*\\)\$/\\1/p' $dir/server.log); [ -n \"\$port\" ] && break; sleep 1; done
+      for i in \$(seq 1 120); do port=\$(sed -n 's/.*autobahn-server listening on \\([0-9][0-9]*\\).*/\\1/p' $dir/server.log); [ -n \"\$port\" ] && break; sleep 1; done
       [ -n \"\$port\" ] || { echo 'the server did not start within 120 s'; cat $dir/server.log; exit 1; }
       for n in \$(seq 1 $n); do
         c=$dir/chunk-\$n

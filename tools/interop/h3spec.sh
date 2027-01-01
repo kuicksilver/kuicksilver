@@ -127,7 +127,7 @@ host_run() { # <kind>: the server on this host, h3spec beside it
   pid=$!
   port=""
   for _ in $(seq 1 120); do
-    port=$(sed -n 's/^h3spec-server listening on \([0-9]*\)$/\1/p' "$dir/server.log")
+    port=$(sed -n 's/.*h3spec-server listening on \([0-9][0-9]*\).*/\1/p' "$dir/server.log")
     [ -n "$port" ] && break
     kill -0 "$pid" 2>/dev/null || { echo "h3spec ($kind): the server exited; see $dir/server.log" >&2; return 1; }
     sleep 1
@@ -153,7 +153,7 @@ linux_run() { # the linuxX64 server and h3spec in one linux/amd64 container
   [ "$(uname -s)" = Linux ] && user=(--user "$(id -u):$(id -g)")
   docker run --rm ${user[@]+"${user[@]}"} --platform linux/amd64 -e LANG=C.UTF-8 -v "$root:/w" -w /w "$image" bash -c "
     $exe_path h3spec-server 127.0.0.1 0 > $dir/server.log 2>&1 &
-    for i in \$(seq 1 120); do port=\$(sed -n 's/^h3spec-server listening on \\([0-9]*\\)\$/\\1/p' $dir/server.log); [ -n \"\$port\" ] && break; sleep 1; done
+    for i in \$(seq 1 120); do port=\$(sed -n 's/.*h3spec-server listening on \\([0-9][0-9]*\\).*/\\1/p' $dir/server.log); [ -n \"\$port\" ] && break; sleep 1; done
     [ -n \"\$port\" ] || { echo 'the server did not start within 120 s'; cat $dir/server.log; exit 1; }
     h3spec 127.0.0.1 \$port -n > $dir/h3spec.txt 2>&1 || true
   " || { echo "h3spec (linux-x64): the container run failed" >&2; return 1; }

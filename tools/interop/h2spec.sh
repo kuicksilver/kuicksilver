@@ -83,7 +83,7 @@ host_run() { # <kind> <transport>: the server on this host, h2spec in its contai
   pid=$!
   port=""
   for _ in $(seq 1 120); do
-    port=$(sed -n 's/^h2spec-server listening on \([0-9]*\)$/\1/p' "$log")
+    port=$(sed -n 's/.*h2spec-server listening on \([0-9][0-9]*\).*/\1/p' "$log")
     [ -n "$port" ] && break
     kill -0 "$pid" 2>/dev/null || { echo "h2spec ($kind, $transport): the server exited; see $log" >&2; return 1; }
     sleep 1
@@ -111,7 +111,7 @@ linux_run() { # <transport>: the linuxX64 server and h2spec in one linux/amd64 c
   chmod +x "$exe" "$dir/h2spec"
   bash tools/ci/docker-run.sh linux/amd64 "$linux_image" "
     $exe 127.0.0.1 0 $server_arg > $dir/server.log 2>&1 &
-    for i in \$(seq 1 120); do port=\$(sed -n 's/^h2spec-server listening on \\([0-9]*\\)\$/\\1/p' $dir/server.log); [ -n \"\$port\" ] && break; sleep 1; done
+    for i in \$(seq 1 120); do port=\$(sed -n 's/.*h2spec-server listening on \\([0-9][0-9]*\\).*/\\1/p' $dir/server.log); [ -n \"\$port\" ] && break; sleep 1; done
     [ -n \"\$port\" ] || { echo 'the server did not start within 120 s'; cat $dir/server.log; exit 1; }
     $dir/h2spec $h2spec_tls_flags -h 127.0.0.1 -p \$port -o 5 -j $dir/junit.xml > $dir/h2spec.txt 2>&1 || true
   " || { echo "h2spec (linux-x64, $transport): the container run failed" >&2; return 1; }
