@@ -8,6 +8,7 @@ import io.kuicksilver.native.toByteArray
 import io.kuicksilver.quic.CorePair
 import io.kuicksilver.quic.OneRttFeed
 import io.kuicksilver.quic.QuicException
+import io.kuicksilver.quic.QuicLimits
 import io.kuicksilver.quic.StreamPriority
 import io.kuicksilver.quic.TestFrame
 import io.kuicksilver.quic.nullOneRttFrames
@@ -105,30 +106,95 @@ class FrameDispatcherGapsTest {
             val id = server.openStream(bidi = false, StreamPriority.Default)
             server.resetStream(id, 1)
             val feed = OneRttFeed(p)
-            val many = (0 until 200).map { byteArrayOf(0x11, id.toByte()) + varint4(it) }.reduce(ByteArray::plus)
+            val many = (0 until 200).map { byteArrayOf(0x11, id.toByte()) + varint4(VARINT4 + it) }.reduce(ByteArray::plus)
             assertNull(feed.flood(80, 10.microseconds, frames = many))
             assertEquals(0L, server.stats.glitchTokensSpent)
             assertTrue(assertNotNull(feed.flood(50, 10.microseconds, frames = many)) in 6..8)
         }
     }
 
-    /** Limits that rise are what a transfer lives on: no number of them is a glitch. */
-    @Test fun limitsThatRiseAreFree() {
+    /**
+     * quic-go 0.66 queues a MAX_STREAMS for every stream that closes and sends the queue from its end: of a batch the first frame raises
+     * the limit and the others raise nothing, in that packet and in the next. It sends each again after a loss, too. 500 batches of 50
+     * in 250 ms are 24,500 that raise nothing, and every tenth twice: as many as we opened streams.
+     */
+    @Test fun aMaxStreamsForEachStreamOfOursIsFreeInAnyOrder() {
         val p = CorePair()
         p.use { _ ->
             assertTrue(p.handshake())
             p.runUntil(300.milliseconds) { false }
+            val server = p.server!!
             val feed = OneRttFeed(p)
-            for (i in 1..200) {
-                val frames = (0 until 100).map { byteArrayOf(0x10) + varint4(i * 100 + it) + byteArrayOf(0x12) + varint4(i * 100 + it) }
-                assertNull(feed.flood(1, 10.microseconds, frames = frames.reduce(ByteArray::plus)))
+            val base = VARINT4
+            assertNull(feed.flood(1, 10.microseconds, frames = byteArrayOf(0x13) + varint4(base)))
+            for (batch in 1..500) {
+                repeat(50) { server.openStream(bidi = false, StreamPriority.Default) }
+                val limits = (base + batch * 50 downTo base + batch * 50 - 49).toList()
+                val again = limits.filter { it % 10 == 0 }.map { it - 50 }
+                for (packet in (limits + again).chunked(25)) {
+                    val frames = packet.map { byteArrayOf(0x13) + varint4(it) }.reduce(ByteArray::plus)
+                    assertNull(feed.flood(1, 160.microseconds, frames = frames), "batch $batch")
+                }
             }
-            assertEquals(0L, p.server!!.stats.glitchTokensSpent)
+            assertEquals(0L, server.stats.glitchTokensSpent)
         }
     }
 
-    /** A four-byte variable-length integer far above every initial limit, higher for a higher [n] below 65,536. */
-    private fun varint4(n: Int) = byteArrayOf(0xbf.toByte(), 0, (n shr 8).toByte(), n.toByte())
+    /** Limits that rise by a step worth a frame are what a transfer lives on: no number of them is a glitch. */
+    @Test fun limitsThatRiseAreFree() {
+        val (n, spent) = rising(step = 1024) { byteArrayOf(0x10) + varint4(it) }
+        assertNull(n)
+        assertEquals(0L, spent)
+    }
+
+    /**
+     * RFC 9000 section 21.9: messages "can also be used to change and revert state in small or inconsequential ways, such as by sending
+     * small increments to flow control limits". A MAX_STREAMS is due when a stream of ours closes, and here none was open.
+     */
+    @Test fun negative_aFloodOfSmallIncrementsIsClosed() {
+        for (type in 0x10..0x13) {
+            val head = if (type == 0x11) byteArrayOf(0x11, 0) else byteArrayOf(type.toByte())
+            val (n, _) = rising(step = if (type < 0x12) 1023 else 1) { head + varint4(it) }
+            assertTrue(assertNotNull(n, "type $type") in 174..176, "type $type: closed after $n packets")
+        }
+    }
+
+    /** 200 packets of 100 frames, each with a limit [step] above the last; the packet the server closed at, and the tokens spent. */
+    private fun rising(
+        step: Int,
+        frame: (Int) -> ByteArray,
+    ): Pair<Int?, Long> {
+        val p = CorePair()
+        return p.use { _ ->
+            assertTrue(p.handshake())
+            p.runUntil(300.milliseconds) { false }
+            val feed = OneRttFeed(p)
+            assertNull(feed.flood(1, 10.microseconds, frames = frame(VARINT4)))
+            val closed =
+                (1..200).firstOrNull { i ->
+                    val frames = (0 until 100).map { frame(VARINT4 + (i * 100 + it) * step) }.reduce(ByteArray::plus)
+                    feed.flood(1, 10.microseconds, frames = frames) != null
+                }
+            closed to p.server!!.stats.glitchTokensSpent
+        }
+    }
+
+    /** A packet refused for its STREAM frame was paid for by the frames ahead of it. */
+    @Test fun negative_reportsInRefusedPacketsAreCounted() {
+        val p = CorePair(serverQuic = quicConfig { limits = QuicLimits(reassemblyRangesPerStream = 1) })
+        p.use { _ ->
+            assertTrue(p.handshake())
+            p.runUntil(300.milliseconds) { false }
+            val feed = OneRttFeed(p)
+            assertNull(feed.flood(1, 10.microseconds, frames = byteArrayOf(0x0e, 0, 10, 1, 7)))
+            val many = (0 until 300).map { byteArrayOf(0x14, 0) }.reduce(ByteArray::plus)
+            val n = feed.flood(100, 10.microseconds, frames = many + byteArrayOf(0x0e, 0, 20, 1, 7), refused = true)
+            assertTrue(assertNotNull(n) in 58..60, "closed after $n packets")
+        }
+    }
+
+    /** [n] below 2^30 as a four-byte variable-length integer. */
+    private fun varint4(n: Int) = ByteArray(4) { (n ushr 8 * (3 - it)).toByte() }.also { it[0] = (it[0].toInt() or 0x80).toByte() }
 
     /** An ACK that acknowledges nothing new makes no room for them: 5800 packets of three. */
     @Test fun negative_limitsBesideAnOldAcknowledgementAreCounted() {
@@ -150,11 +216,71 @@ class FrameDispatcherGapsTest {
         }
     }
 
-    /** quiche reports DATA_BLOCKED in almost every packet of a download: one beside stream data is free at any rate. */
-    @Test fun aBlockedReportOfEachKindBesideStreamDataIsFree() {
+    /** [count] packets, each with the next byte of stream 0 and [frames]; the packet the server closed at, or null. */
+    private fun withNewData(
+        p: CorePair,
+        count: Int,
+        frames: ByteArray,
+    ): Int? {
+        val feed = OneRttFeed(p)
+        for (i in 0 until count) {
+            val data = byteArrayOf(0x0e, 0) + varint4(i) + byteArrayOf(1, 7)
+            if (feed.flood(1, 10.microseconds, frames = frames + data) != null) return i + 1
+        }
+        return null
+    }
+
+    /** quiche reports DATA_BLOCKED in almost every packet of a download: one beside new stream data is free at any rate. */
+    @Test fun aBlockedReportOfEachKindBesideNewStreamDataIsFree() {
         val all = byteArrayOf(0x14, 0, 0x15, 0, 0, 0x16, 0)
-        assertEquals(null to 0L, reports(7000, all + STREAM))
+        val p = CorePair()
+        p.use { _ ->
+            assertTrue(p.handshake())
+            p.runUntil(300.milliseconds) { false }
+            assertNull(withNewData(p, 7000, all))
+            assertEquals(0L, p.server!!.stats.glitchTokensSpent)
+        }
         assertEquals(null to 0L, reports(1, all))
+    }
+
+    /** A STREAM frame that brings nothing makes no room: a repeat, an empty one, a repeated FIN. */
+    @Test fun negative_blockedReportsBesideARepeatedStreamFrameAreCounted() {
+        val all = byteArrayOf(0x14, 0, 0x15, 0, 0, 0x16, 0)
+        for (stream in listOf(STREAM, byteArrayOf(0x0a, 0, 0), byteArrayOf(0x0b, 0, 0))) {
+            val (n, _) = reports(7000, all + stream)
+            assertTrue(assertNotNull(n) in 5700..6000, "closed after $n packets")
+        }
+    }
+
+    /**
+     * RFC 9000 section 4.1: a blocked sender "SHOULD send a STREAM_DATA_BLOCKED or DATA_BLOCKED frame", once for each limit it reaches:
+     * however fast we raise the limits, one report for each is free.
+     */
+    @Test fun aBlockedReportForEachLimitWeRaiseIsFree() {
+        val p =
+            CorePair(
+                serverQuic =
+                    quicConfig {
+                        flowControl {
+                            initialStreamWindow = 4096
+                            maxStreamWindow = 4096
+                        }
+                    },
+            )
+        p.use { _ ->
+            assertTrue(p.handshake())
+            p.runUntil(300.milliseconds) { false }
+            val server = p.server!!
+            val feed = OneRttFeed(p)
+            val buf = ByteArray(2048)
+            for (i in 0 until 25_000) {
+                val data = byteArrayOf(0x0e, 0) + varint4(i * 1024) + byteArrayOf(0x44, 0) + ByteArray(1024)
+                assertNull(feed.flood(1, 5.microseconds, frames = data))
+                assertEquals(1024, server.readStream(0, buf, 0, buf.size))
+                assertNull(feed.flood(1, 5.microseconds, frames = byteArrayOf(0x15, 0) + varint4(i * 1024 + 5120)), "report $i")
+            }
+            assertEquals(0L, server.stats.glitchTokensSpent)
+        }
     }
 
     /**
@@ -198,5 +324,8 @@ class FrameDispatcherGapsTest {
 
         /** STREAM with a length: one byte at offset 0 of stream 0, a repeat after the first. */
         val STREAM = byteArrayOf(0x0a, 0, 1, 7)
+
+        /** Above every limit a connection starts with. */
+        const val VARINT4 = 1 shl 29
     }
 }

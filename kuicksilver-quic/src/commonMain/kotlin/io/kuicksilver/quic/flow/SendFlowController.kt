@@ -21,11 +21,12 @@ internal class SendFlowController(
         sent += bytes
     }
 
-    /** True when the limit grew; a MAX_DATA/MAX_STREAM_DATA that does not is ignored (RFC 9000 section 4.1) and counts as a glitch. */
-    fun onMaxUpdate(limit: Long): Boolean {
-        if (limit <= this.limit) return false
+    /** By how much the limit grew; 0 for a MAX_DATA / MAX_STREAM_DATA that raises nothing, which is ignored (RFC 9000 section 4.1). */
+    fun onMaxUpdate(limit: Long): Long {
+        val by = limit - this.limit
+        if (by <= 0) return 0
         this.limit = limit
-        return true
+        return by
     }
 
     /**

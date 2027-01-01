@@ -5787,6 +5787,10 @@
        "symbol": ""
       },
       {
+       "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/ControlAllowance.kt",
+       "symbol": ""
+      },
+      {
        "path": "kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/core/PacedAllowance.kt",
        "symbol": ""
       },
@@ -5866,6 +5870,78 @@
       },
       {
        "name": "FrameDispatcherGapsTest.negative_repeatedStreamsBlockedIsFreeAndRateLimited",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.aMaxStreamsForEachStreamOfOursIsFreeInAnyOrder",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.aBlockedReportForEachLimitWeRaiseIsFree",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.aBlockedReportOfEachKindBesideNewStreamDataIsFree",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.limitsThatRiseAreFree",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.negative_aFloodOfBlockedReportsIsClosed",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.negative_aFloodOfLimitsThatRaiseNothingIsClosed",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.negative_aFloodOfLimitsForAGoneStreamIsClosed",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.negative_aFloodOfSmallIncrementsIsClosed",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.negative_limitsBesideAnOldAcknowledgementAreCounted",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.negative_blockedReportsInThePacketsAfterStreamDataAreCounted",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.negative_blockedReportsBesideARepeatedStreamFrameAreCounted",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "FrameDispatcherGapsTest.negative_reportsInRefusedPacketsAreCounted",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
        ]

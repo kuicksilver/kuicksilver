@@ -9,7 +9,7 @@ import io.kuicksilver.quic.TimeMark
  * that costs us work but moves nothing forward spends a token, [refillPerSecond] come back per second up to
  * [capacity], and an empty bucket closes the connection with PROTOCOL_VIOLATION. Honest peers never spend: a
  * retransmission, a keep-alive PING, a PING beside an acknowledgement ([PingAllowance]) or a flow-control update is not a glitch;
- * an update that raises nothing is one beyond a wide allowance (`FrameDispatcher.unproductiveBeyondAllowance`).
+ * an update that raises little or nothing is one beyond a wide allowance ([ControlAllowance]).
  */
 internal class GlitchBucket(
     private val capacity: Int,

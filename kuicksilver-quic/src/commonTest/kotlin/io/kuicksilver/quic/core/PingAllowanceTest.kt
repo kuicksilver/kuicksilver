@@ -266,6 +266,18 @@ class PingAllowanceTest {
         assertEquals(2, a.excess(t0, 7))
         assertEquals(1, a.excess(t0 + 100.milliseconds, 2), "one came back")
         assertEquals(3, a.excess(t0 + 60.seconds, 8))
+        assertEquals(2, a.excess(t0 + 50.seconds, 2), "a clock that went back gives nothing and takes nothing")
+    }
+
+    /** One free frame for each step of ours, kept up to a bound; the paced ones come after. */
+    @Test fun negative_ourProgressBuysOneControlFrameEachUpToABound() {
+        val a = ControlAllowance()
+        val now = TimeMark(1_000_000_000L)
+        assertEquals(0, a.excess(now, ControlAllowance.BURST + 3, progress = 3))
+        assertEquals(1, a.excess(now, 3, progress = 5))
+        assertEquals(1, a.excess(now, 1, progress = 1), "streams taken back")
+        assertEquals(0, a.excess(now, 1, progress = 2))
+        assertEquals(1, a.excess(now, ControlAllowance.CREDIT + 1, progress = 1_000_000))
     }
 
     @Test fun probePairsAndKeepAlivesFitTheWindow() {

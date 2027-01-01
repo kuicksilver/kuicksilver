@@ -69,6 +69,10 @@ internal class RecvStream(
         reassembler.clear()
     }
 
+    /** The last STREAM frame brought new bytes or the end of the stream: false for a repeat and for an empty frame without FIN. */
+    var lastFrameNew = false
+        private set
+
     /**
      * Takes a STREAM frame. Every check comes first: the final size, the stream window, then the connection window ([conn], of
      * which [connReceived] bytes were charged), then the reassembly buffer, which may refuse the frame with [ReassemblyFull].
@@ -97,11 +101,13 @@ internal class RecvStream(
         ) {
             throw QuicWireException(TransportError.FINAL_SIZE_ERROR, 0x08, "stream $id: final size below received data")
         }
+        lastFrameNew = false
         if (state == RecvState.ResetRecvd || state == RecvState.ResetRead) return 0
         flow.onData(end)
         val advanced = if (end > highest) end - highest else 0L
         if (advanced > 0) conn.onData(connReceived + advanced) // a FLOW_CONTROL_ERROR leaves the total within the limit
-        if (!stopped) reassembler.insert(offset, data, off, len)
+        val inserted = !stopped && reassembler.insert(offset, data, off, len)
+        lastFrameNew = inserted || advanced > 0 || (fin && finalSize < 0)
         if (advanced > 0) highest = end
         if (fin) {
             finalSize = end

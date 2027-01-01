@@ -108,6 +108,25 @@ internal class StreamManager(
         control += c
     }
 
+    /** STREAM frames of ours with new bytes, and limits we raised for the peer. */
+    private var steps = 0L
+
+    /**
+     * The steps the connection made on our side: [steps], and the streams opened by either side. They bound how many flow-control frames
+     * an honest peer has to send (`core.ControlAllowance`).
+     */
+    val progress: Long get() = steps + limits.opened
+
+    /** Queues the raised [limit] of the connection or of stream [id]. */
+    private fun grant(
+        kind: ControlKind,
+        id: Long,
+        limit: Long,
+    ) {
+        steps++
+        queueOnce(kind, id, limit)
+    }
+
     /** Queues [kind] for [id] unless one is already waiting; a waiting limit then takes the larger value: one frame says the latest. */
     private fun queueOnce(
         kind: ControlKind,
@@ -324,7 +343,7 @@ internal class StreamManager(
             if (!StreamIds.isLocal(id, role)) continue
             if (limit.onMaxUpdate(
                     if (StreamIds.isBidi(id)) bidiRemote else uni,
-                )
+                ) > 0
             ) {
                 streams[id]?.send?.let {
                     if (it.hasPending) scheduler.reschedule(it)
@@ -435,7 +454,7 @@ internal class StreamManager(
 
     /** Sets the floor of the connection's receive window ([RecvFlowController.setFloor]); a MAX_DATA goes out when it grew. */
     fun setConnectionWindowFloor(bytes: Long) {
-        if (connFlow.setFloor(bytes)) queueOnce(ControlKind.MaxData, 0, connFlow.limit)
+        if (connFlow.setFloor(bytes)) grant(ControlKind.MaxData, 0, connFlow.limit)
     }
 
     /** The connection-level limit we advertised (our last MAX_DATA). */
@@ -898,6 +917,7 @@ internal class StreamManager(
 
     private val nextPeerIndex = longArrayOf(0, 0)
 
+    /** True when the frame brought new bytes or the end of the stream. */
     fun onStream(
         id: Long,
         offset: Long,
@@ -905,8 +925,8 @@ internal class StreamManager(
         off: Int,
         len: Int,
         fin: Boolean,
-    ) {
-        val e = peerStream(id, 0x08, receiving = true) ?: return retiredData(id, offset + len, fin)
+    ): Boolean {
+        val e = peerStream(id, 0x08, receiving = true) ?: return retiredData(id, offset + len, fin).let { false }
         val r = e.recv ?: throw QuicWireException(TransportError.STREAM_STATE_ERROR, 0x08, "STREAM frame on our send-only stream $id")
         val before = r.readable
         val wasWhole = r.state == RecvState.DataRecvd
@@ -930,6 +950,7 @@ internal class StreamManager(
             events += e.readable
         }
         creditPastUnread()
+        return r.lastFrameNew
     }
 
     fun onResetStream(
@@ -1050,21 +1071,21 @@ internal class StreamManager(
         maybeClose(id)
     }
 
-    /** False when the frame raised nothing, also for a stream that is gone. */
+    /** By how much the frame raised the limit: 0 also for a stream that is gone. */
     fun onMaxStreamData(
         id: Long,
         max: Long,
-    ): Boolean {
+    ): Long {
         val e =
-            peerStream(id, 0x11, receiving = false) ?: return false
+            peerStream(id, 0x11, receiving = false) ?: return 0
         val s =
             e.send ?: throw QuicWireException(TransportError.STREAM_STATE_ERROR, 0x11, "MAX_STREAM_DATA on our receive-only stream $id")
         val grew = sendLimit[id]!!.onMaxUpdate(max)
-        if (!grew) return false // like MAX_DATA: a frame that raises nothing costs no work
+        if (grew == 0L) return 0 // like MAX_DATA: a frame that raises nothing costs no work
         if (s.hasPending) scheduler.add(s)
         if (s.sentEnd < s.written) events += e.writable // data was waiting for this credit
         wakeCreditRefused(s) // a writer was refused for it
-        return true
+        return grew
     }
 
     /** Connection-level credit for bytes the application consumed or will never read. */
@@ -1072,7 +1093,7 @@ internal class StreamManager(
         if (bytes >
             0
         ) {
-            connFlow.onConsumed(bytes, now, smoothedRtt).let { if (it >= 0) queueOnce(ControlKind.MaxData, 0, it) }
+            connFlow.onConsumed(bytes, now, smoothedRtt).let { if (it >= 0) grant(ControlKind.MaxData, 0, it) }
             creditPastUnread()
         }
     }
@@ -1084,16 +1105,17 @@ internal class StreamManager(
      */
     private fun creditPastUnread() {
         if (role != TlsRole.Client) return
-        connFlow.makeRoom(connReceived).let { if (it >= 0) queueOnce(ControlKind.MaxData, 0, it) }
+        connFlow.makeRoom(connReceived).let { if (it >= 0) grant(ControlKind.MaxData, 0, it) }
     }
 
     /** Streams that ran out of connection-level credit, rescheduled by the next MAX_DATA that raises it (and only by that). */
     private val connBlocked = ArrayList<SendStream>()
 
-    fun onMaxData(max: Long): Boolean {
+    /** By how much the frame raised the connection's limit. */
+    fun onMaxData(max: Long): Long {
         val spent = connSend.available <= 0
         val grew = connSend.onMaxUpdate(max)
-        if (!grew) return false // RFC 9000 section 21.6: a frame that raises nothing must not cost a pass over the streams
+        if (grew == 0L) return 0 // RFC 9000 section 21.6: a frame that raises nothing must not cost a pass over the streams
         // the credit a refused writer waited for came, whoever takes it now ([sendMovedAt])
         if (spent) connRefused?.forEach { if (!it.creditRefused) it.movedAt = now }
         // writers refused for the connection's credit may take the new credit
@@ -1107,7 +1129,7 @@ internal class StreamManager(
             if (s.sentEnd < s.written) events += e.writable
         }
         connBlocked.clear()
-        return true
+        return grew
     }
 
     private fun blockedOnConnection(s: SendStream) {
@@ -1174,7 +1196,7 @@ internal class StreamManager(
      * DATA_BLOCKED from the peer (RFC 9000 sections 4.1 and 19.12). Below the limit we granted, our MAX_DATA was lost or is still in
      * flight: the current one goes out at once rather than after our PTO backoff. A repeat from less than an RTT ago is not
      * answered (the answer to the previous one is still in flight), so a flood buys at most one MAX_DATA per RTT, whatever
-     * limits it names. Nor is a repeat a glitch until there are very many (`FrameDispatcher.unproductiveBeyondAllowance`): quiche
+     * limits it names. Nor is a repeat a glitch until there are very many (`ControlAllowance`): quiche
      * reports DATA_BLOCKED on every `stream_send` that finds the window short, in almost every packet of a download (interop run
      * 20261015-005204).
      */
@@ -1434,8 +1456,8 @@ internal class StreamManager(
                     0
                 ) {
                     // RFC 9000 section 13.3: no more stream credit once the final size is known
-                    if (r.finalSize < 0) queueOnce(ControlKind.MaxStreamData, id, it)
-                    if (connFlow.ensureWindowAtLeast(r.flow.window * 3 / 2)) queueOnce(ControlKind.MaxData, 0, connFlow.limit)
+                    if (r.finalSize < 0) grant(ControlKind.MaxStreamData, id, it)
+                    if (connFlow.ensureWindowAtLeast(r.flow.window * 3 / 2)) grant(ControlKind.MaxData, 0, connFlow.limit)
                 }
             } // connection window ≥ 1.5 × stream window
         }
@@ -1731,6 +1753,7 @@ internal class StreamManager(
             }
             val newBytes = maxOf(0L, range.offset + range.length - s.sentEnd)
             if (newBytes > 0) {
+                steps++
                 limit.consume(newBytes)
                 connSend.consume(newBytes)
                 connUnsent -= newBytes

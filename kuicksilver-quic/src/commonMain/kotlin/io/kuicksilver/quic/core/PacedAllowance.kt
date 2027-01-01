@@ -25,7 +25,7 @@ internal class PacedAllowance(
         n: Int = 1,
     ): Int {
         val from = maxOf(paidUntil, now.nanos)
-        val free = minOf(n.toLong(), (now.nanos + room - from) / each)
+        val free = minOf(n.toLong(), maxOf(0L, now.nanos + room - from) / each) // none when the clock went back
         paidUntil = from + free * each
         return n - free.toInt()
     }

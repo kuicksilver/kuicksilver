@@ -194,42 +194,40 @@ internal class FrameDispatcher(
         len: Int,
         fin: Boolean,
     ) {
-        progress = true
-        c.streams.onStream(id, offset, data, off, len, fin)
+        if (c.streams.onStream(id, offset, data, off, len, fin)) progress = true
         if (r.inZeroRtt) c.streams.markReceivedEarly(id)
     }
 
-    // a MAX_DATA / MAX_STREAM_DATA / MAX_STREAMS that raises nothing is honest when it is sent again after a loss (RFC 9000 section 13.3)
-    // or was overtaken: counted, and free up to the bound of [unproductiveBeyondAllowance]
+    // RFC 9000 section 4.1: "A sender MUST ignore any MAX_STREAM_DATA or MAX_DATA frames that do not increase flow control limits", and
+    // section 4.6 the same of MAX_STREAMS; such frames are what a retransmission or a reordering leaves. Ignored, and counted: section
+    // 21.9 names "sending small increments to flow control limits" as abuse ([ControlAllowance])
     override fun maxData(max: Long) {
-        if (!c.streams.onMaxData(max)) countUnproductive()
+        if (c.streams.onMaxData(max) < TINY_RAISE) countUnproductive()
     }
 
     override fun maxStreamData(
         id: Long,
         max: Long,
     ) {
-        if (!c.streams.onMaxStreamData(id, max)) countUnproductive()
+        if (c.streams.onMaxStreamData(id, max) < TINY_RAISE) countUnproductive()
     }
 
     override fun maxStreams(
         bidi: Boolean,
         max: Long,
     ) {
-        if (!c.streams.onMaxStreams(bidi, max)) countUnproductive()
+        c.streams.onMaxStreams(bidi, max)
+        countUnproductive() // also one that raises the limit: each stream of ours that closes makes one due, and no more
     }
 
-    /**
-     * The frames of the packet being processed that only report or repeat: DATA_BLOCKED, STREAM_DATA_BLOCKED, STREAMS_BLOCKED, and a
-     * MAX_DATA, MAX_STREAM_DATA or MAX_STREAMS that raises nothing; and the type of the last one.
-     */
+    /** The frames of the packet being processed that [ControlAllowance] counts, and the type of the last one. */
     private var unproductive = 0
     var lastUnproductive = 0L
         private set
 
-    /** The packet carried a STREAM frame, or acknowledged an ack-eliciting packet of ours for the first time. */
+    /** The packet carried new bytes or the end of a stream, or acknowledged an ack-eliciting packet of ours for the first time. */
     private var progress = false
-    private var controlAllowance: PacedAllowance? = null
+    private var controlAllowance: ControlAllowance? = null
 
     fun startPacket() {
         unproductive = 0
@@ -242,16 +240,14 @@ internal class FrameDispatcher(
     }
 
     /**
-     * How many of the packet's [unproductive] frames cost a glitch token (RFC 9000 section 21.9). Honest peers send many: a report per
-     * new limit, one for each stream they could not open, and quiche a DATA_BLOCKED in almost every packet of a download; a limit again
-     * after a loss (section 13.3), or one that a higher one overtook: quic-go sends a MAX_STREAMS for each stream that closes. So
-     * [FREE_BESIDE_PROGRESS] are free in a packet that moves the connection on, and [CONTROL_BURST] at once and [CONTROL_PER_SECOND]
-     * over time besides, whatever limits they name.
+     * How many of the packet's [unproductive] frames cost a glitch token (RFC 9000 section 21.9): none of [FREE_BESIDE_PROGRESS] in a
+     * packet that moves the connection on (quiche puts a DATA_BLOCKED in almost every packet of a download), and of the others those
+     * beyond the [ControlAllowance], whatever limits they name.
      */
     fun unproductiveBeyondAllowance(now: TimeMark): Int {
         val n = unproductive - if (progress) FREE_BESIDE_PROGRESS else 0
         if (n <= 0) return 0
-        return (controlAllowance ?: PacedAllowance(CONTROL_PER_SECOND, CONTROL_BURST).also { controlAllowance = it }).excess(now, n)
+        return (controlAllowance ?: ControlAllowance().also { controlAllowance = it }).excess(now, n, c.streams.progress)
     }
 
     // a report below the limit we granted is answered with the current limit at once, but not again within an RTT, so a flood buys no
@@ -352,8 +348,12 @@ internal class FrameDispatcher(
     private companion object {
         /** One blocked report of each kind, or one limit of each kind, beside the data or the new acknowledgement of a packet. */
         const val FREE_BESIDE_PROGRESS = 3
-        const val CONTROL_BURST = 16_384
-        const val CONTROL_PER_SECOND = 4096
+
+        /**
+         * A MAX_DATA or MAX_STREAM_DATA that raises its limit by fewer bytes is tiny, as in HTTP/2 (`H2ConnectionCore.TINY_CREDIT`):
+         * quic-go, ngtcp2, quinn and msquic wait for an eighth of the window or more, or credit one STREAM frame of ours.
+         */
+        const val TINY_RAISE = 1_024
     }
 }
 

@@ -192,7 +192,7 @@ class StreamStateTest {
             m.write(id, ByteArray(10), 0, 10, false)
         }
         val before = m.schedulerTouchesForTest
-        assertTrue(!m.onMaxData(1L shl 20), "the same limit again grows nothing")
+        assertEquals(0L, m.onMaxData(1L shl 20), "the same limit again grows nothing")
         assertEquals(0L, m.schedulerTouchesForTest - before, "no stream was touched")
     }
 
@@ -467,7 +467,7 @@ class StreamStateTest {
         assertEquals(500, sendOnce(m)!!.streamLength[0])
         assertNull(sendOnce(m))
         m.events.clear()
-        assertTrue(m.onMaxStreamData(id, 2000))
+        assertTrue(m.onMaxStreamData(id, 2000) > 0)
         assertTrue(m.events.any { it is ConnectionEvent.StreamWritable && it.id == id }, "events: ${m.events}")
     }
 

@@ -47,6 +47,9 @@ internal class StreamLimits(
         if (index + 1 > peerOpened[idx(bidi)]) peerOpened[idx(bidi)] = index + 1
     }
 
+    /** The streams opened so far, by both sides and of both kinds. */
+    val opened: Long get() = peerOpened[0] + peerOpened[1] + ourOpened[0] + ourOpened[1]
+
     fun localOpened(bidi: Boolean): Long = ourOpened[idx(bidi)]
 
     fun canOpenLocal(bidi: Boolean): Boolean = ourOpened[idx(bidi)] < ourLimit[idx(bidi)]

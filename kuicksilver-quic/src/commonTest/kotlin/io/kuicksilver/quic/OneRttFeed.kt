@@ -52,12 +52,16 @@ internal class OneRttFeed(
         } while (server.poll(p.batch, p.now) > 0)
     }
 
-    /** [count] packets, one every [gap]; the number of the packet the server closed the connection at for its glitches, or null. */
+    /**
+     * [count] packets, one every [gap], which the server takes, or refuses when they are to be [refused]; the number of the packet it
+     * closed the connection at for its glitches, or null.
+     */
     fun flood(
         count: Int,
         gap: Duration,
         size: Int = 0,
         frames: ByteArray,
+        refused: Boolean = false,
     ): Int? {
         val before = server.stats.packetsReceived
         for (i in 1..count) {
@@ -69,7 +73,7 @@ internal class OneRttFeed(
             }
             p.advance(gap)
         }
-        check(server.stats.packetsReceived - before == count.toLong()) { "every packet was taken" }
+        check(server.stats.packetsReceived - before == if (refused) 0L else count.toLong()) { "every packet was taken" }
         return null
     }
 

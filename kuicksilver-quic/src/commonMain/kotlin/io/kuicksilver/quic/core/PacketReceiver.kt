@@ -607,6 +607,7 @@ internal class PacketReceiver(
                 // ahead in the same packet may free or take the room a later one needs.
                 sp.ack.onPacketRefused(pn)
                 c.datagramsDropped++
+                spendGlitches(frames.lastUnproductive, frames.unproductiveBeyondAllowance(now)) // the frames ahead cost what they cost
                 return true
             } catch (e: QuicWireException) {
                 c.qlog?.receivedFrames?.abandon()
