@@ -927,7 +927,7 @@ internal class H1Pool(
 
     private val surplusSignal = Channel<Unit>(Channel.CONFLATED)
 
-    /** Signalled when a route has more idle connections than it keeps: a pass of [evictExpired] is due ([reapIdle]). */
+    /** Signalled when a route has more idle connections than it keeps: a pass of [evictExpired] is due ([io.kuicksilver.ktor.client.reapIdle]). */
     internal val surplus: ReceiveChannel<Unit> get() = surplusSignal
 
     /** Limits, keep-alive and idle expiry; internal for tests. */
