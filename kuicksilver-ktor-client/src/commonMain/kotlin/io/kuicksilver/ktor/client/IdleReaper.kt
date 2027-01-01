@@ -42,25 +42,22 @@ internal suspend fun reapIdleConnections(
 
 /**
  * [reapIdleConnections] for any [pools] with this [idle] timeout in milliseconds. A signal in [surplus] brings the next pass
- * forward to [SURPLUS_GRACE_MILLIS] after it, never to at once: under load, where a surplus comes and goes with every round of
- * requests, a pass runs once in that time at most, and without a signal nothing wakes the reaper more often than before.
+ * forward to [SURPLUS_GRACE_MILLIS] after it, never to at once: a burst costs one pass more, or two when its connections came
+ * back one after another (the second once the last of them is due), and steady load about one in that time. Without a signal
+ * nothing wakes the reaper more often than before.
  */
 internal suspend fun reapIdle(
     pools: List<PoolSweep>,
     idle: Long,
-    surplus: ReceiveChannel<Unit>? = null,
+    surplus: ReceiveChannel<Unit>,
 ) {
     while (true) {
         val next = pools.mapNotNull { it.sweep() }.minOrNull() ?: idle
         val sleep = next.coerceIn(REAPER_MIN_SLEEP_MILLIS, minOf(idle, REAPER_MAX_SLEEP_MILLIS).coerceAtLeast(REAPER_MIN_SLEEP_MILLIS))
-        if (surplus == null) {
-            delay(sleep)
-        } else {
-            // a signal taken as the sleep ends is not lost: the pass that follows looks at every idle connection
-            withTimeoutOrNull(sleep) {
-                surplus.receive()
-                delay(SURPLUS_GRACE_MILLIS)
-            }
+        // a signal taken as the sleep ends is not lost: the pass that follows looks at every idle connection
+        withTimeoutOrNull(sleep) {
+            surplus.receive()
+            delay(SURPLUS_GRACE_MILLIS)
         }
     }
 }
@@ -85,6 +82,9 @@ internal class CloseAll {
             first.addSuppressed(e)
         }
     }
+
+    /** Whether a close threw so far. */
+    val failed: Boolean get() = failure != null
 
     /** Throws the first failure, with the others suppressed in it, if there was one. */
     fun rethrow() {

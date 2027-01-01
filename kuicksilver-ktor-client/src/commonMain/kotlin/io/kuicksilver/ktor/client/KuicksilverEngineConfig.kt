@@ -624,8 +624,8 @@ public class PoolConfig {
     /**
      * TCP connections (HTTP/1.1 and HTTP/2) open at once across all routes, idle ones included (CIO's
      * `maxConnectionsCount`, the same default 1000). A request beyond it waits, in FIFO order, within the connect timeout;
-     * when other routes hold idle connections, the oldest one is closed to make room instead. HTTP/3 multiplexes and is
-     * limited per origin instead.
+     * when other routes hold idle connections, one is closed to make room instead: the oldest of the routes with more than
+     * [maxIdleConnectionsPerRoute], else the oldest of all. HTTP/3 multiplexes and is limited per origin instead.
      */
     public var maxConnections: Int = 1000
 
@@ -641,8 +641,9 @@ public class PoolConfig {
     /**
      * Idle HTTP/1.1 keep-alive connections kept per route (origin and proxy) for reuse, each for [idleTimeout]. It does not
      * limit open connections, [maxConnectionsPerRoute] and [maxConnections] do. Idle connections beyond it, which many
-     * requests in parallel leave between two rounds, stay reusable for 5 seconds; then the ones idle for longest are closed
-     * down to this number. 0 keeps none: every connection closes after its exchange.
+     * requests in parallel leave between two rounds, stay reusable for 5 seconds at least and 10 at most; then the ones idle
+     * for longest are closed down to this number. 0 keeps none: every connection closes after its exchange, and the request
+     * says so (`Connection: close`, RFC 9112 section 9.6), unless its body is streamed or larger than 64 KiB.
      */
     public var maxIdleConnectionsPerRoute: Int = 8
 

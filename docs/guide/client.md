@@ -339,16 +339,21 @@ request went out on it, an idempotent request goes once more, on a new connectio
 
 - **Requests in parallel over HTTP/1.1.** Every request in flight needs a connection of its own, and between two rounds of
   them all are idle for an instant. So the idle connections beyond `maxIdleConnectionsPerRoute` are not closed at once: they
-  stay reusable for 5 seconds, then those idle for longest are closed down to the limit. 32 requests in parallel, round after
-  round, use the same 32 connections; a few seconds after the last round 8 are left, and `idleTimeout` ends those. If your
-  rounds are further apart than that and larger than the limit, raise it to their size. `maxIdleConnectionsPerRoute = 0`
-  keeps no idle connection, not for a moment either. What bounds the connections open to a server is
-  `maxConnectionsPerRoute`.
+  stay reusable for 5 seconds at least and 10 at most, then those idle for longest are closed down to the limit. 32 requests
+  in parallel, round after round, use the same 32 connections; within 10 seconds of the last round 8 are left, and
+  `idleTimeout` ends those. If your rounds are more than 5 seconds apart and larger than the limit, raise it to their size.
+  What bounds the connections open to a server is `maxConnectionsPerRoute`.
+- **No idle connections.** With `maxIdleConnectionsPerRoute = 0` every HTTP/1.1 connection closes after its exchange, also
+  when another request waits for one. The request says so (`Connection: close`, added to the options of a `Connection`
+  header of your own), so the server closes too. A streamed body, or one in memory above 64 KiB, goes without it: a server
+  that reads `close` may close as soon as it has answered, and an upload still under way would be cut. WebSocket handshakes
+  do not carry it either.
 - **HTTP/1.1 limits.** A request beyond `maxConnectionsPerRoute` or `maxConnections` waits, in arrival order, for a
   connection to come back or close; waiting and connecting share the connect timeout, so a request that waits too long
   fails with `ConnectTimeoutException`, as with CIO (`HttpTimeout`'s request timeout, if shorter, ends it first with
   `HttpRequestTimeoutException`). A full route does not hold up requests to other routes, and when only the total is
-  exhausted the oldest idle connection of another route, HTTP/1.1 or HTTP/2, is closed to make room. A cancelled or
+  exhausted an idle connection of another route is closed to make room: the oldest of the routes with more than
+  `maxIdleConnectionsPerRoute`, else the oldest of all, HTTP/1.1 or HTTP/2. A cancelled or
   timed-out waiter leaves the queue without taking or losing a slot. WebSocket connections hold their slot while open.
 - **HTTP/2.** One connection per route while it has a free stream under the server's SETTINGS_MAX_CONCURRENT_STREAMS;
   it counts once toward `maxConnectionsPerRoute` and `maxConnections` however many requests it carries. When it is

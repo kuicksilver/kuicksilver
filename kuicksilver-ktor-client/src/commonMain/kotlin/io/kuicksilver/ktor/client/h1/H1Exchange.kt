@@ -89,7 +89,9 @@ import kotlin.time.Duration.Companion.seconds
  * SOCKS5), it is dropped, so the origin never receives the proxy's credentials. Inside a tunnel Proxy-Connection is dropped too.
  * In the absolute form [proxyAuthorization] (the configured credentials) is sent unless the request has its own. A
  * WebSocket handshake goes out with [webSocketKey] as its one `Sec-WebSocket-Key`, in place of the key of Ktor's
- * request body ([io.kuicksilver.ktor.client.newWebSocketKey]).
+ * request body ([io.kuicksilver.ktor.client.newWebSocketKey]). The [last] request on its connection says so (RFC 9112 section
+ * 9.6: "A client that sends a "close" connection option MUST NOT send further requests on that connection"), once, next to the
+ * application's own options; one that asks for an upgrade does not, the connection is then the new protocol's.
  */
 @OptIn(InternalAPI::class)
 internal suspend fun writeHeaders(
@@ -99,6 +101,7 @@ internal suspend fun writeHeaders(
     tunneled: Boolean = false,
     proxyAuthorization: String? = null,
     webSocketKey: String? = null,
+    last: Boolean = false,
 ) {
     requireSendable(request)
     val builder = RequestResponseBuilder()
@@ -164,12 +167,14 @@ internal suspend fun writeHeaders(
             if (key.equals(HttpHeaders.TE, true)) sendsTe = true
             builder.headerLine(key, value)
         }
-        val options = connection
-        val namesTe = options != null && options.split(',').any { it.trim { c -> c == ' ' || c == '\t' }.equals("TE", true) }
-        when {
-            sendsTe && !namesTe -> builder.headerLine(HttpHeaders.Connection, if (options.isNullOrBlank()) "TE" else "$options, TE")
-            options != null -> builder.headerLine(HttpHeaders.Connection, options)
-        }
+        val named = connectionOptions(listOfNotNull(connection))
+        val added =
+            listOfNotNull(
+                "TE".takeIf { sendsTe && "te" !in named },
+                "close".takeIf { last && "close" !in named && "upgrade" !in named },
+            )
+        val options = if (added.isEmpty()) connection else (listOfNotNull(connection?.ifBlank { null }) + added).joinToString()
+        options?.let { builder.headerLine(HttpHeaders.Connection, it) }
         webSocketKey?.let { builder.headerLine(HttpHeaders.SecWebSocketKey, it) }
 
         ownPriority?.let { p -> PriorityField.format(p)?.let { builder.headerLine("Priority", it) } }

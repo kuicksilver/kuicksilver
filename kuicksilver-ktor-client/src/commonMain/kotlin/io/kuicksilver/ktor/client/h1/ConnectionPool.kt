@@ -142,7 +142,9 @@ internal abstract class PooledConnection(
 }
 
 /**
- * How long a route's idle connections beyond `maxIdleConnectionsPerRoute` stay reusable. Requests in parallel come and go
+ * How long a route's idle connections beyond `maxIdleConnectionsPerRoute` stay reusable at least. They are closed by a pass
+ * of the reaper, which one signal brings a grace after the first of them; those it finds still in their grace go together in
+ * the next pass, a grace after the last of them, so one can stay idle for almost twice as long. Requests in parallel come and go
  * together: between two rounds of them nearly all connections are idle for an instant, and closing the surplus right then
  * dials it again for the next round. Long enough for a pause between two bursts of one page or screen, short enough that a
  * phone gives the sockets back in the radio's active time after the burst rather than waking it later. CIO keeps its idle
@@ -158,7 +160,7 @@ internal const val SURPLUS_GRACE_MILLIS: Long = 5_000
  * @property maxIdlePerRoute idle connections kept per route for [idleTimeoutMillis]; 0 keeps none at all.
  * @property idleTimeoutMillis how long an idle connection is kept; [Long.MAX_VALUE] for ever.
  * @property maxLifetimeMillis age after which a connection is not reused; [Long.MAX_VALUE] for none.
- * @property surplusGraceMillis how long a route keeps an idle connection beyond [maxIdlePerRoute].
+ * @property surplusGraceMillis how long a route keeps an idle connection beyond [maxIdlePerRoute] at least.
  */
 internal class PoolLimits(
     val maxTotal: Int,
@@ -193,10 +195,11 @@ internal fun interface IdleElsewhere {
  * Connection limits and keep-alive for HTTP/1.1: at most [PoolLimits.maxTotal] connections and [PoolLimits.maxPerRoute] per
  * route, idle ones included; requests beyond that wait in one FIFO queue (a waiter is served as soon as its route has an
  * idle connection or room, so a full route does not hold up others). When only the total is exhausted and another route has
- * idle connections ([IdleElsewhere] included), the oldest idle one is closed to make room. Idle connections expire after
+ * idle connections ([IdleElsewhere] included), one is closed to make room: the oldest idle one of a route that has more than
+ * [PoolLimits.maxIdlePerRoute] of them, else the oldest of all. Idle connections expire after
  * [PoolLimits.idleTimeoutMillis] ([evictExpired]) and are never reused past it or past [PoolLimits.maxLifetimeMillis]. A route's
- * idle connections beyond [PoolLimits.maxIdlePerRoute] stay reusable for [PoolLimits.surplusGraceMillis]; then the oldest
- * ones are closed down to the limit, also by [evictExpired] ([onSurplus] asks for that pass). A
+ * idle connections beyond [PoolLimits.maxIdlePerRoute] stay reusable for [PoolLimits.surplusGraceMillis] at least, and less
+ * than twice that; then the oldest ones are closed down to the limit, also by [evictExpired] ([onSurplus] asks for that pass). A
  * route without connections or waiters is dropped from the map at once, so the map is bounded by the live connections and
  * waiters. Connections dialled before the network changed ([onNetworkChanged]) finish what they carry and are not reused.
  *
@@ -250,6 +253,9 @@ internal class ConnectionPool<C : PooledConnection>(
     /** The ends of the list of every route's idle connections in the order they went idle ([PooledConnection.idleNewer]). */
     private var idleOldest: PooledConnection? = null
     private var idleNewest: PooledConnection? = null
+
+    /** The routes with more than [PoolLimits.maxIdlePerRoute] idle connections; changed by [addIdle] and [removeIdle]. */
+    private val surplusRoutes = ArrayList<Route<C>>()
 
     /** [onSurplus] was called, or [evictExpired] counted a surplus into its next expiry: a pass is due. */
     private var trimDue = false
@@ -443,8 +449,8 @@ internal class ConnectionPool<C : PooledConnection>(
     /**
      * [c] finished an exchange and may be reused: it goes to the first waiter of its route, else to the idle list, also
      * beyond the idle limit (for a while: [PoolLimits.surplusGraceMillis]); it is closed instead when it is no longer open,
-     * past its lifetime, of an earlier network, when the route keeps no idle connections, or when another route waits for
-     * room under the total limit. Returns whether it stays open (handed to a waiter or kept idle).
+     * past its lifetime, of an earlier network, when the route keeps no idle connections, or when another route, itself below
+     * its limit, waits for room under the total limit. Returns whether it stays open (handed to a waiter or kept idle).
      */
     fun release(c: C): Boolean {
         if (c.closed) return false
@@ -471,9 +477,8 @@ internal class ConnectionPool<C : PooledConnection>(
                     grant(first, c, served)
                     return@withLock true
                 }
-                // waiters of other routes need the slot more than this route needs an idle connection. With room left in
-                // the total they wait for their own full routes, and this slot would not help them
-                if ((waiters.isNotEmpty() && total >= limits.maxTotal) || limits.maxIdlePerRoute == 0) {
+                // a waiter of another route needs the slot more than this route needs an idle connection, if it can use it
+                if (limits.maxIdlePerRoute == 0 || aWaiterNeedsASlot()) {
                     if (c.claimSlot()) freeSlot(r)
                     toClose += c
                     dispatch(toClose, served)
@@ -580,6 +585,11 @@ internal class ConnectionPool<C : PooledConnection>(
         return next
     }
 
+    /** Calls [onSurplus] again when a pass is due: the time [evictExpired] gave for it was lost. */
+    fun repeatSurplusSignal() {
+        if (lock.withLock { trimDue }) onSurplus()
+    }
+
     /**
      * Closes the idle connections and fails the waiters; later [acquire] calls fail. Both fail with Ktor's
      * [ClientEngineClosedException] (as the CIO engine), never a bare CancellationException a caller takes for its own.
@@ -601,6 +611,16 @@ internal class ConnectionPool<C : PooledConnection>(
     }
 
     // ---- under the lock ----
+
+    /** Whether a request waits only for room under the total: one whose own route is full gains nothing from a freed slot. */
+    private fun aWaiterNeedsASlot(): Boolean {
+        if (waiters.isEmpty() || total < limits.maxTotal) return false
+        for (r in routes.values) {
+            examinedForTest++
+            if (r.waiting > 0 && r.live < limits.maxPerRoute) return true
+        }
+        return false
+    }
 
     private fun takeIdle(
         r: Route<C>,
@@ -631,16 +651,22 @@ internal class ConnectionPool<C : PooledConnection>(
     }
 
     /**
-     * Closes the connection idle for longest, of whatever route, so its slot can go to [asking], which stays in the map.
-     * False when nothing is idle, whichever route asks.
+     * Closes an idle connection so its slot can go to [asking], which stays in the map: the oldest of the routes that have
+     * more than they keep ([surplusRoutes]: a route within its limit loses none before them), else the one idle for longest,
+     * of whatever route. False when nothing is idle, whichever route asks.
      */
     private fun evictOldestIdle(
         asking: Route<C>,
         toClose: MutableList<PooledConnection>,
     ): Boolean {
         examinedForTest++
+        var surplus: C? = null
+        for (r in surplusRoutes) {
+            val first = r.idle.first()
+            if (first.idleSince < (surplus?.idleSince ?: Long.MAX_VALUE)) surplus = first
+        }
         val oldest = idleOldest
-        val c = idleElsewhere?.takeOldest(oldest?.idleSince ?: Long.MAX_VALUE) ?: oldest ?: return false
+        val c = surplus ?: idleElsewhere?.takeOldest(oldest?.idleSince ?: Long.MAX_VALUE) ?: oldest ?: return false
         toClose += c
         routes[c.route]?.let { r ->
             removeIdle(r, c)
@@ -655,6 +681,7 @@ internal class ConnectionPool<C : PooledConnection>(
         c: C,
     ) {
         r.idle.addLast(c)
+        if (r.idle.size == limits.maxIdlePerRoute + 1) surplusRoutes += r
         c.idleOlder = idleNewest
         idleNewest?.idleNewer = c
         idleNewest = c
@@ -672,6 +699,7 @@ internal class ConnectionPool<C : PooledConnection>(
             r.idle.firstOrNull() === c -> r.idle.removeFirst()
             !r.idle.removeAll { it === c } -> return false
         }
+        if (r.idle.size == limits.maxIdlePerRoute) surplusRoutes.remove(r)
         val older = c.idleOlder
         val newer = c.idleNewer
         if (older == null) idleOldest = newer else older.idleNewer = newer
