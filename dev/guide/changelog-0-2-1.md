@@ -744,7 +744,7 @@ Part of [Changelog](changelog.md).
   sockets now write through Kuicksilver's own writer, which waits in the selector. Closing a client connection lets
   the writer drain for at most 3 s and then drops the rest; a server's accepted socket has no bound of its own, so a
   slow reader still gets the last response whole (whoever accepted it sets the bound, `setCloseTimeout`); a writer that is cancelled or
-  fails (a reset) closes the descriptor ([threat model 3.21](https://github.com/kuicksilver/kuicksilver/blob/1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965/docs/spec/threat-model.md)).
+  fails (a reset) closes the descriptor ([threat model 3.21](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/spec/threat-model.md)).
 - Kotlin/Native TCP sockets of the engines: a connection the peer reset, or whose wait for data failed, ended the read
   channel cleanly. The read loop closed the channel before the failure could fail it, and a failed select even left the
   loop as if at the end. A reader took the cut stream for a complete one, so over plain HTTP/1.1 a response delimited by

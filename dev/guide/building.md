@@ -4,7 +4,7 @@
 Central: a snapshot of `main`, a patched copy, or a build with their own compiler and flags for the native code (for
 example to add hardening flags a distribution requires).
 
-**Before you start.** The tools the build needs are listed in [CONTRIBUTING.md, Building](https://github.com/kuicksilver/kuicksilver/blob/1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965/CONTRIBUTING.md#building):
+**Before you start.** The tools the build needs are listed in [CONTRIBUTING.md, Building](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/CONTRIBUTING.md#building):
 a JDK, a C compiler, Docker for the Linux and Windows native code, the Android NDK for the AAR and, on macOS, Xcode for
 the Apple targets. The NDK's `llvm-ar` writes the Apple builds' intermediate archives (`build/openssl/<target>`, which the
 double build compares): Xcode's `ranlib` leaves uninitialised bytes in an archive's index. The archives a klib ships are
@@ -85,7 +85,7 @@ What else to know:
   know of; one found later is added there), and the hosted jobs that
   build the libraries a release reuses fail if one is set (the pinned NDK's LLVM tools their setup names, and an
   `SDKROOT` that is the selected Xcode's macOS SDK, give the same build and pass). A build with your own flags is therefore not byte-identical to
-  a release, and comparing it with one ([verifying.md](https://github.com/kuicksilver/kuicksilver/blob/1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965/docs/verifying.md)) is expected to differ.
+  a release, and comparing it with one ([verifying.md](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/verifying.md)) is expected to differ.
 - **Tests.** `tools/check/native-flags-test.sh` checks all of the above (it runs in the gate's reproducibility step).
   The C tests (`tools/c-test.sh`) are a test build with sanitizers: they honour `CC`, and take extra flags as their
   second argument instead of `CFLAGS`.

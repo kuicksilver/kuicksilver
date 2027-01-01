@@ -28,7 +28,7 @@ table once it lists Xcode 27. Apps that use Kotlin 2.4.20 may build with either.
 
 The hosted CI (`.github/workflows/build.yml`, on pushes and pull requests to `main` and `release/**`) runs the same
 steps on GitHub's runners, except the QUIC Interop Runner, which it runs weekly. The
-release gate is `tools/ci/local-matrix.sh`, which runs on a maintainer's machine, and releases are made from there with `tools/release/local-release.sh` ([release.md](https://github.com/kuicksilver/kuicksilver/blob/1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965/docs/release.md)). Platform limits that are part of the contract (how several loops share a port
+release gate is `tools/ci/local-matrix.sh`, which runs on a maintainer's machine, and releases are made from there with `tools/release/local-release.sh` ([release.md](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/release.md)). Platform limits that are part of the contract (how several loops share a port
 outside Linux and Android, no GSO/GRO on Darwin, the Windows exclusive bind) are in [Limits per platform](platforms.md#limits-per-platform)
 below and the [QUIC guide](quic-connections.md#binding-an-endpoint-and-connecting).
 
@@ -46,7 +46,7 @@ work on every target above. What differs:
 | Kotlin/Native Windows | `mingwX64` | The server runs on the accelerated Winsock socket (`WSASendMsg`/`WSARecvMsg`; ECN where Windows accepts `IP_ECN`, probed when the socket opens and verified on Windows 11, USO/URO where granted), `loops > 1` shares one socket in process (exclusive bind, no `SO_REUSEPORT`). A `0.0.0.0` bind opens a dual-stack socket, as on Linux and Apple. `TrustConfig.Platform` verifies with CryptoAPI (the Windows root store, AIA, soft-fail revocation of the leaf). Cross-built on macOS/Linux and verified in a local Windows 11 VM (Parallels); the hosted CI's `windows` job runs the test executables on GitHub's Windows runners, and the release gate runs locally (`tools/ci/local-matrix.sh`). |
 
 Not in 0.3.x: HTTP/3 server push (not planned), multipath (planned for 0.4.0, see the
-[roadmap](https://github.com/kuicksilver/kuicksilver/blob/1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965/docs/roadmap.md#040-planned)). New in 0.3.0 (0.2.x had none of them): HTTP/2 (left out of 0.2.x by decision,
+[roadmap](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/roadmap.md#040-planned)). New in 0.3.0 (0.2.x had none of them): HTTP/2 (left out of 0.2.x by decision,
 ADR-0009; in 0.3.0 the client speaks it and the server serves it, both on by default, ADR-0017 and ADR-0026),
 WebTransport (experimental) and OpenSSL 4.x. 0-RTT is available as an opt-in, experimental API and is off by default (ADR-0015).
 

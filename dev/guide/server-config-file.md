@@ -7,7 +7,7 @@
 
 - Words such as origin, alternative, route or race: the [glossary](glossary.md).
 - A complete example: [Ktor engines: Minimal example](ktor.md#minimal-example) and the
-  [http3-server sample](https://github.com/kuicksilver/kuicksilver/blob/1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965/samples/http3-server/README.md). Every option with its key: [configuration: HOCON
+  [http3-server sample](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/samples/http3-server/README.md). Every option with its key: [configuration: HOCON
   keys](configuration-ktor.md#hocon-keys).
 
 ## EngineMain and configuration keys
@@ -94,7 +94,7 @@ kuicksilver {
 }
 ```
 
-[samples/http3-server](https://github.com/kuicksilver/kuicksilver/blob/1c4189ee1e6e0c7ad5d4e9f3024425d262cf3965/samples/http3-server/README.md) is such a server, with `kuicksilver.http2.enabled`,
+[samples/http3-server](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/samples/http3-server/README.md) is such a server, with `kuicksilver.http2.enabled`,
 `kuicksilver.http3.altSvc` and `kuicksilver.connector.proxyProtocol.trustedSources` taken from environment variables (`${?NAME}`), and a
 test that starts it with its `application.conf`.
 

@@ -271,6 +271,11 @@ Part of [Changelog](changelog.md).
 
 ### Fixed
 
+- Ktor client, HTTP/2: a request body is sent also when the server's response head came before the body started, from a
+  server that answers while it reads (RFC 9113 section 8.1), such as a proxy or a two-way exchange. The body was left out
+  without an error, so the server waited for it until its timeout; on a slow machine this could happen to any such request. With
+  `Expect: 100-continue` a final answer still leaves the body unsent, unless a `100 Continue` came before it: the server then
+  waits for the body. HTTP/1.1 and HTTP/3 were not affected.
 - QUIC client: a handshake no longer stalls until its timeout when part of the ClientHello is lost and the server sends PINGs (seen
   with neqo's server on a path that corrupts 30 % of the packets). The client's answers, Initial packets that only acknowledge, are
   filled to 1200 bytes and so count in flight, but nobody acknowledges them: they filled the congestion window, so the lost data
@@ -2322,6 +2327,12 @@ Part of [Changelog](changelog.md).
 - QUIC client: `connect` to an IPv6 link-local address (`fe80::/10`) on the accelerated socket, whose addresses carry no zone,
   fails at once with `QuicException.ConnectionLost.NoViablePath` that says why, not at the handshake timeout. A server counts
   the datagrams it drops from such addresses in `EndpointStats.datagramsDroppedStateless`.
+- Ktor server on the JVM and Android: a server stopped without grace could, rarely, take another 5 s to end (`start(wait = true)`
+  returned that much later), though its listeners and connections were closed. ktor-network's selector can close without an
+  answer to a wait that is just being queued, and the release of a TCP listener waits on it. It now asks again, and a closed
+  selector refuses at once.
+- Ktor server on the JVM and Android: a stop that met its closing TCP selector could return a moment before the listener's port
+  was free, as the selector's end was taken for the end of the release.
 
 ### Security
 
