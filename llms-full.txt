@@ -3663,7 +3663,10 @@ arrive faster than the application reads them. Bound it with `channels { incomin
 messages wait, the engine stops reading the connection, and TCP or the stream's flow control holds the peer back; a
 session then holds at most about twice `n` messages (Ktor queues the frames it reads and the messages it hands out), each
 within the limit, and up to 1 MiB on its way there. What comes behind them waits too, the peer's Pings and its Close
-included, so a handler that only sends must still read `incoming` and drop what it gets.
+included, so a handler that only sends must still read `incoming` and drop what it gets. A client
+session whose connection ended stays, and holds its connection, while that queue is full: until the application reads on,
+closes it or cancels it. When the connection is lost rather than closed by the peer, read on within a few seconds: of a
+larger backlog, what had not reached the session by then is dropped with it.
 
 Compression and secrets. A message compressed in a window shared with data an attacker can choose leaks, through its
 size, how much of a secret the attacker guessed (CRIME, BREACH; RFC 7692 section 8). Do not put secrets (tokens,

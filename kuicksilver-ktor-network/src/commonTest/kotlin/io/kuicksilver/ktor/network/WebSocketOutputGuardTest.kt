@@ -8,6 +8,7 @@ import io.ktor.utils.io.writeFully
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.RawWebSocket
+import io.ktor.websocket.WebSocketChannelsConfig
 import io.ktor.websocket.close
 import io.kuicksilver.ktor.network.WsTestFrames.Wire
 import io.kuicksilver.ktor.network.WsTestFrames.bytes
@@ -704,15 +705,18 @@ class WebSocketOutputGuardTest {
      */
     @Test fun negative_aFlushEndsWhenTheOutputFails() =
         runTest {
-            for (loss in Loss.entries) {
-                val wire = OutputFailingInAFlush(failsItsEnd = loss != Loss.BetweenFrames)
+            for ((loss, failsItsEnd) in Loss.entries.flatMap { listOf(it to true, it to false) }) {
+                val wire = OutputFailingInAFlush(failsItsEnd)
+                val failures = mutableListOf<Throwable>()
                 val job = Job()
                 val fromPeer = ByteChannel()
+                val context = coroutineContext.minusKey(Job) + job + CoroutineExceptionHandler { _, e -> failures += e }
+                val pongs = WebSocketPongs()
                 val session =
                     RawWebSocket(
-                        fromPeer,
-                        guardWebSocketOutput(wire, masking = true),
-                        coroutineContext = coroutineContext.minusKey(Job) + job + CoroutineExceptionHandler { _, _ -> },
+                        guardWebSocketInput(fromPeer, 0, untilClose = true, peerMasks = false, context = context, pongs = pongs),
+                        guardWebSocketOutput(wire, masking = true, pongs = pongs, onFailure = { failures += it }),
+                        coroutineContext = context,
                     )
                 // the request is queued before the writer starts, so it takes the request with the frame; a frame larger than
                 // the writer hands on between two flushes of its own then holds it inside that frame
@@ -723,21 +727,124 @@ class WebSocketOutputGuardTest {
                 }
                 val flush = launch(start = CoroutineStart.UNDISPATCHED) { session.flush() }
                 testScheduler.advanceUntilIdle()
-                if (loss != Loss.Refused) assertTrue(flush.isActive, "$loss: the flush waits for the output")
-                fromPeer.writeFully(frame(0x82, bytes(1)) + frame(0x82, bytes(2)) + close(1011))
+                if (loss != Loss.Refused) assertTrue(flush.isActive, "$loss, failsItsEnd $failsItsEnd: the flush waits for the output")
                 wire.lost.complete(if (loss == Loss.WithoutACause) null else kotlinx.io.IOException("the connection was lost"))
-                testScheduler.advanceUntilIdle()
+                testScheduler.runCurrent()
                 val flushed = flush.isCompleted
+                // what was on its way when the output failed
+                fromPeer.writeFully(frame(0x82, bytes(1)) + frame(0x82, bytes(2)) + close(1011))
                 fromPeer.flushAndClose()
                 val received = session.incoming.toList().map { it.data.toList() }
                 testScheduler.advanceUntilIdle()
                 // the session given to the engines is over by itself: nothing it waits for is left
                 val left = job.children.count { !it.isCompleted }
                 job.cancel()
-                assertTrue(flushed, "$loss: the flush waits for a session whose output is gone")
-                assertEquals(listOf<List<Byte>>(listOf(1), listOf(2), listOf(3, 0xF3.toByte())), received, "$loss: received")
-                assertEquals(0, left, "$loss: the session never ends")
+                assertTrue(flushed, "$loss, failsItsEnd $failsItsEnd: the flush waits for a session whose output is gone")
+                assertEquals(
+                    listOf<List<Byte>>(listOf(1), listOf(2), listOf(3, 0xF3.toByte())),
+                    received,
+                    "$loss, failsItsEnd $failsItsEnd: received",
+                )
+                assertEquals(0, left, "$loss, failsItsEnd $failsItsEnd: the session never ends")
+                // once; the writer's end does not fail for what was known before it: a cut frame, a refusal
+                if (loss == Loss.BetweenFrames && failsItsEnd) assertEquals(1, failures.size, "$loss: $failures")
+                assertTrue(failures.size <= 1, "$loss, failsItsEnd $failsItsEnd: $failures")
             }
+        }
+
+    /**
+     * An output that fails beside an input that goes on (a peer that stopped reading, RFC 9114 section 4.1) ends the session
+     * with the failure once the close wait passed: nothing else would.
+     */
+    @Test fun negative_aDeadOutputBesideALiveInputEndsTheSession() =
+        runTest {
+            val wire = OutputFailingInAFlush(failsItsEnd = true)
+            val failures = mutableListOf<Throwable>()
+            val reported = mutableListOf<Throwable>()
+            val job = Job()
+            val context = coroutineContext.minusKey(Job) + job + CoroutineExceptionHandler { _, e -> failures += e }
+            val pongs = WebSocketPongs()
+            val session =
+                RawWebSocket(
+                    guardWebSocketInput(ByteChannel(), 0, untilClose = true, peerMasks = false, context = context, pongs = pongs),
+                    guardWebSocketOutput(wire, masking = true, pongs = pongs, onFailure = { reported += it }),
+                    coroutineContext = context,
+                )
+            session.send(Frame.Binary(true, ByteArray(100)))
+            wire.lost.complete(kotlinx.io.IOException("the peer stopped reading"))
+            testScheduler.advanceTimeBy(WebSocketPongs.DEFAULT_CLOSE_WAIT)
+            assertTrue(job.isActive, "the input has the close wait")
+            testScheduler.advanceUntilIdle()
+            assertTrue(job.isCancelled, "the session goes on without an output")
+            assertEquals(1, failures.size)
+            assertEquals(0, reported.size, "reported by the session's own failure, once")
+        }
+
+    /**
+     * An application that reads late, its bounded queue full, gets the messages and the peer's Close that the input guard had
+     * read, however long it takes: after a lost output just as after an orderly end, and until it reads, closes or cancels,
+     * the session stays. (A backlog the guard could not read to its end within the close wait, because the queue held it up,
+     * goes with a lost output.)
+     */
+    @OptIn(io.ktor.utils.io.InternalAPI::class) // WebSocketChannelsConfig's constructor
+    @Test
+    fun aLateReaderOfABoundedQueueGetsAllThatCame() =
+        runTest {
+            for (loses in listOf(false, true)) {
+                val wire = OutputFailingInAFlush(failsItsEnd = true)
+                val failures = mutableListOf<Throwable>()
+                val job = Job()
+                val fromPeer = ByteChannel()
+                val context = coroutineContext.minusKey(Job) + job + CoroutineExceptionHandler { _, e -> failures += e }
+                val pongs = WebSocketPongs()
+                val session =
+                    RawWebSocket(
+                        guardWebSocketInput(fromPeer, 0, untilClose = true, peerMasks = false, context = context, pongs = pongs),
+                        guardWebSocketOutput(wire, masking = true, pongs = pongs, onFailure = { failures += it }),
+                        coroutineContext = context,
+                        channelsConfig = WebSocketChannelsConfig().apply { incoming = bounded(1) },
+                    )
+                if (loses) {
+                    session.send(Frame.Binary(true, ByteArray(100)))
+                    wire.lost.complete(kotlinx.io.IOException("the connection was lost"))
+                }
+                fromPeer.writeFully(frame(0x82, bytes(1)) + frame(0x82, bytes(2)) + frame(0x82, bytes(3)) + close(1011))
+                fromPeer.flushAndClose()
+                testScheduler.advanceTimeBy(WebSocketPongs.DEFAULT_CLOSE_WAIT * 10)
+                assertTrue(job.children.any { !it.isCompleted } && !job.isCancelled, "lost $loses: the session waits for its reader")
+                val received = session.incoming.toList().map { it.data.toList() }
+                job.cancel()
+                testScheduler.advanceUntilIdle()
+                assertEquals(
+                    listOf<List<Byte>>(listOf(1), listOf(2), listOf(3), listOf(3, 0xF3.toByte())),
+                    received,
+                    "lost $loses: received",
+                )
+                assertEquals(if (loses) 1 else 0, failures.size, "lost $loses: $failures")
+            }
+        }
+
+    /** A loss is reported also when the session is cancelled while its input still has the close wait. */
+    @Test fun negative_aLossIsReportedWhenTheSessionIsCancelledMeanwhile() =
+        runTest {
+            val wire = OutputFailingInAFlush(failsItsEnd = true)
+            val reported = mutableListOf<Throwable>()
+            val job = Job()
+            val context = coroutineContext.minusKey(Job) + job + CoroutineExceptionHandler { _, e -> reported += e }
+            val pongs = WebSocketPongs()
+            val session =
+                RawWebSocket(
+                    guardWebSocketInput(ByteChannel(), 0, untilClose = true, peerMasks = false, context = context, pongs = pongs),
+                    guardWebSocketOutput(wire, masking = true, pongs = pongs, onFailure = { reported += it }),
+                    coroutineContext = context,
+                )
+            session.send(Frame.Binary(true, ByteArray(100)))
+            wire.lost.complete(kotlinx.io.IOException("the connection was lost"))
+            testScheduler.runCurrent()
+            assertEquals(0, reported.size, "the input still has the close wait")
+            job.cancel()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("the connection was lost"), reported.map { it.message })
         }
 
     /**

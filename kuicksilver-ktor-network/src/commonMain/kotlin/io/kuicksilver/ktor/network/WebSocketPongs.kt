@@ -113,6 +113,12 @@ public class WebSocketPongs(
     /** Whether the peer's Close was read or the input ended. */
     internal val peerFinished: Boolean get() = peerDone.isCompleted
 
+    /** Waits for [peerFinished], [closeWait] at most; whether it came. */
+    internal suspend fun awaitPeerFinished(): Boolean {
+        withTimeoutOrNull(closeWait) { peerDone.await() }
+        return peerFinished // not the wait's result: an end that came as the bound fired counts
+    }
+
     @kotlin.concurrent.Volatile private var scope: CoroutineScope? = null
 
     /**

@@ -87,6 +87,9 @@ import kotlinx.io.readTo
  * up to its FIN: RFC 6455 section 1.4, an endpoint "may delay sending a Close frame until its current message is sent",
  * and section 7.1.2) but a data frame that starts a new message is discarded, with its continuations: what is written
  * between the peer's Close and this side's own is bounded by one message.
+ *
+ * [onFailure] gets the failure of the writer's end (the output failed under it) when the input ended too: Ktor's session
+ * then ends with its input, and what the peer sent before is read.
  */
 @InternalKuicksilverApi
 public fun guardWebSocketOutput(
@@ -97,7 +100,8 @@ public fun guardWebSocketOutput(
     onClose: () -> Unit = {},
     peerClosed: () -> Boolean = { false },
     pongs: WebSocketPongs? = null,
-): ByteWriteChannel = OutputGuard(output, masking, checkText, compression, onClose, peerClosed, pongs).also { pongs?.attach(it) }
+    onFailure: (Throwable) -> Unit = {},
+): ByteWriteChannel = OutputGuard(output, masking, checkText, compression, onClose, peerClosed, pongs, onFailure).also { pongs?.attach(it) }
 
 /**
  * Whether this channel, made by [guardWebSocketOutput], has handed on only whole frames: nothing of a frame is staged or
@@ -250,6 +254,7 @@ private class OutputGuard(
     private val onClose: () -> Unit,
     private val peerClosed: () -> Boolean,
     private val pongs: WebSocketPongs?,
+    private val onFailure: (Throwable) -> Unit,
 ) : ByteWriteChannel,
     OutputPongs {
     private val staged = Buffer()
@@ -356,12 +361,35 @@ private class OutputGuard(
         try {
             end()
             lost = lost || failure != null || output.closedCause != null
-        } catch (e: Throwable) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
             lost = true
             throw e
+        } catch (e: Throwable) {
+            endLostFlushes()
+            val inputEnded =
+                try {
+                    inputEnds()
+                } catch (c: kotlinx.coroutines.CancellationException) {
+                    onFailure(e) // the session was cancelled meanwhile: nothing else would tell of the loss
+                    throw c
+                }
+            if (!inputEnded) throw e
+            onFailure(e)
         } finally {
             if (lost) endLostFlushes()
         }
+    }
+
+    /**
+     * Whether the peer's Close was read, or the input ended or stopped, within the close wait. The failure of the writer's
+     * end then stays here ([onFailure]): thrown, it fails Ktor's session, which cancels its reader with the frames the peer
+     * sent before the loss, its Close among them (on Kotlin/Native also those read already), and the session ends with its
+     * input anyway. An input that goes on beside a dead output does not keep the session: the failure is thrown then. False
+     * at once outside Ktor's writer and without [pongs], which know the input's end.
+     */
+    private suspend fun inputEnds(): Boolean {
+        if (pongs == null || currentCoroutineContext()[CoroutineName]?.name != KTOR_WRITER) return false
+        return pongs.awaitPeerFinished()
     }
 
     /**
@@ -369,9 +397,8 @@ private class OutputGuard(
      * the frames before it and completes it once they went out; when that write fails it completes only the requests still
      * queued, so the caller of the lost one waits for ever, and the session's job, whose child the request is, never ends.
      * The writer calls [flushAndClose] right after, with its queue closed: from here the request is a job without children
-     * beside the writer's. Ktor's sessions have no other such job by then (a default session's own has its coroutines).
-     * The writer's end is not made a failure for it: that would cancel the session's reader with frames the peer sent
-     * before, its Close among them. Nothing outside Ktor's writer.
+     * beside the writer's. Ktor puts no other such job there; one that an application put under a raw session's job, without
+     * children of its own, completes too. Nothing outside Ktor's writer.
      */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // Job.parent
     private suspend fun endLostFlushes() {

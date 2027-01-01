@@ -772,7 +772,14 @@ internal suspend fun readResponse(
                         )
                     // Ktor writes unmasked frames; the guard masks each with a key from the CSPRNG (RFC 6455 section 5.3)
                     val guard =
-                        guardWebSocketOutput(held, masking = true, handshake.checkText, handshake.sentCompression, pongs = pongs)
+                        guardWebSocketOutput(
+                            held,
+                            masking = true,
+                            handshake.checkText,
+                            handshake.sentCompression,
+                            pongs = pongs,
+                            onFailure = lifetime::reportFailure,
+                        )
                     handOver.guard = guard
                     lifetime.holdsOutput(guard, discardsUnread = false)
                     val raw =

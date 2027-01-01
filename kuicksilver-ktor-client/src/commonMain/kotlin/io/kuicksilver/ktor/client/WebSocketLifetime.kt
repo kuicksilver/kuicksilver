@@ -245,15 +245,16 @@ internal class WebSocketLifetime(
      */
     val context: CoroutineContext =
         callContext.minusKey(Job) + job +
-            CoroutineExceptionHandler { _, e ->
-                val ev = events ?: return@CoroutineExceptionHandler
-                ev.emit("webSocketFailed") { webSocketFailed(data, e) }
-                runCatching {
-                    if (ev.logger.isEnabled(LogLevel.Debug)) {
-                        ev.logger.log(LogLevel.Debug, "a WebSocket session's coroutine failed", e)
-                    }
-                }
-            }
+            CoroutineExceptionHandler { _, e -> reportFailure(e) }
+
+    /** [e] failed a coroutine of the session, or its writer's end once its input had ended (`guardWebSocketOutput`'s `onFailure`). */
+    fun reportFailure(e: Throwable) {
+        val ev = events ?: return
+        ev.emit("webSocketFailed") { webSocketFailed(data, e) }
+        runCatching {
+            if (ev.logger.isEnabled(LogLevel.Debug)) ev.logger.log(LogLevel.Debug, "a WebSocket session's coroutine failed", e)
+        }
+    }
 
     /**
      * The session was cut at the end of the close wait (T1): it sends nothing more, so the transport is reset rather than
