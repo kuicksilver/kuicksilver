@@ -298,6 +298,7 @@ internal suspend fun h2WebSocket(
                     handshake.sentCompression,
                     onClose = ::onOwnClose,
                     pongs = pongs,
+                    onFailure = lifetime::reportFailure,
                 ).also {
                     guard = it
                     lifetime.holdsOutput(it, discardsUnread = true)

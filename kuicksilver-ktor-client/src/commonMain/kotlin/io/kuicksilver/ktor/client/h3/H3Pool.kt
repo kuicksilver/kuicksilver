@@ -4772,11 +4772,17 @@ internal class H3Pool(
                             onEnd = { inputDone.complete(Unit) },
                             pongs = pongs,
                         ),
-                        guardWebSocketOutput(heldEnd, masking = true, handshake.checkText, handshake.sentCompression, pongs = pongs)
-                            .also {
-                                guard = it
-                                lifetime.holdsOutput(it, discardsUnread = true)
-                            },
+                        guardWebSocketOutput(
+                            heldEnd,
+                            masking = true,
+                            handshake.checkText,
+                            handshake.sentCompression,
+                            pongs = pongs,
+                            onFailure = lifetime::reportFailure,
+                        ).also {
+                            guard = it
+                            lifetime.holdsOutput(it, discardsUnread = true)
+                        },
                         masking = false,
                         coroutineContext = lifetime.context,
                         channelsConfig = data.attributes[WEBSOCKETS_KEY].channelsConfig,

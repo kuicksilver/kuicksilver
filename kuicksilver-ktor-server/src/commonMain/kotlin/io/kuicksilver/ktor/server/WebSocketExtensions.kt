@@ -63,6 +63,7 @@ internal class ServerWebSocket(
     attributes: Attributes,
     context: CoroutineContext,
     maxMessageSize: Long,
+    private val log: io.ktor.util.logging.Logger,
     onPeerClose: () -> Unit = {},
     onInputEnd: () -> Unit = {},
 ) {
@@ -122,7 +123,18 @@ internal class ServerWebSocket(
     fun output(
         output: ByteWriteChannel,
         onClose: () -> Unit = {},
-    ): ByteWriteChannel = guardWebSocketOutput(output, masking = false, checkText, sentCompression, onClose, { clientClosed }, pongs)
+    ): ByteWriteChannel =
+        guardWebSocketOutput(
+            output,
+            masking = false,
+            checkText,
+            sentCompression,
+            onClose,
+            { clientClosed },
+            pongs,
+            // RFC 6455 section 7.1.7: a server "SHOULD log the problem"; the session itself ends with its input
+            onFailure = { log.debug("a WebSocket session's connection failed while the server was writing: $it") },
+        )
 
     fun done() {
         deflate?.dispose()
@@ -149,7 +161,7 @@ internal suspend fun startServerWebSocket(
     onInputEnd: () -> Unit = {},
 ): ServerWebSocket? =
     try {
-        ServerWebSocket(input, request, response, attributes, context, maxMessageSize, onPeerClose, onInputEnd)
+        ServerWebSocket(input, request, response, attributes, context, maxMessageSize, log, onPeerClose, onInputEnd)
     } catch (e: ProtocolViolationException) {
         log.warn("WebSocket upgrade: the answer's Sec-WebSocket-Extensions cannot be read (${e.message}); closing with 1011")
         output.writeFully(byteArrayOf(0x88.toByte(), 0x02, 0x03, 0xF3.toByte()))
