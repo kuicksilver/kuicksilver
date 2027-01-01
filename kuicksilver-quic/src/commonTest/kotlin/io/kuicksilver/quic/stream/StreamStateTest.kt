@@ -9,6 +9,7 @@ import io.kuicksilver.native.of
 import io.kuicksilver.quic.ConnectionEvent
 import io.kuicksilver.quic.QuicConfig
 import io.kuicksilver.quic.StreamPriority
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.flow.RecvFlowController
 import io.kuicksilver.quic.flow.SendFlowController
 import io.kuicksilver.quic.flow.StreamLimits
@@ -191,7 +192,7 @@ class StreamStateTest {
             m.write(id, ByteArray(10), 0, 10, false)
         }
         val before = m.schedulerTouchesForTest
-        assertTrue(!m.onMaxData(1L shl 20), "the same limit again grows nothing")
+        assertEquals(0L, m.onMaxData(1L shl 20), "the same limit again grows nothing")
         assertEquals(0L, m.schedulerTouchesForTest - before, "no stream was touched")
     }
 
@@ -466,7 +467,7 @@ class StreamStateTest {
         assertEquals(500, sendOnce(m)!!.streamLength[0])
         assertNull(sendOnce(m))
         m.events.clear()
-        assertTrue(m.onMaxStreamData(id, 2000))
+        assertTrue(m.onMaxStreamData(id, 2000) > 0)
         assertTrue(m.events.any { it is ConnectionEvent.StreamWritable && it.id == id }, "events: ${m.events}")
     }
 
@@ -863,9 +864,9 @@ class StreamStateTest {
         assertNotNull(c, "MAX_STREAMS queued again")
         assertEquals(ControlKind.MaxStreamsBidi, c.kind)
         assertEquals(2L, c.a, "with the current limit")
-        m.onStreamsBlocked(true, 2)
+        m.onStreamsBlocked(true, 2, TimeMark(1_000_000_000L), 100.milliseconds)
         assertNull(m.takeControlFrame(), "blocked at the limit we granted: nothing new to say")
-        m.onStreamsBlocked(true, 1)
+        m.onStreamsBlocked(true, 1, TimeMark(3_000_000_000L), 100.milliseconds)
         val again = m.takeControlFrame()
         assertNotNull(again)
         assertEquals(ControlKind.MaxStreamsBidi, again.kind)

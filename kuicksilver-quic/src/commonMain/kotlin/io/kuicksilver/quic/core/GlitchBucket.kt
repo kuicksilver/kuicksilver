@@ -8,7 +8,8 @@ import io.kuicksilver.quic.TimeMark
  * The per-connection "glitch" token bucket (after ngtcp2; RFC 9000 section 21.9): every action of the peer
  * that costs us work but moves nothing forward spends a token, [refillPerSecond] come back per second up to
  * [capacity], and an empty bucket closes the connection with PROTOCOL_VIOLATION. Honest peers never spend: a
- * retransmission, a keep-alive PING or a real flow-control update is not a glitch.
+ * retransmission, a keep-alive PING, a PING beside an acknowledgement ([PingAllowance]) or a flow-control update is not a glitch;
+ * an update that raises little or nothing is one beyond a wide allowance ([ControlAllowance]).
  */
 internal class GlitchBucket(
     private val capacity: Int,

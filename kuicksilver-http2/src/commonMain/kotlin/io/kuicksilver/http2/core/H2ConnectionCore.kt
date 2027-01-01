@@ -124,6 +124,12 @@ internal class H2ConnectionCore(
 
     internal var wroteSincePing = true
 
+    /**
+     * PRIORITY and PRIORITY_UPDATE frames the client may still send for free: [FREE_PRIORITY_SIGNALS] for each stream it opened, at
+     * most [FREE_PRIORITY_SIGNALS_HELD] at once.
+     */
+    internal var freePrioritySignals = 0
+
     /** Tiny increments to the connection window the peer may still send for free ([TINY_CREDIT]), as [H2Stream.tinyAllowance]. */
     internal var connectionTinyAllowance = 1
 
@@ -1421,6 +1427,13 @@ internal class H2ConnectionCore(
          * WINDOW_UPDATEs received the same way): enough for a reader whose credits cross our DATA on the wire, no more.
          */
         const val TINY_CREDITS_HELD = 16
+
+        /**
+         * Priority signals per request that are no glitch: a client sends one or two for each (PRIORITY or PRIORITY_UPDATE), so counted
+         * they would end a connection for its request rate alone. The request itself costs far more than they do.
+         */
+        const val FREE_PRIORITY_SIGNALS = 4
+        const val FREE_PRIORITY_SIGNALS_HELD = 1_000
 
         /**
          * How long the other streams' DATA waits for a more urgent stream's writer that was just told to hand over its

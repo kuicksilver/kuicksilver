@@ -342,6 +342,13 @@ internal class LossDetection(
         }
     }
 
+    /**
+     * Our ack-eliciting packets the peer acknowledged, each counted once: what the PINGs of a peer that only receives are measured by
+     * (`core.PingAllowance`).
+     */
+    var elicitingAcked = 0L
+        private set
+
     private fun onAckFrame(
         space: SpaceId,
         ack: AckFrameView,
@@ -445,6 +452,7 @@ internal class LossDetection(
             val p = acked[k]
             if (p.inFlight) bytesInFlight -= p.size
             if (p.ackEliciting && space != SpaceId.Application) antiDeadlockBase = now
+            if (p.ackEliciting) elicitingAcked++
             uncount(sp, p)
             listener.onAcked(space, p)
             if (p.inFlight) {

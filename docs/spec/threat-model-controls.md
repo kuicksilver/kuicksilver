@@ -50,7 +50,7 @@ The `negative_*` tests that are controls of a section of the [threat model](thre
 - `DispatchedGroupTest`: `negative_maxConnectionsHoldsAcrossLoops`, `negative_perIpLimitHoldsAcrossLoops`, `negative_perIpSlotHeldUntilClose`
 - `EndpointCoreTest`: `negative_noSlotKeptWithoutAConnection`, `negative_rttMemoryBoundedAndClientOnly`, `negative_sharedSlotsBoundTheGroup`, `negative_unvalidatedHandshakesOnEveryLoopLeaveTheLastPlaces`
 - `FlowBlockedTest`: `negative_dataBlockedFloodIsRateLimited`
-- `FrameDispatcherGapsTest`: `negative_datagramWithLengthFieldCountsTheFieldAgainstTheLimit`, `negative_repeatedStreamsBlockedAtTheSameLimitSpendsATokenEach`
+- `FrameDispatcherGapsTest`: `negative_datagramWithLengthFieldCountsTheFieldAgainstTheLimit`, `negative_repeatedStreamsBlockedIsFreeAndRateLimited`
 - `GlitchBucketTest`: `negative_forgedShortHeadersFromStrangerSpendNothing`
 - `GroupTableTest`: `negative_probesStayLinearInThePairs`
 - `HandshakeRebindGapsTest`: `negative_repeatedHandshakeTimeIpChangesKeepTheControllersBounded`

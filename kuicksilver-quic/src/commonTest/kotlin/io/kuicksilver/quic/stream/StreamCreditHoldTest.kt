@@ -3,6 +3,7 @@
 package io.kuicksilver.quic.stream
 
 import io.kuicksilver.quic.QuicConfig
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.flow.RecvFlowController
 import io.kuicksilver.quic.flow.SendFlowController
 import io.kuicksilver.quic.flow.StreamLimits
@@ -15,6 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Held stream credit ([StreamManager.holdPeerBidiCredit]): a peer bidirectional stream that is done in both directions
@@ -135,10 +137,27 @@ class StreamCreditHoldTest {
         for (k in 0 until 4) m.peerResets(4L * k)
         m.releasePeerCredit(0) // one closed: below the half-window step
         assertEquals(emptyList(), m.maxStreamsBidi())
-        m.onStreamsBlocked(true, 4)
+        m.onStreamsBlocked(true, 4, TimeMark(1_000_000_000L), 100.milliseconds)
         assertEquals(listOf(5L), m.maxStreamsBidi())
-        m.onStreamsBlocked(true, 5)
+        m.onStreamsBlocked(true, 5, TimeMark(1_000_000_000L), 100.milliseconds)
         assertNull(m.takeControlFrame(), "nothing closed since: nothing new to say")
+    }
+
+    /** A peer is not kept waiting for what it does not know: within an RTT of an answer the next report is answered once the limit grew. */
+    @Test fun streamsBlockedIsAnsweredAtOnceWhenTheLimitGrewSinceTheLastAnswer() {
+        val m = server()
+        val now = TimeMark(1_000_000_000L)
+        m.holdPeerBidiCredit()
+        for (k in 0 until 4) m.peerResets(4L * k)
+        m.onStreamsBlocked(true, 3, now, 100.milliseconds)
+        assertEquals(listOf(4L), m.maxStreamsBidi())
+        m.releasePeerCredit(0)
+        m.onStreamsBlocked(true, 4, now, 100.milliseconds)
+        assertEquals(listOf(5L), m.maxStreamsBidi(), "at the limit: the closed stream is announced")
+        m.onStreamsBlocked(true, 4, now, 100.milliseconds)
+        assertEquals(listOf(5L), m.maxStreamsBidi(), "below the new limit, which no answer gave yet")
+        m.onStreamsBlocked(true, 4, now, 100.milliseconds)
+        assertEquals(emptyList(), m.maxStreamsBidi())
     }
 
     /**
@@ -196,7 +215,7 @@ class StreamCreditHoldTest {
                 m.releasePeerCredit(4 * i)
             }
             m.maxStreamsBidi().lastOrNull()?.let { granted = it }
-            m.onStreamsBlocked(true, granted) // blocked at the current limit: the rest is announced
+            m.onStreamsBlocked(true, granted, TimeMark(1_000_000_000L), 100.milliseconds) // at the current limit: announces the rest
             m.maxStreamsBidi().lastOrNull()?.let { granted = it }
             assertEquals(next + limit, granted, "seed $seed: everything released and finished")
             assertContentEquals(intArrayOf(0, 0), m.heldCreditForTest())

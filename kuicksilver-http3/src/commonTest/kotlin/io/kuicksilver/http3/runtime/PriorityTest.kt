@@ -167,6 +167,95 @@ class PriorityTest {
             }
         }
 
+    /** [n] requests, each served and signalled [updates] times after it was accepted, on a server whose glitch bucket is empty. */
+    private suspend fun signalled(
+        n: Int,
+        updates: Int,
+        after: suspend (io.kuicksilver.quic.QuicConnection, Http3Connection) -> Unit,
+    ) = QuicPair.open().use { q ->
+        val (c, s) = q.connect()
+        val server = Http3Connection.server(s)
+        server.session.glitchClock = { 0L } // no refill
+        withContext(server.session.dispatcher) { repeat(1000) { server.session.glitch("spent by the test") } }
+        val raw = RawPeer(c)
+        raw.openControl()
+        repeat(n) { k ->
+            val id = raw.request()
+            val r = server.acceptRequest()
+            peerMayHaveClosed { repeat(updates) { raw.priorityUpdate(id, "u=1") } }
+            if (updates <= H3Session.FREE_PRIORITY_UPDATES) {
+                awaitCondition("the updates of request $k read") {
+                    withContext(server.session.dispatcher) { server.session.priorityUpdatesForTest } == (k + 1) * updates
+                }
+                r.respond(200).finish()
+            }
+        }
+        after(c, server)
+    }
+
+    /**
+     * RFC 9218 section 7: a client may signal the priority of each request in a PRIORITY_UPDATE and change it later. With one glitch
+     * token per frame, more than 33 requests a second ended a connection with H3_EXCESSIVE_LOAD once the bucket was empty.
+     */
+    @Test fun priorityUpdatesOfEveryRequestAreFree() =
+        h3Test {
+            signalled(30, H3Session.FREE_PRIORITY_UPDATES) { _, server -> assertFalse(server.closed.isCompleted) }
+        }
+
+    /** RFC 9114 section 10.5: beyond a few for each request they are a flood. */
+    @Test fun negative_priorityUpdatesBeyondAFewPerRequestAreAFlood() =
+        h3Test {
+            signalled(1, H3Session.FREE_PRIORITY_UPDATES + 1) { c, _ -> assertEquals(Http3ErrorCode.EXCESSIVE_LOAD, peerSawClose(c)) }
+        }
+
+    /** What requests leave over is bounded: 1000 frames are free, the 1001st is not. */
+    @Test fun negative_theFreePriorityUpdatesHeldAreBounded() =
+        h3Test {
+            QuicPair.open().use { q ->
+                val (c, s) = q.connect()
+                val server = Http3Connection.server(s)
+                val raw = RawPeer(c)
+                raw.openControl()
+                withContext(server.session.dispatcher) {
+                    server.session.freePriorityUpdates = H3Session.FREE_PRIORITY_UPDATES_HELD - 1
+                }
+                server.session.glitchClock = { 0L } // no refill
+                withContext(server.session.dispatcher) { repeat(1000) { server.session.glitch("spent by the test") } }
+                val id = raw.request()
+                server.acceptRequest()
+                repeat(H3Session.FREE_PRIORITY_UPDATES_HELD) { raw.priorityUpdate(id, "u=1") }
+                awaitCondition("the 1000 free PRIORITY_UPDATE frames read") {
+                    withContext(server.session.dispatcher) { server.session.priorityUpdatesForTest } == H3Session.FREE_PRIORITY_UPDATES_HELD
+                }
+                assertFalse(server.closed.isCompleted)
+                peerMayHaveClosed { raw.priorityUpdate(id, "u=1") }
+                assertEquals(Http3ErrorCode.EXCESSIVE_LOAD, peerSawClose(c))
+            }
+        }
+
+    /**
+     * Many requests at once: their PRIORITY_UPDATEs arrive on the control stream ahead of the HEADERS, more of them than the server
+     * buffers. Those beyond the buffer are dropped and cost no more than the others.
+     */
+    @Test fun updatesBeyondTheEarlyBufferCostOneTokenEach() =
+        h3Test {
+            QuicPair.open().use { q ->
+                val (c, s) = q.connect()
+                val server = Http3Connection.server(s)
+                server.session.glitchClock = { 0L } // no refill
+                withContext(server.session.dispatcher) { repeat(900) { server.session.glitch("spent by the test") } }
+                val raw = RawPeer(c)
+                raw.openControl()
+                for (k in 0 until 100) raw.priorityUpdate(4L * k, "u=1") // the default limit of streams
+                awaitCondition("the 100 early PRIORITY_UPDATE frames read") {
+                    withContext(server.session.dispatcher) { server.session.priorityUpdatesForTest } == 100
+                }
+                assertFalse(server.closed.isCompleted)
+                peerMayHaveClosed { raw.priorityUpdate(0, "u=1") }
+                assertEquals(Http3ErrorCode.EXCESSIVE_LOAD, peerSawClose(c))
+            }
+        }
+
     /** A Priority Field Value of 300 bytes (an extension parameter, RFC 9218 section 4.3): above 256, applied like any other. */
     private val long = "u=1, x=\"" + "a".repeat(300) + "\""
 

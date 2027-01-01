@@ -388,6 +388,36 @@ class FloodClassesTest {
     }
 
     /**
+     * Priority signals are used per request (RFC 9218 section 7, RFC 7540 section 5.3): with every one a glitch, a client that sends
+     * a few for each request was closed for its request rate, here 2000 requests a second. Beyond four for each they are a flood.
+     */
+    @Test
+    fun negative_prioritySignalsAreFreeForAFewPerRequest() {
+        for (update in listOf(true, false)) {
+            fun signal(id: Int) = if (update) FrameEncoder.priorityUpdate(id, "u=1") else FrameEncoder.priority(id, 0)
+            val s = peer(Role.SERVER, http2Settings { floodLimits { glitches = RateLimit(1, 2) } })
+            for (k in 0 until 2_000) {
+                val id = 1 + 2 * k
+                s.now += SECOND / 2_000
+                s.send(s.headers(id), signal(id), signal(id), signal(id), signal(id))
+                s.events()
+                s.core.sendHeaders(id, OK, endStream = true)
+                s.read()
+                s.core.release(id)
+                s.events()
+            }
+            assertEquals(0, s.core.glitchesTaken, "PRIORITY_UPDATE: $update")
+            assertEquals(false, s.core.isClosed)
+            s.send(signal(4_001))
+            assertEquals(1, s.core.glitchesTaken, "a fifth signal for one request")
+        }
+        val s = peer(Role.SERVER)
+        s.core.freePrioritySignals = H2ConnectionCore.FREE_PRIORITY_SIGNALS_HELD - 1
+        s.send(s.headers(1))
+        assertEquals(H2ConnectionCore.FREE_PRIORITY_SIGNALS_HELD, s.core.freePrioritySignals, "what is left over is bounded")
+    }
+
+    /**
      * RFC 9113 section 10.5 lists "Providing tiny increments to flow control in WINDOW_UPDATE frames" and "Large numbers of
      * small or empty frames" among the abuses, and "Implementations SHOULD track the use of these features and set limits
      * on their use". An increment below 1024 bytes on a window we wrote no DATA against since the last such increment is a

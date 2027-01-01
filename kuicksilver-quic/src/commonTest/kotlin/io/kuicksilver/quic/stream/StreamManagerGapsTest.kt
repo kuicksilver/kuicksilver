@@ -21,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -338,7 +339,7 @@ class StreamManagerGapsTest {
         val blocked = generateSequence { m.takeControlFrame() }.filter { it.kind == ControlKind.StreamDataBlocked }.map { it.id }.toSet()
         assertEquals(setOf(a, b), blocked, "STREAM_DATA_BLOCKED once each stream's credit went out")
         m.events.clear()
-        assertTrue(m.onMaxStreamData(a, 5000))
+        assertTrue(m.onMaxStreamData(a, 5000) > 0)
         assertEquals(1, writablesOf(m, a), "the refused writer learns of the credit")
         assertEquals(0, writablesOf(m, b))
         assertEquals(4000, m.write(a, ByteArray(bufferSize), 0, bufferSize, fin = false))
@@ -367,7 +368,7 @@ class StreamManagerGapsTest {
             generateSequence { m.takeControlFrame() }.filter { it.kind == ControlKind.DataBlocked }.map { it.a }.toList(),
         )
         m.events.clear()
-        assertTrue(m.onMaxData(10_000))
+        assertTrue(m.onMaxData(10_000) > 0)
         val woken = m.events.filterIsInstance<ConnectionEvent.StreamWritable>().map { it.id }
         assertEquals(listOf(high, low), woken, "each refused writer once, the most urgent first")
         assertNull(m.invariantViolationForTest())
@@ -413,7 +414,7 @@ class StreamManagerGapsTest {
         assertEquals(0, m.write(b, ByteArray(10), 0, 10, fin = false))
         assertEquals(listOf("connRefused"), m.lazyStateHeldForTest)
         m.events.clear()
-        assertTrue(m.onMaxData(3000))
+        assertTrue(m.onMaxData(3000) > 0)
         val woken = m.events.filterIsInstance<ConnectionEvent.StreamWritable>().map { it.id }
         assertEquals(setOf(a, b), woken.toSet())
         assertEquals(emptyList(), m.lazyStateHeldForTest, "woken, the set is let go")
@@ -427,7 +428,7 @@ class StreamManagerGapsTest {
         // refused again after being let go: a new set, and MAX_DATA still wakes it
         assertEquals(0, m.write(a, ByteArray(10), 0, 10, fin = false))
         m.events.clear()
-        assertTrue(m.onMaxData(4000))
+        assertTrue(m.onMaxData(4000) > 0)
         assertEquals(listOf(a), m.events.filterIsInstance<ConnectionEvent.StreamWritable>().map { it.id })
         assertEquals(emptyList(), m.lazyStateHeldForTest)
         assertNull(m.invariantViolationForTest())
@@ -537,18 +538,99 @@ class StreamManagerGapsTest {
         assertFalse(m.isOpen(id))
     }
 
-    /** MAX_STREAM_DATA: true when it raised the limit or names a retired stream, false when it changed nothing (a glitch). */
+    /** What counts as a step of ours: a stream opened, a STREAM frame with new bytes, a limit raised; not a repeat, nor an answer. */
+    @Test fun progressCountsStreamsNewDataAndRaisedLimits() {
+        val m = manager()
+        assertEquals(0L, m.progress)
+        val id = m.open(bidi = true, StreamPriority.Default)
+        m.write(id, ByteArray(100), 0, 100, fin = false)
+        assertEquals(1L, m.progress)
+        val sent = sendOnce(m)!!
+        assertEquals(2L, m.progress)
+        m.onFramesLost(sent)
+        sendOnce(m)!!
+        assertEquals(2L, m.progress, "sent again")
+        recv(m, 1, 0, ByteArray(200_000))
+        assertEquals(3L, m.progress, "a stream of the peer's")
+        assertEquals(200_000, m.read(1, ByteArray(200_000), 0, 200_000))
+        val raised = m.progress
+        assertTrue(raised in 4L..6L, "limits raised by a read of more than a quarter of the windows: $raised")
+        m.onStreamDataBlocked(1, 0, TimeMark(1_000_000_000L), 1.milliseconds)
+        assertEquals(raised, m.progress, "an answer to a report is no step")
+    }
+
+    /** A frame cut short by the peer's credit is no step: raises of one byte would pay for themselves, one small frame of ours each. */
+    @Test fun negative_aFrameCutShortByThePeersCreditIsNoStep() {
+        for (connection in listOf(false, true)) {
+            val m = if (connection) manager(peerMaxData = 10) else manager(streamWindow = 10)
+            val id = m.open(bidi = false, StreamPriority.Default)
+            val opened = m.progress
+            var limit = 10L
+
+            fun raise(by: Int) {
+                limit += by
+                assertEquals(by.toLong(), if (connection) m.onMaxData(limit) else m.onMaxStreamData(id, limit))
+            }
+
+            fun send(bytes: Int) {
+                assertEquals(bytes, m.write(id, ByteArray(5000), 0, 5000, fin = false))
+                assertNotNull(sendOnce(m, 2000))
+                assertNull(sendOnce(m, 2000))
+            }
+            send(10)
+            repeat(5) {
+                raise(1)
+                send(1)
+            }
+            assertEquals(opened, m.progress, "connection=$connection")
+            raise(1024)
+            send(1024)
+            assertEquals(opened + 1, m.progress, "connection=$connection: a fair amount")
+        }
+    }
+
+    /** What counts of a message sent in several frames: each large one and the last. */
+    @Test fun theLastFrameOfAMessageIsAStep() {
+        val m = manager()
+        val id = m.open(bidi = false, StreamPriority.Default)
+        val opened = m.progress
+        m.write(id, ByteArray(700), 0, 700, fin = false)
+        assertNotNull(sendOnce(m, 400))
+        assertEquals(opened, m.progress)
+        assertNotNull(sendOnce(m, 400))
+        assertEquals(opened + 1, m.progress)
+    }
+
+    /** Whether a STREAM frame brought something: new bytes, also in a gap, or the end. */
+    @Test fun aStreamFrameReportsWhetherItBroughtAnything() {
+        val m = manager()
+        val b = PacketBuffer.of(ByteArray(16))
+        try {
+            assertTrue(m.onStream(1, 10, b, 0, 2, false))
+            assertTrue(m.onStream(1, 5, b, 0, 2, false), "in the gap")
+            assertFalse(m.onStream(1, 5, b, 0, 2, false))
+            assertFalse(m.onStream(1, 3, b, 0, 0, false), "empty")
+            assertTrue(m.onStream(1, 12, b, 0, 0, true), "the end")
+            assertFalse(m.onStream(1, 12, b, 0, 0, true))
+            m.onResetStream(1, 0, 12)
+            assertFalse(m.onStream(1, 0, b, 0, 2, false), "after a reset")
+        } finally {
+            b.close()
+        }
+    }
+
+    /** MAX_STREAM_DATA: by how much it raised the limit, 0 also when it names a retired stream. */
     @Test fun maxStreamDataReportsWhetherItChangedAnything() {
         val m = manager(streamWindow = 100)
         val id = m.open(bidi = false, StreamPriority.Default)
         m.events.clear()
-        assertFalse(m.onMaxStreamData(id, 50))
-        assertTrue(m.onMaxStreamData(id, 200))
+        assertEquals(0L, m.onMaxStreamData(id, 50))
+        assertEquals(100L, m.onMaxStreamData(id, 200))
         assertEquals(0, writables(m), "nothing was waiting for the credit")
         val gone = m.open(bidi = false, StreamPriority.Default)
         m.reset(gone, 1)
         assertFalse(m.isOpen(gone))
-        assertTrue(m.onMaxStreamData(gone, 10), "a frame for a retired stream is no glitch")
+        assertEquals(0L, m.onMaxStreamData(gone, 10), "a retired stream has no limit to raise")
     }
 
     /** MAX_DATA wakes each stream that waited for connection credit once, and only those still waiting for it. */
@@ -561,13 +643,13 @@ class StreamManagerGapsTest {
         assertEquals(0, m.write(a, ByteArray(1), 0, 1, fin = false))
         assertEquals(null, sendOnce(m))
         m.events.clear()
-        assertTrue(m.onMaxData(1000))
+        assertTrue(m.onMaxData(1000) > 0)
         assertEquals(1, writablesOf(m, a), "one wake-up however often it found the connection blocked")
         assertEquals(50, m.write(a, ByteArray(300), 0, 300, fin = false), "now its own 150")
         assertEquals(50, sendOnce(m)!!.streamLength[0])
         assertEquals(null, sendOnce(m), "now blocked by its own limit")
         m.events.clear()
-        assertTrue(m.onMaxData(2000))
+        assertTrue(m.onMaxData(2000) > 0)
         assertEquals(0, writablesOf(m, a), "not waiting for connection credit any more")
     }
 
@@ -609,7 +691,7 @@ class StreamManagerGapsTest {
     @Test fun negative_maxStreamsRequeueTouchesNoOtherFrame() {
         val m = manager(TlsRole.Server)
         m.onDataBlocked(0, t0, srtt)
-        m.onStreamsBlocked(true, 0)
+        m.onStreamsBlocked(true, 0, t0, srtt)
         val frames = controlKinds(m)
         assertEquals(786_432L, frames.single { it.kind == ControlKind.MaxData }.a)
         assertEquals(100L, frames.single { it.kind == ControlKind.MaxStreamsBidi }.a)
@@ -838,7 +920,7 @@ class StreamManagerGapsTest {
     @Test fun pushedBackControlFrameComesFirst() {
         val m = manager(TlsRole.Server)
         m.onDataBlocked(0, t0, srtt)
-        m.onStreamsBlocked(true, 0)
+        m.onStreamsBlocked(true, 0, t0, srtt)
         val c = m.takeControlFrame()!!
         val kind = c.kind
         m.pushBackControlFrame(c)

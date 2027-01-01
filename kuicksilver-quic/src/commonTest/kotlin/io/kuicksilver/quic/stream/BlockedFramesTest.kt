@@ -68,6 +68,32 @@ class BlockedFramesTest {
     private fun List<ControlFrame>.of(kind: ControlKind) = filter { it.kind == kind }
 
     /**
+     * STREAMS_BLOCKED below the limit we granted is answered once per RTT however often it comes and whatever limits it names: the answer
+     * is the same.
+     */
+    @Test fun repeatedStreamsBlockedIsAnsweredOncePerRtt() {
+        val m = manager(TlsRole.Server)
+        val t0 = TimeMark(1_000_000_000L)
+        val srtt = 40.milliseconds
+
+        fun answers(
+            limit: Long,
+            at: TimeMark,
+            bidi: Boolean = true,
+        ): Int {
+            m.onStreamsBlocked(bidi, limit, at, srtt)
+            return drain(m).of(if (bidi) ControlKind.MaxStreamsBidi else ControlKind.MaxStreamsUni).size
+        }
+        assertEquals(1, answers(5, t0))
+        assertEquals(0, answers(5, t0 + 39.milliseconds), "a repeat within the RTT")
+        assertEquals(0, answers(4, t0 + 39.milliseconds), "an older report within the RTT")
+        assertEquals(1, answers(5, t0 + 39.milliseconds, bidi = false), "the other kind of stream has its own")
+        assertEquals(0, (0L until 100).sumOf { answers(it, t0 + 39.milliseconds) }, "every limit below ours, in rising order")
+        assertEquals(1, answers(6, t0 + 40.milliseconds), "an RTT after the last answer")
+        assertEquals(0, answers(7, t0 + 79.milliseconds))
+    }
+
+    /**
      * The credit HTTP/3 sizes QPACK instructions by (RFC 9204 section 2.1.3): the smaller of the stream's and the
      * connection's, less what the stream holds unsent; it comes back with MAX_DATA.
      */
@@ -84,7 +110,7 @@ class BlockedFramesTest {
         repeat(3) { sendOnce(m) }
         assertEquals(100, m.sendCredit(id), "the connection's 500, 400 of them used")
         assertEquals(0, m.sendCredit(other))
-        assertTrue(m.onMaxData(10_000))
+        assertTrue(m.onMaxData(10_000) > 0)
         assertEquals(200, m.sendCredit(id))
         assertEquals(0, m.sendCredit(12_345), "no such stream")
     }
@@ -96,7 +122,7 @@ class BlockedFramesTest {
         assertEquals(500, sendOnce(m)!!.streamLength[0])
         repeat(3) { sendOnce(m) }
         assertEquals(listOf(500L), drain(m).of(ControlKind.DataBlocked).map { it.a }, "one DATA_BLOCKED at 500")
-        assertTrue(m.onMaxData(1000))
+        assertTrue(m.onMaxData(1000) > 0)
         // the writer, woken, takes the new credit: no byte past it (RFC 9000 section 4.1)
         assertEquals(500, m.write(id, ByteArray(2500), 0, 2500, false))
         assertEquals(500, sendOnce(m)!!.streamLength[0])
@@ -117,7 +143,7 @@ class BlockedFramesTest {
         m.onFramesLost(lost)
         m.onFramesLost(lost)
         assertEquals(1, drain(m).of(ControlKind.DataBlocked).size, "one at a time")
-        assertTrue(m.onMaxData(10_000))
+        assertTrue(m.onMaxData(10_000) > 0)
         m.onFramesLost(lost)
         assertTrue(drain(m).of(ControlKind.DataBlocked).isEmpty(), "no longer blocked at 500: nothing to repeat")
     }
@@ -134,7 +160,7 @@ class BlockedFramesTest {
         val lost = SentFrames().also { it.addId(SentFrames.ID_STREAM_DATA_BLOCKED, id, 500) }
         m.onFramesLost(lost)
         assertEquals(listOf(id to 500L), drain(m).of(ControlKind.StreamDataBlocked).map { it.id to it.a }, "sent again")
-        assertTrue(m.onMaxStreamData(id, 2000))
+        assertTrue(m.onMaxStreamData(id, 2000) > 0)
         m.onFramesLost(lost)
         assertTrue(drain(m).of(ControlKind.StreamDataBlocked).isEmpty(), "the limit moved on: the old report is not repeated")
     }
@@ -148,7 +174,7 @@ class BlockedFramesTest {
         assertTrue(m.flowBlocked())
         m.repeatBlockedReports()
         assertEquals(listOf(400L), drain(m).of(ControlKind.DataBlocked).map { it.a }, "connection-blocked at 400")
-        assertTrue(m.onMaxData(10_000))
+        assertTrue(m.onMaxData(10_000) > 0)
         assertEquals(100, m.write(a, ByteArray(2600), 0, 2600, false), "the rest of the stream's 500")
         repeat(3) { sendOnce(m) }
         assertEquals(listOf(a to 500L), drain(m).of(ControlKind.StreamDataBlocked).map { it.id to it.a })
@@ -156,7 +182,7 @@ class BlockedFramesTest {
         val again = drain(m)
         assertEquals(listOf(a to 500L), again.of(ControlKind.StreamDataBlocked).map { it.id to it.a }, "stream-blocked at 500")
         assertTrue(again.of(ControlKind.DataBlocked).isEmpty(), "the connection is no longer blocked")
-        assertTrue(m.onMaxStreamData(a, 5000))
+        assertTrue(m.onMaxStreamData(a, 5000) > 0)
         assertFalse(m.flowBlocked())
         m.repeatBlockedReports()
         assertTrue(drain(m).isEmpty())
@@ -267,7 +293,7 @@ class BlockedFramesTest {
         m.onFramesLost(SentFrames().also { it.addId(SentFrames.ID_STREAM_DATA_BLOCKED, id, 100) })
         assertTrue(drain(m).of(ControlKind.StreamDataBlocked).isEmpty(), "no STREAM_DATA_BLOCKED after RESET_STREAM")
         m.events.clear()
-        assertTrue(m.onMaxStreamData(id, 1000))
+        assertTrue(m.onMaxStreamData(id, 1000) > 0)
         assertTrue(m.events.none { it is io.kuicksilver.quic.ConnectionEvent.StreamWritable }, "no data waits for the new credit")
         assertEquals(null, sendOnce(m), "no STREAM frame after RESET_STREAM")
     }

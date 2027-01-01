@@ -266,7 +266,7 @@ returns meanwhile, refuses new clients, and closes what is left at the end of th
 A peer that keeps sending frames nobody needs (unknown frames on the control stream or on a request stream; reserved
 GREASE frames and empty DATA frames beyond the first 8 of a stream, the control stream included;
 unidirectional streams that end or are reset before their type or are of an unknown type, the first 8 of reserved GREASE
-types apart; PRIORITY_UPDATE floods) spends tokens of a glitch bucket (1000 tokens, 33 per second); an empty bucket closes the
+types apart; PRIORITY_UPDATE frames beyond four for each request) spends tokens of a glitch bucket (1000 tokens, 33 per second); an empty bucket closes the
 connection with `H3_EXCESSIVE_LOAD`. `http3Settings { expert { glitchProtection = false } }` (delicate) turns this off.
 
 ## qlog

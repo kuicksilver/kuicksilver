@@ -198,8 +198,8 @@ document. The description of frame fields and some of the mandatory handling is 
 of this document remain interoperable with implementations that use the priority signaling described in RFC 7540." RFC
 9113 has no self-dependency rule (§6.3 keeps only the stream 0 and frame length errors).
 
-**Where.** `kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.frames.kt:163` (HEADERS
-opening a stream), :205 (HEADERS on an open stream), :293 (PRIORITY).
+**Where.** `kuicksilver-http2/src/commonMain/kotlin/io/kuicksilver/http2/core/H2ConnectionCore.frames.kt:165` (HEADERS
+opening a stream), :207 (HEADERS on an open stream), :303 (PRIORITY).
 
 **On by default.** Yes; no switch.
 
@@ -328,7 +328,7 @@ the data.
   per lost FIN. The special case may go once the interop runner's quiche image has that change and
   `kuicksilver->quiche:handshakeloss` and `:transferloss` (required in `tools/interop/required.json`) stay green without it
   over several runs.
-- **No glitch token for repeated MAX_STREAMS or DATA_BLOCKED** (quic-go, quiche): legal peer behaviour handled correctly.
+- **No glitch token for ordinary numbers of repeated MAX_STREAMS or DATA_BLOCKED** (quic-go, quiche): legal peer behaviour handled correctly.
 - **One lost range queued once** (quiche fails the handshake on bytes repeated in one packet): sending each byte once
   per packet is plain efficiency.
 - **WebTransport: reading what arrived before CONNECTION_CLOSE** (Firefox's `WT_CLOSE_SESSION`) and **waiting for the

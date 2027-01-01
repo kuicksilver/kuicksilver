@@ -9,6 +9,7 @@ import io.kuicksilver.annotations.InternalKuicksilverApi
 import io.kuicksilver.native.PacketBuffer
 import io.kuicksilver.quic.ConnectionCore
 import io.kuicksilver.quic.ConnectionState
+import io.kuicksilver.quic.TimeMark
 import io.kuicksilver.quic.TransportError
 import io.kuicksilver.quic.recovery.SpaceId
 import io.kuicksilver.quic.wire.AckFrameView
@@ -74,8 +75,6 @@ internal class FrameDispatcher(
     private val c: ConnectionCore,
     private val r: PacketReceiver,
 ) : FrameHandler {
-    private val lastStreamsBlocked = longArrayOf(-1L, -1L)
-
     private fun violation(msg: String): Nothing = throw QuicWireException(TransportError.PROTOCOL_VIOLATION, r.reader.frameType, msg)
 
     override fun padding(count: Int) {}
@@ -85,7 +84,9 @@ internal class FrameDispatcher(
     override fun ack(ack: AckFrameView) {
         if (r.space == SpaceId.Application && c.role == TlsRole.Client) c.checkAckAfterRejection(ack)
         if (r.inOneRtt) c.keyPhase?.checkAckInPacket(ack.largest, r.reader.frameType)
+        val before = c.loss.elicitingAcked
         c.loss.onAck(r.space, ack, r.now, r.arrivedAt)
+        if (c.loss.elicitingAcked != before) progress = true
         c.checkPmtuBlackHoles()
     }
 
@@ -193,20 +194,22 @@ internal class FrameDispatcher(
         len: Int,
         fin: Boolean,
     ) {
-        c.streams.onStream(id, offset, data, off, len, fin)
+        if (c.streams.onStream(id, offset, data, off, len, fin)) progress = true
         if (r.inZeroRtt) c.streams.markReceivedEarly(id)
     }
 
-    // a MAX_DATA / MAX_STREAM_DATA / MAX_STREAMS that raises nothing is an honest retransmission or reordering (quic-go repeats MAX_STREAMS per packet until acknowledged: 1040 of them in one multiplexing run); it costs nothing and spends nothing
+    // RFC 9000 section 4.1: "A sender MUST ignore any MAX_STREAM_DATA or MAX_DATA frames that do not increase flow control limits", and
+    // section 4.6 the same of MAX_STREAMS; such frames are what a retransmission or a reordering leaves. Ignored, and counted: section
+    // 21.9 names "sending small increments to flow control limits" as abuse ([ControlAllowance])
     override fun maxData(max: Long) {
-        c.streams.onMaxData(max)
+        if (c.streams.onMaxData(max) < TINY_RAISE) countUnproductive()
     }
 
     override fun maxStreamData(
         id: Long,
         max: Long,
     ) {
-        c.streams.onMaxStreamData(id, max)
+        if (c.streams.onMaxStreamData(id, max) < TINY_RAISE) countUnproductive()
     }
 
     override fun maxStreams(
@@ -214,12 +217,44 @@ internal class FrameDispatcher(
         max: Long,
     ) {
         c.streams.onMaxStreams(bidi, max)
+        countUnproductive() // also one that raises the limit: each stream of ours that closes makes one due, and no more
     }
 
-    // a stale DATA_BLOCKED / STREAM_DATA_BLOCKED is answered with the current limit at once, at most once per RTT, so a flood
-    // buys at most one small frame per RTT; an unanswered repeat spends no glitch token: quiche repeats DATA_BLOCKED in almost
-    // every packet of a download, as quic-go repeats MAX_STREAMS
+    /** The frames of the packet being processed that [ControlAllowance] counts, and the type of the last one. */
+    private var unproductive = 0
+    var lastUnproductive = 0L
+        private set
+
+    /** The packet carried new bytes or the end of a stream, or acknowledged an ack-eliciting packet of ours for the first time. */
+    private var progress = false
+    private var controlAllowance: ControlAllowance? = null
+
+    fun startPacket() {
+        unproductive = 0
+        progress = false
+    }
+
+    private fun countUnproductive() {
+        unproductive++
+        lastUnproductive = r.reader.frameType
+    }
+
+    /**
+     * How many of the packet's [unproductive] frames cost a glitch token (RFC 9000 section 21.9): none of [FREE_BESIDE_PROGRESS] in a
+     * packet that moves the connection on (quiche puts a DATA_BLOCKED in almost every packet of a download), and of the others those
+     * beyond the [ControlAllowance], whatever limits they name.
+     */
+    fun unproductiveBeyondAllowance(now: TimeMark): Int {
+        val n = unproductive - if (progress) FREE_BESIDE_PROGRESS else 0
+        if (n <= 0) return 0
+        val allowance = controlAllowance ?: ControlAllowance().also { controlAllowance = it }
+        return allowance.excess(now, n, c.streams.progress, c.streams.openStreams)
+    }
+
+    // a report below the limit we granted is answered with the current limit at once, but not again within an RTT, so a flood buys no
+    // more than one small frame of each kind (and for each stream) per RTT
     override fun dataBlocked(limit: Long) {
+        countUnproductive()
         c.streams.onDataBlocked(limit, r.now, c.rtt.smoothed)
     }
 
@@ -227,6 +262,7 @@ internal class FrameDispatcher(
         id: Long,
         limit: Long,
     ) {
+        countUnproductive()
         c.streams.onStreamDataBlocked(id, limit, r.now, c.rtt.smoothed)
     }
 
@@ -234,14 +270,8 @@ internal class FrameDispatcher(
         bidi: Boolean,
         limit: Long,
     ) {
-        val i = if (bidi) 0 else 1
-        if (limit ==
-            lastStreamsBlocked[i]
-        ) {
-            c.glitch(r.reader.frameType)
-        }
-        lastStreamsBlocked[i] = limit
-        c.streams.onStreamsBlocked(bidi, limit)
+        countUnproductive()
+        c.streams.onStreamsBlocked(bidi, limit, r.now, c.rtt.smoothed)
     }
 
     override fun newConnectionId(
@@ -314,6 +344,17 @@ internal class FrameDispatcher(
         // RFC 9221 section 3: the whole frame, header included
         if (len + 1 + lengthField > max) violation("DATAGRAM frame larger than our max_datagram_frame_size $max")
         c.onDatagramFrame(data, off, len)
+    }
+
+    private companion object {
+        /** One blocked report of each kind, or one limit of each kind, beside the data or the new acknowledgement of a packet. */
+        const val FREE_BESIDE_PROGRESS = 3
+
+        /**
+         * A MAX_DATA or MAX_STREAM_DATA that raises its limit by fewer bytes is tiny, as in HTTP/2 (`H2ConnectionCore.TINY_CREDIT`):
+         * quic-go, ngtcp2, quinn and msquic wait for an eighth of the window or more, or credit one STREAM frame of ours.
+         */
+        const val TINY_RAISE = 1_024
     }
 }
 

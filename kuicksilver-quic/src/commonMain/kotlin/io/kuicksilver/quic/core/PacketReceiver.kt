@@ -590,6 +590,7 @@ internal class PacketReceiver(
         // scanned for the peer's CONNECTION_CLOSE (section 10.2.2: draining); nothing else in it is acted on
         val closing = c.state == ConnectionState.Closing
         newInitialCrypto = false
+        frames.startPacket()
         val ackEliciting =
             try {
                 val handler = if (closing) closingFrames else frames
@@ -606,6 +607,7 @@ internal class PacketReceiver(
                 // ahead in the same packet may free or take the room a later one needs.
                 sp.ack.onPacketRefused(pn)
                 c.datagramsDropped++
+                spendGlitches(frames.lastUnproductive, frames.unproductiveBeyondAllowance(now)) // the frames ahead cost what they cost
                 return true
             } catch (e: QuicWireException) {
                 c.qlog?.receivedFrames?.abandon()
@@ -625,23 +627,17 @@ internal class PacketReceiver(
         // closing, or draining since a CONNECTION_CLOSE in this very packet: no acknowledgment is owed and nothing is tracked
         if (closing || c.state == ConnectionState.Draining || c.state == ConnectionState.Closed) return true
         sp.ack.onEcn(datagramEcn) // RFC 9000 section 13.4.1 / 21.10: only processed packets move the ECN counts
-        // PING-only packets beyond a PTO pair (RFC 9002 section 6.2.4: two probes, both PING when nothing is left to resend) within one RTT
-        // are a glitch
-        if (type == PacketType.OneRtt && reader.pingOnly) {
-            if (lastPingOnly == TimeMark.NEVER || now - lastPingOnly >= c.rtt.smoothed) {
-                lastPingOnly = now
-                pingOnlyInRtt = 1
-            } else if (++pingOnlyInRtt >
-                2
-            ) {
-                try {
-                    c.glitch(0x01)
-                } catch (e: QuicWireException) {
-                    c.fail(e.code, e.frameType, e.message ?: "", e)
-                    return true
-                }
-            }
+        // a PING flood is a glitch; probes, keep-alives and the PING a receiver adds to its ACKs are not. Judged once the packet's own
+        // ACK frames settled what they cover
+        if (type == PacketType.OneRtt && reader.pingOnly &&
+            !(pingAllowance ?: PingAllowance().also { pingAllowance = it })
+                .covers(now, c.loss.elicitingAcked, hv.packetEnd - headerStart()) &&
+            !spendGlitches(0x01, 1)
+        ) {
+            return true
         }
+        // judged once it is known whether the packet moved the connection on: quiche puts a report beside stream data almost always
+        if (!spendGlitches(frames.lastUnproductive, frames.unproductiveBeyondAllowance(now))) return true
         // judged once the packet's own ACK frames settled what they cover
         if (c.loss.pathFramePackets > c.config.limits.pathFramePacketsPerConnection) {
             c.fail(TransportError.PROTOCOL_VIOLATION, 0, "${c.loss.pathFramePackets} path validation packets unacknowledged", null)
@@ -783,8 +779,22 @@ internal class PacketReceiver(
      */
     private var clientScid: io.kuicksilver.quic.wire.ConnectionId? = null
 
-    private var lastPingOnly: TimeMark = TimeMark.NEVER
-    private var pingOnlyInRtt = 0
+    /** Spends [n] glitch tokens for frames of [frameType]; false when the bucket could not cover them and the connection closes. */
+    private fun spendGlitches(
+        frameType: Long,
+        n: Int,
+    ): Boolean {
+        try {
+            repeat(n) { c.glitch(frameType) }
+        } catch (e: QuicWireException) {
+            c.fail(e.code, e.frameType, e.message ?: "", e)
+            return false
+        }
+        return true
+    }
+
+    /** Made by the first PING-only packet: an idle connection does not hold it. */
+    private var pingAllowance: PingAllowance? = null
 
     /** RFC 9000 section 17.2.5.2: a client takes exactly one Retry, before any other server packet, with a non-empty token, a new SCID and a valid tag (RFC 9001 section 5.8). */
     private fun onRetry(data: PacketBuffer) {
