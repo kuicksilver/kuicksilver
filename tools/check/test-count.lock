@@ -7472,6 +7472,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.FlowBlockedTest.lostWin
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.FlowBlockedTest.negative_dataBlockedFloodIsRateLimited
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.FrameDispatcherGapsTest.aBlockedReportForEachLimitWeRaiseIsFree
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.FrameDispatcherGapsTest.aBlockedReportOfEachKindBesideNewStreamDataIsFree
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.FrameDispatcherGapsTest.aMaxStreamsForEachOfManyStreamsThatCloseTogetherIsFree
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.FrameDispatcherGapsTest.aMaxStreamsForEachStreamOfOursIsFreeInAnyOrder
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.FrameDispatcherGapsTest.limitsThatRiseAreFree
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.core.FrameDispatcherGapsTest.negative_aFloodOfBlockedReportsIsClosed
@@ -9232,6 +9233,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest.incrementalStreamsTakeTurns
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest.maxDataWakesConnectionBlockedStreamsOnce
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest.maxStreamDataReportsWhetherItChangedAnything
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest.negative_aFrameCutShortByThePeersCreditIsNoStep
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest.negative_aMixedGroupTakesOneTurnPerRound
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest.negative_aStreamWithoutCreditTakesNoRoomFromTheOthers
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest.negative_aTunnelNeverJoinsAGroup
@@ -9274,6 +9276,7 @@ kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest.stopSendingDropsBufferedBytes
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest.stopSendingRetiresOurSendOnlyStream
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest.streamsBlockedIsSentAtALimitOfZero
+kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamManagerGapsTest.theLastFrameOfAMessageIsAStep
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamSchedulerTest.addIsLogarithmicAtTenThousandStreams
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamSchedulerTest.criticalStreamsBeforeEveryUrgency
 kuicksilver-quic/src/commonTest	io.kuicksilver.quic.stream.StreamSchedulerTest.incrementalAndNonIncrementalShareOneUrgency

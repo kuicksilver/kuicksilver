@@ -9326,8 +9326,8 @@ free. A QUIC packet padded to 1200 bytes or more probes the path, for its MTU or
 once and 4096 a second. Flow-control frames have an allowance together: `DATA_BLOCKED`,
 `STREAM_DATA_BLOCKED`, `STREAMS_BLOCKED`, `MAX_STREAMS`, and a `MAX_DATA` or `MAX_STREAM_DATA` that raises its limit by less
 than 1024 bytes or not at all, which is also what a retransmitted or reordered one looks like. Free are 16,384 at once and 4096 a
-second; one for each stream either side opened, each `STREAM` frame of ours with new data and each limit we raised (quic-go
-sends a `MAX_STREAMS` for every stream that closes), of which up to 16,384 unused ones are kept; and three in a packet that
+second; one for each stream either side opened, each `STREAM` frame of ours with 1024 new bytes or the end of a message and each limit we raised (quic-go
+sends a `MAX_STREAMS` for every stream that closes), of which up to 16,384 unused ones are kept, or as many as streams are open; and three in a packet that
 also carries new stream data or acknowledges something new. A 1-RTT packet that fails to decrypt is discarded silently and spends nothing: anyone who has seen a connection ID
 can forge such packets (RFC 9000 section 12.2). A `DATA_BLOCKED`,
 `STREAM_DATA_BLOCKED` or `STREAMS_BLOCKED` below the limit we granted is answered with the current `MAX_DATA` / `MAX_STREAM_DATA` /

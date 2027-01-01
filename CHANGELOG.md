@@ -286,10 +286,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   once). Glitch protection allowed two PING-only packets per RTT, and at a high rate more fall into one. Now such a packet is free
   for each packet of ours the peer acknowledged; PINGs that go with no progress are limited by time, at a short RTT more
   tightly than before. Those padded to 1200 bytes, which probe the path, have a larger allowance of their own
-- QUIC: a peer that reports the same `STREAMS_BLOCKED` limit again and again (one per stream it could not open, or a report resent
-  after a loss) no longer spends glitch tokens within a wide allowance, which now also bounds `DATA_BLOCKED`,
-  `STREAM_DATA_BLOCKED`, `MAX_STREAMS`, and a `MAX_DATA` or `MAX_STREAM_DATA` that raises its limit by less than 1024 bytes or not at
-  all. Streams opened, data sent and limits raised add to the allowance, so it does not limit a busy connection; below the limit we granted it is answered once per RTT, whatever limits it names
+- QUIC: a peer that reports the same `STREAMS_BLOCKED` limit again and again (one per stream it could not open, or a
+  report resent after a loss) no longer spends glitch tokens within a wide allowance, which now also bounds
+  `DATA_BLOCKED`, `STREAM_DATA_BLOCKED`, `MAX_STREAMS`, and a `MAX_DATA` or `MAX_STREAM_DATA` that raises its limit by
+  less than 1024 bytes or not at all. Streams opened, messages sent and limits raised add to the allowance, so it does
+  not limit a busy connection. A `STREAMS_BLOCKED` below the limit we granted is answered once per RTT, whatever limits
+  the reports name
 - HTTP/3 and HTTP/2 servers: up to four `PRIORITY_UPDATE` (HTTP/2: also `PRIORITY`) frames per request cost no glitch token. With each
   one counted, a client that signals the priority of every request was disconnected above 33 requests a second over HTTP/3
   and 330 over HTTP/2, once the initial budget was spent

@@ -21,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -556,6 +557,48 @@ class StreamManagerGapsTest {
         assertTrue(raised in 4L..6L, "limits raised by a read of more than a quarter of the windows: $raised")
         m.onStreamDataBlocked(1, 0, TimeMark(1_000_000_000L), 1.milliseconds)
         assertEquals(raised, m.progress, "an answer to a report is no step")
+    }
+
+    /** A frame cut short by the peer's credit is no step: raises of one byte would pay for themselves, one small frame of ours each. */
+    @Test fun negative_aFrameCutShortByThePeersCreditIsNoStep() {
+        for (connection in listOf(false, true)) {
+            val m = if (connection) manager(peerMaxData = 10) else manager(streamWindow = 10)
+            val id = m.open(bidi = false, StreamPriority.Default)
+            val opened = m.progress
+            var limit = 10L
+
+            fun raise(by: Int) {
+                limit += by
+                assertEquals(by.toLong(), if (connection) m.onMaxData(limit) else m.onMaxStreamData(id, limit))
+            }
+
+            fun send(bytes: Int) {
+                assertEquals(bytes, m.write(id, ByteArray(5000), 0, 5000, fin = false))
+                assertNotNull(sendOnce(m, 2000))
+                assertNull(sendOnce(m, 2000))
+            }
+            send(10)
+            repeat(5) {
+                raise(1)
+                send(1)
+            }
+            assertEquals(opened, m.progress, "connection=$connection")
+            raise(1024)
+            send(1024)
+            assertEquals(opened + 1, m.progress, "connection=$connection: a fair amount")
+        }
+    }
+
+    /** What counts of a message sent in several frames: each large one and the last. */
+    @Test fun theLastFrameOfAMessageIsAStep() {
+        val m = manager()
+        val id = m.open(bidi = false, StreamPriority.Default)
+        val opened = m.progress
+        m.write(id, ByteArray(700), 0, 700, fin = false)
+        assertNotNull(sendOnce(m, 400))
+        assertEquals(opened, m.progress)
+        assertNotNull(sendOnce(m, 400))
+        assertEquals(opened + 1, m.progress)
     }
 
     /** Whether a STREAM frame brought something: new bytes, also in a gap, or the end. */

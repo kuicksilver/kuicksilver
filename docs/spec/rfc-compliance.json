@@ -5881,6 +5881,18 @@
        ]
       },
       {
+       "name": "FrameDispatcherGapsTest.aMaxStreamsForEachOfManyStreamsThatCloseTogetherIsFree",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"
+       ]
+      },
+      {
+       "name": "StreamManagerGapsTest.negative_aFrameCutShortByThePeersCreditIsNoStep",
+       "files": [
+        "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/stream/StreamManagerGapsTest.kt"
+       ]
+      },
+      {
        "name": "FrameDispatcherGapsTest.aBlockedReportForEachLimitWeRaiseIsFree",
        "files": [
         "kuicksilver-quic/src/commonTest/kotlin/io/kuicksilver/quic/core/FrameDispatcherGapsTest.kt"

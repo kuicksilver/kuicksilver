@@ -247,7 +247,8 @@ internal class FrameDispatcher(
     fun unproductiveBeyondAllowance(now: TimeMark): Int {
         val n = unproductive - if (progress) FREE_BESIDE_PROGRESS else 0
         if (n <= 0) return 0
-        return (controlAllowance ?: ControlAllowance().also { controlAllowance = it }).excess(now, n, c.streams.progress)
+        val allowance = controlAllowance ?: ControlAllowance().also { controlAllowance = it }
+        return allowance.excess(now, n, c.streams.progress, c.streams.openStreams)
     }
 
     // a report below the limit we granted is answered with the current limit at once, but not again within an RTT, so a flood buys no

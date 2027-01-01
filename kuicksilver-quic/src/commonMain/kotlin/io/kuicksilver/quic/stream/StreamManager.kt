@@ -108,7 +108,10 @@ internal class StreamManager(
         control += c
     }
 
-    /** STREAM frames of ours with new bytes, and limits we raised for the peer. */
+    /**
+     * STREAM frames of ours with [STEP] new bytes or with the last of what was written, unless the peer's credit cut it short; and limits
+     * we raised for the peer.
+     */
     private var steps = 0L
 
     /**
@@ -116,6 +119,9 @@ internal class StreamManager(
      * an honest peer has to send (`core.ControlAllowance`).
      */
     val progress: Long get() = steps + limits.opened
+
+    /** The streams open now, by either side. */
+    val openStreams: Int get() = streams.size
 
     /** Queues the raised [limit] of the connection or of stream [id]. */
     private fun grant(
@@ -1753,9 +1759,11 @@ internal class StreamManager(
             }
             val newBytes = maxOf(0L, range.offset + range.length - s.sentEnd)
             if (newBytes > 0) {
-                steps++
                 limit.consume(newBytes)
                 connSend.consume(newBytes)
+                // a frame that ends where the peer's credit ends is as small as the peer makes it: it must not pay for the next raise
+                val whole = s.sentEnd + newBytes == s.written && limit.available > 0 && connSend.available > 0
+                if (newBytes >= STEP || whole) steps++
                 connUnsent -= newBytes
                 if (connSend.available <= 0) movedAtCreditEnd = connMovedAt
                 // the last credited byte goes out while a writer waits for more: blocked (RFC 9000 section 4.1)
@@ -2104,3 +2112,6 @@ internal class StreamManager(
             (if (c.kind == ControlKind.ResetStream || c.kind == ControlKind.ResetStreamAt) VarInt.size(c.b) else 0) +
             (if (c.kind == ControlKind.ResetStreamAt) VarInt.size(c.c) else 0)
 }
+
+/** New bytes that make a STREAM frame a step of ours (`StreamManager.progress`) even when more was written. */
+private const val STEP = 1_024

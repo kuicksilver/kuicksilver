@@ -273,11 +273,13 @@ class PingAllowanceTest {
     @Test fun negative_ourProgressBuysOneControlFrameEachUpToABound() {
         val a = ControlAllowance()
         val now = TimeMark(1_000_000_000L)
-        assertEquals(0, a.excess(now, ControlAllowance.BURST + 3, progress = 3))
-        assertEquals(1, a.excess(now, 3, progress = 5))
-        assertEquals(1, a.excess(now, 1, progress = 1), "streams taken back")
-        assertEquals(0, a.excess(now, 1, progress = 2))
-        assertEquals(1, a.excess(now, ControlAllowance.CREDIT + 1, progress = 1_000_000))
+        assertEquals(0, a.excess(now, ControlAllowance.BURST + 3, progress = 3, open = 0))
+        assertEquals(1, a.excess(now, 3, progress = 5, open = 0))
+        assertEquals(1, a.excess(now, 1, progress = 1, open = 0), "streams taken back")
+        assertEquals(0, a.excess(now, 1, progress = 2, open = 0))
+        assertEquals(1, a.excess(now, ControlAllowance.CREDIT + 1, progress = 1_000_000, open = 0))
+        assertEquals(0, a.excess(now, 1, progress = 1_060_000, open = 60_000), "as many as streams are open")
+        assertEquals(1, a.excess(now, 60_000, progress = 1_060_000, open = 0), "still there once they closed")
     }
 
     @Test fun probePairsAndKeepAlivesFitTheWindow() {

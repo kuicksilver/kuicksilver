@@ -140,6 +140,26 @@ class FrameDispatcherGapsTest {
         }
     }
 
+    /** All streams of ours may close together, and each makes a MAX_STREAMS due: 60,000 of them in 0.6 s, the newest first. */
+    @Test fun aMaxStreamsForEachOfManyStreamsThatCloseTogetherIsFree() {
+        val p = CorePair()
+        p.use { _ ->
+            assertTrue(p.handshake())
+            p.runUntil(300.milliseconds) { false }
+            val server = p.server!!
+            val feed = OneRttFeed(p)
+            val many = 60_000
+            assertNull(feed.flood(1, 1.milliseconds, frames = byteArrayOf(0x13) + varint4(VARINT4)))
+            val ids = List(many) { server.openStream(bidi = false, StreamPriority.Default) }
+            for (packet in (many downTo 1).chunked(100)) {
+                val frames = packet.map { byteArrayOf(0x13) + varint4(VARINT4 + it) }.reduce(ByteArray::plus)
+                assertNull(feed.flood(1, 1.milliseconds, frames = frames), "at ${packet[0]}")
+                if (packet[0] == many) ids.forEach { server.resetStream(it, 0) }
+            }
+            assertEquals(0L, server.stats.glitchTokensSpent)
+        }
+    }
+
     /** Limits that rise by a step worth a frame are what a transfer lives on: no number of them is a glitch. */
     @Test fun limitsThatRiseAreFree() {
         val (n, spent) = rising(step = 1024) { byteArrayOf(0x10) + varint4(it) }
