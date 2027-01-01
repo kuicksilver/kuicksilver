@@ -17,13 +17,17 @@ import io.ktor.utils.io.writeStringUtf8
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.http2.runtime.H2ServerStream
 import io.kuicksilver.ktor.client.dns.SvcbRecord
+import io.kuicksilver.ktor.client.h1.SURPLUS_GRACE_MILLIS
 import io.kuicksilver.ktor.network.TcpAddress
 import io.kuicksilver.native.KslLoader
+import io.kuicksilver.tls.RuntimeSeams
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
@@ -35,7 +39,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /**
  * The engine's TCP connections when the network changes, when the pool is full, and when the server closed pooled ones:
@@ -253,6 +259,43 @@ class ClientTcpPoolTest {
                         assertEquals(listOf("c1", "c1"), listOf(new, joined).awaitAll())
                     }
                     assertEquals(2, log.acceptCount)
+                }
+            }
+        }
+
+    // ---- requests in parallel ----
+
+    /**
+     * 20 rounds of 32 requests at once, with the default limits: the server accepts 32 connections, not a new one for nearly
+     * every request. The surplus over `maxIdleConnectionsPerRoute` is closed a few seconds after the last round.
+     */
+    @Test fun parallelRequestsReuseTheirConnections() =
+        clientTest {
+            val rounds = List(20) { CompletableDeferred<Unit>() }
+            val arrived = AtomicInt(0)
+            val accepted = AtomicInt(0)
+            tlsH1WithSilentUdp(silentUdp = false, handler = { _, input, output ->
+                accepted.incrementAndFetch()
+                while (readRequest(input).isNotEmpty()) {
+                    // answered once the whole round is here, so that each round needs its 32 connections at once
+                    val n = arrived.fetchAndIncrement()
+                    if (n % 32 == 31) rounds[n / 32].complete(Unit) else rounds[n / 32].await()
+                    output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                }
+            }) { port ->
+                val time = TestTimeSource() // stands still: no slow round lets a grace pass
+                testClient(engine = {
+                    seamsForTest = RuntimeSeams(Dispatchers.Default, time)
+                    connectTimeout = 30.seconds
+                }).use { c ->
+                    repeat(rounds.size) {
+                        coroutineScope { repeat(32) { launch { assertEquals("ok", c.get("https://127.0.0.1:$port/").bodyAsText()) } } }
+                    }
+                    assertEquals(32, accepted.load())
+                    assertEquals(32, h1(c).pool.idleCount)
+                    time += SURPLUS_GRACE_MILLIS.milliseconds
+                    h1(c).evictExpired()
+                    assertEquals(8, h1(c).pool.liveCount)
                 }
             }
         }

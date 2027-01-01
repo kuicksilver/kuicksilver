@@ -74,7 +74,7 @@ class ClientConfigMappingTest {
         assertEquals(KnownServers.None, c.http1.knownServers)
         assertEquals(1000, c.pool.maxConnections)
         assertEquals(100, c.pool.maxConnectionsPerRoute)
-        assertEquals(4, c.pool.maxIdleConnectionsPerRoute)
+        assertEquals(8, c.pool.maxIdleConnectionsPerRoute)
         assertEquals(5.minutes, c.pool.idleTimeout)
         assertNull(c.pool.maxConnectionLifetime)
         assertEquals(false, c.pool.coalescing)

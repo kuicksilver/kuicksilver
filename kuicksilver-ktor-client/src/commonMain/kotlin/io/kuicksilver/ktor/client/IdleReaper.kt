@@ -4,13 +4,16 @@ package io.kuicksilver.ktor.client
 
 import io.kuicksilver.annotations.ExperimentalKuicksilverApi
 import io.kuicksilver.ktor.client.h1.H1Pool
+import io.kuicksilver.ktor.client.h1.SURPLUS_GRACE_MILLIS
 import io.kuicksilver.ktor.client.h1.toMillisOrMax
 import io.kuicksilver.ktor.client.h3.H3Pool
 import io.kuicksilver.quic.KuicksilverLogger
 import io.kuicksilver.quic.LogLevel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The longest the reaper sleeps: connections the peer closed and entries of ended HTTP/3 connections go within this. */
 internal const val REAPER_MAX_SLEEP_MILLIS: Long = 60_000
@@ -21,7 +24,8 @@ internal const val REAPER_MIN_SLEEP_MILLIS: Long = 10
 /**
  * The engine's background reaper: closes idle connections past `idleTimeout` or their lifetime in both pools and drops
  * the bookkeeping of origins without connections; it sleeps until the next expiry, at most `idleTimeout` (a connection
- * that goes idle while it sleeps waits at most twice its timeout) and at most a minute. Runs until cancelled.
+ * that goes idle while it sleeps waits at most twice its timeout) and at most a minute. A surplus of idle HTTP/1.1
+ * connections ([H1Pool.surplus]) calls it earlier. Runs until cancelled.
  */
 @OptIn(ExperimentalKuicksilverApi::class)
 internal suspend fun reapIdleConnections(
@@ -33,16 +37,31 @@ internal suspend fun reapIdleConnections(
     reapIdle(
         listOf(PoolSweep("HTTP/1.1 and HTTP/2", logger) { h1.evictExpired() }, PoolSweep("HTTP/3", logger) { h3.evictExpired() }),
         config.pool.idleTimeout.toMillisOrMax(),
+        h1.surplus,
     )
 
-/** [reapIdleConnections] for any [pools] with this [idle] timeout in milliseconds. */
+/**
+ * [reapIdleConnections] for any [pools] with this [idle] timeout in milliseconds. A signal in [surplus] brings the next pass
+ * forward to [SURPLUS_GRACE_MILLIS] after it, never to at once: under load, where a surplus comes and goes with every round of
+ * requests, a pass runs once in that time at most, and without a signal nothing wakes the reaper more often than before.
+ */
 internal suspend fun reapIdle(
     pools: List<PoolSweep>,
     idle: Long,
+    surplus: ReceiveChannel<Unit>? = null,
 ) {
     while (true) {
         val next = pools.mapNotNull { it.sweep() }.minOrNull() ?: idle
-        delay(next.coerceIn(REAPER_MIN_SLEEP_MILLIS, minOf(idle, REAPER_MAX_SLEEP_MILLIS).coerceAtLeast(REAPER_MIN_SLEEP_MILLIS)))
+        val sleep = next.coerceIn(REAPER_MIN_SLEEP_MILLIS, minOf(idle, REAPER_MAX_SLEEP_MILLIS).coerceAtLeast(REAPER_MIN_SLEEP_MILLIS))
+        if (surplus == null) {
+            delay(sleep)
+        } else {
+            // a signal taken as the sleep ends is not lost: the pass that follows looks at every idle connection
+            withTimeoutOrNull(sleep) {
+                surplus.receive()
+                delay(SURPLUS_GRACE_MILLIS)
+            }
+        }
     }
 }
 

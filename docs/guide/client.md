@@ -315,7 +315,7 @@ val client = HttpClient(Kuicksilver) {
         pool {
             maxConnections = 1000              // TCP connections (HTTP/1.1, HTTP/2) of the engine, idle ones included
             maxConnectionsPerRoute = 100       // ... to one route (scheme, host, port, proxy)
-            maxIdleConnectionsPerRoute = 4     // idle keep-alive connections kept per route
+            maxIdleConnectionsPerRoute = 8     // idle keep-alive connections kept per route
             idleTimeout = 5.minutes            // idle HTTP/1.1, HTTP/2 and HTTP/3 connections are closed after this
             maxConnectionLifetime = null       // age after which a connection takes no new requests; null: none
         }
@@ -327,7 +327,7 @@ val client = HttpClient(Kuicksilver) {
 |---|---|---|
 | `maxConnections` | 1000 | CIO `maxConnectionsCount` 1000; OkHttp `Dispatcher.maxRequests` 64 (requests, not sockets) |
 | `maxConnectionsPerRoute` | 100 | CIO `endpoint.maxConnectionsPerRoute` 100; OkHttp `maxRequestsPerHost` 5 |
-| `maxIdleConnectionsPerRoute` (idle per route) | 4 | OkHttp `ConnectionPool` 5 idle in all |
+| `maxIdleConnectionsPerRoute` (idle per route) | 8 | OkHttp `ConnectionPool` 5 idle in all; Java's `HttpClient` and Apache HttpClient 5 have no such limit |
 | `idleTimeout` | 5 min | OkHttp keep-alive 5 min; CIO `keepAliveTime` 5 s |
 | `maxConnectionLifetime` | null (none) | neither OkHttp nor CIO has one |
 
@@ -337,7 +337,14 @@ to reuse a connection across bursts, short enough that a forgotten client does n
 the server closed meanwhile is detected when it is taken from the pool and replaced. When the close is only seen after a
 request went out on it, an idempotent request goes once more, on a new connection: the route's other idle ones are closed.
 
-- **HTTP/1.1.** A request beyond `maxConnectionsPerRoute` or `maxConnections` waits, in arrival order, for a
+- **Requests in parallel over HTTP/1.1.** Every request in flight needs a connection of its own, and between two rounds of
+  them all are idle for an instant. So the idle connections beyond `maxIdleConnectionsPerRoute` are not closed at once: they
+  stay reusable for 5 seconds, then those idle for longest are closed down to the limit. 32 requests in parallel, round after
+  round, use the same 32 connections; a few seconds after the last round 8 are left, and `idleTimeout` ends those. If your
+  rounds are further apart than that and larger than the limit, raise it to their size. `maxIdleConnectionsPerRoute = 0`
+  keeps no idle connection, not for a moment either. What bounds the connections open to a server is
+  `maxConnectionsPerRoute`.
+- **HTTP/1.1 limits.** A request beyond `maxConnectionsPerRoute` or `maxConnections` waits, in arrival order, for a
   connection to come back or close; waiting and connecting share the connect timeout, so a request that waits too long
   fails with `ConnectTimeoutException`, as with CIO (`HttpTimeout`'s request timeout, if shorter, ends it first with
   `HttpRequestTimeoutException`). A full route does not hold up requests to other routes, and when only the total is
@@ -603,7 +610,7 @@ How the engine behaves in detail, for when a guide above is not enough.
   them with the request it received refuses it. With Digest, encode such a query yourself, or set it with
   `parameter(name, value)`, which encodes it.
 - HTTP/1.1 requests are written and response bodies read with Ktor's CIO code (vendored, see `docs/ktor-internal-api.md`):
-  chunked bodies, `Expect: 100-continue`, keep-alive with at most `pool { maxIdleConnectionsPerRoute }` idle connections per route
+  chunked bodies, `Expect: 100-continue`, keep-alive with `pool { maxIdleConnectionsPerRoute }` idle connections kept per route
   (a pooled connection the server already closed is replaced once, transparently, for idempotent requests; a POST
   that failed on one is reported, never sent again). Requests on one connection are
   sequential; `pipelining` is not used. Limits and idle cleanup: see [Connection pool](#connection-pool). A response head (status

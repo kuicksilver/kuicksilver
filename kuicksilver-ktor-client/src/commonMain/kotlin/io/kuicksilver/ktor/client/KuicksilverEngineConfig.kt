@@ -639,10 +639,12 @@ public class PoolConfig {
     public var maxConnectionsPerRoute: Int = 100
 
     /**
-     * Idle HTTP/1.1 keep-alive connections kept per route (origin and proxy) for reuse; it does not limit open connections,
-     * [maxConnectionsPerRoute] and [maxConnections] do. 0 keeps none.
+     * Idle HTTP/1.1 keep-alive connections kept per route (origin and proxy) for reuse, each for [idleTimeout]. It does not
+     * limit open connections, [maxConnectionsPerRoute] and [maxConnections] do. Idle connections beyond it, which many
+     * requests in parallel leave between two rounds, stay reusable for 5 seconds; then the ones idle for longest are closed
+     * down to this number. 0 keeps none: every connection closes after its exchange.
      */
-    public var maxIdleConnectionsPerRoute: Int = 4
+    public var maxIdleConnectionsPerRoute: Int = 8
 
     /**
      * How long a connection without requests is kept: an idle HTTP/1.1 keep-alive connection, or an HTTP/2 or HTTP/3

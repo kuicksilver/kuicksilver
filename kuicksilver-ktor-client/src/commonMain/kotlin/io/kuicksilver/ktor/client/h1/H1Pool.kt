@@ -108,6 +108,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -641,8 +643,8 @@ private val DONE: Job = Job().also { it.complete() }
  * connection per route while it has a free stream, a second only when it is full. HTTP/1.1 keeps keep-alive and the
  * connection limits ([ConnectionPool]): at most
  * `pool { maxConnections }` connections and `maxConnectionsPerRoute` per route, requests beyond that wait in FIFO
- * order within the connect timeout; a connection whose response body ended by its framing goes back to an idle list of at
- * most `maxIdleConnectionsPerRoute` per route, kept for `idleTimeout`. A stale idle connection is replaced once, transparently,
+ * order within the connect timeout; a connection whose response body ended by its framing goes back to an idle list, where
+ * `maxIdleConnectionsPerRoute` per route are kept for `idleTimeout` and more for a few seconds. A stale idle connection is replaced once, transparently,
  * for idempotent requests only (RFC 9110 section 9.2.2, RFC 9112 section 9.3.1): a request the server may have processed
  * is never sent twice.
  */
@@ -919,8 +921,13 @@ internal class H1Pool(
     private val idleWatchers =
         CoroutineScope(selector.coroutineContext.minusKey(Job) + SupervisorJob() + CoroutineName("kuicksilver-idle-watch"))
 
+    private val surplusSignal = Channel<Unit>(Channel.CONFLATED)
+
+    /** Signalled when a route has more idle connections than it keeps: a pass of [evictExpired] is due ([reapIdle]). */
+    internal val surplus: ReceiveChannel<Unit> get() = surplusSignal
+
     /** Limits, keep-alive and idle expiry; internal for tests. */
-    internal val pool = ConnectionPool<H1Connection>(config.poolLimits(), idleWatchers, h2, clock)
+    internal val pool = ConnectionPool<H1Connection>(config.poolLimits(), idleWatchers, h2, { surplusSignal.trySend(Unit) }, clock)
 
     /**
      * The device moved to another network: connections over the old one may be dead without a word. Idle ones are closed,

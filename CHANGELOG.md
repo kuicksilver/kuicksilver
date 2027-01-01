@@ -281,6 +281,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Ktor client over HTTP/1.1: many requests in parallel reuse their connections. A connection was closed as soon as its
+  request was done if its origin had `pool { maxIdleConnectionsPerRoute }` idle ones already, so between two rounds of
+  requests most were closed and dialled again: 24,000 requests, 32 at a time, opened up to 4,000 connections, each with its
+  TCP and TLS handshake. Idle connections beyond the limit now stay reusable for 5 seconds; then those idle for longest are
+  closed down to it. The limit is 8 by default (was 4); 0 still keeps none, and `maxConnectionsPerRoute` still bounds what
+  is open. A request that waits because its own origin is at that bound no longer makes other origins close their connections.
 - QUIC client: a handshake no longer stalls until its timeout when part of the ClientHello is lost and the server sends PINGs (seen
   with neqo's server on a path that corrupts 30 % of the packets). The client's answers, Initial packets that only acknowledge, are
   filled to 1200 bytes and so count in flight, but nobody acknowledges them: they filled the congestion window, so the lost data
