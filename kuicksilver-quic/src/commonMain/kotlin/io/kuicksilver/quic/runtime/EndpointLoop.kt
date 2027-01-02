@@ -1117,7 +1117,7 @@ internal class EndpointLoop private constructor(
         const val FORWARD_BATCH: Int = 16
 
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-        internal fun ownDispatcher(): CoroutineDispatcher = LoopDispatcher(Dispatchers.Default.limitedParallelism(1))
+        internal fun ownDispatcher(): CoroutineDispatcher = LoopDispatcher(loopThreads.limitedParallelism(1))
 
         /**
          * The caller's `runtime { dispatcher }` as the loop uses it: through a view that runs one task at a time

@@ -297,8 +297,8 @@ public class QuicEndpointConfig private constructor(
     @property:InternalKuicksilverApi
     public val acceptQueue: Int,
     /**
-     * The single-threaded dispatcher of the endpoint loop; null means `Dispatchers.Default.limitedParallelism(1)`. While
-     * datagrams keep coming, the loop reads the ones already queued at the socket on this dispatcher's thread. On its own
+     * The single-threaded dispatcher of the endpoint loop; null means a one-thread view of `Dispatchers.IO` (on
+     * Kotlin/Native, of `Dispatchers.Default`). While datagrams keep coming, the loop reads the ones already queued at the socket on this dispatcher's thread. On its own
      * dispatcher (null here) it also waits there for the next ones, at most 1 ms at a time and never past its next timer (not
      * on Windows); on a dispatcher supplied here it never waits, as other work shares the thread (a UI, or a second endpoint
      * whose datagram it would be waiting for). The loop uses a supplied dispatcher through `limitedParallelism(1)`, so its
@@ -519,7 +519,8 @@ public class QuicEndpointConfig private constructor(
         @KuicksilverDsl
         public class Runtime internal constructor() {
             /**
-             * Default null (a one-thread view of `Dispatchers.Default`); must stay null with more than one of `loops`: the
+             * Default null (a one-thread view of `Dispatchers.IO`, on Kotlin/Native of `Dispatchers.Default`); must stay null
+             * with more than one of `loops`: the
              * single-threaded dispatcher of the endpoint loop. While datagrams keep coming, the loop reads the ones already
              * queued at the socket on this dispatcher's thread. On its own dispatcher (null here) it also waits there for the
              * next ones, at most 1 ms at a time and never past its next timer (not on Windows); on a dispatcher supplied here it
