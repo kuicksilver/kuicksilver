@@ -38,6 +38,7 @@ internal fun recordLimitEndsWithInternalError(lowerRecordLimit: (ssl: Long, reco
         val c = withTimeout(10.seconds) { cd.await() }
         val s = withTimeout(10.seconds) { sd.await() }
         try {
+            firstReadOver(s)
             s.withSslForTest { lowerRecordLimit(it, 4) }
             for (i in 1..3) {
                 s.output.writeFully(byteArrayOf(i.toByte()), 0, 1)
@@ -73,6 +74,7 @@ internal fun recordLimitEndsWithInternalError(lowerRecordLimit: (ssl: Long, reco
  */
 internal fun recordLimitEndsWithCloseNotify(lowerRecordLimit: (ssl: Long, records: Long) -> Unit): Unit =
     withTls12Client { s, client, pair ->
+        firstReadOver(s)
         s.withSslForTest { lowerRecordLimit(it, 4) }
         for (i in 1..3) {
             s.output.writeFully(byteArrayOf(i.toByte()), 0, 1)
@@ -170,6 +172,13 @@ internal fun recordLimitNearIsToldBeforeTheLimit(lowerRecordLimit: (ssl: Long, r
         withTimeout(10.seconds) { s.recordLimitNear.join() }
         for (i in 76..78) record(i)
     }
+
+/**
+ * Waits until the session's reader looked for input once and waits for the transport. A read ends the session two records before
+ * the limit (it may have to write one, and the alert needs the other), so a first read that came late, after the second record,
+ * would end it before the test wrote its third.
+ */
+private suspend fun firstReadOver(s: TlsConnection): Unit = withTimeout(10.seconds) { while (s.drainWakeupsForTest == 0) yield() }
 
 /** A server and a raw client held to TLS 1.2, connected. */
 private fun withTls12Client(
