@@ -50,7 +50,6 @@ kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/ReceiveGroup.kt	1
 kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/SharedPerKey.kt	1
 kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/UdpThreads.kt	4
 kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/qlog/AsyncQlogSink.kt	2
-kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/runtime/EndpointLoop.kt	1
 kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/runtime/LoopGroup.kt	1
 kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/runtime/SocketDispatcher.kt	1
 kuicksilver-quic/src/commonMain/kotlin/io/kuicksilver/quic/runtime/UnownedFailures.kt	1

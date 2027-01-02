@@ -120,6 +120,7 @@ internal suspend fun ByteReadChannel.readChunks(
     }
 }
 
+@OptIn(io.ktor.utils.io.InternalAPI::class)
 internal suspend fun ByteWriteChannel.writeFrame(
     type: Long,
     payload: ByteArray,
@@ -128,7 +129,7 @@ internal suspend fun ByteWriteChannel.writeFrame(
 ) {
     val h = ByteArray(16)
     val n = FrameHeaders.write(type, len.toLong(), h, 0)
-    writeFully(h, 0, n)
+    writeBuffer.write(h, 0, n) // with the payload, which goes out as it is written: one hand-over per frame, not two
     writeFully(payload, off, off + len)
 }
 

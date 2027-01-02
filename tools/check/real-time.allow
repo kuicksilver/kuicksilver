@@ -14,3 +14,5 @@ main kuicksilver-ktor-client/src/commonMain/kotlin/io/kuicksilver/ktor/client/h2
 clock kuicksilver-ktor-client/src/jvmTest/kotlin/io/kuicksilver/ktor/client/data/MixedDataTest.kt | 1 | how long the long form runs, which only a run by hand asks for
 main kuicksilver-interop/src/commonMain/kotlin/io/kuicksilver/interop/Main.kt | 1 | the endpoint's process, no library: the client's streams and file writes run beside each other
 main kuicksilver-interop/src/commonMain/kotlin/io/kuicksilver/interop/WebTransportInterop.kt | 1 | the endpoint's process, no library: its server's connections, as those of its two other servers
+main kuicksilver-quic/src/jvmCommonMain/kotlin/io/kuicksilver/quic/runtime/Platform.jvm.kt | 1 | the thread of an endpoint's own loop; a test's seams bring a dispatcher of their own (EndpointLoop)
+main kuicksilver-quic/src/nativeMain/kotlin/io/kuicksilver/quic/runtime/Platform.native.kt | 1 | the same on Kotlin/Native

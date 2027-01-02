@@ -434,7 +434,7 @@ public class Http3ClientExpert {
 
     /**
      * The single-threaded dispatcher of the engine's QUIC endpoint loops; null (the default) gives each its own one-thread
-     * view of `Dispatchers.Default`.
+     * view of `Dispatchers.IO` (on Kotlin/Native, of `Dispatchers.Default`).
      */
     public var dispatcher: CoroutineDispatcher? = null
 }

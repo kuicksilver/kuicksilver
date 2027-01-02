@@ -697,6 +697,7 @@ class CapsuleStreamTest {
         p: H3Pair,
         writes: Int,
         vararg capsules: Capsule,
+        torn: Boolean = false,
     ): Result<Unit> {
         val session = p.client.session
         val real = session.quic.openBidi()
@@ -705,7 +706,7 @@ class CapsuleStreamTest {
         val stopped = QuicException.StreamError.Stopped(real.id, Http3ErrorCode.CONNECT_ERROR, Initiator.Peer)
         val st =
             object : QuicStream by real {
-                override val output = StoppedAfter(writes, real.output, stopped)
+                override val output = StoppedAfter(writes, real.output, stopped, torn)
             }
         val none = Http3Headers.of()
         val writer = ResponseWriterImpl(session, st, request = null, tunnel = true)
@@ -733,8 +734,8 @@ class CapsuleStreamTest {
         inVirtualTime {
             H3Pair.open(serverSettings = connectOn).useScoped { p ->
                 val capsule = Capsule(WT_TYPE, ByteArray(5))
-                closedWhenStoppedAfter(p, writes = 2, capsule).getOrThrow()
-                closedWhenStoppedAfter(p, writes = 4, capsule, capsule).getOrThrow()
+                closedWhenStoppedAfter(p, writes = 1, capsule).getOrThrow()
+                closedWhenStoppedAfter(p, writes = 2, capsule, capsule).getOrThrow()
             }
         }
 
@@ -743,19 +744,27 @@ class CapsuleStreamTest {
         inVirtualTime {
             H3Pair.open(serverSettings = connectOn).useScoped { p ->
                 val capsule = Capsule(WT_TYPE, ByteArray(5))
-                for ((writes, count) in listOf(0 to 1, 1 to 1, 2 to 2, 3 to 2)) {
-                    val e = closedWhenStoppedAfter(p, writes, *Array(count) { capsule }).exceptionOrNull()
-                    assertEquals(Http3ErrorCode.CONNECT_ERROR, e?.let(::h3Code), "stopped after $writes writes of $count capsules: $e")
+                for ((writes, count, torn) in listOf(Triple(0, 1, false), Triple(1, 1, true), Triple(1, 2, false), Triple(2, 2, true))) {
+                    val e = closedWhenStoppedAfter(p, writes, *Array(count) { capsule }, torn = torn).exceptionOrNull()
+                    assertEquals(
+                        Http3ErrorCode.CONNECT_ERROR,
+                        e?.let(::h3Code),
+                        "stopped after $writes writes of $count capsules, the last one cut: $torn: $e",
+                    )
                 }
             }
         }
 
-    /** The output of a stream the peer stops, with [cause], right after [left] writes went to [inner]. */
+    /**
+     * The output of a stream the peer stops, with [cause], right after [left] writes (a frame each) went to [inner]; [torn]: in the middle
+     * of the last of them, which fails.
+     */
     @OptIn(InternalAPI::class)
     private class StoppedAfter(
         private var left: Int,
         private val inner: ByteWriteChannel,
         private val cause: Throwable,
+        private val torn: Boolean,
     ) : ByteWriteChannel by inner {
         private var written = false
         override val autoFlush get() = true
@@ -776,6 +785,7 @@ class CapsuleStreamTest {
             failIfStopped()
             inner.flush()
             if (written) left--
+            if (written && torn) failIfStopped()
             written = false
         }
 

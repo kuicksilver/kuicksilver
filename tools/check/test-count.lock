@@ -1186,6 +1186,8 @@ kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.FieldTextWireTest.
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.FieldTextWireTest.negative_interimResponsesAreMeasuredInOctets
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.FieldTextWireTest.octetsThatAreNotUtf8AreReadAsLatin1
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.FieldTextWireTest.valuesOutsideAsciiPassBothWaysInHeadsAndTrailers
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.FrameWriteTest.aFrameIsHandedOverOnceWithItsHeader
+kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.FrameWriteTest.aFrameWithoutPayloadIsHandedOver
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GlitchLimiterTest.exhaustsAt1001
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GlitchLimiterTest.refills33PerSecond
 kuicksilver-http3/src/commonTest	io.kuicksilver.http3.runtime.GlitchLimiterTest.unknownControlFramesFloodClosesExcessiveLoad
@@ -9775,6 +9777,7 @@ kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.runtime.FlushRetentionTest.aClo
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.runtime.IdleAfterStallTest.negative_aPeerPacketQueuedBeforeTheIdleDeadlineKeepsTheConnection
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.runtime.KslRandomConcurrencyTest.perLoopSourcesAreIndependent
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.runtime.KslRandomConcurrencyTest.sharedSourceIsThreadSafe
+kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.runtime.LoopThreadsJvmTest.theOwnLoopTakesItsThreadFromTheIoDispatcher
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.runtime.ObserverAfterLoopEndTest.aFirstReadAfterTheLoopEndedStillSettlesEveryObserver
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.runtime.SharedCountersConcurrencyTest.negative_connectionSlotsAreCountedExactlyAcrossThreads
 kuicksilver-quic/src/jvmTest	io.kuicksilver.quic.runtime.SharedCountersConcurrencyTest.negative_theSharedAcceptQueueIsCountedExactlyAcrossThreads

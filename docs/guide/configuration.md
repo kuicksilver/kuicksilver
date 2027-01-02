@@ -277,7 +277,7 @@ limits `webTransport { initialMaxStreamsBidi; initialMaxStreamsUni; initialMaxDa
 | `raceHeadStart` | `RaceHeadStart` | `RaceHeadStart.Adaptive` | 0.3.0 | experimental | | head start of HTTP/3 over TCP in a race on a network where QUIC was confirmed (10 ms elsewhere): `Adaptive` (1.5 x the origin's smoothed RTT, kept for an hour on its network; 250 ms without one, 100 ms..2 s), `Fixed(delay)` (10 ms..2 s, RFC 8305 section 5), `NoRace` (TCP only after HTTP/3 failed, on every network) |
 | `clearAltSvcOnNetworkChange` | `Boolean` | `true` | 0.3.0 | experimental | | drop alternatives without `persist=1` when the network changes (`network { networkId }`, else the networks `http3 { migration }` follows; with `networkId` also across restarts, RFC 7838 section 2.2); `false` keeps them |
 | `connectionIdLength` | `Int` (bytes) | 8 | 0.3.0 | experimental | | length (4..20) of the connection IDs the engine's QUIC endpoints issue |
-| `dispatcher` | `CoroutineDispatcher?` | `null` (a one-thread view of `Dispatchers.Default` per endpoint) | 0.3.0 | experimental | | the single-threaded dispatcher of the engine's QUIC endpoint loops |
+| `dispatcher` | `CoroutineDispatcher?` | `null` (a one-thread view of `Dispatchers.IO` per endpoint; on Kotlin/Native, of `Dispatchers.Default`) | 0.3.0 | experimental | | the single-threaded dispatcher of the engine's QUIC endpoint loops |
 
 ### `engine { http2 { } }`
 
@@ -822,7 +822,7 @@ client-only endpoint), `toBuilder()`. The one place for the connection ID length
 
 | Option | Type | Default | Since | Status | 🔒 | Description |
 |---|---|---|---|---|---|---|
-| `dispatcher` | `CoroutineDispatcher?` | `null` (`Dispatchers.Default.limitedParallelism(1)`) | 0.3.0 | stable | | the single-threaded dispatcher of the endpoint loop; must stay `null` with `loops > 1`. Only on its own dispatcher does the loop also wait up to 1 ms for the next datagrams (not on Windows). A supplied dispatcher is used through `limitedParallelism(1)`, so the loop's tasks never run two at a time on one with several threads; `Dispatchers.Unconfined` is refused at bind |
+| `dispatcher` | `CoroutineDispatcher?` | `null` (a one-thread view of `Dispatchers.IO`; on Kotlin/Native, of `Dispatchers.Default`) | 0.3.0 | stable | | the single-threaded dispatcher of the endpoint loop; must stay `null` with `loops > 1`. Only on its own dispatcher does the loop also wait up to 1 ms for the next datagrams (not on Windows). A supplied dispatcher is used through `limitedParallelism(1)`, so the loop's tasks never run two at a time on one with several threads; `Dispatchers.Unconfined` is refused at bind |
 | `io` | `(suspend (InetSocketAddress) -> DatagramIo)?` | `null` (`DatagramIo.open`) | 0.3.0 | experimental | | how the loop opens its socket; `MemoryNetwork.open` runs the endpoint in memory ([Testing](quic.md#testing-your-application)) |
 | `crypto` | `QuicCrypto` | `KslQuicCrypto` | 0.3.0 | experimental | | TLS and packet protection (OpenSSL through `ksl`) |
 
