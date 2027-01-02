@@ -38,9 +38,15 @@ internal class BodyReadChannel(
     private val onFailureSeen: () -> Boolean = { false },
     /** The reader has all of the content already ([BodyChannel.isReadWhole]). */
     private val isRead: () -> Boolean = { false },
+    /** The whole message is here, read or not. */
+    private val isHere: () -> Boolean = { false },
     private val onCancel: () -> Unit = {},
 ) : ByteReadChannel {
     @Volatile private var cancelledRead = false
+
+    /** The whole message was here when the reader cancelled the body, which has a cause from then on and tells no more. */
+    @Volatile internal var cancelledHere = false
+        private set
 
     /** The reader had all of the content, also when it cancelled the body after that. */
     val readWhole: Boolean get() = cancelledRead || isRead()
@@ -76,6 +82,7 @@ internal class BodyReadChannel(
 
     override fun cancel(cause: Throwable?) {
         val read = readWhole
+        if (isHere()) cancelledHere = true
         cancelledRead = read // the body has a cause from here on, and tells no more
         if (read) (inner as? BodyChannel)?.readerDone = true // before the cause: the pump may be between two bytes of it
         inner.cancel(keptCause(cause)) // a call's or a job's own cancellation too (keptCause)
