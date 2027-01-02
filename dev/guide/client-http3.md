@@ -161,7 +161,7 @@ for an `Alt-Svc` header, as browsers do. Off by default. The rules:
   all its connections, then 10 s each for SETTINGS and the CONNECT's answer per try, up to five tries. Later requests skip the endpoints
   marked broken, below;
   `HttpTimeout`'s `requestTimeoutMillis`, when set (it has no default), bounds the whole call. A WebTransport session's setup has the same budget
-  ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/spec/endpoint-selection.md#budgets)). TLS and the request still name the origin, and the certificate is
+  ([endpoint selection](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/docs/spec/endpoint-selection.md#budgets)). TLS and the request still name the origin, and the certificate is
   checked against the origin's name whatever the record says; a QUIC endpoint that fails while its TCP side works is
   marked broken like an alternative (`httpsRecordUsed` and `altSvcMarkedBroken` report both). An endpoint reached over
   QUIC alone (`no-default-alpn`, or `H3Only`) that fails is marked only once another way served the same call (the next
@@ -449,7 +449,7 @@ What does not survive a network change: HTTP/1.1 and HTTP/2 run over TCP, which 
 HTTP/1.1 and HTTP/2; a call on such a connection fails and the application repeats it. The extra connections a
 server's WebTransport session limit makes (beyond the pooled one) do not follow the network either.
 
-The Compose Multiplatform demo, [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/samples/compose-demo/README.md) (Android and iOS, not
+The Compose Multiplatform demo, [samples/compose-demo](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/samples/compose-demo/README.md) (Android and iOS, not
 published), shows both sides: a download over HTTP/3 with `followDefaultNetwork` and the same download over OkHttp
 (Android) or CIO and Darwin (iOS), while Wi-Fi is turned off, with the `connectionMigrated` events, an optional resume of
 the TCP download with `Range`, and the limits of such a comparison on an emulator.

@@ -11,8 +11,8 @@ protocol of your own over QUIC needs `kuicksilver-quic`. The other modules come 
 | `kuicksilver-http3` | HTTP/3 and QPACK over `kuicksilver-quic`, without Ktor | [HTTP/3](http3.md) |
 | `kuicksilver-tls` | TLS configuration, trust (platform, private CA, SPKI pins, TOFU), TLS over any byte channel | [TLS](tls.md) |
 | `kuicksilver-ktor-network` | `Socket.tls()` / `Socket.tlsServer()` for ktor-network sockets | [TLS](tls.md) |
-| `kuicksilver-http2` | HTTP/2 and HPACK, which the Ktor engines use (experimental) | [architecture](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/architecture.md) |
-| `kuicksilver-native` | OpenSSL and the native code around it, with its JNI and cinterop bindings | [architecture](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/architecture.md) |
+| `kuicksilver-http2` | HTTP/2 and HPACK, which the Ktor engines use (experimental) | [architecture](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/docs/architecture.md) |
+| `kuicksilver-native` | OpenSSL and the native code around it, with its JNI and cinterop bindings | [architecture](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/docs/architecture.md) |
 
 ---
 

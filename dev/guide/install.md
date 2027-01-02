@@ -94,7 +94,7 @@ This has a page of its own: [Modules](modules.md).
 ## Swift only
 
 **Not a supported way to build an app in 0.3.0.** An app with no Kotlin of its own adds one small Kotlin
-Multiplatform module as its facade (as [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/samples/ios/README.md) does) and uses Kuicksilver from there,
+Multiplatform module as its facade (as [`samples/ios`](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/samples/ios/README.md) does) and uses Kuicksilver from there,
 as above; a Swift-friendly API is planned for 0.4.0. The Swift package
 [kuicksilver-swift](https://github.com/kuicksilver/kuicksilver-swift) (binary target `Kuicksilver.xcframework` of the
 GitHub release) exists, but its API is the Objective-C header Kotlin/Native generates, which Swift cannot use safely as
@@ -113,7 +113,7 @@ minors are adopted in Kuicksilver releases; see [Supported Ktor versions](ktor.m
 
 For the code of `main` after the release candidate, build from a checkout of `main` and use `0.3.0-SNAPSHOT` as the BOM
 version, with `mavenLocal()` in your repositories. `./gradlew publishToMavenLocal` publishes every target, so it needs everything
-in [CONTRIBUTING.md](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/CONTRIBUTING.md#building): Docker (OpenSSL and `libksl` for Linux and Windows), the Android NDK
+in [CONTRIBUTING.md](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/CONTRIBUTING.md#building): Docker (OpenSSL and `libksl` for Linux and Windows), the Android NDK
 and, on macOS, Xcode. For a JVM application,
 
 ```sh

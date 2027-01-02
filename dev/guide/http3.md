@@ -256,14 +256,14 @@ returns meanwhile, refuses new clients, and closes what is left at the end of th
 A peer that keeps sending frames nobody needs (unknown frames on the control stream or on a request stream; reserved
 GREASE frames and empty DATA frames beyond the first 8 of a stream, the control stream included;
 unidirectional streams that end or are reset before their type or are of an unknown type, the first 8 of reserved GREASE
-types apart; PRIORITY_UPDATE floods) spends tokens of a glitch bucket (1000 tokens, 33 per second); an empty bucket closes the
+types apart; PRIORITY_UPDATE frames beyond four for each request) spends tokens of a glitch bucket (1000 tokens, 33 per second); an empty bucket closes the
 connection with `H3_EXCESSIVE_LOAD`. `http3Settings { expert { glitchProtection = false } }` (delicate) turns this off.
 
 ## qlog
 
 A connection whose QUIC configuration has a qlog sink ([QUIC: qlog](quic-operations.md#qlog)) gets its HTTP/3 events in the same
 trace as the transport's, in the schema of that trace: qlog 0.3 with the events of draft-ietf-quic-qlog-h3-events-04
-([ADR-0021](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/adr/0021-qlog-http3-events.md)). Every frame sent and read is there as `http:frame_created` or
+([ADR-0021](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/docs/adr/0021-qlog-http3-events.md)). Every frame sent and read is there as `http:frame_created` or
 `http:frame_parsed` with its stream, its length and its contents (the fields of a HEADERS frame, the settings of a
 SETTINGS frame, the identifier of a GOAWAY); unidirectional streams as `http:stream_type_set`; SETTINGS also as
 `http:parameters_set` and, for a 0-RTT client, the remembered ones as `http:parameters_restored`; the QPACK dynamic
@@ -523,7 +523,7 @@ name a draft), and after 0-RTT a client takes a draft-17 server's
 WebTransport settings as the new connection sends them, while it holds a draft-16 or draft-14 server to those it kept
 (their section 3.2).
 Interop note: Safari 27.2 speaks draft-14 and sends `reset_stream_at`, which draft-14 needs
-([interop](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)). The client waits
+([interop](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/docs/spec/interop.md#interop-webtransport-browsers-2026-10-22-and-2026-10-23)). The client waits
 ten seconds for the server's SETTINGS and ten more for the answer to its CONNECT (`WebTransportException.Timeout`). Check the `origin` field before accepting a browser's session. The client offers application
 protocols in `WT-Available-Protocols` and the server picks one of `availableProtocols`; a choice the client did not
 offer fails `webTransport` with `WebTransportException.Alpn` (a `WT-Protocol` that is not a valid Structured Field

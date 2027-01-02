@@ -670,7 +670,7 @@ open connections out of use with `client.closeHttp3Connections()`
 ## Security limits
 
 The HTTP/3 listener runs the QUIC endpoint's protections ([QUIC: Admission and endpoint limits](quic-servers.md#admission-and-endpoint-limits),
-[threat model 3.1](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/spec/threat-model.md#31-amplification) and [3.2](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/spec/threat-model.md#32-resource-exhaustion)):
+[threat model 3.1](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/docs/spec/threat-model.md#31-amplification) and [3.2](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/docs/spec/threat-model.md#32-resource-exhaustion)):
 
 - **Amplification.** Before a client's address is validated, the server sends at most three times what it received
   (RFC 9000 section 8.1).

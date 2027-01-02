@@ -97,7 +97,7 @@ admission policy act before any TLS session exists, so they are the same with or
 ## 0-RTT (opt-in, experimental)
 
 0-RTT lets a returning client send data with its first flight instead of one round trip later (RFC 9001 section 4.6;
-design in [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/adr/0015-0rtt-implementation.md)). It is off on both sides by default.
+design in [ADR-0015](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/docs/adr/0015-0rtt-implementation.md)). It is off on both sides by default.
 
 > **Replay warning.** An attacker who sees the client's first flight can send it to the server again. Write early only
 > what is safe to execute twice, and act on anything else only after `awaitHandshake()`. When 0-RTT helps, what must

@@ -271,11 +271,57 @@ Part of [Changelog](changelog.md).
 
 ### Fixed
 
+- WebSocket: when the connection is lost while frames are being written, the messages and the Close code that came before
+  are still delivered. They were dropped over HTTP/2 and HTTP/3 and in the HTTP/1.1 client, on Kotlin/Native also those
+  already received. `KuicksilverEventListener.webSocketFailed` still reports the loss, once the input has ended.
+  (With a bounded `incoming` queue, an application that is far behind must read on within a few seconds of the loss.) A
+  server logs the loss at debug level.
+- WebSocket on the JVM and Android: a session's `flush()`, and Ktor's `close()` which calls it, could wait for ever when
+  the connection was lost while its frames were being written: Ktor's writer drops the request with the failed write. It
+  now returns, in the client and the server; a client session that was closing held its resources for 5 s.
 - Ktor client, HTTP/2: a request body is sent also when the server's response head came before the body started, from a
   server that answers while it reads (RFC 9113 section 8.1), such as a proxy or a two-way exchange. The body was left out
   without an error, so the server waited for it until its timeout; on a slow machine this could happen to any such request. With
   `Expect: 100-continue` a final answer still leaves the body unsent, unless a `100 Continue` came before it: the server then
   waits for the body. HTTP/1.1 and HTTP/3 were not affected.
+- Ktor client over HTTP/1.1: many requests in parallel reuse their connections. A connection was closed as soon as its
+  request was done if its origin had `pool { maxIdleConnectionsPerRoute }` idle ones already, so between two rounds of
+  requests most were closed and dialled again: 24,000 requests, 32 at a time, opened up to 4,000 connections, each with its
+  TCP and TLS handshake. Idle connections beyond the limit now stay reusable for 5 seconds at least and 10 at most; then those
+  idle for longest are closed down to it. The limit is 8 by default (was 4), and `maxConnectionsPerRoute` still bounds what
+  is open. A request that waits because its own origin is at that bound no longer makes other origins close their connections,
+  and under a full `maxConnections` an origin with idle connections beyond the limit gives one up before any other does.
+- Ktor client over HTTP/1.1: `pool { maxIdleConnectionsPerRoute = 0 }` closes every connection after its exchange, as
+  documented. Before, a request that waited for a connection got the used one. Requests now say `Connection: close` (RFC 9112
+  section 9.6), next to the options of a `Connection` header of your own; WebSocket handshakes and requests whose body is
+  streamed or larger than 64 KiB do not, since a server may close on it before such an upload has ended.
+- Ktor client: a request body from a `ByteReadChannel` of your own whose `awaitContent` returns true with nothing to read keeps its
+  declared length. Over HTTP/2 a body of the right length failed as too short and one a byte too long went out; over HTTP/1.1 a
+  body of the right length failed as too long. Such a wait, whatever it returns, no longer counts as progress for the socket
+  timeout either, nor as content taken, which kept a streamed body from being repeated after a 421. A body closed in such a wait
+  ends or fails at once.
+- HTTP/2, client and server: received content is stored once on its way to the reader. Each DATA frame was gathered in one array
+  and copied into a second, so a download or an upload allocated its size once more than it had to.
+- HTTP/2 and HTTP/3, client and server: sending a body takes the memory its content needs. Each stream had a buffer of 16 KiB
+  for any body, however small, and an HTTP/3 stream another one to receive. The frames on the wire stay the same. HTTP/2 also
+  copies what it sends one time less.
+- Ktor server: an HTTP/1.1 request no longer costs an 8 KiB buffer segment, nor a connection's look for HTTP/2 without TLS. The checks of
+  the request head read ahead through a view that was never closed, and kotlinx-io does not take a segment back into its pool
+  while such a view holds it, so each request left one to the garbage collector.
+- QUIC: a long download no longer ends with PROTOCOL_VIOLATION "excessive peer activity (0x1=…)" when the receiving peer adds a PING
+  to some of its acknowledgements, as RFC 9000 section 13.2.4 suggests (seen with Netty's quiche client, 32 downloads of 1 MiB at
+  once). Glitch protection allowed two PING-only packets per RTT, and at a high rate more fall into one. Now such a packet is free
+  for each packet of ours the peer acknowledged; PINGs that go with no progress are limited by time, at a short RTT more
+  tightly than before. Those padded to 1200 bytes, which probe the path, have a larger allowance of their own
+- QUIC: a peer that reports the same `STREAMS_BLOCKED` limit again and again (one per stream it could not open, or a
+  report resent after a loss) no longer spends glitch tokens within a wide allowance, which now also bounds
+  `DATA_BLOCKED`, `STREAM_DATA_BLOCKED`, `MAX_STREAMS`, and a `MAX_DATA` or `MAX_STREAM_DATA` that raises its limit by
+  less than 1024 bytes or not at all. Streams opened, messages sent and limits raised add to the allowance, so it does
+  not limit a busy connection. A `STREAMS_BLOCKED` below the limit we granted is answered once per RTT, whatever limits
+  the reports name
+- HTTP/3 and HTTP/2 servers: up to four `PRIORITY_UPDATE` (HTTP/2: also `PRIORITY`) frames per request cost no glitch token. With each
+  one counted, a client that signals the priority of every request was disconnected above 33 requests a second over HTTP/3
+  and 330 over HTTP/2, once the initial budget was spent
 - QUIC client: a handshake no longer stalls until its timeout when part of the ClientHello is lost and the server sends PINGs (seen
   with neqo's server on a path that corrupts 30 % of the packets). The client's answers, Initial packets that only acknowledge, are
   filled to 1200 bytes and so count in flight, but nobody acknowledges them: they filled the congestion window, so the lost data

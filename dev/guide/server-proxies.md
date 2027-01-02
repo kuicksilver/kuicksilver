@@ -72,8 +72,8 @@ get("/") {
 ```
 
 `tlsConnector { proxyProtocol { … } }` takes the header before the TLS handshake (HAProxy `send-proxy-v2`
-on a TCP-mode backend). The rules ([ADR-0022](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/adr/0022-proxy-protocol.md), the details in
-[spec-haproxy-proxy-protocol.md](https://github.com/kuicksilver/kuicksilver/blob/36ba023d687933f8144fc2c5148d14c25e13a705/docs/spec/rfc/spec-haproxy-proxy-protocol.md)):
+on a TCP-mode backend). The rules ([ADR-0022](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/docs/adr/0022-proxy-protocol.md), the details in
+[spec-haproxy-proxy-protocol.md](https://github.com/kuicksilver/kuicksilver/blob/4d2b053d625930124022e64e0a5fdf212b9dadbc/docs/spec/rfc/spec-haproxy-proxy-protocol.md)):
 
 - Only the sources given to `trust(…)` may send the header, and every connection to the connector must come from one of them: any
   other peer is closed at accept, before a byte is read (an event `connectionRefused` with the reason
