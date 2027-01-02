@@ -290,7 +290,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - HTTP/3: the header of a frame was handed to the connection, and often sent, apart from its payload: about 128 packets of a
   few bytes more per MiB of a body. Header and payload now go together.
 - Client, HTTP/3: a call that failed right after the response's head, such as one a validator refused, could reset its request and stop
-  a response that had already come whole. It now looks at the stream itself, so nothing is abandoned (RFC 9114 section 4.1).
+  a response that had already come whole. It now looks at the stream itself, and a request handed over whole is sent to its end
+  (RFC 9114 section 4.1).
 - WebSocket: when the connection is lost while frames are being written, the messages and the Close code that came before
   are still delivered. They were dropped over HTTP/2 and HTTP/3 and in the HTTP/1.1 client, on Kotlin/Native also those
   already received. `KuicksilverEventListener.webSocketFailed` still reports the loss, once the input has ended.

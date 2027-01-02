@@ -792,8 +792,11 @@ internal class ResponseImpl(
         get() =
             when {
                 body.cancelledHere -> true
-                receivedDeferred.isCompleted -> receivedDeferred.getCompletionExceptionOrNull() == null
-                else -> st.receivedAll && bodyChannel.failure == null
+
+                receivedDeferred.isCompleted -> receivedDeferred.getCompletionExceptionOrNull() == null || body.cancelledHere
+
+                // again: the reader may have let go of it between the two looks
+                else -> (st.receivedAll && bodyChannel.failure == null) || body.cancelledHere
             }
 
     @io.kuicksilver.annotations.ExperimentalKuicksilverApi
@@ -916,7 +919,8 @@ public val Http3Response.contentRead: Boolean
 /**
  * The whole response is here: its FIN and every byte before it ("Data Recvd", RFC 9000 section 3.2), whatever of it was read.
  * Asked of the stream: [Http3Response.bodyReceived] says so a turn of the connection later, when a call that fails at once
- * has already ended. False for a response whose body failed, and for one this layer did not make.
+ * has already ended. False for a response whose body failed before that, and for one
+ * this layer did not make.
  */
 @io.kuicksilver.annotations.InternalKuicksilverApi
 public val Http3Response.cameWhole: Boolean

@@ -11,7 +11,7 @@ import kotlin.concurrent.Volatile
  * The threads UDP sockets block on. They are views of `Dispatchers.IO` with limits of their own (`limitedParallelism`), so
  * they take threads from its pool but are not counted among its 64: an application that blocks all of those (server
  * handlers over JDBC, `runBlocking` in a coroutine on `Dispatchers.IO`) holds up no receive. A QUIC endpoint needs that:
- * its timers run on threads of their own too, so with the receive held back it would declare peers idle whose packets wait in
+ * its timers run on other threads, so with the receive held back it would declare peers idle whose packets wait in
  * the kernel (RFC 9000 section 10.1).
  */
 internal object UdpThreads {

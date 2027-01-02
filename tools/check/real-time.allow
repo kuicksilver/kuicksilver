@@ -16,3 +16,4 @@ main kuicksilver-interop/src/commonMain/kotlin/io/kuicksilver/interop/Main.kt | 
 main kuicksilver-interop/src/commonMain/kotlin/io/kuicksilver/interop/WebTransportInterop.kt | 1 | the endpoint's process, no library: its server's connections, as those of its two other servers
 main kuicksilver-quic/src/jvmCommonMain/kotlin/io/kuicksilver/quic/runtime/Platform.jvm.kt | 1 | the thread of an endpoint's own loop; a test's seams bring a dispatcher of their own (EndpointLoop)
 main kuicksilver-quic/src/nativeMain/kotlin/io/kuicksilver/quic/runtime/Platform.native.kt | 1 | the same on Kotlin/Native
+poll kuicksilver-tls/src/commonTest/kotlin/io/kuicksilver/tls/RecordLimitAlert.kt | 1 | the first read of a session with nothing to read leaves no event: only the count of its wake-ups tells
