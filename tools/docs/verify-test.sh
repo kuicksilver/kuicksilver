@@ -300,7 +300,7 @@ else fail "weekly interop: N of M lanes"; fi
 # the weekly run's own required cells: its record says which cells its commit's tools/interop/required.json requires,
 # and the page shows that, not what this commit's file says (here: transfer required there, handshake not)
 wr="$tmp/weeklyreq"; cp -R "$ws" "$wr"; mkdir -p "$wr/tools/interop" "$tmp/weeklyreqdata"
-printf '{"required": ["quic-go->kuicksilver:transfer"]}\n' > "$wr/tools/interop/required.json"
+printf '{"required": ["kuicksilver->quic-go:transfer"]}\n' > "$wr/tools/interop/required.json"
 (cd "$wr" && "${py[@]}" collect --lane interop-jvm-quic-go --host 'Linux x64 (QUIC Interop Runner)' --out "$tmp/weeklyreqdata/i.json" --sha "$OTHER" --run-id 2002 \
   --interop-runner 'jvm:interop/*.json' 2> /dev/null)
 owr="$tmp/withweeklyreq"; site_dir "$owr"

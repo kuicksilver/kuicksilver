@@ -26,6 +26,7 @@ import io.kuicksilver.quic.sentToConnection
 import io.kuicksilver.testkit.VirtualTestScope
 import io.kuicksilver.testkit.virtualTest
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -354,6 +355,31 @@ class RequestFinishedTest {
             x.lossy = false
             assertUploaded(st, TAIL)
             assertLeftAlone(x)
+        }
+
+    /**
+     * A call that fails on the response's head ends at once, and may ask whether the response came whole as its FIN is taken
+     * in, before [Http3Response.bodyReceived] had its turn to complete; also when the call let go of the body first.
+     */
+    @Test fun aResponseIsWholeAsSoonAsItsFinIsTakenIn() {
+        for (letGo in listOf(false, true)) wholeAtItsFin(letGo)
+    }
+
+    private fun wholeAtItsFin(letGo: Boolean) =
+        exchange { x ->
+            val (response, st) = answeredWithoutFin(x, ByteReadChannel.Empty, listOf(":status" to "200"), OK)
+            assertFalse(response.cameWhole, "before its FIN")
+            val seen =
+                async(Dispatchers.Unconfined) {
+                    response.stream.awaitReceivedAll() // goes on inside the turn that takes the FIN in
+                    val settled = response.bodyReceived.isCompleted
+                    if (letGo) response.body.cancel(IllegalStateException("refused"))
+                    settled to response.cameWhole
+                }
+            st.output.flushAndClose()
+            assertEquals(false to true, withTimeout(10.seconds) { seen.await() }, "body let go: $letGo")
+            pass(1.seconds)
+            assertTrue(response.cameWhole, "for good, body let go: $letGo")
         }
 
     /**

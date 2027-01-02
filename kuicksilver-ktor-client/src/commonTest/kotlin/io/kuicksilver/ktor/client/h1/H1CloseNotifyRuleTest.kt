@@ -474,6 +474,9 @@ class H1CloseNotifyRuleTest {
                 val rawOut = tcp.openWriteChannel(autoFlush = true)
                 val tls = TlsConnection.client(tcp.openReadChannel(), rawOut, clientConfig())
                 try {
+                    // the handshake's last flight is in the kernel, as the request is when the engine hands a connection over: the
+                    // counts start here, and bytes still on their way would pass for the same number of later ones
+                    withTimeout(20.seconds) { while (kernelTook(tcp) < tls.ciphertextSent) delay(1.milliseconds) }
                     opened(tls, tcp)
                     // until for a second no chunk went through and the kernel took nothing: the buffers are full. A kernel
                     // that still takes a little would leave room for the last word

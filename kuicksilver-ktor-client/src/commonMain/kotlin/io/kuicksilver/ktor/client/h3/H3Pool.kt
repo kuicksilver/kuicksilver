@@ -39,6 +39,7 @@ import io.kuicksilver.http3.contentHandedToTransport
 import io.kuicksilver.http3.http3Request
 import io.kuicksilver.http3.receivedStatus
 import io.kuicksilver.http3.runtime.CLOSE_DRAIN_LIMIT
+import io.kuicksilver.http3.runtime.cameWhole
 import io.kuicksilver.http3.runtime.cancelAndJoinSender
 import io.kuicksilver.http3.runtime.contentRead
 import io.kuicksilver.http3.runtime.release
@@ -4534,9 +4535,7 @@ internal class H3Pool(
             // that left its body ([CallHeldBody]). A response whose content was read, or that came whole, leaves nothing to
             // abandon: the server is done answering, and RFC 9114 section 4.1 has the client go on with the request. Read before
             // the body is cancelled below
-            @OptIn(io.kuicksilver.annotations.ExperimentalKuicksilverApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-            val came = response.bodyReceived?.let { it.isCompleted && it.getCompletionExceptionOrNull() == null } == true
-            val whole = response.contentRead || came
+            val whole = response.contentRead || response.cameWhole
             // the call is over: an unread rest of the body is abandoned (STOP_SENDING); a reader still waiting sees why
             // (the request timeout, the caller's exception), not the stream's cancellation (found by the vendored contract)
             if (cause != null) response.body.cancel(keptCause(cause)) // as the HTTP/1.1 body: closed with the call's own cancellation

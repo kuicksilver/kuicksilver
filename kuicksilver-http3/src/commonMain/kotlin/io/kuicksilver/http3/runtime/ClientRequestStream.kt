@@ -34,6 +34,7 @@ import io.kuicksilver.quic.TimeoutKind
 import io.kuicksilver.quic.awaitReceivedAll
 import io.kuicksilver.quic.markTunnel
 import io.kuicksilver.quic.readAhead
+import io.kuicksilver.quic.receivedAll
 import io.kuicksilver.quic.runtime.abandonUnlessSent
 import io.kuicksilver.quic.runtime.stopSendingAndDrain
 import io.kuicksilver.quic.runtime.stopSendingAndReset
@@ -752,7 +753,7 @@ internal class ResponseImpl(
     private val bodyChannel = BodyChannel()
 
     override val body: BodyReadChannel =
-        BodyReadChannel(bodyChannel, isRead = { bodyChannel.isReadWhole(bodyLimit) }) {
+        BodyReadChannel(bodyChannel, isRead = { bodyChannel.isReadWhole(bodyLimit) }, isHere = { arrivedWhole }) {
             // the application wants no more of the response: stop the server now, not at its next DATA
             if (!pump.isCompleted) runCatching { st.stopSending(Http3ErrorCode.REQUEST_CANCELLED) }
         }
@@ -785,6 +786,15 @@ internal class ResponseImpl(
     }
 
     private val receivedDeferred = CompletableDeferred<Unit>()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal val arrivedWhole: Boolean
+        get() =
+            when {
+                body.cancelledHere -> true
+                receivedDeferred.isCompleted -> receivedDeferred.getCompletionExceptionOrNull() == null
+                else -> st.receivedAll && bodyChannel.failure == null
+            }
 
     @io.kuicksilver.annotations.ExperimentalKuicksilverApi
     override val bodyReceived: Deferred<Unit> get() = receivedDeferred
@@ -904,7 +914,16 @@ public val Http3Response.contentRead: Boolean
     get() = (this as? ResponseImpl)?.body?.readWhole == true
 
 /**
- * The end of a call whose response is all there ([contentRead], or its [Http3Response.bodyReceived] completed). Not a
+ * The whole response is here: its FIN and every byte before it ("Data Recvd", RFC 9000 section 3.2), whatever of it was read.
+ * Asked of the stream: [Http3Response.bodyReceived] says so a turn of the connection later, when a call that fails at once
+ * has already ended. False for a response whose body failed, and for one this layer did not make.
+ */
+@io.kuicksilver.annotations.InternalKuicksilverApi
+public val Http3Response.cameWhole: Boolean
+    get() = this is ResponseImpl && arrivedWhole
+
+/**
+ * The end of a call whose response is all there ([contentRead], or [cameWhole]). Not a
  * cancellation (that is [Http3Response.cancel]): a server may answer before it has read the request, and
  * unless it aborts reading, RFC 9114 section 4.1 has it that "clients SHOULD continue sending the content of the request and
  * close the stream normally". So a request handed to the transport whole, its FIN included, is sent to its end, whether or
