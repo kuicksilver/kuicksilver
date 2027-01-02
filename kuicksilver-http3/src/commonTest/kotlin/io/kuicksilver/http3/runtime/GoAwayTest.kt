@@ -392,7 +392,8 @@ class GoAwayTest {
         awaitCondition("stream 0 handed out with its first byte still to come") {
             withContext(session.dispatcher) { session.requestOpenWithoutHeaders(0) }
         }
-        awaitCondition("the answered request settled") {
+        // the response fits one packet, whose acknowledgment may wait for a second one (RFC 9000 section 13.2.1)
+        awaitCondition("the answered request settled", MAX_ACK_DELAY + PROMPT) {
             withContext(session.dispatcher) { session.settling == 0 && session.activeRequestsForTest.value == 0 }
         }
         return Triple(raw, zero, server)
